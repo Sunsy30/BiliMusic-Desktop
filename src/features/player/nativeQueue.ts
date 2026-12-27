@@ -1,16 +1,25 @@
 import {invoke} from '@tauri-apps/api/core'
+import {requireRandomUuid} from '../../shared/randomUuid'
 import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
-import type {Track} from '../../domain/track'
+import {isLocalTrack, type Track} from '../../domain/track'
 import type {ResumeThreshold} from './resumePolicy'
 import {sourceTrack} from '../../domain/importedPresentation'
+
+// Avoid mirrored display/video fields, transient artwork and other presentation
+// state on the native IPC channel. Rust resolves the original by the opaque ID.
+function mirrorTrack(track: Track): Track {
+  if (!isLocalTrack(track)) return sourceTrack(track)
+  const {id, source, title, artist, album, durationSeconds, liked, coverUrl} = track
+  return {id, source, title, artist, album, durationSeconds, liked, ...(coverUrl && !coverUrl.startsWith('data:') ? {coverUrl} : {})}
+}
 
 function projectOccurrences(q: EntryQueue, origins: Record<string, string[]> = {}) {
   const rows = q.entries.filter(row => !row.hidden)
   const tracks = rows.map(row => {
     const track = row.track
-      ? sourceTrack(row.track)
+      ? mirrorTrack(row.track)
       : {
           id: row.queueEntryId,
           title: row.content?.title ?? '',
@@ -29,7 +38,7 @@ function projectOccurrences(q: EntryQueue, origins: Record<string, string[]> = {
 }
 
 let version = 0
-const owner = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+let queueOwner: string | undefined
 export async function nativeQueueEnvelope(
   tracks: Track[],
   repeatMode: string,
@@ -37,13 +46,17 @@ export async function nativeQueueEnvelope(
   threshold: ResumeThreshold,
   source?: {occurrences?: EntryQueue; offlineOnly?: boolean; collectionRef?: string; kind: string; entryOrigins?: Record<string, string[]>; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]}
 ) {
+  const owner = (queueOwner ??= requireRandomUuid())
   const epoch = accountEpoch(),
     currentVersion = ++version
   const accountSession = await invoke<string>('account_session')
   if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
+  // Each native player can infer the order from the mirrored rows. In a local
+  // queue there are no hidden videos or expanded pages to send a second time.
+  const implicitOrder = !source?.entryOrder && tracks.length > 0 && tracks.every(isLocalTrack)
   return {
-    tracks: tracks.map(sourceTrack),
-    entryOrder: source?.entryOrder ?? tracks.map(t => t.id),
+    tracks: tracks.map(mirrorTrack),
+    entryOrder: implicitOrder ? undefined : (source?.entryOrder ?? tracks.map(t => t.id)),
     entryOrigins: source?.entryOrigins ?? {},
     ...(source?.playNextEntries?.length ? {playNextEntries: source.playNextEntries} : {}),
     ...(source?.occurrences ? projectOccurrences(source.occurrences, source.entryOrigins) : {}),
@@ -61,7 +74,20 @@ export async function nativeQueueEnvelope(
 }
 
 export async function writeNativeQueue(plugin: 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>) {
+  const epoch = accountEpoch()
   const envelope = await nativeQueueEnvelope(...args)
-  await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(envelope)} : envelope)
+  // Keep the complete native queue for background playback. Send track payloads
+  // in order, and publish order, visibility and play-next metadata only at commit.
+  const pageSize = 512
+  const total = envelope.tracks.length
+  const {owner, accountSession, version: revision, repeatMode, shuffled} = envelope
+  for (let offset = 0; offset < Math.max(total, 1); offset += pageSize) {
+    if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
+    if (revision !== version) break
+    const header = offset + pageSize >= total ? envelope : {owner, accountSession, version: revision, repeatMode, shuffled}
+    const page = total <= pageSize ? envelope : {...header, tracks: envelope.tracks.slice(offset, offset + pageSize), pageOffset: offset, pageTotal: total}
+    await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(page)} : page)
+  }
+  if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
   return envelope.accountSession
 }

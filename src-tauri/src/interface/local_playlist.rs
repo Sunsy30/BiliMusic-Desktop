@@ -1,5 +1,5 @@
 use super::error::CommandError;
-use super::playlist_import::{ExternalPlaylist, MAX_SONGS};
+use super::playlist_import::ExternalPlaylist;
 use crate::infrastructure::repositories::imported_entries::Song;
 use lofty::{
     config::ParseOptions,
@@ -32,22 +32,7 @@ fn is_audio(path: &Path) -> bool {
         })
 }
 
-fn filename_metadata(stem: &str) -> (&str, &str) {
-    let stem = stem.trim();
-    let rest = stem.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    let digits = stem.len() - rest.len();
-    let numbered = (1..=3).contains(&digits) && rest.starts_with(['.', '、'])
-        || digits == 2 && stem.starts_with('0') && rest.starts_with(' ');
-    let stem = if numbered {
-        rest.trim_start_matches([' ', '.', '、'])
-    } else {
-        stem
-    };
-    stem.split_once(" - ")
-        .filter(|(artist, title)| !artist.trim().is_empty() && !title.trim().is_empty())
-        .map(|(artist, title)| (title.trim(), artist.trim()))
-        .unwrap_or((stem, ""))
-}
+use super::local_music::filename_metadata;
 
 fn metadata(path: &Path) -> Option<Song> {
     let stem = path.file_stem()?.to_string_lossy();
@@ -112,7 +97,6 @@ fn metadata(path: &Path) -> Option<Song> {
 fn scan_local_playlist(directory: &Path) -> Result<ExternalPlaylist, CommandError> {
     std::fs::read_dir(directory).map_err(|_| CommandError::validation("无法读取所选文件夹"))?;
     let mut songs = Vec::new();
-    let mut scanned = 0;
     let mut unavailable = 0;
     let mut seen = HashSet::new();
     for entry in walkdir::WalkDir::new(directory)
@@ -128,12 +112,6 @@ fn scan_local_playlist(directory: &Path) -> Result<ExternalPlaylist, CommandErro
         };
         if !entry.file_type().is_file() || !is_audio(entry.path()) {
             continue;
-        }
-        scanned += 1;
-        if scanned > MAX_SONGS {
-            return Err(CommandError::validation(
-                "一次最多读取 5000 首，请选择更小的文件夹",
-            ));
         }
         match metadata(entry.path()) {
             Some(song) if seen.insert(song.source_id.clone()) => songs.push(song),

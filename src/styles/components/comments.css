@@ -38,7 +38,7 @@
 .comment-emote-tabs { display:flex;gap:6px;overflow-x:auto;flex:0 0 28px; }.comment-emote-tabs button{flex:none;min-height:28px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:var(--text-11)}
 .comment-emote-tabs button[aria-selected=true]{background:var(--line);color:var(--cyan)}
 .comment-emote-grid { display:grid;flex:0 1 auto;align-content:start;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));grid-auto-rows:34px;gap:3px;overflow-y:auto;overscroll-behavior:contain;min-height:0; }
-.comment-emote-grid button{display:grid;place-items:center;min-height:34px;padding:3px;border:0;border-radius:7px;background:transparent;color:var(--ink);font-size:var(--text-12)}.comment-emote-grid button:hover{background:var(--line)}
+.comment-emote-grid button{display:grid;place-items:center;min-height:34px;padding:3px;border:0;border-radius:7px;background:transparent;color:var(--ink);font-size:var(--text-12)}@media (hover: hover) and (pointer: fine) { .comment-emote-grid button:hover{background:var(--line)} }
 .comment-emote-grid img{width:24px;height:24px;object-fit:contain}.comment-body-reply{cursor:pointer;user-select:text;-webkit-user-select:text}
 .comment-row > div { min-width:0; }
 .comment-row-meta { display:flex;flex:1;min-width:0;flex-wrap:wrap;align-items:baseline;gap:2px 7px; }
@@ -50,7 +50,8 @@
   background:color-mix(in srgb,var(--cyan) 11%,transparent);color:var(--cyan);
   font:inherit;font-size:var(--text-13);font-weight:650;white-space:nowrap;cursor:pointer;
 }
-.comment-chapters-action:hover,.comment-chapters-action:focus-visible { background:color-mix(in srgb,var(--cyan) 18%,transparent); }
+.comment-chapters-action:focus-visible { background:color-mix(in srgb,var(--cyan) 18%,transparent); }
+@media (hover: hover) and (pointer: fine) { .comment-chapters-action:hover { background:var(--line); } }
 .comments-sheet .comment-chapters-action { min-height:44px;padding-inline:12px;font-size:var(--text-14); }
 .comment-row .comment-body-reply:not([data-full]) { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden; }
 .comment-row :is(.comment-fold-toggle,.comment-timestamp) { border:0;padding:0;color:var(--cyan);background:transparent;font:inherit; }

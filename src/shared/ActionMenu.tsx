@@ -35,8 +35,8 @@ function resolveOverlayRole(panel: boolean, panelRole?: OverlayRole): OverlayRol
   return panelRole ?? (panel ? 'dialog' : 'menu')
 }
 
-function resolveModalFocus(open: boolean, isSheet: boolean, sheetPresent: boolean, floating: boolean) {
-  return (open || (isSheet && sheetPresent)) && (isSheet || floating)
+function resolveModalFocus(open: boolean, isSheet: boolean, panelPresent: boolean, floating: boolean) {
+  return (open || (isSheet && panelPresent)) && (isSheet || floating)
 }
 
 function panelClass(panelClassName: string, isSheet: boolean, floating: boolean) {
@@ -141,10 +141,11 @@ function useMenuDismissEffect({
     document.addEventListener('pointerdown', dismiss)
     if (!touch) window.addEventListener('resize', close)
     window.addEventListener('scroll', scroll, true)
-    const items = menuButtons(menu.current)
+    const panel = menu.current
+    const items = menuButtons(panel)
     ;(items[0] ?? menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus({preventScroll: true})
     return () => {
-      if (!isSheet && !floating && (!document.activeElement || document.activeElement === document.body)) {
+      if (!isSheet && !floating && (!document.activeElement || document.activeElement === document.body || panel?.contains(document.activeElement))) {
         trigger.current?.focus({preventScroll: true})
       }
       document.removeEventListener('pointerdown', dismiss)
@@ -217,7 +218,7 @@ function ActionMenuIntro({isSheet, floating, description, descriptionId, heading
 function ActionMenuOverlay({
   open,
   isSheet,
-  sheetPresent,
+  panelPresent,
   touch,
   floating,
   portal,
@@ -236,7 +237,7 @@ function ActionMenuOverlay({
 }: {
   readonly open: boolean
   readonly isSheet: boolean
-  readonly sheetPresent: boolean
+  readonly panelPresent: boolean
   readonly touch: boolean
   readonly floating: boolean
   readonly portal: RefObject<HTMLDivElement | null>
@@ -253,9 +254,9 @@ function ActionMenuOverlay({
   readonly trusted: boolean
   readonly children: (close: () => void) => ReactNode
 }) {
-  if (!open && !(isSheet && sheetPresent)) return null
+  if (!open && !panelPresent) return null
   return createPortal(
-    <div ref={portal} className="action-menu-portal" inert={!open} data-sheet-open={(open && isSheet) || undefined} data-host-trusted={trusted ? '' : undefined}>
+    <div ref={portal} className="action-menu-portal" inert={!open} aria-hidden={!open || undefined} data-sheet-open={(open && isSheet) || undefined} data-host-trusted={trusted ? '' : undefined}>
       <div className={scrimClass(isSheet, floating)} role="presentation" onClick={close} />
       <div
         ref={menu}
@@ -334,7 +335,7 @@ export function ActionMenu({
   const overlayRole = resolveOverlayRole(panel, panelRole)
   const [position, setPosition] = useState<{left: number; top: number; anchorTop?: number} | null>(null)
   const open = Boolean(position)
-  const sheetPresent = usePanelPresence(open && isSheet, 150)
+  const panelPresent = usePanelPresence(open, isSheet ? 150 : 110)
   const generatedId = useId()
   const headingId = heading ? `${generatedId}-heading` : undefined
   const descriptionId = description ? `${generatedId}-description` : undefined
@@ -361,7 +362,7 @@ export function ActionMenu({
     },
     Boolean(disabled)
   )
-  usePanelReveal(menu, open && isSheet)
+  usePanelReveal(menu, open)
   useOverlayDismiss(portal, open, close, true)
   const drag = useVerticalDismiss(menu, touch && open, close)
   useEffect(() => {
@@ -371,7 +372,7 @@ export function ActionMenu({
   // Keep the modal layer registered until the retained sheet finishes exiting so
   // focus restoration runs after React removes the closing portal instead of
   // letting the selection restore fall back to the detached sheet body.
-  const modalOpen = resolveModalFocus(open, isSheet, sheetPresent, floating)
+  const modalOpen = resolveModalFocus(open, isSheet, panelPresent, floating)
   useModalFocus(portal, modalOpen)
   useMenuDismissEffect({position, touch, isSheet, floating, menu, trigger, close})
   const triggerThemeVariant = triggerAttributes?.['data-theme-variant'] ?? 'plain'
@@ -398,7 +399,7 @@ export function ActionMenu({
       <ActionMenuOverlay
         open={open}
         isSheet={isSheet}
-        sheetPresent={sheetPresent}
+        panelPresent={panelPresent}
         touch={touch}
         floating={floating}
         portal={portal}

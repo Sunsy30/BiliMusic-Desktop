@@ -1,9 +1,11 @@
+import type {LayoutPage} from '../../../packages/plugin-sdk/contract.mjs'
 import {createContext, useContext, type HTMLAttributes} from 'react'
 
 /** Editor preview context shared by the interactive and read-only layout
  * renderers. Production playback never provides it, so selection is a
  * preview-only concern and real layouts stay untouched. */
 export type VisualPreviewContextValue = {
+  readonly page?: LayoutPage
   readonly device?: string
   readonly surface?: string
   readonly target?: string

@@ -1822,3 +1822,56 @@ test('play next works after a downloaded part without replacing its unresolved v
   await store.getState().next()
   assert.equal(store.getState().current.id, '3')
 })
+
+test('missing local audio stops with an actionable error without skipping or retrying offline', async () => {
+  for (const repeatMode of ['off', 'one', 'all']) {
+    const {store, module} = setup()
+    const id = 'local:music:00000000-0000-4000-8000-000000000001'
+    const song = {...track('1'), id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+    module.useOfflinePlayback.setState({offline: true, library: module.indexOfflineTracks([])})
+    store.setState({repeatMode})
+    let attempts = 0
+    globalThis.testApi.plan = async () => {
+      if (++attempts > 1) throw new Error('unexpected retry')
+      throw {code: 'offline_unavailable', message: '本地音频文件不可用，请检查文件位置或重新导入', retryable: false}
+    }
+    await store.getState().playFromList([song], id)
+    assert.equal(attempts, 1)
+    assert.equal(store.getState().status, 'error')
+    assert.match(store.getState().error.message, /重新导入/)
+    assert.equal(store.getState().queue[0].id, id)
+  }
+})
+
+test('local library rows restore, skip offline and keep the original queue without requesting video quality or syncing positions', async () => {
+  const tracks = [1, 2, 3].map(n => {
+    const id = 'local:music:00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+    return {...track(String(n)), id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+  })
+  const {store, module, listeners} = setup({state: {current: tracks[0], queue: tracks, progressSeconds: 11}, version: 0})
+  assert.equal(store.getState().current?.id, tracks[0].id)
+  assert.deepEqual(
+    store.getState().queue.map(t => t.id),
+    tracks.map(t => t.id)
+  )
+  module.useOfflinePlayback.setState({offline: true, library: module.indexOfflineTracks([])})
+  const plans = []
+  globalThis.testApi.plan = async (song, refresh, preferOnline, offlineOnly) => {
+    plans.push({id: song.id, preferOnline, offlineOnly})
+    return {url: 'http://127.0.0.1:1234/music', source: 'local-download'}
+  }
+  await store.getState().playFromList(tracks, tracks[1].id)
+  assert.equal(store.getState().status, 'playing')
+  const {queue, queueBase} = store.getState()
+  await module.reloadCurrentAudioSource()
+  await store.getState().next()
+  assert.equal(store.getState().current.id, tracks[2].id)
+  assert.ok(store.getState().queue === queue)
+  assert.ok(store.getState().queueBase === queueBase)
+  assert.deepEqual(
+    plans,
+    tracks.slice(1).map(t => ({id: t.id, preferOnline: false, offlineOnly: true}))
+  )
+  listeners.pagehide()
+  assert.deepEqual(globalThis.testApi.writes, [])
+})

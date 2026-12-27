@@ -89,7 +89,7 @@ const scope = {
   document: new EventTarget()
 }
 const icons = ['Captions', 'Download', 'Eye', 'EyeOff', 'FolderPlus', 'Heart', 'ListMusic', 'ListVideo', 'LoaderCircle', 'MoreHorizontal', 'Pencil', 'Play', 'Puzzle', 'RefreshCw', 'RotateCw', 'Sparkles', 'Trash2', 'X']
-const components = ['ContributionIcon', 'DownloadDialogHost', 'MetadataDialog', 'PlaylistPicker', 'ExtensionCommands', 'TrackTrimDialog']
+const components = ['PanelTransition', 'ContributionIcon', 'DownloadDialogHost', 'MetadataDialog', 'PlaylistPicker', 'ExtensionCommands', 'TrackTrimDialog']
 for (const key of [...icons, ...components]) scope[key] = key
 scope.document.body = {}
 scope.commandErrorMessage = String

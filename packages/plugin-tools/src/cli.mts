@@ -34,6 +34,8 @@ const distribution = [
   'material-render.mjs',
   'material-render.d.mts',
   'theme.d.mts',
+  'theme-styles.mjs',
+  'theme-styles.d.mts',
   'webview.mjs',
   'webview.d.mts',
   'visual.mjs',
@@ -201,11 +203,12 @@ async function writeVisualViteTemplate(directory: string, manifest: PluginManife
   const vendor = join(directory, 'vendor', 'plugin-tools')
   await mkdir(join(vendor, 'dist'), {recursive: true})
   await cp(join(packageRoot, 'dist'), join(vendor, 'dist'), {recursive: true})
+  const {version, dependencies} = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
   await writeFile(
     join(vendor, 'package.json'),
     json({
       name: '@bilimusic/plugin-tools',
-      version: '1.8.0',
+      version,
       type: 'module',
       bin: {'bilimusic-plugin': './dist/cli.mjs'},
       exports: {
@@ -214,12 +217,8 @@ async function writeVisualViteTemplate(directory: string, manifest: PluginManife
         './vite': {types: './dist/vite.d.mts', default: './dist/vite.mjs'}
       },
       dependencies: {
-        '@bilimusic/plugin-sdk': 'file:../plugin-sdk',
-        '@iconify/utils': '3.1.7',
-        esbuild: '0.28.2',
-        preact: '11.3.0',
-        saxes: '6.0.0',
-        svgpath: '2.6.0'
+        ...dependencies,
+        '@bilimusic/plugin-sdk': 'file:../plugin-sdk'
       }
     }),
     {flag: 'wx'}

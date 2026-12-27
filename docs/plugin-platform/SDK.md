@@ -128,7 +128,7 @@ type RankedListModel = {
 
 主题可在 JSON 中声明可选的 `material`，由宿主绘制播放封面、壁纸、固定栏、卡片和弹层。原字段保留，可按需添加内描边、圆角及渐变，或用配方复用。详见[主题材质与示例](THEME_MATERIALS.md)。
 
-主题还可在 JSON 中声明可选的 `styles`（受控 CSS 字符串，由打包工具编译为结构化规则数组），为公开部件 `button`、`card`、`cover`、`select`、`menu`、`option` 及限定状态设置颜色、描边、圆角、阴影、排版和按压反馈。宿主只接受编译后的规则与公开部件，保留可信 UI、焦点可见性、减少动效和错误回退。详见[主题部件与受控样式](THEME_PARTS.md)。
+主题还可在 JSON 中声明可选的 `styles`（受控 CSS 字符串，由打包工具编译为结构化规则数组），为公开部件 `button`、`card`、`cover`、`cover-frame`、`select`、`menu`、`option`、`track-row`、`tabs`、`sidebar`、`titlebar` 及限定状态设置颜色、描边、圆角、阴影、排版和按压反馈。宿主只接受编译后的规则与公开部件，保留可信 UI、焦点可见性、减少动效和错误回退。详见[主题部件与受控样式](THEME_PARTS.md)。
 
 视觉贡献（`contributes.layouts/widgets/effects/presets`）继续使用 `bmplugin/1` 与宿主 API v2，入口为纯 JSON 文档。R40 起布局文档除旧完整布局外，还支持基于公开内置布局的单层派生（`base` + `adjustments`），并由同一份生成契约约束 SDK、工具与 Rust 安装器。内置目录按界面与版本登记：旧 `mini-player` 只作为音量附件，整窗迷你播放器使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`，平台限制与公开区域以 `VISUAL.builtinLayouts` 为准。派生 `hide` 在展开结果中以区域节点 `hidden: true` 真正隐藏内容，保留原声明与绑定，撤销调整即可恢复；`optional` 仍只表示空内容折叠。派生规则、平台交集、受保护区域与跨包授权说明见[视觉作者工具](AUTHORING.md#基于内置布局的局部派生r40)，完整元数据与类型见 [PROTOCOLS.md](PROTOCOLS.md#视觉贡献schema-1)。 R42 在 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 中公开顶部、封面、曲目信息、歌词内容、进度与各组操作等独立区域，旧完整布局与既有派生优先级保持不变。 R43 将 `builtin/player-bar@1` 与 `builtin/mini-player-window@1` 补充为常驻播放栏和独立迷你主窗的真实可替换区域；旧 `mini-player` 音量附件、独立歌词窗与既有选择优先级不变。 R44 将 `builtin/large-screen@1` 按大屏真实结构拆分为顶部、封面/视频、曲目、进度、播控、歌词、底部操作与错误提示区域，并由 `builtin/large-screen-dock@1` 统一大屏常驻栏；真实挂载审计、区域降级与树外最小恢复（播放、返回、恢复内置）已生效，正常布局不重复显示安全控条。
 

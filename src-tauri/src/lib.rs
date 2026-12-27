@@ -299,6 +299,7 @@ pub fn run() {
             interface::playback_cache::playback_cache_limit,
             interface::playback_cache::playback_cache_clear,
             interface::storage::storage_overview,
+            interface::storage::storage_clear_cache,
             #[cfg(desktop)]
             desktop_media::desktop_media_update,
             #[cfg(desktop)]
@@ -338,6 +339,17 @@ pub fn run() {
             interface::playlist_import::external_playlist_read,
             #[cfg(all(desktop, not(target_env = "ohos")))]
             interface::local_playlist::local_playlist_pick,
+            interface::local_music::local_music_summary,
+            interface::local_music::local_music_tracks,
+            interface::local_music::local_music_create_playlist,
+            interface::local_music::local_music_rename_playlist,
+            interface::local_music::local_music_delete_playlist,
+            interface::local_music::local_music_add_tracks,
+            interface::local_music::local_music_remove_tracks,
+            interface::local_music::local_music_import,
+            interface::local_music::local_music_cover,
+            interface::local_music::local_music_lyrics,
+            interface::local_music::local_music_fill_cover,
             interface::playlist_import::playlist_import_scope,
             interface::playlist_import::playlist_import_archive,
             interface::playlist_import::playlist_import_commit,
@@ -478,6 +490,8 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_retry_runtime,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_platform::extension_style_preview,
+            interface::plugin_platform::extension_style_preview_theme,
             interface::plugin_platform::extension_theme,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_visual_document,

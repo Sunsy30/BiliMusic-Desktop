@@ -32,6 +32,7 @@ const pluginName = `${publisherName}\\.${publisherName}`
 const pluginPagePath = new RegExp(`^/plugins(?:/${pluginName}|/authors/${publisherName})?/?$`)
 const pluginAssetPath = new RegExp(`^assets/${pluginName}/[a-z0-9][a-z0-9-]{0,63}\\.(?:png|jpe?g|webp)$`)
 const packagePath = new RegExp(`^packages/${pluginName}/[0-9]+\\.[0-9]+\\.[0-9]+/[0-9a-f]{64}\\.(?:json|bmplugin)$`)
+const previewPath = /^previews\/v1\/(?:[a-f0-9]{64}\/[a-f0-9]{64}\.json|assets\/[a-f0-9]{64}\.bin)$/
 const readPublishedPlugins = createPublishedPluginLookup(pluginRegistry)
 const admitPluginWrite = createPluginWriteLimiter()
 const pool = process.env.DATABASE_URL ? new pg.Pool({connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 5000, statement_timeout: 5000}) : null
@@ -337,7 +338,7 @@ const server = http.createServer(async (req, res) => {
       relative = relative.slice('plugin-registry/'.length)
       registryFile = true
       directory = pluginRegistry
-      if (!pluginRegistryMetadataFiles.has(relative) && !packagePath.test(relative) && !pluginAssetPath.test(relative)) {
+      if (!pluginRegistryMetadataFiles.has(relative) && !packagePath.test(relative) && !pluginAssetPath.test(relative) && !previewPath.test(relative)) {
         throw new HttpError(404, '页面不存在。')
       }
     }
@@ -367,7 +368,8 @@ const server = http.createServer(async (req, res) => {
     const etag = metadataBytes ? `"${createHash('sha256').update(metadataBytes).digest('hex')}"` : `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`
     const isHtml = ext === '.html'
     const isAsset = relative.startsWith('assets/') || Boolean(parsedUrl.searchParams.get('v'))
-    const cacheControl = lexiconFile?.cache ?? (registryFile ? (relative.startsWith('packages/') ? 'public, max-age=31536000, immutable' : 'no-cache') : adminPage ? 'no-store' : isHtml ? 'no-cache' : isAsset ? 'public, max-age=86400, stale-while-revalidate=604800' : 'public, max-age=3600')
+    const immutableRegistryFile = relative.startsWith('packages/') || relative.startsWith('previews/v1/assets/')
+    const cacheControl = lexiconFile?.cache ?? (registryFile ? (immutableRegistryFile ? 'public, max-age=31536000, immutable' : 'no-cache') : adminPage ? 'no-store' : isHtml ? 'no-cache' : isAsset ? 'public, max-age=86400, stale-while-revalidate=604800' : 'public, max-age=3600')
     const headers = {
       'Content-Type': lexiconFile?.type ?? (mime[ext] || 'application/octet-stream'),
       'Cache-Control': cacheControl,

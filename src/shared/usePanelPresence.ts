@@ -8,6 +8,11 @@ export function usePanelPresence(open: boolean, exitMs: number) {
       setRetained(true)
       return
     }
+    if (!retained) return
+    if (!window.matchMedia) {
+      setRetained(false)
+      return
+    }
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     if (motion.matches) {
       setRetained(false)
@@ -23,6 +28,6 @@ export function usePanelPresence(open: boolean, exitMs: number) {
       window.clearTimeout(timer)
       unsubscribe()
     }
-  }, [open, exitMs])
+  }, [open, exitMs, retained])
   return open || retained
 }

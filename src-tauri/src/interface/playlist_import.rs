@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tauri::State;
 
-pub(super) const MAX_SONGS: usize = 5000;
+mod apple;
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
@@ -34,6 +34,8 @@ fn allowed_host(host: &str) -> bool {
             | "www.kugou.com"
             | "m3ws.kugou.com"
             | "t.kugou.com"
+            | "activity.kugou.com"
+            | "music.apple.com"
             | "kuwo.cn"
             | "www.kuwo.cn"
             | "m.kuwo.cn"
@@ -60,7 +62,9 @@ fn parse_input(input: &str) -> Result<Url, CommandError> {
         .find("https://")
         .or_else(|| normalized.find("http://"))
         .ok_or_else(|| {
-            CommandError::validation("请粘贴网易云、QQ、酷狗、酷我或咪咕的歌单分享链接")
+            CommandError::validation(
+                "请粘贴网易云、QQ、酷狗、酷我、咪咕或 Apple Music的歌单分享链接",
+            )
         })?;
     let text = normalized[start..]
         .split_whitespace()
@@ -84,8 +88,34 @@ fn check_url(url: &Url) -> Result<(), CommandError> {
     Ok(())
 }
 
+fn collection_id(url: &Url) -> Option<(&'static str, String)> {
+    url.query_pairs()
+        .find(|(k, v)| {
+            matches!(k.as_ref(), "global_collection_id" | "global_specialid")
+                && v.len() <= 100
+                && v.len() > "collection_".len()
+                && v.starts_with("collection_")
+                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+        .map(|(_, id)| ("kugou", id.into_owned()))
+}
+
 fn playlist_id(url: &Url) -> Option<(&'static str, String)> {
     let host = url.host_str()?;
+    if host == "music.apple.com" {
+        return apple::identity(url).map(|id| ("apple", id));
+    }
+    if host == "activity.kugou.com"
+        && let Some((_, code)) = url.query_pairs().find(|(key, _)| key == "qrcode")
+    {
+        // Only read the collection identifier. Never request the nested URL.
+        let share = Url::parse(&code).ok()?;
+        check_url(&share).ok()?;
+        if share.host_str()? != "activity.kugou.com" {
+            return None;
+        }
+        return collection_id(&share);
+    }
     if let Some(fragment) = url
         .fragment()
         .filter(|f| f.contains("playlist") && f.contains('?'))
@@ -99,7 +129,7 @@ fn playlist_id(url: &Url) -> Option<(&'static str, String)> {
     }
     if matches!(
         host,
-        "kugou.com" | "m.kugou.com" | "www.kugou.com" | "m3ws.kugou.com"
+        "kugou.com" | "m.kugou.com" | "www.kugou.com" | "m3ws.kugou.com" | "activity.kugou.com"
     ) && let Some(id) = url.path_segments().into_iter().flatten().find(|s| {
         s.starts_with("gcid_")
             && s.len() < 100
@@ -109,15 +139,10 @@ fn playlist_id(url: &Url) -> Option<(&'static str, String)> {
     }
     if matches!(
         host,
-        "kugou.com" | "m.kugou.com" | "www.kugou.com" | "m3ws.kugou.com"
+        "kugou.com" | "m.kugou.com" | "www.kugou.com" | "m3ws.kugou.com" | "activity.kugou.com"
     ) {
-        if let Some((_, id)) = url.query_pairs().find(|(k, v)| {
-            k == "global_collection_id"
-                && v.len() <= 100
-                && v.starts_with("collection_")
-                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        }) {
-            return Some(("kugou", id.into_owned()));
+        if let Some(result) = collection_id(url) {
+            return Some(result);
         }
         if url.path().contains("/special/single/")
             && let Some(id) = url
@@ -434,6 +459,9 @@ async fn read_playlist(input: &str) -> Result<ExternalPlaylist, CommandError> {
     let (source, id) = identity.ok_or_else(|| {
         CommandError::validation("未找到歌单，请复制歌单分享链接，而不是歌曲或个人主页链接")
     })?;
+    if source == "apple" {
+        return apple::read(&client, &id).await;
+    }
     if matches!(source, "kugou" | "kuwo" | "migu") {
         return super::playlist_sources::read(&client, source, &id).await;
     }
@@ -462,11 +490,6 @@ async fn read_playlist(input: &str) -> Result<ExternalPlaylist, CommandError> {
             .filter_map(|v| v["id"].as_i64())
             .filter(|id| *id > 0 && seen.insert(*id))
             .collect();
-        if ids.len() > MAX_SONGS {
-            return Err(CommandError::validation(
-                "一次最多导入 5000 首，请将歌单分批导入",
-            ));
-        }
         let mut found = HashMap::new();
         for batch in ids.chunks(100) {
             let refs = Value::Array(
@@ -531,11 +554,6 @@ async fn read_playlist(input: &str) -> Result<ExternalPlaylist, CommandError> {
                 .as_u64()
                 .or(cd["songnum"].as_u64())
                 .unwrap_or(0) as usize;
-            if reported > MAX_SONGS {
-                return Err(CommandError::validation(
-                    "一次最多导入 5000 首，请将歌单分批导入",
-                ));
-            }
         }
         let Some(items) = cd["songlist"].as_array().filter(|items| !items.is_empty()) else {
             break;
@@ -547,11 +565,6 @@ async fn read_playlist(input: &str) -> Result<ExternalPlaylist, CommandError> {
                 continue;
             }
             songs.push(song);
-            if songs.len() > MAX_SONGS {
-                return Err(CommandError::validation(
-                    "一次最多导入 5000 首，请将歌单分批导入",
-                ));
-            }
         }
         begin += items.len();
         if songs.len() == before {
@@ -559,13 +572,8 @@ async fn read_playlist(input: &str) -> Result<ExternalPlaylist, CommandError> {
                 "QQ 歌单分页未推进，请稍后重试或使用文本导入",
             ));
         }
-        if reported > 0 && songs.len() >= reported || reported == 0 && items.len() < 100 {
+        if reported > 0 && begin >= reported || reported == 0 && items.len() < 100 {
             break;
-        }
-        if begin > MAX_SONGS * 2 {
-            return Err(CommandError::provider(
-                "QQ 歌单分页过多，请稍后重试或使用文本导入",
-            ));
         }
     }
     if songs.is_empty() {
@@ -584,8 +592,24 @@ async fn read_playlist(input: &str) -> Result<ExternalPlaylist, CommandError> {
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub async fn external_playlist_read(input: String) -> Result<ExternalPlaylist, CommandError> {
-    read_playlist(&input).await
+pub async fn external_playlist_read(
+    window: tauri::Window,
+    input: String,
+    request_id: String,
+) -> Result<ExternalPlaylist, CommandError> {
+    use tauri::Listener;
+    let id = uuid::Uuid::parse_str(&request_id)
+        .map_err(|_| CommandError::validation("歌单读取请求无效"))?;
+    let (stop, cancelled) = tokio::sync::oneshot::channel();
+    let listener = window.once(format!("playlist-import-stop-{id}"), move |_| {
+        let _ = stop.send(());
+    });
+    let result = tokio::select! {
+        _=cancelled=>Err(CommandError::validation("已停止读取歌单")),
+        result=read_playlist(&input)=>result,
+    };
+    window.unlisten(listener);
+    result
 }
 
 #[derive(Deserialize)]
@@ -636,9 +660,6 @@ fn commit(
         return Err(CommandError::validation("导入内容无效"));
     }
     for entry in entries {
-        if entry.original_position.is_some_and(|p| p >= MAX_SONGS) {
-            return Err(CommandError::validation("导入序号无效"));
-        }
         let t = &entry.track;
         if t.cid <= 0
             || t.page < 1
@@ -864,9 +885,7 @@ pub fn playlist_import_archive(
             .map_err(|_| CommandError::validation("导入进度无效"))?;
         if value["playlistId"].as_str() != Some(playlist_id.as_str())
             || value["scope"].as_str() != Some(expected_scope.as_str())
-            || !value["rows"]
-                .as_array()
-                .is_some_and(|r| r.len() <= MAX_SONGS)
+            || !value["rows"].is_array()
         {
             return Err(CommandError::validation("导入进度身份无效"));
         }
@@ -1081,6 +1100,43 @@ mod tests {
         ] {
             assert!(parse_input(url).is_err());
         }
+    }
+    #[test]
+    fn youth_and_apple_links() {
+        for link in [
+            "https://activity.kugou.com/page/v/index.html?app=youth&qrcode=https%3A%2F%2Factivity.kugou.com%2Fshare%2Findex.html%3Fspecialid%3D-2147483648%26global_specialid%3Dcollection_3_42_2_0",
+            "https://activity.kugou.com/share/index.html?global_specialid=collection_3_42_2_0",
+        ] {
+            assert_eq!(
+                playlist_id(&parse_input(link).unwrap()),
+                Some(("kugou", "collection_3_42_2_0".into()))
+            );
+        }
+        assert!(playlist_id(&parse_input("https://activity.kugou.com/?qrcode=https%3A%2F%2Fevil.test%2F%3Fglobal_specialid%3Dcollection_123").unwrap()).is_none());
+        assert_eq!(
+            playlist_id(
+                &parse_input("分享 https://music.apple.com/cn/playlist/中文/pl.u-123_ab?l=en")
+                    .unwrap()
+            ),
+            Some(("apple", "cn/pl.u-123_ab".into()))
+        );
+        assert!(
+            playlist_id(&parse_input("https://music.apple.com/us/album/foo/123").unwrap())
+                .is_none()
+        );
+    }
+    #[tokio::test]
+    #[ignore = "live public metadata for a supplied playlist share link"]
+    async fn live_shared_playlist() {
+        let url = std::env::var("BILIMUSIC_TEST_PLAYLIST").unwrap();
+        let list = read_playlist(&url).await.unwrap();
+        assert!(!list.songs.is_empty());
+        eprintln!(
+            "{}: {} of {} tracks",
+            list.source,
+            list.songs.len(),
+            list.reported_count
+        );
     }
     #[tokio::test]
     #[ignore = "live public music playlist metadata"]

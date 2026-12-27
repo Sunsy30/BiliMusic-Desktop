@@ -23,7 +23,7 @@ import {syncAndroidQueue} from './androidAudio'
 import {iosListenerAge, restartIOSAudioObservation, syncIOSQueue, type IOSAudioState} from './iosAudio'
 import {create} from 'zustand'
 import {persist} from 'zustand/middleware'
-import type {Track} from '../../domain/track'
+import {canRestoreTrack, isLocalTrack, isLocalTrackId, type Track} from '../../domain/track'
 import {configureLoudnessMode, getTrackPlaybackPlan, inDesktopShell, recordPlayedTrack} from '../../services/desktopApi'
 import {videoDetailFromTrack} from '../../services/mediaSources'
 import {getVideoPages} from '../../services/videoPages'
@@ -369,8 +369,7 @@ function currentNativeSession(state: IOSAudioState) {
 let playbackTrace: {id: string; trace: ReturnType<typeof startDiagnosticTrace>; firstData: boolean} | undefined
 function trackDiagnosticDetails(track: Track, source?: QueueSource): DiagnosticDetails {
   return {
-    bvid: track.source.bvid,
-    cid: track.source.cid,
+    ...(isLocalTrack(track) ? {} : {bvid: track.source.bvid, cid: track.source.cid}),
     engine: audioDiagnosticEngine(),
     origin: track.importedEntry ? 'imported' : source?.origin === 'linked-favorite' ? 'linked-favorite' : source?.kind === 'season' ? 'collection' : source ? 'playlist' : undefined
   }
@@ -815,7 +814,8 @@ function bindAudioEvents(element: HTMLAudioElement) {
     const session = currentDesktopSession()
     recordPlayerEvent(session, 'state', 'failed', undefined, 'failed')
     if (session) session.timeline.finish('failed')
-    usePlayerStore.setState({status: 'error', error: playbackIssue(mediaCode === 3 ? 'audio-decode' : 'audio-playback', null, mediaCode === 3 ? '音频解码失败，请尝试更换音质' : '音频流加载失败，请重试', `html_media:${mediaCode}`)})
+    const decodeMessage = isLocalTrack(usePlayerStore.getState().current) ? '无法解码本地音频，请检查文件格式' : '音频解码失败，请尝试更换音质'
+    usePlayerStore.setState({status: 'error', error: playbackIssue(mediaCode === 3 ? 'audio-decode' : 'audio-playback', null, mediaCode === 3 ? decodeMessage : '音频流加载失败，请重试', `html_media:${mediaCode}`)})
   })
 }
 function playerAudio() {
@@ -1009,7 +1009,7 @@ export const usePlayerStore = create<PlayerState>()(
       shuffled: false,
       repeatMode: 'all',
       play: async (track, startAt, refreshing = false, checkpointAt, originPlayback = false, expired) => {
-        track = withTrackTitle(track)
+        if (!isLocalTrack(track)) track = withTrackTitle(track)
         if (accountResetting) return
         const selection = !originPlayback && !refreshing ? ++selectionRevision : undefined
         if (!originPlayback && !refreshing && get().occurrences) {
@@ -1094,7 +1094,7 @@ export const usePlayerStore = create<PlayerState>()(
         let stage: 'audio-source' | 'audio-start' = 'audio-source'
         let recordingTrack = false
         try {
-          if (track.resolveParts) {
+          if (track.resolveParts && !isLocalTrack(track)) {
             if (isMobile && previous.current) await controlMobileAudio('pause').catch(() => undefined)
             const parts = await resolveSeasonEntry(track)
             if (request !== playRequest) return
@@ -1127,20 +1127,26 @@ export const usePlayerStore = create<PlayerState>()(
           trace.emit('track-record', 'succeeded')
           trace.emit('source', 'started')
           const currentLiked = get().current?.liked
-          const storedTrack = {...track, ...recordedTrack, ...(currentLiked !== undefined && currentLiked !== track.liked ? {liked: currentLiked} : {})}
+          const local = isLocalTrack(track)
+          const storedTrack = local ? track : {...track, ...recordedTrack, ...(currentLiked !== undefined && currentLiked !== track.liked ? {liked: currentLiked} : {})}
           const managed = get().occurrences
           let queue = get().queue
-          if (!managed) queue = queue.some(item => item.id === storedTrack.id) ? queue.map(item => (item.id === storedTrack.id ? storedTrack : item)) : [...queue, storedTrack]
+          if (!managed && !(local && queue.includes(storedTrack))) queue = queue.some(item => item.id === storedTrack.id) ? queue.map(item => (item.id === storedTrack.id ? storedTrack : item)) : [...queue, storedTrack]
           let resumePolicy = startAt === undefined ? automaticResumePolicy(get().resumeThresholdSeconds, storedTrack.durationSeconds, isCollectionPlayback(track, get().queue, get().queueSource)) : undefined
           const allowIntro = startAt === undefined && checkpointAt === undefined
           let position = applyIntroBound(Number.isFinite(resumeAt) ? Math.max(0, resumeAt) : 0, storedTrack.id, storedTrack.durationSeconds, allowIntro)
           resetOutroState()
           const base = get().queueBase ?? queue
           const offline = useOfflinePlayback.getState().offline
-          const representedByVideo = offline && base.some(item => isOfflineVideoRow(item) && item.source.bvid === storedTrack.source.bvid)
-          const updatedBase = base.map(item => (item.id === storedTrack.id && !(offline && isOfflineVideoRow(item)) ? storedTrack : item))
-          const projected = representedByVideo ? updatedBase : [...updatedBase, storedTrack]
-          const queueBase = managed ? base : uniqueTracks(projected)
+          // Local rows already contain the complete record. Keep the shared
+          // queue immutable on a simple skip so the journal and native mirror
+          // don't reserialize thousands of untouched entries.
+          let queueBase = base
+          if (!managed && !(local && base.includes(storedTrack))) {
+            const representedByVideo = offline && base.some(item => isOfflineVideoRow(item) && item.source.bvid === storedTrack.source.bvid)
+            const updatedBase = base.map(item => (item.id === storedTrack.id && !(offline && isOfflineVideoRow(item)) ? storedTrack : item))
+            queueBase = uniqueTracks(representedByVideo ? updatedBase : [...updatedBase, storedTrack])
+          }
           set({current: storedTrack, queue, queueBase, durationSeconds: storedTrack.durationSeconds})
           const loudness = playbackLoudness()
           const [plan, accountSession] = await Promise.all([
@@ -1251,7 +1257,9 @@ export const usePlayerStore = create<PlayerState>()(
             if (request === playRequest) set({status: 'error', error: playbackIssue('audio-source', error, 'B 站视频已失效')})
             return
           }
-          if (useOfflinePlayback.getState().offline && typeof error === 'object' && error !== null && 'code' in error && error.code === 'offline_unavailable') {
+          // Local files stay in the offline projection. Advancing as if playback
+          // ended would immediately reselect a missing file in repeat mode.
+          if (!isLocalTrack(track) && useOfflinePlayback.getState().offline && typeof error === 'object' && error !== null && 'code' in error && error.code === 'offline_unavailable') {
             useOfflinePlayback.setState(state => ({
               library: state.library ? indexOfflineTracks([...state.library.byId.values()].filter(item => item.id !== track.id)) : null
             }))
@@ -1509,7 +1517,7 @@ export const usePlayerStore = create<PlayerState>()(
             set({status: pausing ? 'paused' : 'playing'})
             try {
               await controlMobileAudio(pausing ? 'pause' : 'resume-user')
-              if (valid() && pausing) window.dispatchEvent(new Event('bilimusic-data-changed'))
+              if (valid() && pausing && !isLocalTrack(current)) window.dispatchEvent(new Event('bilimusic-data-changed'))
             } catch (error) {
               if (!valid()) return
               const snapshot = await snapshotMobileAudio().catch(() => null)
@@ -1723,10 +1731,10 @@ export const usePlayerStore = create<PlayerState>()(
         const saved = persisted as Partial<PlayerState> & {autoResume?: boolean; queueOrder?: string[]; hiddenQueueTracks?: Track[]}
         shuffleDeck = new ShuffleDeck(Math.random, saved.shuffleState)
         const normalize = (track: Track) => withTrackTitle({...track, coverUrl: track.coverUrl?.replace(/^http:\/\//, 'https://')})
-        const retiredCurrent = saved.current?.id.startsWith('local:')
+        const retiredCurrent = saved.current && !canRestoreTrack(saved.current)
         const {autoResume: legacyAutoResume, queueOrder, hiddenQueueTracks, ...restored} = saved
-        const queue = Array.isArray(saved.queue) ? saved.queue.filter(track => !track.id.startsWith('local:')).map(normalize) : initial.queue
-        const queueBase = Array.isArray(saved.queueBase) ? saved.queueBase.filter(track => !track.id.startsWith('local:')).map(normalize) : unpackQueueBase(queue, queueOrder, hiddenQueueTracks?.map(normalize))
+        const queue = Array.isArray(saved.queue) ? saved.queue.filter(canRestoreTrack).map(normalize) : initial.queue
+        const queueBase = Array.isArray(saved.queueBase) ? saved.queueBase.filter(canRestoreTrack).map(normalize) : unpackQueueBase(queue, queueOrder, hiddenQueueTracks?.map(normalize))
         return {
           ...initial,
           ...restored,
@@ -1878,7 +1886,7 @@ export async function controlDesktopSleep(action: 'sleepStart' | 'sleepCancel' |
 function flushPosition(notify = false, completed = false) {
   if (isMobile || !audio || initialPositionPending) return
   const state = usePlayerStore.getState()
-  if (!state.current || loadedTrackId !== state.current.id) return
+  if (!state.current || loadedTrackId !== state.current.id || isLocalTrack(state.current)) return
   // A lifecycle flush of a paused clock must keep the original observation time.
   if (completed) desktopObservation = {seconds: 0, observedAt: Date.now()}
   else if (!audio.paused) observeDesktopPosition(audio)
@@ -1900,7 +1908,7 @@ function syncPlaylistProgress(state: PlayerState, previous: PlayerState) {
   if (accountResetting) return
   const playlistKey = state.queueSource?.playlistKey
   const current = state.current
-  if (!playlistKey || !current) return
+  if (!playlistKey || !current || isLocalTrack(current)) return
   if (current.id === previous.current?.id && playlistKey === previous.queueSource?.playlistKey) return
   const fromPlayNext = previous.playNextEntries?.some(entry => entry.id === current.id) || state.playNextEntries?.some(entry => entry.id === current.id)
   if (fromPlayNext) return
@@ -2013,7 +2021,7 @@ function onNativeState(state: IOSAudioState) {
       return
     }
     if (state.action === 'favorite') {
-      if (state.id) window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: state.id}))
+      if (state.id && !isLocalTrackId(state.id)) window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: state.id}))
       return
     }
     if (state.action === 'cyclemode') {
@@ -2121,14 +2129,15 @@ function onNativeState(state: IOSAudioState) {
       controlScope.invalidate()
       recoveryAttempted = false
       const queued = current.queue.find(item => item.id === state.id)
-      const track = withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry, ...(isAndroid && queued ? {liked: queued.liked} : {})})
+      const local = isLocalTrack(queued)
+      const track = queued && local ? queued : withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry, ...(isAndroid && queued ? {liked: queued.liked} : {})})
       requestedStartAt = undefined
       resetOutroState()
       initialPositionPending = state.status === 'buffering'
-      usePlayerStore.setState({current: track, queue: current.queue.map(item => (item.id === track.id ? track : item)), progressSeconds: 0})
+      usePlayerStore.setState({current: track, queue: local ? current.queue : current.queue.map(item => (item.id === track.id ? track : item)), progressSeconds: 0})
       const intro = applyIntroBound(0, track.id, state.duration || track.durationSeconds, true)
       if (intro > 0 && (state.position ?? 0) < intro - 0.5) void controlMobileAudio('seek', intro).catch(() => undefined)
-      window.dispatchEvent(new Event('bilimusic-data-changed'))
+      if (!local) window.dispatchEvent(new Event('bilimusic-data-changed'))
     }
   }
   if (!state.id) {
@@ -2152,10 +2161,10 @@ function onNativeState(state: IOSAudioState) {
   loadedTrackId = state.stopped ? null : state.id
   if (isAndroid && loadedTrackId) androidDetachedPosition = undefined
   if (state.status === 'error' && state.error && !state.recoveryAttempted && !document.hidden && recoverPlayback({code: state.errorCode, message: state.error})) return
-  if (!state.stopped && state.status === 'paused' && usePlayerStore.getState().status !== 'paused') {
+  if (!state.stopped && state.status === 'paused' && usePlayerStore.getState().status !== 'paused' && !isLocalTrack(current)) {
     window.dispatchEvent(new Event('bilimusic-data-changed'))
   }
-  if (!state.stopped && state.status === 'playing' && nativeHistorySession !== (session ?? state.id)) {
+  if (!state.stopped && state.status === 'playing' && nativeHistorySession !== (session ?? state.id) && !isLocalTrack(current)) {
     nativeHistorySession = session ?? state.id
     window.dispatchEvent(new Event('bilimusic-recent-changed'))
   }
@@ -2352,6 +2361,9 @@ const syncNativeQueue: typeof nativeQueueWriter = async (tracks, mode, shuffled,
       throw new Error('队列或账号已更新')
   }
   const base = state.queueBase ?? tracks
+  if (!state.occurrences && tracks.length && base.length === tracks.length && tracks.every((track, index) => isLocalTrack(track) && track.id === base[index].id)) {
+    return nativeQueueWriter(tracks, mode, shuffled, threshold, {...source, kind: 'playlist', title: source?.title ?? '', entryOrder: undefined, entryOrigins: undefined, playNextEntries: state.playNextEntries, offlineOnly: useOfflinePlayback.getState().offline})
+  }
   const entryOrigins = {...state.queueOrigins}
   for (const track of base)
     for (const part of offlineEntries(track)) {
@@ -2474,7 +2486,7 @@ export async function reloadCurrentAudioSource() {
   const switchRequest = ++sourceSwitchRequest
   pendingDesktopUpgrade = undefined
   const track = usePlayerStore.getState().current
-  if (!track || loadedTrackId !== track.id) return
+  if (!track || isLocalTrack(track) || loadedTrackId !== track.id) return
   const request = playRequest,
     seekRevision = desktopSeekRevision
   const valid = () => request === playRequest && seekRevision === desktopSeekRevision && switchRequest === sourceSwitchRequest && usePlayerStore.getState().current?.id === track.id

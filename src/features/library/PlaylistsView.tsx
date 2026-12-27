@@ -65,7 +65,7 @@ export function PlaylistsView({
   const organizer = useOrganizer(
     ordered.map(item => ({id: playlistEntity(item), name: item.name})),
     '整理歌单',
-    {layout: 'grid'}
+    {layout: 'grid', themeVariant: 'toolbar'}
   )
   const failed = Boolean(error)
   return (
@@ -93,7 +93,7 @@ export function PlaylistsView({
                 actions={
                   <div className="hub-toolbar-actions library-action-rail">
                     {organizer.controls}
-                    <button type="button" className="collection-icon library-create-action" aria-label="新建歌单" disabled={organizer.editing} onClick={onCreate}>
+                    <button type="button" className="collection-icon library-create-action" data-theme-part="button" data-theme-variant="toolbar" aria-label="新建歌单" disabled={organizer.editing} onClick={onCreate}>
                       <Plus size={18} />
                     </button>
                     <ImportPlaylistButton disabled={organizer.editing} onClick={onImport} />

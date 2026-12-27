@@ -7,7 +7,7 @@ button.ui-select {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--panel);
   color: var(--ink);
   font: inherit;
@@ -44,10 +44,10 @@ button.ui-select:focus { outline: 2px solid var(--cyan); outline-offset: 2px; }
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
+  border-radius: var(--radius-card);
+  background: var(--panel-raised);
   color: var(--ink);
-  box-shadow: 0 12px 32px rgba(0,0,0,.24);
+  box-shadow: var(--overlay-shadow);
 }
 .ui-select-list button[role="option"] {
   display: flex;
@@ -61,13 +61,13 @@ button.ui-select:focus { outline: 2px solid var(--cyan); outline-offset: 2px; }
   background: transparent;
   font: inherit;
   text-align: left;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   cursor: pointer;
 }
 .ui-select-list svg { margin-left: 8px; }
 .ui-select-list button[role="option"][aria-selected="true"] { color: var(--cyan); background: var(--panel-raised); }
 @media (hover: hover) and (pointer: fine) {
-  .ui-select-list button[role="option"]:hover { background: var(--panel-raised); }
+  .ui-select-list button[role="option"]:enabled:hover { background: var(--extension-theme-selection, var(--line)); }
 }
 .ui-select-list button[role="option"][data-active] { background: var(--panel-raised); box-shadow: inset 0 0 0 1px var(--cyan); }
 .ui-select-list button[role="option"][aria-disabled="true"] { opacity: .55; cursor: default; }

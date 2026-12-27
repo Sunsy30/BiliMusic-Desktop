@@ -55,7 +55,7 @@ document.documentElement.dataset.layout = 'large'
 document.documentElement.style.setProperty('--large-scale', String(readScalePreference('large-ui-size', [0.9, 1, 1.15])))
 document.documentElement.style.setProperty('--large-lyric-scale', String(readScalePreference('large-lyrics-size', [0.85, 1, 1.2])))
 document.documentElement.dataset.platform = isAndroid ? 'android' : 'desktop'
-installMobileKeyboard({scrollContainers: '.dialog-scroll-body,.large-library-import-dialog .import-body,.large-dialog,.large-main', topInset: 58, onDismiss: dismissLargeKeyboard})
+installMobileKeyboard({scrollContainers: '.dialog-scroll-body,.large-library-import-dialog .import-body,.playlist-import-dialog .import-body,.large-dialog,.large-main', topInset: 58, onDismiss: dismissLargeKeyboard})
 installOverlayBack()
 if (isAndroid) void controlMobileAudio('largeScreen', 1).catch(() => undefined)
 const client = new QueryClient({defaultOptions: {queries: {staleTime: 30_000, retry: retryOnceUnlessBiliPaused, refetchOnWindowFocus: false}}})

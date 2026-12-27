@@ -77,3 +77,23 @@
   .large-library-import-dialog .bili-copy-setting { padding-top:6px;padding-bottom:6px;margin-bottom:6px; }
   .large-library-import-dialog .import-footer { padding:6px 0; }
 }
+
+/* Keep the shared playlist picker legible under the large-screen button defaults. */
+[data-layout="large"] .playlist-import-dialog { width:100%;max-width:720px; }
+[data-layout="large"] .import-sources > button {
+  display:grid;justify-content:stretch;color:var(--ink);background:var(--panel);border-radius:0;min-height:84px;
+}
+[data-layout="large"] .import-sources strong { font-size:var(--text-rem-1); }
+[data-layout="large"] .import-sources small { font-size:var(--text-rem-0-85); }
+[data-layout="large"] .playlist-import-dialog .import-icon { padding:0;min-width:48px;min-height:48px; }
+[data-layout="large"] .playlist-import-dialog button:focus { outline:2px solid var(--cyan);outline-offset:-3px; }
+[data-layout="large"] .playlist-import-dialog .import-footer { flex-wrap:wrap; }
+[data-layout="large"] .playlist-import-dialog .import-footer > button { min-height:48px;font-size:var(--text-rem-1); }
+@media (max-height:600px) {
+  [data-layout="large"] .playlist-import-dialog .import-header { padding:6px 18px; }
+  [data-layout="large"] .playlist-import-dialog .import-footer { padding:8px 20px; }
+  [data-layout="large"] .playlist-import-dialog .import-form-heading { margin:0 0 10px; }
+  [data-layout="large"] .playlist-import-dialog .import-name-field { margin-top:10px; }
+  [data-layout="large"] .playlist-import-dialog .import-body { padding-bottom:12px; }
+  [data-layout="large"] .playlist-import-dialog textarea { min-height:70px;max-height:90px;padding:8px 12px; }
+}

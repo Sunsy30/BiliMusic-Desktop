@@ -21,13 +21,15 @@
 .track-title .home-cover-button { display:flex;align-items:center;justify-content:center;width:48px;min-width:48px;height:36px;flex:0 0 48px; }
 .track-title .home-cover-button .mini-cover { width:36px;height:36px;background:transparent; }
 .track-title .home-cover-button .mini-cover[data-artwork-wide] { width:48px;height:27px; }
-.app-shell .dock-track .dock-cover { display:flex;align-items:center;justify-content:center;width:60px;height:45px;flex:0 0 60px;background:transparent;border-radius:0; }
-.app-shell .dock-track .dock-cover img { width:45px;height:45px;max-width:100%;max-height:100%;border-radius:8px;object-fit:contain; }
-.app-shell .dock-track .dock-cover[data-artwork-wide] img { width:60px;height:33.75px; }
+.app-shell .dock-track .dock-cover-frame { display:block;width:45px;height:45px;flex:0 0 45px;margin:0 7.5px;overflow:hidden;border-radius:8px;background:transparent; }
+.app-shell .dock-track .dock-cover-frame > .dock-cover { display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:transparent;border-radius:0; }
+.app-shell .dock-track .dock-cover-frame > .dock-cover img { width:100%;height:100%;max-width:100%;max-height:100%;border-radius:0;object-fit:contain; }
+.app-shell .dock-track:has(.dock-cover-frame) { min-height:53px; }
+.app-shell .dock-track .dock-cover-frame:has([data-artwork-wide]) { width:60px;height:33.75px;flex-basis:60px;margin:0 2px; }
 @media(max-width:960px) {
-  .app-shell .dock-track .dock-cover { width:56px;height:40px;flex-basis:56px; }
-  .app-shell .dock-track .dock-cover img { width:40px;height:40px; }
-  .app-shell .dock-track .dock-cover[data-artwork-wide] img { width:56px;height:31.5px; }
+  .app-shell .dock-track .dock-cover-frame { width:40px;height:40px;flex-basis:40px;margin:0 8px; }
+  .app-shell .dock-track:has(.dock-cover-frame) { min-height:48px; }
+  .app-shell .dock-track .dock-cover-frame:has([data-artwork-wide]) { width:56px;height:31.5px;flex-basis:56px;margin:0; }
 }
 .library-grid .library-art { display:flex;align-items:center;justify-content:center;width:52px;height:48px;background:transparent; }
 .library-grid .library-art>.artwork { width:40px;height:40px;border-radius:9px; }
@@ -51,8 +53,9 @@
 
 .library-entry .creator-avatar-cover>.artwork,.library-entry .creator-avatar-cover img { border-radius:50%; }
 @media(max-width:600px) {
- :root[data-platform="desktop"] .app-shell .dock-track .dock-cover { width:40px;height:36px;flex-basis:40px; }
- :root[data-platform="desktop"] .app-shell .dock-track .dock-cover img { max-width:40px;max-height:36px; }
+ :root[data-platform="desktop"] .app-shell .dock-track .dock-cover-frame { width:36px;height:36px;flex-basis:36px;margin:0 2px; }
+ :root[data-platform="desktop"] .app-shell .dock-track:has(.dock-cover-frame) { min-height:44px; }
+ :root[data-platform="desktop"] .app-shell .dock-track .dock-cover-frame:has([data-artwork-wide]) { width:40px;height:22.5px;flex-basis:40px;margin:0; }
 }
 .cover-badge { position:absolute;right:5px;bottom:5px;z-index:1;display:grid;place-items:center;width:16px;height:16px;color:#fff;background:#08121bb3;border:1px solid #ffffff30;border-radius:4px;box-shadow:0 1px 2px #0004;pointer-events:none; }
 .cover-badge>svg { width:14px;height:14px;stroke-width:2.6; }

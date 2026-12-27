@@ -1,3 +1,4 @@
+import {PanelTransition} from '../../shared/PanelTransition'
 import {useState, type ComponentProps} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {Album, FolderOpen, Heart, Link2, ListPlus, Pencil, Play, RefreshCw, ScanSearch, Trash2, Unlink2} from '../../shared/icons'
@@ -25,7 +26,8 @@ export function PlaylistMenu({
   missingCount,
   contextPosition,
   listActions,
-  disabled
+  disabled,
+  themeVariant = 'plain'
 }: {
   readonly playlist: Playlist
   readonly listActions?: {playLabel?: string; play: () => void; playNext: () => void; disabled: boolean}
@@ -37,6 +39,7 @@ export function PlaylistMenu({
   readonly missingCount?: number
   readonly contextPosition?: MenuPosition
   readonly disabled?: boolean
+  readonly themeVariant?: 'plain' | 'toolbar'
 }) {
   const client = useQueryClient()
   const [action, setAction] = useState<'rename' | 'delete' | 'unlink'>()
@@ -84,7 +87,7 @@ export function PlaylistMenu({
     })
   return (
     <>
-      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled}>
+      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled} triggerAttributes={themeVariant === 'toolbar' ? {'data-theme-variant': 'toolbar'} : undefined}>
         {close => (
           <>
             <ExtensionCommands placement="playlist.context" menu onInvoke={close} getSelection={async () => ({playlist, tracks: await listPlaylistTracks(playlist.id)})} />
@@ -208,11 +211,13 @@ export function PlaylistMenu({
           </>
         )}
       </ActionMenu>
-      {error && !action && (
-        <button type="button" className="library-toast" aria-live="assertive" onClick={() => setError('')}>
-          {error}
-        </button>
-      )}
+      <PanelTransition>
+        {error && !action && (
+          <button type="button" className="library-toast" aria-live="assertive" onClick={() => setError('')}>
+            {error}
+          </button>
+        )}
+      </PanelTransition>
       {action && (
         <CollectionDialog
           title={title}
@@ -251,7 +256,7 @@ export function PlaylistMenu({
               <button type="button" className="collection-flat-button" disabled={busy} onClick={() => setAction(undefined)}>
                 取消
               </button>
-              <button type="submit" className={action === 'rename' ? 'collection-primary' : 'collection-flat-button action-danger'} disabled={busy || (action === 'rename' && !name.trim())}>
+              <button type="submit" className={action === 'rename' ? 'collection-primary' : 'collection-flat-button action-danger'} data-theme-part={action === 'rename' ? 'button' : undefined} data-theme-variant={action === 'rename' ? 'primary' : undefined} disabled={busy || (action === 'rename' && !name.trim())}>
                 {busy ? '处理中…' : title}
               </button>
             </footer>

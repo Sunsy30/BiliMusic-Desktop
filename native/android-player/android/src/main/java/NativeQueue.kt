@@ -64,7 +64,7 @@ internal class NativeQueue {
         val nextVersion = data.optLong("version", if (nextOwner == owner) version + 1 else 1)
         if (nextOwner == owner && nextVersion <= version) return
         val items = data.getJSONArray("tracks")
-        require(items.length() <= 10000 && data.getString("repeatMode") in listOf("off", "one", "all"))
+        require(data.getString("repeatMode") in listOf("off", "one", "all"))
         val incoming = (0 until items.length()).map { items.getJSONObject(it) }
         require(incoming.all { it.optString("id").isNotEmpty() && it.optJSONObject("source") != null })
         val nextSession = data.optString("accountSession")

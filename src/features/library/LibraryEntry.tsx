@@ -48,6 +48,8 @@ export function LibraryEntry({
     <div
       data-material-role={sidebar ? undefined : 'surface'}
       data-surface={sidebar ? undefined : 'card'}
+      data-theme-part={sidebar ? undefined : 'card'}
+      data-theme-variant={sidebar ? undefined : 'collection'}
       className={`library-entry${sidebar ? ' library-entry-sidebar' : ''} ${className}`}
       data-visual-role={visualKey ? 'container' : undefined}
       data-visual-key={visualKey}

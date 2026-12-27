@@ -173,7 +173,7 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(playerFixture.calls).toEqual([])
   })
 
-  test('MiniPlayer and LargeControls playPause buttons expose plain theme part and keep disabled and click behavior', () => {
+  test('MiniPlayer and LargeControls playPause buttons expose playback theme part and keep disabled and click behavior', () => {
     playerFixture.reset({current: null, status: 'idle'})
     const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}})
     const mini = render(
@@ -183,14 +183,14 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     )
     const miniButton = mini.container.querySelector('button.mini-play-toggle[data-visual-control="playPause"]') as HTMLButtonElement | null
     expect(miniButton?.getAttribute('data-theme-part')).toBe('button')
-    expect(miniButton?.getAttribute('data-theme-variant')).toBe('plain')
+    expect(miniButton?.getAttribute('data-theme-variant')).toBe('playback')
     expect(miniButton?.disabled).toBe(true)
     expect(miniButton?.getAttribute('aria-label')).toBe('播放')
 
     const large = render(<LargeControls />)
     const largeButton = large.container.querySelector('button.large-play[data-visual-control="playPause"]') as HTMLButtonElement | null
     expect(largeButton?.getAttribute('data-theme-part')).toBe('button')
-    expect(largeButton?.getAttribute('data-theme-variant')).toBe('plain')
+    expect(largeButton?.getAttribute('data-theme-variant')).toBe('playback')
     expect(largeButton?.disabled).toBe(true)
     expect(largeButton?.getAttribute('aria-label')).toBe('播放')
 
@@ -206,13 +206,13 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(playerFixture.calls).toEqual([['toggle'], ['toggle']])
   })
 
-  test('App dockPlayButton retains plain theme part, playback hook, aria-label and toggle binding', async () => {
+  test('App dockPlayButton retains playback theme part, playback hook, aria-label and toggle binding', async () => {
     const source = await readFile(join(process.cwd(), 'src/app/App.tsx'), 'utf8')
     const start = source.indexOf('const dockPlayButton = () => (')
     expect(start).toBeGreaterThan(-1)
     const snippet = source.slice(start, source.indexOf('const dockNextButton', start))
     expect(snippet).toContain('data-theme-part="button"')
-    expect(snippet).toContain('data-theme-variant="plain"')
+    expect(snippet).toContain('data-theme-variant="playback"')
     expect(snippet).toContain('data-visual-control="playPause"')
     expect(snippet).toContain('data-playback-toggle')
     expect(snippet).toContain('aria-label=')
@@ -553,7 +553,7 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(normalizeVisualStyleOverride({node: 'transport', part: 'playPause', property: 'background', value: 'url(x)'})).toBeUndefined()
   })
 
-  test('explicit face/ink layout palettes emit host marker only for valid colors and preserve cascade order', async () => {
+  test('explicit face/ink layout palettes emit host marker only for valid colors and leave themed buttons alone', async () => {
     expect(visualLayoutExplicitPalette()).toBeUndefined()
     expect(visualLayoutExplicitPalette({})).toBeUndefined()
     expect(visualLayoutExplicitPalette({face: 'not-a-color', ink: 'url(https://evil.example/x)'})).toBeUndefined()
@@ -572,27 +572,10 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(section).not.toContain('opacity:')
     expect(section).not.toContain('visual-layout-customize')
     expect(section).not.toContain('visual-layout-reset')
-    expect(section).toContain('.visual-host-control.visual-host-play')
-    expect(section).toContain('.visual-host-control:hover:not(:disabled)')
-    expect(section).toContain('.visual-host-control.visual-host-play:hover:not(:disabled)')
-    expect(section).toContain('.visual-host-control.visual-host-active')
-    expect(section).toContain('.visual-host-control.visual-host-liked')
-
-    expect(section).not.toContain("[data-layout-palette~='face'][data-layout-palette~='face']")
-    expect(section).not.toContain("[data-layout-palette~='ink'][data-layout-palette~='ink']")
-
-    const faceSel = ":root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control"
-    const inkSel = ":root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control"
-    const playFaceSel = `${faceSel}.visual-host-play`
-    const playInkSel = `${inkSel}.visual-host-play`
-    const hoverFaceSel = `${faceSel}:hover:not(:disabled)`
-    const playHoverFaceSel = `${faceSel}.visual-host-play:hover:not(:disabled)`
-    const activeInkSel = `${inkSel}.visual-host-active`
-    const likedInkSel = `${inkSel}.visual-host-liked`
-
-    for (const selector of [faceSel, inkSel, playFaceSel, playInkSel, hoverFaceSel, playHoverFaceSel, activeInkSel, likedInkSel]) {
-      expect(section).toContain(selector)
-    }
+    expect(section).not.toContain('[data-layout-palette')
+    expect(section).not.toContain('button.ui-btn')
+    expect(section).not.toContain('.visual-host-control')
+    expect(section).toContain('--layout-face/--layout-ink')
 
     const view = render(
       <>
@@ -628,30 +611,14 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
       </>
     )
 
-    const both = view.container.querySelector('[data-case="palette-both"]') as HTMLButtonElement
-    const play = view.container.querySelector('[data-case="palette-play"]') as HTMLButtonElement
-    const active = view.container.querySelector('[data-case="palette-active"]') as HTMLButtonElement
-    const liked = view.container.querySelector('[data-case="palette-liked"]') as HTMLButtonElement
-    const faceOnly = view.container.querySelector('[data-case="palette-face-only"]') as HTMLButtonElement
-    const none = view.container.querySelector('[data-case="palette-none"]') as HTMLButtonElement
-    const noLayout = view.container.querySelector('[data-case="palette-no-layout"]') as HTMLButtonElement
-
-    expect(both.matches(faceSel)).toBe(false)
-    expect(both.matches(inkSel)).toBe(false)
-
-    document.documentElement.setAttribute('data-extension-theme', 'sample')
-
-    expect(both.matches(faceSel)).toBe(true)
-    expect(both.matches(inkSel)).toBe(true)
-    expect(play.matches(playFaceSel)).toBe(true)
-    expect(play.matches(playInkSel)).toBe(true)
-    expect(active.matches(activeInkSel)).toBe(true)
-    expect(liked.matches(likedInkSel)).toBe(true)
-    expect(faceOnly.matches(faceSel)).toBe(true)
-    expect(faceOnly.matches(inkSel)).toBe(false)
-    expect(none.matches(faceSel)).toBe(false)
-    expect(none.matches(inkSel)).toBe(false)
-    expect(noLayout.matches(faceSel)).toBe(false)
-    expect(noLayout.matches(inkSel)).toBe(false)
+    const marker = (selector: string) => view.container.querySelector(selector)?.closest('.visual-layout-surface')?.getAttribute('data-layout-palette')
+    expect(marker('[data-case="palette-both"]')).toBe('face ink')
+    expect(marker('[data-case="palette-play"]')).toBe('face ink')
+    expect(marker('[data-case="palette-active"]')).toBe('face ink')
+    expect(marker('[data-case="palette-liked"]')).toBe('face ink')
+    expect(marker('[data-case="palette-face-only"]')).toBe('face')
+    expect(marker('[data-case="palette-none"]')).toBeNull()
+    expect(marker('[data-case="palette-no-layout"]')).toBe('face ink')
+    expect(view.container.querySelector('[data-case="palette-no-layout"]')?.closest('.visual-layout-surface')?.hasAttribute('data-visual-layout')).toBe(false)
   })
 })

@@ -1,3 +1,5 @@
+import {usePanelReveal} from '../../shared/usePanelReveal'
+import {usePanelPresence} from '../../shared/usePanelPresence'
 import {TrustedSurface} from '../../shared/trustedSurface'
 import {useModalFocus} from '../../shared/useModalFocus'
 import {OverlayRoot} from '../../shared/Frames'
@@ -18,6 +20,8 @@ export function AccountControl({expanded = false, openRequest = 0}: {readonly ex
   const profile = useQuery({queryKey: accountQueryKey('account'), queryFn: getAccountProfile, retry: false})
   const [open, setOpen] = useState(false)
   const dialog = useRef<HTMLDivElement>(null)
+  const present = usePanelPresence(open, 110)
+  usePanelReveal(dialog, open)
   useModalFocus(dialog, open)
   useOverlayDismiss(dialog, open, () => setOpen(false))
   const [qr, setQr] = useState<QrLogin | null>(null)
@@ -155,8 +159,8 @@ export function AccountControl({expanded = false, openRequest = 0}: {readonly ex
           </span>
         )}
       </button>
-      {open && (
-        <OverlayRoot ref={dialog} className="dialog-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && setOpen(false)}>
+      {present && (
+        <OverlayRoot ref={dialog} inert={!open} data-dialog-motion="" className="dialog-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && setOpen(false)}>
           <TrustedSurface.Provider value={true}>
             <div data-host-trusted="" className="account-dialog" role="dialog" aria-modal="true" aria-label={profile.data?.loggedIn ? '账号信息' : '扫码登录'}>
               <header>

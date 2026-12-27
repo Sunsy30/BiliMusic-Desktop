@@ -2,7 +2,7 @@ import {create} from 'zustand'
 import {invoke} from '@tauri-apps/api/core'
 import {accountEpoch} from '../../services/accountScope'
 import {isOHOS} from '../../services/platform'
-import type {Track} from '../../domain/track'
+import {isLocalTrack, type Track} from '../../domain/track'
 
 type OfflineLibrary = {byId: ReadonlyMap<string, Track>; byVideo: ReadonlyMap<string, Track[]>}
 export const useOfflinePlayback = create<{offline: boolean; library: OfflineLibrary | null}>(() => ({
@@ -28,12 +28,12 @@ export function indexOfflineTracks(tracks: Track[]): OfflineLibrary {
 export const isOfflineVideoRow = (track: Track) => track.resolveParts === true || track.source.cid <= 0
 
 export function offlineUnavailable(track: Track, state = useOfflinePlayback.getState(), videoRow = isOfflineVideoRow(track)) {
-  if (!state.offline) return false
+  if (!state.offline || isLocalTrack(track)) return false
   return videoRow ? !state.library?.byVideo.has(track.source.bvid) : !state.library?.byId.has(track.id)
 }
 
 export function offlineEntries(track: Track, state = useOfflinePlayback.getState()): Track[] {
-  if (!state.offline) return [track]
+  if (!state.offline || isLocalTrack(track)) return [track]
   if (offlineUnavailable(track, state)) return []
   if (!isOfflineVideoRow(track)) return [track]
   return state.library?.byVideo.get(track.source.bvid) ?? []

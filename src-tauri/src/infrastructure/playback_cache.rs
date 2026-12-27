@@ -1,13 +1,15 @@
 //! Bounded, disposable, device-local audio chunks. No signed URLs or library metadata.
 use super::repositories::offline_subtitle::SubtitleSources;
 use super::storage_governance::{
-    ReserveError, StorageErrorKind, StorageReclaimer, StorageState, WriteClass, classify_io_error,
+    ReserveError, StorageErrorKind, StorageReclaimer, StorageState, WriteClass,
+    cache_directory_exists, cache_entry_metadata, cache_file_exists, classify_io_error,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
-    path::PathBuf,
+    collections::{HashMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -76,6 +78,7 @@ struct Config {
 }
 pub struct PlaybackCache {
     root: PathBuf,
+    root_id: (u64, u64),
     config_path: PathBuf,
     connection: Mutex<Connection>,
     activity: Mutex<CacheActivity>,
@@ -180,6 +183,64 @@ fn cache_io_message(error: &std::io::Error, fallback: &str) -> String {
     }
 }
 
+// Keep the original directory identity. A replacement directory can contain
+// files unrelated to the index on our still-open SQLite connection.
+fn cache_root_id(root: &Path) -> Result<(u64, u64), String> {
+    let invalid = "播放缓存目录已变更，请重启应用后重试";
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = cache_entry_metadata(root, fs::Metadata::is_dir)
+            .map_err(|_| invalid)?
+            .ok_or(invalid)?;
+        Ok((meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        if !cache_directory_exists(root).map_err(|_| invalid)? {
+            return Err(invalid.into());
+        }
+        let directory = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+            .open(root)
+            .map_err(|_| invalid)?;
+        super::storage_governance::windows_file_identity(&directory)
+            .map(|(volume, index)| (u64::from(volume), index))
+            .map_err(|_| invalid.to_owned())
+    }
+}
+
+fn check_index_paths(root: &Path) -> Result<(), String> {
+    for name in [
+        "index.sqlite3",
+        "index.sqlite3-wal",
+        "index.sqlite3-shm",
+        "index.sqlite3-journal",
+    ] {
+        cache_file_exists(&root.join(name)).map_err(|_| "播放缓存索引路径异常")?;
+    }
+    Ok(())
+}
+
+fn remove_chunk(directory: &Path, index: u64, size: u64) -> Result<(), String> {
+    let path = directory.join(format!("{index}.chunk"));
+    let Some(meta) = cache_entry_metadata(&path, fs::Metadata::is_file)
+        .map_err(|error| cache_io_message(&error, "无法清理播放缓存文件"))?
+    else {
+        return Ok(());
+    };
+    if meta.len() != size || !(1..=CHUNK_SIZE).contains(&size) {
+        return Err("播放缓存文件已变更，已跳过清理".into());
+    }
+    fs::remove_file(path).or_else(|error| match error.kind() {
+        io::ErrorKind::NotFound => Ok(()),
+        _ => Err(cache_io_message(&error, "无法清理播放缓存文件")),
+    })
+}
+
 impl PlaybackCache {
     #[cfg(test)]
     pub fn open(root: PathBuf, config_path: PathBuf) -> Result<Self, String> {
@@ -191,7 +252,20 @@ impl PlaybackCache {
         config_path: PathBuf,
         governance: StorageState,
     ) -> Result<Self, String> {
+        if !root.is_absolute()
+            || root.file_name().is_none()
+            || root
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err("无效的播放缓存目录".into());
+        }
+        if let Some(parent) = root.parent() {
+            cache_directory_exists(parent).map_err(|_| "无效的播放缓存目录")?;
+        }
         std::fs::create_dir_all(&root).map_err(|_| "无法创建播放缓存")?;
+        let root_id = cache_root_id(&root)?;
+        check_index_paths(&root)?;
         let c = Connection::open(root.join("index.sqlite3")).map_err(|_| "无法打开播放缓存")?;
         c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS variants(key TEXT PRIMARY KEY,track_id TEXT NOT NULL,bvid TEXT NOT NULL,cid INTEGER NOT NULL,quality INTEGER NOT NULL,fingerprint TEXT NOT NULL,mime TEXT NOT NULL,total INTEGER NOT NULL DEFAULT 0,accessed INTEGER NOT NULL);
@@ -207,6 +281,7 @@ impl PlaybackCache {
             .min(10 * 1024 * 1024 * 1024);
         let cache = Self {
             root,
+            root_id,
             config_path,
             connection: Mutex::new(c),
             activity: Mutex::new(CacheActivity::default()),
@@ -242,6 +317,23 @@ impl PlaybackCache {
     }
     fn path(&self, key: &str, index: u64) -> PathBuf {
         self.root.join(key).join(format!("{index}.chunk"))
+    }
+    fn check_root(&self) -> Result<(), String> {
+        if cache_root_id(&self.root)? != self.root_id {
+            return Err("播放缓存目录已变更，请重启应用后重试".into());
+        }
+        Ok(())
+    }
+
+    // Index keys are generated by Variant::new. Never interpret a damaged
+    // index entry as a relative or absolute path when deleting files.
+    fn removal_directory(&self, key: &str) -> Result<PathBuf, String> {
+        if key.len() != 32 || !key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err("播放缓存索引异常，已跳过清理".into());
+        }
+        let path = self.root.join(key);
+        cache_directory_exists(&path).map_err(|_| "播放缓存目录异常，已跳过清理")?;
+        Ok(path)
     }
     pub fn find(&self, track_id: &str, quality: u32) -> Option<Variant> {
         if !self.enabled() {
@@ -357,7 +449,7 @@ impl PlaybackCache {
             .collect()
     }
     pub fn read(&self, key: &str, index: u64) -> Option<Vec<u8>> {
-        let (expected, revision) = {
+        let (expected, revision, reader) = {
             let c = self.connection.lock().ok()?;
             let expected: u64 = c
                 .prepare_cached("SELECT bytes FROM chunks WHERE variant=?1 AND idx=?2")
@@ -365,13 +457,17 @@ impl PlaybackCache {
                 .query_row(params![key, index], |r| r.get(0))
                 .optional()
                 .ok()??;
-            (expected, self.file_revision.load(Ordering::Relaxed))
+            // Pin the file before releasing the index lock. A concurrent
+            // clear must see either the reader or its recent playback mark.
+            (
+                expected,
+                self.file_revision.load(Ordering::Relaxed),
+                ChunkReadGuard::new(self, key, index)?,
+            )
         };
-        let _reader = ChunkReadGuard::new(self, key, index)?;
         let bytes = std::fs::read(self.path(key, index))
             .ok()
             .filter(|v| v.len() as u64 == expected);
-        drop(_reader);
         if bytes.is_some()
             && let Ok(mut activity) = self.activity.lock()
         {
@@ -379,6 +475,7 @@ impl PlaybackCache {
                 .recent
                 .insert((key.to_owned(), index), Instant::now());
         }
+        drop(reader);
         if bytes.is_some()
             && self
                 .activity
@@ -503,68 +600,47 @@ impl PlaybackCache {
         self.evict_locked(&c).map(|_| ())
     }
     fn evict_locked(&self, c: &Connection) -> Result<bool, String> {
-        let mut used: u64 = c
+        let used: u64 = c
             .query_row("SELECT COALESCE(SUM(bytes),0) FROM chunks", [], |r| {
                 r.get(0)
             })
             .map_err(|_| "无法读取缓存大小")?;
         let limit = self.limit.load(Ordering::Relaxed);
-        while used > limit {
-            let candidates: Vec<(String, u64, u64)> = c
-                .prepare(
-                    "SELECT variant,idx,bytes FROM chunks
-                     JOIN variants ON variants.key=chunks.variant
-                     ORDER BY variants.accessed,
-                              CASE WHEN idx=0 OR idx=(total-1)/?1 THEN 1 ELSE 0 END,
-                              chunks.accessed",
-                )
-                .and_then(|mut statement| {
-                    statement
-                        .query_map([CHUNK_SIZE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                        .collect()
-                })
-                .map_err(|_| "无法清理旧缓存")?;
-            let candidate = {
-                let activity = self.activity.lock().unwrap();
-                candidates
-                    .into_iter()
-                    .find(|(key, index, _)| !activity.protected(key, *index))
-            };
-            // Retain container headers/tail indexes while useful body chunks remain.
-            let Some((key, index, size)) = candidate else {
-                break;
-            };
-            self.activity.lock().unwrap().removed_chunk(&key);
-            self.file_revision.fetch_add(1, Ordering::Relaxed);
-            match std::fs::remove_file(self.path(&key, index)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err("无法清理旧缓存".into()),
-            }
-            c.execute(
-                "DELETE FROM chunks WHERE variant=?1 AND idx=?2",
-                params![key, index],
-            )
-            .map_err(|_| "无法清理缓存索引")?;
-            used = used.saturating_sub(size);
-        }
+        self.reclaim_locked(c, used.saturating_sub(limit))
+            .map(|(_, evicted)| evicted)
+    }
+
+    // Scan the LRU once. A damaged entry must not prevent other tracks from
+    // playing or make the cache unavailable on the next application start.
+    fn reclaim_locked(&self, c: &Connection, needed: u64) -> Result<(u64, bool), String> {
+        let freed = if needed > 0 {
+            self.remove_old_chunks(c, needed)?
+        } else {
+            0
+        };
         let empty:Vec<String>=c.prepare("SELECT key FROM variants WHERE NOT EXISTS(SELECT 1 FROM chunks WHERE variant=variants.key)").and_then(|mut s|s.query_map([],|r|r.get(0))?.collect()).map_err(|_|"无法清理缓存索引")?;
         let evicted = !empty.is_empty();
+        if evicted {
+            self.check_root()?;
+        }
         for key in empty {
             let mut activity = self.activity.lock().unwrap();
             activity.touched.remove(&key);
             activity.recent.retain(|(variant, _), _| variant != &key);
             drop(activity);
-            let _ = std::fs::remove_dir(self.root.join(&key));
+            if let Ok(directory) = self.removal_directory(&key) {
+                let _ = fs::remove_dir(directory);
+            }
             c.execute("DELETE FROM variants WHERE key=?1", [key])
                 .map_err(|_| "无法清理缓存索引")?;
         }
-        Ok(evicted)
+        Ok((freed, evicted))
     }
 
     /// Reclaims only rebuildable chunks that have no active reader and are
     /// not part of a recently touched variant. Returns bytes actually removed.
-    fn reclaim_locked(&self, c: &Connection, needed: u64) -> Result<u64, String> {
+    fn remove_old_chunks(&self, c: &Connection, needed: u64) -> Result<u64, String> {
+        self.check_root()?;
         let candidates: Vec<(String, u64, u64)> = c
             .prepare(
                 "SELECT variant,idx,bytes FROM chunks
@@ -580,7 +656,6 @@ impl PlaybackCache {
             })
             .map_err(|_| "无法清理旧缓存")?;
         let mut freed = 0u64;
-        let mut removed = Vec::new();
         for (key, index, size) in candidates {
             if freed >= needed {
                 break;
@@ -588,10 +663,11 @@ impl PlaybackCache {
             if self.activity.lock().unwrap().protected(&key, index) {
                 continue;
             }
-            match std::fs::remove_file(self.path(&key, index)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => continue,
+            let Ok(directory) = self.removal_directory(&key) else {
+                continue;
+            };
+            if remove_chunk(&directory, index, size).is_err() {
+                continue;
             }
             self.activity.lock().unwrap().removed_chunk(&key);
             self.file_revision.fetch_add(1, Ordering::Relaxed);
@@ -601,28 +677,12 @@ impl PlaybackCache {
             )
             .map_err(|_| "无法清理缓存索引")?;
             freed = freed.saturating_add(size);
-            removed.push(key);
-        }
-        if !removed.is_empty() {
-            let empty: Vec<String> = c
-                .prepare("SELECT key FROM variants WHERE NOT EXISTS(SELECT 1 FROM chunks WHERE variant=variants.key)")
-                .and_then(|mut statement| statement.query_map([], |r| r.get(0))?.collect())
-                .map_err(|_| "无法清理缓存索引")?;
-            for key in empty {
-                let mut activity = self.activity.lock().unwrap();
-                activity.touched.remove(&key);
-                activity.recent.retain(|(variant, _), _| variant != &key);
-                drop(activity);
-                let _ = std::fs::remove_dir(self.root.join(&key));
-                c.execute("DELETE FROM variants WHERE key=?1", [key])
-                    .map_err(|_| "无法清理缓存索引")?;
-            }
         }
         Ok(freed)
     }
     pub fn invalidate(&self, key: &str, generation: u64) -> bool {
         self.connection.lock().is_ok_and(|c| {
-            if generation != self.generation.load(Ordering::Acquire) {
+            if generation != self.generation.load(Ordering::Acquire) || self.check_root().is_err() {
                 return false;
             }
             {
@@ -631,9 +691,49 @@ impl PlaybackCache {
                 activity.touched.remove(key);
             }
             self.file_revision.fetch_add(1, Ordering::Relaxed);
-            let _ = std::fs::remove_dir_all(self.root.join(key));
-            c.execute("DELETE FROM variants WHERE key=?1", [key]) == Ok(1)
+            self.remove_variant(&c, key).is_ok_and(|removed| removed)
         })
+    }
+
+    // Only remove indexed chunks. A cache directory may also contain an
+    // unrelated file, a foreign subtree, or a changed file at a known name.
+    fn remove_variant(&self, c: &Connection, key: &str) -> Result<bool, String> {
+        let directory = self.removal_directory(key)?;
+        let index_error = "无法清理缓存索引";
+        let chunks: Vec<(u64, u64)> = c
+            .prepare_cached("SELECT idx,bytes FROM chunks WHERE variant=?1")
+            .and_then(|mut query| {
+                query
+                    .query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect()
+            })
+            .map_err(|_| index_error)?;
+        let mut error = None;
+        let mut removed = Vec::new();
+        for (index, size) in chunks {
+            match remove_chunk(&directory, index, size) {
+                Ok(()) => removed.push(index),
+                Err(message) => error = Some(message),
+            }
+        }
+        if let Some(error) = error {
+            // A partial failure must not leave successfully deleted files
+            // counted as present, or a failed removal silently untracked.
+            let mut delete = c
+                .prepare_cached("DELETE FROM chunks WHERE variant=?1 AND idx=?2")
+                .map_err(|_| index_error)?;
+            for index in removed {
+                delete
+                    .execute(params![key, index])
+                    .map_err(|_| index_error)?;
+            }
+            return Err(error);
+        }
+        let _ = fs::remove_dir(directory);
+        c.prepare_cached("DELETE FROM variants WHERE key=?1")
+            .and_then(|mut delete| delete.execute([key]))
+            .map(|deleted| deleted == 1)
+            .map_err(|_| index_error.into())
     }
     // Callers already hold the profile database lock. Keep the cache index
     // stable until subtitle pruning has committed.
@@ -730,35 +830,57 @@ impl PlaybackCache {
         self.evict()?;
         self.status()
     }
+    #[cfg(test)]
     pub fn clear(&self) -> Result<CacheStatus, String> {
+        self.clear_except(None)
+    }
+
+    pub fn clear_except(&self, playing_track_id: Option<&str>) -> Result<CacheStatus, String> {
         {
-            let c = self.connection.lock().map_err(|_| "缓存正忙")?;
+            let mut c = self.connection.lock().map_err(|_| "缓存正忙")?;
+            self.check_root()?;
+            check_index_paths(&self.root)?;
+            let tx = c
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|_| "无法锁定播放缓存")?;
+            let keys: Vec<String> = tx
+                .prepare("SELECT key FROM variants WHERE ?1 IS NULL OR track_id <> ?1")
+                .and_then(|mut s| s.query_map([playing_track_id], |r| r.get(0))?.collect())
+                .map_err(|_| "无法读取播放缓存索引")?;
             self.generation.fetch_add(1, Ordering::AcqRel);
             self.file_revision.fetch_add(1, Ordering::Relaxed);
-            {
+            let protected: HashSet<String> = {
                 let mut activity = self.activity.lock().unwrap();
+                // Keep the entire representation, including any upcoming
+                // offline blocks. The track may change during the command.
+                activity
+                    .recent
+                    .retain(|_, at| at.elapsed() < ACCESS_INTERVAL);
+                let protected = activity
+                    .readers
+                    .keys()
+                    .chain(activity.recent.keys())
+                    .map(|(key, _)| key.clone())
+                    .collect();
                 activity.validation.clear();
                 activity.touched.clear();
-                activity.recent.clear();
                 activity.removal_revision += 1;
-            }
-            let keys: Vec<String> = c
-                .prepare("SELECT key FROM variants")
-                .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
-                .map_err(|_| "无法清理缓存")?;
+                protected
+            };
+            let mut error = None;
             for key in keys {
-                std::fs::remove_dir_all(self.root.join(key))
-                    .or_else(|e| {
-                        if e.kind() == std::io::ErrorKind::NotFound {
-                            Ok(())
-                        } else {
-                            Err(e)
-                        }
-                    })
-                    .map_err(|_| "无法清理缓存文件")?;
+                if !protected.contains(&key)
+                    && let Err(message) = self.remove_variant(&tx, &key)
+                {
+                    error = Some(message);
+                }
             }
-            c.execute_batch("DELETE FROM variants; PRAGMA wal_checkpoint(TRUNCATE);")
+            tx.commit().map_err(|_| "无法清理缓存索引")?;
+            c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
                 .map_err(|_| "无法清理缓存索引")?;
+            if let Some(error) = error {
+                return Err(error);
+            }
         }
         self.status()
     }
@@ -773,7 +895,8 @@ impl StorageReclaimer for PlaybackCache {
         let Ok(connection) = self.connection.lock() else {
             return 0;
         };
-        self.reclaim_locked(&connection, needed).unwrap_or(0)
+        self.reclaim_locked(&connection, needed)
+            .map_or(0, |(freed, _)| freed)
     }
 }
 
@@ -865,6 +988,184 @@ mod tests {
         std::fs::remove_dir_all(&download_root).unwrap();
         drop(cache);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clear_protects_the_whole_playing_recent_and_in_flight_audio() {
+        let (root, cache, playing) = fixture();
+        let another = |name: &str| Variant {
+            track_id: name.into(),
+            key: format!("{:x}", md5::compute(name)),
+            ..playing.clone()
+        };
+        let recent = another("recent");
+        let reading = another("reading");
+        let idle = another("idle");
+        let bytes = vec![1; CHUNK_SIZE as usize];
+        for variant in [&playing, &recent, &reading, &idle] {
+            cache.write(variant, CHUNK_SIZE + 1, 0, &bytes, 0).unwrap();
+            cache.write(variant, CHUNK_SIZE + 1, 1, &[9], 0).unwrap();
+        }
+        let reader = ChunkReadGuard::new(&cache, &reading.key, 0).unwrap();
+        assert_eq!(cache.read(&recent.key, 0).unwrap(), bytes);
+        let status = cache.clear_except(Some(&playing.track_id)).unwrap();
+        assert_eq!(status.complete_tracks, 3);
+        assert_eq!(status.used_bytes, (CHUNK_SIZE + 1) * 3);
+        assert!(!cache.root.join(&idle.key).exists());
+        for protected in [&playing, &recent, &reading] {
+            assert!(cache.find_complete(&protected.track_id, 0).is_some());
+            assert_eq!(cache.read(&protected.key, 1).unwrap(), [9]);
+        }
+        drop(reader);
+        cache.activity.lock().unwrap().recent.clear();
+        assert_eq!(cache.clear().unwrap().used_bytes, 0);
+        drop(cache);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clear_only_unlinks_indexed_regular_chunks_and_accounts_for_partial_failure() {
+        let (root, cache, variant) = fixture();
+        let bytes = vec![1; CHUNK_SIZE as usize];
+        cache.write(&variant, CHUNK_SIZE + 1, 0, &bytes, 0).unwrap();
+        cache.write(&variant, CHUNK_SIZE + 1, 1, &[1], 0).unwrap();
+        let directory = cache.root.join(&variant.key);
+        let replaced = cache.path(&variant.key, 1);
+        fs::write(&replaced, b"replacement").unwrap();
+        let unrelated = directory.join("music/notes.txt");
+        fs::create_dir(directory.join("music")).unwrap();
+        fs::write(&unrelated, b"notes").unwrap();
+        let orphan = cache.path(&variant.key, 7);
+        fs::write(&orphan, b"unindexed").unwrap();
+
+        assert!(cache.clear().is_err());
+        assert_eq!(cache.status().unwrap().used_bytes, 1);
+        assert!(!cache.path(&variant.key, 0).exists());
+        assert_eq!(fs::read(&replaced).unwrap(), b"replacement");
+        fs::remove_file(replaced).unwrap();
+        assert_eq!(cache.clear().unwrap().used_bytes, 0);
+        assert_eq!(fs::read(unrelated).unwrap(), b"notes");
+        assert_eq!(fs::read(orphan).unwrap(), b"unindexed");
+        drop(cache);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_eviction_skips_a_replaced_chunk_and_continues_with_valid_files() {
+        let (root, cache, variant) = fixture();
+        let bytes = vec![1; CHUNK_SIZE as usize];
+        for index in 0..3 {
+            cache
+                .write(&variant, 3 * CHUNK_SIZE, index, &bytes, 0)
+                .unwrap();
+        }
+        // The middle chunk is first in eviction order.
+        let replaced = cache.path(&variant.key, 1);
+        fs::write(&replaced, b"keep").unwrap();
+        fs::write(
+            &cache.config_path,
+            serde_json::to_vec(&Config {
+                limit_bytes: CHUNK_SIZE,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        drop(cache);
+        let reopened = PlaybackCache::open(root.join("media"), root.join("config.json")).unwrap();
+        assert_eq!(fs::read(replaced).unwrap(), b"keep");
+        assert_eq!(reopened.status().unwrap().used_bytes, CHUNK_SIZE);
+        for index in [0, 2] {
+            assert!(!reopened.path(&variant.key, index).exists());
+        }
+        drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn damaged_index_keys_never_select_foreign_files() {
+        let (root, cache, _) = fixture();
+        let foreign = root.join("downloads");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("0.chunk"), b"song").unwrap();
+        for key in ["../downloads", foreign.to_str().unwrap(), "invalid"] {
+            let c = cache.connection.lock().unwrap();
+            c.execute(
+                "INSERT INTO variants VALUES (?1, 't', 'BV', 1, 0, 'fp', 'm', 4, 0)",
+                [key],
+            )
+            .unwrap();
+            c.execute("INSERT INTO chunks VALUES (?1, 0, 4, 0)", [key])
+                .unwrap();
+        }
+        assert!(cache.clear().is_err());
+        assert_eq!(cache.status().unwrap().used_bytes, 12);
+        assert!(!cache.invalidate("../downloads", cache.generation.load(Ordering::Acquire)));
+        assert_eq!(fs::read(foreign.join("0.chunk")).unwrap(), b"song");
+        drop(cache);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_does_not_open_an_index_in_a_redirected_location() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let foreign = tmp.path().join("downloads");
+        let root = tmp.path().join("media");
+        let config = tmp.path().join("config.json");
+        fs::create_dir(&foreign).unwrap();
+        symlink(&foreign, &root).unwrap();
+        assert!(PlaybackCache::open(root.clone(), config.clone()).is_err());
+        assert!(PlaybackCache::open(root.join("cache"), config.clone()).is_err());
+        assert_eq!(fs::read_dir(&foreign).unwrap().count(), 0);
+        fs::remove_file(&root).unwrap();
+        fs::create_dir(&root).unwrap();
+        let original = foreign.join("database");
+        fs::write(&original, b"original").unwrap();
+        symlink(&original, root.join("index.sqlite3")).unwrap();
+        assert!(PlaybackCache::open(root, config).is_err());
+        assert_eq!(fs::read(original).unwrap(), b"original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_rejects_replaced_root_and_redirected_variant_or_file() {
+        use std::os::unix::fs::symlink;
+        let (root, cache, variant) = fixture();
+        cache.write(&variant, 4, 0, b"data", 0).unwrap();
+        let directory = cache.root.join(&variant.key);
+        let chunk = cache.path(&variant.key, 0);
+        let original = root.join("original");
+        fs::rename(&cache.root, &original).unwrap();
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(&chunk, b"song").unwrap();
+        assert!(cache.clear().is_err());
+        assert_eq!(fs::read(&chunk).unwrap(), b"song");
+        let external = root.join("other");
+        fs::rename(&cache.root, &external).unwrap();
+        symlink(&external, &cache.root).unwrap();
+        assert!(cache.clear().is_err());
+        fs::remove_file(&cache.root).unwrap();
+        fs::rename(original, &cache.root).unwrap();
+
+        let song = external.join(&variant.key).join("0.chunk");
+        fs::remove_file(&chunk).unwrap();
+        fs::remove_dir(&directory).unwrap();
+        symlink(external.join(&variant.key), &directory).unwrap();
+        assert!(cache.clear().is_err());
+        assert!(directory.is_symlink());
+        fs::remove_file(&directory).unwrap();
+        fs::create_dir(&directory).unwrap();
+        symlink(&song, &chunk).unwrap();
+        assert!(cache.clear().is_err());
+        assert!(chunk.is_symlink());
+        fs::remove_file(&chunk).unwrap();
+        fs::hard_link(&song, &chunk).unwrap();
+        assert!(cache.clear().is_err());
+        assert_eq!(fs::read(&chunk).unwrap(), b"song");
+        assert_eq!(fs::read(song).unwrap(), b"song");
+        drop(cache);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -979,6 +1280,7 @@ mod tests {
         assert!(cache.read(&variant.key, 1).is_some());
         assert!(cache.read(&variant.key, 2).is_none());
         assert_eq!(cache.status().unwrap().used_bytes, 1024 * 1024);
+        cache.activity.lock().unwrap().recent.clear();
         assert_eq!(cache.clear().unwrap().used_bytes, 0);
         cache.write(&variant, CHUNK_SIZE * 8, 0, &bytes, 0).unwrap();
         assert_eq!(cache.status().unwrap().used_bytes, 0);

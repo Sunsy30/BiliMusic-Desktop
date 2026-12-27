@@ -1,4 +1,4 @@
-import {useState, type ReactNode} from 'react'
+import {lazy, Suspense, useState, type ReactNode} from 'react'
 import {invoke, isTauri} from '@tauri-apps/api/core'
 import {pluginDisplayLink, type PluginDisplay} from '../../services/pluginMarketDisplay'
 import {ArrowDownToLine, Flame, Music2, Palette, Puzzle, Star} from '../../shared/icons'
@@ -10,6 +10,8 @@ import {useDesktopExtensions} from '../plugins/host'
 import {SafeAreaControls} from '../plugins/SafeAreaControls'
 import {themeDeclarations, requestExtensionTheme} from '../plugins/theme'
 import {PluginConfiguration} from './PluginConfiguration'
+
+const PluginStylePreview = lazy(() => import('./PluginStylePreview').then(module => ({default: module.PluginStylePreview})))
 
 const categoryIcons = {
   'theme': Palette,
@@ -78,7 +80,13 @@ export function PluginDetails({entry, release, platform, display}: Readonly<{ent
   return (
     <>
       <PluginThemeChoices plugin={entry.id} />
-      <PluginIconThemeChoices plugin={entry.id} />
+      {entry.category === 'theme' && platform && release?.platforms.includes(platform) ? (
+        <Suspense fallback={null}>
+          <PluginStylePreview key={[entry.id, release.version, platform].join(':')} plugin={entry.id} version={release.version} platform={platform} />
+        </Suspense>
+      ) : (
+        <PluginIconThemeChoices plugin={entry.id} />
+      )}
       <PluginConfiguration plugin={entry.id} />
       <SafeAreaControls plugin={entry.id} />
       {entry.screenshots.length > 0 && <PluginScreenshots entry={entry} />}
@@ -152,6 +160,25 @@ export function PluginOwnershipBadge({display}: Readonly<{display?: PluginDispla
   ) : null
 }
 
+export function PluginExternalLink({href, onFailure, onOpen, children, ...props}: Readonly<{href: string; className: string; title?: string; onFailure: () => void; onOpen?: () => void; children: ReactNode}>) {
+  return (
+    <a
+      {...props}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={event => {
+        if (!isTauri()) return
+        event.preventDefault()
+        onOpen?.()
+        void invoke('extension_open_external', {url: href}).catch(onFailure)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
 function PluginContacts({display}: Readonly<{display: PluginDisplay}>) {
   const [failed, setFailed] = useState(false)
   const {author, maintainers, repository, supportUrl, official} = display
@@ -161,20 +188,9 @@ function PluginContacts({display}: Readonly<{display: PluginDisplay}>) {
     const href = pluginDisplayLink(url)
     if (!href) return <>{label}</>
     return (
-      <a
-        className="plugin-external-link"
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={event => {
-          if (!isTauri()) return
-          event.preventDefault()
-          setFailed(false)
-          void invoke('extension_open_external', {url: href}).catch(() => setFailed(true))
-        }}
-      >
+      <PluginExternalLink className="plugin-external-link" href={href} onOpen={() => setFailed(false)} onFailure={() => setFailed(true)}>
         {label}
-      </a>
+      </PluginExternalLink>
     )
   }
 
@@ -231,7 +247,7 @@ function PluginScreenshots({entry}: Readonly<{entry: PluginEntry}>) {
   const caption = (index: number) => `${entry.name}预览 ${index + 1}`
   return (
     <section className="plugin-section">
-      <h3>预览</h3>
+      <h3>作者截图</h3>
       <div className="plugin-screenshots">
         {entry.screenshots.map((asset, index) => (
           <button type="button" key={asset} aria-label={`放大${caption(index)}`} onClick={() => setSelected(index)}>

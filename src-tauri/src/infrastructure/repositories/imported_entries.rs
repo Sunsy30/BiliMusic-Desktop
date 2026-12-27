@@ -138,7 +138,7 @@ fn valid_playlist(id: &str) -> bool {
 fn valid_import_source(source: &str) -> bool {
     matches!(
         source,
-        "text" | "netease" | "qq" | "kugou" | "kuwo" | "migu" | "spotify"
+        "text" | "netease" | "qq" | "kugou" | "kuwo" | "migu" | "spotify" | "apple"
     )
 }
 fn valid_song(s: &Song) -> bool {
@@ -179,7 +179,7 @@ pub fn validate(key: &str, reg: &Register) -> Result<(), String> {
         if let Cell::Value(value) = &v.cell {
             let value: Value = serde_json::from_value(value.clone()).map_err(err)?;
             if !valid_playlist(&value.playlist_id)
-                || value.order >= 5000
+                || value.order > u32::MAX as usize
                 || !valid_song(&value.song)
                 || deterministic_id(&value.playlist_id, value.order) != key
                 || value.track.as_ref().is_some_and(|t| !valid_track(t))
@@ -432,12 +432,17 @@ fn put_runtime(c: &Connection, key: &str, value: &str) -> Result<(), String> {
     c.execute("INSERT INTO imported_entry_runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value]).map_err(err)?;
     Ok(())
 }
-fn next_dot(c: &Connection) -> Result<Dot, String> {
+fn reserve_dots(c: &Connection, count: usize) -> Result<impl Iterator<Item = Dot>, String> {
+    let count = u64::try_from(count).map_err(err)?;
+    let (actor, start) = reserve_sequence(c, count)?;
+    Ok((0..count).map(move |offset| Dot {
+        actor: actor.clone(),
+        seq: start + offset + 1,
+    }))
+}
+fn reserve_sequence(c: &Connection, count: u64) -> Result<(String, u64), String> {
     let Some(path) = c.path().filter(|p| !p.is_empty() && *p != ":memory:") else {
-        return Ok(Dot {
-            actor: uuid::Uuid::new_v4().to_string(),
-            seq: 1,
-        });
+        return Ok((uuid::Uuid::new_v4().to_string(), 0));
     };
     let parent = std::path::Path::new(path)
         .parent()
@@ -453,14 +458,11 @@ fn next_dot(c: &Connection) -> Result<Dot, String> {
         seq = 0;
         lease = crate::sync::actor::Lease::open(&root.join(&instance), &instance)?;
     }
-    let next = seq.checked_add(1).ok_or("导入操作序号耗尽")?;
-    lease.reserve("imports", seq, next)?;
+    let next = seq.checked_add(count).ok_or("导入操作序号耗尽")?;
+    lease.reserve_range("imports", seq, next)?;
     put_runtime(c, "instance", &instance)?;
     put_runtime(c, "sequence", &next.to_string())?;
-    Ok(Dot {
-        actor: lease.actor().into(),
-        seq: next,
-    })
+    Ok((lease.actor().into(), seq))
 }
 fn write(
     c: &Connection,
@@ -499,6 +501,17 @@ fn assign(
     previous: &Register,
     cell: Cell,
 ) -> Result<(), String> {
+    let dot = reserve_dots(c, 1)?.next().ok_or("导入操作序号耗尽")?;
+    assign_reserved(c, key, playlist, previous, cell, dot)
+}
+fn assign_reserved(
+    c: &Connection,
+    key: &str,
+    playlist: &str,
+    previous: &Register,
+    cell: Cell,
+    dot: Dot,
+) -> Result<(), String> {
     let next = runtime(c, "revision")?
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0)
@@ -512,7 +525,7 @@ fn assign(
             }
         }
     }
-    let dot = next_dot(c)?;
+
     let mut seen = previous.seen.clone();
     seen.insert(&dot);
     write(
@@ -538,9 +551,10 @@ pub fn seed(
         || name.trim().is_empty()
         || name.chars().count() > 80
         || rows.is_empty()
-        || rows.len() > 5000
         || !valid_import_source(source)
-        || rows.iter().any(|r| r.order >= 5000 || !valid_song(&r.song))
+        || rows
+            .iter()
+            .any(|r| r.order > u32::MAX as usize || !valid_song(&r.song))
         || rows.iter().map(|r| r.order).collect::<BTreeSet<_>>().len() != rows.len()
     {
         return Err("导入内容无效".into());
@@ -551,7 +565,7 @@ pub fn seed(
         params![playlist, name.trim()],
     )
     .map_err(err)?;
-    for row in rows {
+    for (row, dot) in rows.iter().zip(reserve_dots(c, rows.len())?) {
         let key = deterministic_id(playlist, row.order);
         let old = read(c, &key)?;
         if !old.values.is_empty() {
@@ -566,12 +580,13 @@ pub fn seed(
             deleted: false,
             legacy: false,
         };
-        assign(
+        assign_reserved(
             c,
             &key,
             playlist,
             &old,
             Cell::Value(serde_json::to_value(v).map_err(err)?),
+            dot,
         )?;
     }
     tx.commit().map_err(err)
@@ -600,7 +615,7 @@ pub fn bind(c: &Connection, playlist: &str, changes: &[Change]) -> Result<(), St
     if !exists {
         return Err("歌单已删除，请重新打开".into());
     }
-    for change in changes {
+    for (change, dot) in changes.iter().zip(reserve_dots(c, changes.len())?) {
         if !valid_track(&change.track) || !matches!(change.mode.as_str(), "automatic" | "manual") {
             return Err("歌曲来源不完整，请重新匹配".into());
         }
@@ -629,12 +644,13 @@ pub fn bind(c: &Connection, playlist: &str, changes: &[Change]) -> Result<(), St
         v.track = Some(change.track.clone());
         v.mode = Some(change.mode.clone());
         v.legacy = false;
-        assign(
+        assign_reserved(
             c,
             &change.entry_id,
             playlist,
             &old,
             Cell::Value(serde_json::to_value(v).map_err(err)?),
+            dot,
         )?;
     }
     project(c)?;
@@ -680,13 +696,13 @@ pub fn migrate_archive(c: &Connection, playlist: &str) -> Result<(), String> {
     if !valid_import_source(source) {
         return Ok(());
     }
-    let Some(rows) = value["rows"].as_array().filter(|r| r.len() <= 5000) else {
+    let Some(rows) = value["rows"].as_array() else {
         return Err("旧导入资料无效".into());
     };
     let tx = c.unchecked_transaction().map_err(err)?;
     for (index, row) in rows.iter().enumerate() {
         let order = row["order"].as_u64().map(|v| v as usize).unwrap_or(index);
-        if order >= 5000 {
+        if order > u32::MAX as usize {
             continue;
         }
         let Ok(song) = serde_json::from_value::<Song>(row["song"].clone()) else {
@@ -1085,6 +1101,44 @@ mod tests {
         assert_eq!(saved.source_id, rows[0].song.source_id);
     }
 
+    #[test]
+    fn apple_large_playlist_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Connection::open(dir.path().join("imports.sqlite")).unwrap();
+        crate::infrastructure::migrations::migrate(&source).unwrap();
+        let rows: Vec<_> = (0..6001)
+            .map(|order| SeedRow {
+                order,
+                song: song(&format!("曲目{order}")),
+            })
+            .collect();
+        seed(&source, LIST, "测试", "apple", &rows).unwrap();
+        let saved = list(&source, LIST).unwrap();
+        assert_eq!(saved.len(), 6001);
+        assert_eq!(saved[6000].song.title, "曲目6000");
+        let first = read(&source, &saved[0].entry_id)
+            .unwrap()
+            .values
+            .remove(0)
+            .dot;
+        let last = read(&source, &saved[6000].entry_id)
+            .unwrap()
+            .values
+            .remove(0)
+            .dot;
+        assert_eq!(first.actor, last.actor);
+        assert_eq!((first.seq, last.seq), (1, 6001));
+        // An interrupted batch must not reuse any dot on retry, even after a restart.
+        let tx = source.unchecked_transaction().unwrap();
+        let unused = reserve_dots(&source, 20).unwrap().next().unwrap();
+        tx.rollback().unwrap();
+        drop(source);
+        let recovered = Connection::open(dir.path().join("imports.sqlite")).unwrap();
+        let next = reserve_dots(&recovered, 1).unwrap().next().unwrap();
+        assert_eq!(unused.seq, 6002);
+        assert_ne!(unused.actor, next.actor);
+        assert_eq!(next.seq, 1);
+    }
     #[test]
     fn spotify_import_uses_existing_archive_and_sync_registers() {
         let source = db();

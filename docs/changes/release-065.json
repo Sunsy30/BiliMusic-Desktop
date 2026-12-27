@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "统一各平台 0.6.5 正式版的版本号。",
+  "detail": "各平台从构建 1 开始，同步 Android 和 iOS 的安装版本号、桌面与鸿蒙的 Rust 锁文件及插件兼容清单。"
+}

@@ -1,7 +1,15 @@
 //! Installer plans are created by trusted release checks, never by frontend URLs.
-use super::updates::{self, DownloadPackage, UpdateRelease};
-use std::{path::PathBuf, time::Duration};
+use super::{
+    storage_governance::{cache_directory_exists, cache_file_exists},
+    updates::{self, DownloadPackage, UpdateRelease},
+};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tauri::{Manager, State, ipc::Channel};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 #[derive(Default)]
 pub struct UpdateState(Mutex<Session>);
@@ -42,6 +50,17 @@ impl Progress {
     }
 }
 impl UpdateState {
+    pub(crate) async fn clear_cache(&self, cache_dir: &Path) -> Result<(), String> {
+        let session = self
+            .0
+            .try_lock()
+            .map_err(|_| "正在检查或下载更新，请稍后再清理")?;
+        if session.path.is_some() {
+            return Err("已下载的安装包正在等待安装，暂时无法清理".into());
+        }
+        clean_installers(cache_dir, InstallerCleanup::Manual).await
+    }
+
     pub async fn check(&self, app: &tauri::AppHandle) -> Result<UpdateRelease, String> {
         let mut session = self.0.try_lock().map_err(|_| "更新操作正在进行，请稍候")?;
         if session.bytes.is_some() || session.path.is_some() {
@@ -131,6 +150,51 @@ impl UpdateState {
         Ok(release)
     }
 }
+
+enum InstallerCleanup {
+    Manual,
+    BeforeDownload,
+}
+
+// Both callers hold the update session. A bad directory must stop a write,
+// but failure to prune an old installer must not block a new download.
+async fn clean_installers(cache_dir: &Path, mode: InstallerCleanup) -> Result<(), String> {
+    let cache_dir = cache_dir.to_owned();
+    tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let folder = cache_dir.join("updates");
+        if !cache_directory_exists(&cache_dir)? || !cache_directory_exists(&folder)? {
+            return Ok(());
+        }
+        let result = remove_stale_installers(&folder);
+        if matches!(mode, InstallerCleanup::Manual) {
+            result?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "清理更新缓存任务中断")?
+    .map_err(|_| "无法清理更新缓存，请稍后重试".to_owned())
+}
+
+fn remove_stale_installers(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".apk")) else {
+            continue;
+        };
+        if let Ok(uuid) = uuid::Uuid::parse_str(id)
+            && uuid.get_version_num() == 4
+            && uuid.get_variant() == uuid::Variant::RFC4122
+            && uuid.to_string() == id
+            && cache_file_exists(&entry.path())?
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn valid_request(session: &Session, id: &str) -> Result<(), String> {
     if session
         .release
@@ -248,26 +312,26 @@ pub async fn app_download_update(
     match plan {
         Plan::Android(package) => {
             let data = download_apk(package, &on_progress).await?;
-            let folder = app
+            let cache_dir = app
                 .path()
                 .app_cache_dir()
-                .map_err(|_| "无法读取更新缓存目录")?
-                .join("updates");
+                .map_err(|_| "无法读取更新缓存目录")?;
+            clean_installers(&cache_dir, InstallerCleanup::BeforeDownload).await?;
+            let folder = cache_dir.join("updates");
             tokio::fs::create_dir_all(&folder)
                 .await
                 .map_err(|_| "无法创建更新缓存")?;
-            // Cache only one installer; stale sessions cannot select an old file.
-            if let Ok(mut entries) = tokio::fs::read_dir(&folder).await {
-                while let Ok(Some(entry)) = entries.next_entry().await {
-                    if entry.path().extension().is_some_and(|ext| ext == "apk") {
-                        let _ = tokio::fs::remove_file(entry.path()).await;
-                    }
-                }
-            }
             let path = folder.join(format!("{request_id}.apk"));
-            tokio::fs::write(&path, &data)
+            let mut file = tokio::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path)
+                .await
+                .map_err(|_| "无法创建安装包文件")?;
+            file.write_all(&data)
                 .await
                 .map_err(|_| "无法保存安装包，请检查可用空间")?;
+            file.flush().await.map_err(|_| "无法完成安装包写入")?;
             // Statistics are best effort and include successful app downloads only.
             let package = package.clone();
             tauri::async_runtime::spawn(record_download(
@@ -399,6 +463,75 @@ async fn record_download(version: String, platform: String, source: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn clear_cache_preserves_in_use_and_unrelated_installers() {
+        let root = tempfile::tempdir().unwrap();
+        let updates = root.path().join("updates");
+        let state = UpdateState::default();
+        state.clear_cache(root.path()).await.unwrap();
+        assert!(!updates.exists());
+        fs::create_dir(&updates).unwrap();
+        let installer = updates.join(format!("{}.apk", uuid::Uuid::new_v4()));
+        let unrelated = updates.join("personal.apk");
+        let nested = updates.join("nested");
+        fs::create_dir(&nested).unwrap();
+        let nested = nested.join(format!("{}.apk", uuid::Uuid::new_v4()));
+        for path in [&installer, &unrelated, &nested] {
+            fs::write(path, "apk").unwrap();
+        }
+        let mut session = state.0.lock().await;
+        assert!(state.clear_cache(root.path()).await.is_err());
+        session.path = Some(installer.clone());
+        drop(session);
+        assert!(state.clear_cache(root.path()).await.is_err());
+        assert!(installer.exists());
+        state.0.lock().await.path = None;
+        state.clear_cache(root.path()).await.unwrap();
+        assert!(!installer.exists());
+        assert!(unrelated.exists());
+        assert!(nested.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn clear_cache_does_not_follow_an_updates_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let installer = other.path().join(format!("{}.apk", uuid::Uuid::new_v4()));
+        fs::write(&installer, "private").unwrap();
+        std::os::unix::fs::symlink(other.path(), root.path().join("updates")).unwrap();
+        assert!(
+            UpdateState::default()
+                .clear_cache(root.path())
+                .await
+                .is_err()
+        );
+        assert!(
+            clean_installers(root.path(), InstallerCleanup::BeforeDownload)
+                .await
+                .is_err()
+        );
+        fs::remove_file(root.path().join("updates")).unwrap();
+        fs::create_dir(root.path().join("updates")).unwrap();
+        let link = root
+            .path()
+            .join("updates")
+            .join(installer.file_name().unwrap());
+        std::os::unix::fs::symlink(&installer, &link).unwrap();
+        assert!(
+            UpdateState::default()
+                .clear_cache(root.path())
+                .await
+                .is_err()
+        );
+        clean_installers(root.path(), InstallerCleanup::BeforeDownload)
+            .await
+            .unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(fs::read_to_string(installer).unwrap(), "private");
+    }
+
     #[test]
     fn corrupt_or_truncated_apk_never_reaches_installer() {
         let bytes = b"test apk";

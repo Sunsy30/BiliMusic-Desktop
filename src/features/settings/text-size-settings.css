@@ -77,9 +77,9 @@
   background: var(--ui-button-surface, var(--panel));
 }
 
-.text-size-setting-large .text-size-controls .ui-btn:hover {
+@media (hover: hover) and (pointer: fine) { .text-size-setting-large .text-size-controls .ui-btn:hover {
   border-color: var(--cyan);
-}
+} }
 
 .text-size-setting-large .text-size-custom input {
   min-height: var(--large-target);

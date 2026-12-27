@@ -263,6 +263,11 @@ impl PluginRegistry {
     }
 
     pub(super) fn cached_desktop_v4(&self) -> Option<DesktopCatalog> {
+        self.cached_signed_catalog().map(|(catalog, _)| catalog)
+    }
+
+    /// Return the catalog and its verifier from the same accepted trust state.
+    pub(super) fn cached_signed_catalog(&self) -> Option<(DesktopCatalog, [u8; 32])> {
         if self.desktop_memory_fence.lock().ok()?.is_some() {
             return None;
         }
@@ -271,7 +276,7 @@ impl PluginRegistry {
             .ok()??;
         state
             .usable(self.desktop_clock.now(state.observed_at))
-            .map(|accepted| accepted.catalog.clone())
+            .map(|accepted| (accepted.catalog.clone(), state.active.key))
     }
 
     pub(crate) fn executable_authority_time(&self) -> Option<Duration> {

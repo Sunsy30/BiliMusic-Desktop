@@ -40,6 +40,16 @@ function setup(invoke, captureSession = async () => 'native-session') {
   f.hydrate = () => module.exports.hydrateSourceTitles([old.id], {invalidateQueries: async a => f.invalidations.push(a)})
   return f
 }
+test('a restored local file never requests Bilibili source metadata or invalidates library state', async () => {
+  const calls = []
+  const f = setup(async command => calls.push(command))
+  const id = 'local:music:00000000-0000-4000-8000-000000000001'
+  Object.assign(f.state.current, {id, source: {provider: 'local', bvid: id, cid: 1, page: 1}})
+  await f.hydrate()
+  assert.deepEqual(calls, [])
+  assert.equal(f.writes, 0)
+  assert.deepEqual(f.invalidations, [])
+})
 test('fresh database metadata still repairs a stale restored queue without another source fetch', async () => {
   const f = setup(async (command, args) => {
     if (command === 'sync_hydrate_sources') {

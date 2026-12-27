@@ -161,13 +161,9 @@
     transition: none;
   }
 }
-:root[data-list-divider="off"] .library-track,
-:root[data-list-divider="off"] .track-row,
 :root[data-list-divider="off"] .track-table,
+:root[data-list-divider="off"] .table-head,
 :root[data-list-divider="off"] .home-tracks-empty,
-:root[data-list-divider="off"] .queue-list .queue-entry,
-:root[data-list-divider="off"] .queue-list button,
-:root[data-list-divider="off"] .parts-list .video-part-play,
 :root[data-list-divider="off"] .library-view > header,
 :root[data-list-divider="off"] .downloads-view > header,
 :root[data-list-divider="off"] .library-tabs,
@@ -176,12 +172,9 @@
   border-top-color: transparent;
   border-bottom-color: transparent;
 }
-:root[data-list-divider="off"][data-theme="light"] .library-track {
-  border-color: transparent;
-}
-:root[data-layout="mobile"][data-list-divider="off"] .result-card,
-:root[data-layout="mobile"][data-list-divider="off"] .queue-drawer.queue-sheet .queue-entry {
-  border-bottom-color: transparent;
+:root[data-list-divider="off"] :is(.track-row:not(.table-head), .library-track, .video-part-row, .large-track, .queue-list .queue-entry)::before,
+:root[data-layout="mobile"][data-list-divider="off"] .result-card::before {
+  display: none;
 }
 
 :root[data-extension-theme][data-theme-material~="panel"] .explore-landing .explore-card,

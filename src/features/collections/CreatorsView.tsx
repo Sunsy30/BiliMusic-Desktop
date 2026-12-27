@@ -100,6 +100,8 @@ export function CreatorFollow({item}: {readonly item: Collection}) {
       <button
         type="button"
         className="collection-flat-button"
+        data-theme-part="button"
+        data-theme-variant="toolbar"
         disabled={busy}
         aria-label={followed ? '取消关注 UP 主' : '关注 UP 主'}
         onClick={event => {
@@ -227,7 +229,7 @@ export function CreatorsView({
           <h3>{folders.find(f => f.id === selectedFolder)?.name || '关注文件夹'}</h3>
           <div className="collections-heading-actions">
             {!folderId && (
-              <button className="collection-icon" aria-label="返回关注" onClick={() => setGroup('all')}>
+              <button className="collection-icon" data-theme-part="button" data-theme-variant="toolbar" aria-label="返回关注" onClick={() => setGroup('all')}>
                 <ArrowLeft size={18} />
               </button>
             )}
@@ -235,6 +237,7 @@ export function CreatorsView({
               .filter(f => f.id === selectedFolder)
               .map(folder => (
                 <FolderMenu
+                  themeVariant="toolbar"
                   key={folder.id}
                   creator
                   folder={folder}
@@ -406,7 +409,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
     }
   }
   const resumeButton = followed && checkpoint.data && (
-    <button className="creator-resume" disabled={resuming} onClick={() => void resume()}>
+    <button className="creator-resume" data-theme-part="button" data-theme-variant="primary" disabled={resuming} onClick={() => void resume()}>
       {resuming ? <LoaderCircle size={17} className="spin" /> : <Play size={17} fill="currentColor" />}
       <span>{resuming ? '加载中' : '继续播放'}</span>
       <small>{formatDuration(checkpoint.data.positionMs / 1000)}</small>
@@ -432,6 +435,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
         listHeader={loadingVideos && <ListSkeleton label={inputQuery ? '正在搜索这位 UP 主的投稿' : '正在读取投稿'} />}
         listActions={
           <CreatorVideoSort
+            themeVariant="toolbar"
             order={order}
             onChange={sort => {
               resetCreatorVideoPages(client, videoKey(sort))
@@ -503,7 +507,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
         <div className="creator-header-actions">
           {followed && resumeButton}
           {!followed && <CreatorFollow item={item} />}
-          <button className="collection-icon" aria-label="刷新投稿" onClick={() => void result.refetch()}>
+          <button className="collection-icon" data-theme-part="button" data-theme-variant="toolbar" aria-label="刷新投稿" onClick={() => void result.refetch()}>
             <RefreshCw size={18} />
           </button>
           {followed && <CreatorActions item={saved.data!.items.find(value => value.bvid === item.bvid)!} folders={(saved.data?.folders || []).filter(f => f.scope === 'creators')} />}

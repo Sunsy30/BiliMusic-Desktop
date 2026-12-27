@@ -50,7 +50,7 @@ test('manual location centers and highlights the same row after scrolling away a
     offsetWidth: 200,
     classList: {remove() {}, add: t.mock.fn()}
   }
-  const root = {current: {querySelector: selector => (selector === '[data-current-row="track-75"]' ? row : null)}}
+  const root = {current: {querySelector: selector => (selector === '[data-current-row="track-75"]' || selector === '[data-locate-group="BV42"] [data-current-row]' ? row : null)}}
   const locate = hooks.render(() => useLocateCurrentRow(root, true, 'track-75'))
   hooks.commit()
   flush()
@@ -66,6 +66,11 @@ test('manual location centers and highlights the same row after scrolling away a
     Array(2).fill({top: 450, behavior: 'smooth'})
   )
   assert.equal(row.classList.add.mock.callCount(), 2)
+  scroller.scrollTop = 0
+  locate('BV42')
+  flush()
+  assert.equal(scroller.scrollTop, 450)
+  assert.equal(row.classList.add.mock.callCount(), 3)
   hooks.unmount()
 })
 
@@ -84,6 +89,8 @@ test('the locate control is present only for a row in the visible list', t => {
   assert.equal(LocateCurrentButton({playingIndex: -1, onLocate}), null)
   const button = LocateCurrentButton({playingIndex: 0, onLocate})
   assert.equal(button.props['aria-label'], '定位当前播放')
+  assert.equal(button.props.className, 'collection-icon locate-current-button')
+  assert.equal(LocateCurrentButton({playingIndex: 0, onLocate, className: 'inline-action'}).props.className, 'collection-icon locate-current-button inline-action')
   button.props.onClick({type: 'click'})
   button.props.onClick({type: 'click'})
   assert.deepEqual(

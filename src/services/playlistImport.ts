@@ -126,7 +126,7 @@ export async function bootPlaylistImport() {
         req.onerror = () => reject(req.error ?? new Error('读取导入任务失败'))
       })
       db.close()
-      if (saved && saved.scope === scope && Array.isArray(saved.rows) && saved.rows.length <= 5000 && epoch === accountEpoch()) {
+      if (saved && saved.scope === scope && Array.isArray(saved.rows) && epoch === accountEpoch()) {
         saved.rows.forEach((row, index) => {
           row.order ??= index
         })
@@ -593,8 +593,9 @@ async function saveMatched(job: ImportJob, signal: AbortSignal, epoch: number) {
     activeWrites--
     pendingCommits.delete(barrier)
   }
+  const updated = new Map(snapshot.entries.map(entry => [entry.entryId, entry]))
   for (const row of job.rows) {
-    const entry = snapshot.entries.find(e => e.entryId === row.entry?.entryId)
+    const entry = row.entry && updated.get(row.entry.entryId)
     if (entry) row.entry = entry
   }
   // A pause after the command was sent must still remember that this batch committed.
@@ -648,6 +649,11 @@ export async function runPlaylistImport(retryMissing = false) {
     if (signal.aborted || epoch !== accountEpoch() || usePlaylistImport.getState().job?.id !== job.id) throw abortError()
     await saveMatched(job, signal, epoch)
     const pending = job.rows.filter(row => row.status === 'pending')
+    // Each commit returns the full canonical snapshot. Amortize it on large lists.
+    const interval = Math.min(100, Math.max(10, Math.ceil(job.rows.length / 100)))
+    let hasSaved = job.rows.some(row => row.status === 'saved')
+    let matched = job.rows.filter(row => row.status === 'matched').length
+    let completed = 0
     let next = 0,
       failure: unknown,
       failed = false,
@@ -666,14 +672,18 @@ export async function runPlaylistImport(retryMissing = false) {
           row.chosen = chooseImportMatch(row.song, choices, options)
           row.candidates = []
           row.status = row.chosen ? 'matched' : 'missing'
+          if (row.chosen) matched++
           row.message = row.chosen ? undefined : '暂未找到合适版本'
           publish(job)
           // Serialize writes while network requests from other workers continue.
           writes = writes.then(async () => {
-            if (!job.rows.some(row => row.status === 'saved') || job.rows.filter(row => row.status === 'matched').length >= 10) await saveMatched(job, signal, epoch)
+            if (matched && (!hasSaved || matched >= interval)) {
+              await saveMatched(job, signal, epoch)
+              hasSaved = job.rows.some(row => row.status === 'saved')
+              matched = job.rows.filter(row => row.status === 'matched').length
+            } else if (++completed % interval === 0) checkpoint(job)
           })
           await writes
-          if (job.rows.filter(row => row.status !== 'pending').length % 10 === 0) checkpoint(job)
         }
       } catch (error) {
         if (!signal.aborted) {

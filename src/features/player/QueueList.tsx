@@ -32,7 +32,7 @@ export function QueueList(props: QueueListProps) {
   if (occurrences)
     return props.visible ? (
       <div className="queue-list" data-virtual-scroll="">
-        <EntryList key={occurrences.queueId} queue={occurrences} sorting={props.sorting} locateHost={props.locateHost} />
+        <EntryList key={occurrences.queueId} queue={occurrences} sorting={props.sorting} locateHost={props.locateHost} themeVariant="toolbar" />
       </div>
     ) : null
   return <QueueListLifetime key={key} {...props} />
@@ -92,6 +92,7 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
         createPortal(
           <LocateCurrentButton
             className="inline-action"
+            themeVariant="toolbar"
             playingIndex={playingIndex}
             onLocate={() => {
               if (activeFolder && !activeExpanded) setGroupOpen(activeGroup.key, true)
@@ -120,7 +121,7 @@ function QueueVideo({id, tracks, activeId, expanded, onToggle, index, count, sta
   const ids = tracks.map(track => track.id)
   return (
     <div className="queue-video" data-queue-block={first.id}>
-      <div className="queue-entry queue-video-heading playing-row" onContextMenu={startDrag ? undefined : menu.onContextMenu} data-current-row={!expanded && activeId ? id : undefined}>
+      <div className="queue-entry queue-video-heading playing-row" data-theme-part="track-row" onContextMenu={startDrag ? undefined : menu.onContextMenu} data-current-row={!expanded && activeId ? id : undefined}>
         <button type="button" className="queue-row-main" aria-current={!expanded && activeId ? 'true' : undefined} onClick={playbackClick(() => void usePlayerStore.getState().play(first), '.queue-row-number')}>
           <span className="queue-row-number">{!expanded && activeId ? <PlayingMark /> : index + 1}</span>
           <strong>{title}</strong>
@@ -173,7 +174,15 @@ function QueueTrack({
   }, [observe, track, pages])
   const play = () => void usePlayerStore.getState().play(track)
   return (
-    <div ref={ref} className={`queue-entry queue-track-row playing-row${child ? ' queue-part-row' : ''}`} data-current-row={active ? track.id : undefined} data-queue-block={child ? undefined : track.id} data-queue-part={child ? track.id : undefined} onContextMenu={startDrag ? undefined : menu.onContextMenu}>
+    <div
+      ref={ref}
+      className={`queue-entry queue-track-row playing-row${child ? ' queue-part-row' : ''}`}
+      data-theme-part="track-row"
+      data-current-row={active ? track.id : undefined}
+      data-queue-block={child ? undefined : track.id}
+      data-queue-part={child ? track.id : undefined}
+      onContextMenu={startDrag ? undefined : menu.onContextMenu}
+    >
       <button type="button" className="queue-row-main" aria-current={active ? 'true' : undefined} aria-label={`播放 ${title}`} onClick={playbackClick(play, '.queue-row-number')}>
         <span className="queue-row-number">{active ? <PlayingMark /> : label}</span>
         <strong className="queue-track-title">

@@ -1,3 +1,4 @@
+import {isLocalTrackId} from '../../domain/track'
 import type {ReactElement, ReactNode} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {Heart, ListMusic, ListOrdered, Pause, Play, Repeat1, Repeat2, Shuffle, SkipBack, SkipForward, Volume2, Captions, ChevronDown} from '../../shared/icons'
@@ -9,6 +10,8 @@ import type {PlaybackChapter} from '../../domain/playbackChapters'
 import {PlaybackProgressBar} from './PlayerProgress'
 
 export type {VisualHostCallbacks} from '../visual/controlRegistry'
+
+type ControlThemeVariant = 'ghost' | 'plain' | 'playback'
 
 type HostControlProps = {
   readonly control: string
@@ -23,7 +26,7 @@ type HostControlProps = {
   readonly slotControl?: string
   readonly primarySlot?: boolean
   readonly plainSlot?: boolean
-  readonly themeVariant?: 'ghost' | 'plain'
+  readonly themeVariant?: ControlThemeVariant
   readonly inert?: boolean
 }
 
@@ -74,7 +77,7 @@ function IconButton({
   mountId?: string
   control?: string
   slotControl?: string
-  themeVariant?: 'ghost' | 'plain'
+  themeVariant?: ControlThemeVariant
   inert?: boolean
   children: ReactNode
 }>) {
@@ -127,7 +130,7 @@ function modeDescriptor(shuffled: boolean, repeat: VisualPlaybackRepeatMode) {
 
 function CoverControl({current, mountId}: Readonly<{current: CurrentTrack; mountId?: string}>) {
   return (
-    <span className="visual-host-cover" data-visual-mount={mountId} data-visual-control="cover" data-visual-binding="cover" aria-hidden="true">
+    <span className="visual-host-cover" data-theme-part="cover-frame" data-visual-mount={mountId} data-visual-control="cover" data-visual-binding="cover" aria-hidden="true">
       <Artwork src={current?.coverUrl} adaptAspect />
     </span>
   )
@@ -199,7 +202,8 @@ export function VisualHostProgress({compact = false, chapters, endControl, param
       sessionKey={sessionKey}
       getSessionKey={getSessionKey}
       onSeek={onSeek}
-      chapters={chapters}
+      // Keep the progress.track styling hook even without live chapters.
+      chapters={chapters ?? (playback.preview ? [] : undefined)}
       endControl={endControl}
       ariaLabel={label}
       focus={spec?.focus}
@@ -274,7 +278,7 @@ type ControlRenderContext = {
   readonly mountId?: string
   readonly slotControl?: string
   readonly primarySlot?: boolean
-  readonly themeVariant: 'ghost' | 'plain'
+  readonly themeVariant: ControlThemeVariant
   readonly inert: boolean
 }
 
@@ -479,6 +483,7 @@ export function VisualHostControl({control, callbacks = {}, compact = false, par
   if (spec.id === 'volume') return <VisualHostVolume compact={compact} params={params} guard={guard} authorized={authorized} mountId={mountId} />
   const normalized = normalizeHostControlParams(spec.id, params)
   const current = playback.state.current
+  if (spec.id === 'favorite' && isLocalTrackId(current?.id)) return <></>
   const status = playback.state.status
   const active = activeStatus(status)
   let baseClassName = 'ui-btn ui-btn-ghost visual-host-control'

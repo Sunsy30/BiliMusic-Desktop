@@ -10,11 +10,8 @@ export function OverlayRoot({mode = 'dialog', className = '', children, ...props
     </div>
   )
 }
-export function Dialog(props: Panel) {
-  return <section role="dialog" aria-modal="true" {...props} data-material-role="overlay" data-ui-panel="dialog" data-theme-part="menu" data-theme-variant="sheet" />
-}
-export function Sheet(props: Panel) {
-  return <section role="dialog" aria-modal="true" {...props} data-material-role="overlay" data-ui-panel="sheet" data-theme-part="menu" data-theme-variant="sheet" />
+export function Dialog({mode = 'dialog', ...props}: Panel & {readonly mode?: 'dialog' | 'sheet'}) {
+  return <section role="dialog" aria-modal="true" {...props} data-material-role="overlay" data-ui-panel={mode} data-theme-part="menu" data-theme-variant="sheet" />
 }
 export function PageFrame(props: Panel) {
   return <section {...props} data-material-role="canvas" data-ui-page="" />

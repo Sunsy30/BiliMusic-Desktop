@@ -170,6 +170,8 @@ test('home and market serve the new plugin sections with versioned assets', asyn
     const market = await (await fetch(`${url}/plugins`)).text()
     assert.match(market, /清晰区分官方与社区来源，附维护者、源码仓库与独立反馈入口/)
     assert.match(market, /id="plugin-developer"[^>]* hidden>/)
+    assert.ok(market.includes('<h2 id="plugin-developer-title">插件投稿指南</h2>'))
+    assert.ok(market.includes('href="https://github.com/licpp/BiliMusic-Plugins/blob/main/SUBMITTING.md#准备-pr">查看投稿步骤'))
     assert.match(market, /官方推荐用 Vite 直接生成 <code>\.bmplugin<\/code>/)
     assert.match(market, /data-copy-command/)
     for (const field of ['sort', 'category', 'platform']) assert.ok(market.includes(`id="plugin-${field}" name="${field}"`))
@@ -180,8 +182,8 @@ test('home and market serve the new plugin sections with versioned assets', asyn
       [home, 'style.css?v=plugin-tabs-3', /\.plugin-command-tablist/],
       [home, 'app.js?v=mirrors-5', /plugin-command-tabs\.js\?v=1/],
       [market, 'style.css?v=contributors-3', /\.command-copy/],
-      [market, 'plugins.css?v=8', /\.plugin-ownership-badge/],
-      [market, 'plugins.js?v=10', /plugin-community-note/]
+      [market, 'plugins.css?v=9', /\.plugin-ownership-badge/],
+      [market, 'plugins.js?v=11', /plugin-community-note/]
     ]) {
       assert.ok(page.includes(`"/${asset}"`), asset)
       const response = await fetch(`${url}/${asset}`)
@@ -270,6 +272,24 @@ test('plugin pages and published files use their respective static routes and ca
     assert.equal(desktop.headers.get('content-type'), 'application/octet-stream')
     assert.match(desktop.headers.get('cache-control') || '', /immutable/)
     assert.deepEqual(Buffer.from(await desktop.arrayBuffer()), desktopPackage)
+
+    const preview = `previews/v1/${'b'.repeat(64)}/${hash}.json`
+    const asset = `previews/v1/assets/${hash}.bin`
+    for (const name of [preview, asset, 'previews/v1/assets/private.bin', preview + '.bak', preview.replace('v1/', 'v2/')]) {
+      await mkdir(resolve(directory, dirname(name)), {recursive: true})
+      await writeFile(resolve(directory, name), name === preview ? '{}' : desktopPackage)
+      const response = await fetch(`${url}/plugin-registry/${name}`)
+      if (name === preview) {
+        assert.equal(response.status, 200)
+        assert.equal(response.headers.get('cache-control'), 'no-cache')
+        assert.deepEqual(await response.json(), {})
+      } else if (name === asset) {
+        assert.equal(response.status, 200)
+        assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+        assert.match(response.headers.get('cache-control'), /immutable/)
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), desktopPackage)
+      } else assert.equal(response.status, 404)
+    }
 
     const trustFile = resolve(directory, 'trust-desktop.json')
     const trustUrl = `${url}/plugin-registry/trust-desktop.json`

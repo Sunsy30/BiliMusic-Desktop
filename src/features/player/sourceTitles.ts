@@ -2,7 +2,7 @@ import {withTrackTitle} from '../../domain/sourceTitle'
 import {sourceTrack} from '../../domain/importedPresentation'
 import type {ImportedEntry} from '../../domain/importedEntry'
 import {toTrack} from '../../services/collectionTrack'
-import type {Track} from '../../domain/track'
+import {isLocalTrackId, type Track} from '../../domain/track'
 import {invoke} from '@tauri-apps/api/core'
 import type {QueryClient} from '@tanstack/react-query'
 import {usePlayerStore} from './playerStore'
@@ -18,6 +18,7 @@ export async function hydrateSourceTitles(ids: string[], client: QueryClient, ca
     now = Date.now()
   const pending: string[] = []
   for (const id of new Set(ids)) {
+    if (isLocalTrackId(id)) continue
     const key = `${epoch}:${id}`
     if (!cacheOnly && (attempted.get(key) || 0) > now - 300_000) continue
     if (!cacheOnly) attempted.set(key, now)
@@ -25,6 +26,7 @@ export async function hydrateSourceTitles(ids: string[], client: QueryClient, ca
     if (pending.length === 50) break
   }
   if (attempted.size > 1000) for (const [key, time] of attempted) if (time < now - 300_000) attempted.delete(key)
+  if (!pending.length) return
   let changed = 0
   for (let i = 0; !cacheOnly && i < pending.length && epoch === accountEpoch(); i += 8) {
     try {

@@ -7,9 +7,12 @@
 }
 .list-sort-control>.action-menu-trigger svg { flex:none; }
 .list-sort-control>.action-menu-trigger>:first-child { width:18px;height:18px;color:inherit; }
-.list-sort-control>.action-menu-trigger:is(:hover,[aria-expanded="true"]) {
+.list-sort-control>.action-menu-trigger:is([aria-expanded="true"]) {
   color:var(--cyan);background:color-mix(in srgb,var(--cyan) 7%,transparent);
 }
+@media (hover: hover) and (pointer: fine) { .list-sort-control>.action-menu-trigger:hover {
+  color:var(--cyan);background:var(--line);
+} }
 .list-sort-control>.action-menu-trigger:focus-visible { outline:2px solid var(--cyan);outline-offset:3px; }
 .action-menu-panel.list-sort-menu { position:fixed;z-index:140;width:258px;max-width:calc(100vw - 16px);overflow:auto;padding:7px;background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:0 12px 40px #0005;color:var(--ink); }
 .list-sort-menu button[role="menuitemradio"] {

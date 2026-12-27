@@ -1,3 +1,4 @@
+import {CollectionDialog} from '../../src/shared/CollectionDialog'
 import {useLayoutEffect, useState} from 'react'
 import {ActionMenu} from '../../src/shared/ActionMenu'
 import {SegmentedTabs} from '../../src/shared/SegmentedTabs'
@@ -120,3 +121,92 @@ import '../../src/styles/safe-area.css'
 
 import {ViewportProvider} from '../../src/shared/ViewportProvider'
 import '../../src/shared/viewport.css'
+
+function NavigationPreview() {
+  useLayoutEffect(() => {
+    document.documentElement.dataset.layout = 'mobile'
+  }, [])
+  return (
+    <button type="button" className="rail-button">
+      音乐库
+    </button>
+  )
+}
+export const Navigation = {render: NavigationPreview}
+
+function DialogPreview({mode}: {readonly mode: 'light' | 'dark'}) {
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = mode
+    root.dataset.layout = 'desktop'
+    const controller = createExtensionTheme(root, document)
+    const theme = {...glass, light: {...glass.light, danger: '#5a130f'}, dark: {...glass.dark, danger: '#ffc1bb'}}
+    controller.apply({plugin: 'preview.glass', version: '1.0.0', theme: {id: 'glass', document: theme, assets: {}}}, false, true)
+    return () => controller.clear()
+  }, [mode])
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(installWindowShortcuts, [])
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        编辑搭配
+      </button>
+      <button type="button" className="ui-btn ui-btn-danger">
+        普通操作
+      </button>
+      {open && (
+        <CollectionDialog title="放弃未保存的修改？" presentation="auto" trusted onClose={() => setOpen(false)}>
+          <button type="button" className="ui-btn ui-btn-danger">
+            放弃修改
+          </button>
+        </CollectionDialog>
+      )}
+    </>
+  )
+}
+export const ResponsiveDialog = {render: () => <DialogPreview mode="light" />}
+export const DarkDialog = {render: () => <DialogPreview mode="dark" />}
+
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {SearchField} from '../../src/features/search/SearchField'
+import '../../src/styles/search-suggestions.css'
+import '../../src/shared/video-result.css'
+
+function SearchLayerPreview() {
+  const [query, setQuery] = useState('')
+  const [client] = useState(() => {
+    const cache = new QueryClient()
+    cache.setQueryData(['search-suggestions', '音乐'], ['音乐现场', '音乐合集', '音乐推荐'])
+    return cache
+  })
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.layout = 'desktop'
+    root.dataset.theme = 'dark'
+    const theme = createExtensionTheme(root, document)
+    theme.apply({plugin: 'preview.glass', version: '1', theme: {id: 'glass', document: glass, assets: {}}}, false, true)
+    return () => theme.clear()
+  }, [])
+  return (
+    <QueryClientProvider client={client}>
+      <div className="stage-route-frame">
+        <form className="topbar searching">
+          <span>搜索</span>
+          <SearchField value={query} focused history={['历史记录', '上次搜索']} onFocus={() => {}} onBlur={() => {}} onChange={setQuery} onSearch={setQuery} onClear={() => setQuery('')} onClearHistory={async () => {}} />
+        </form>
+        <div className="stage-scroll">
+          <section className="search-results video-result-layout">
+            <button className="video-result-play" type="button">
+              <span className="video-result-cover">
+                <span className="video-result-duration">03:20</span>
+              </span>
+              测试视频
+            </button>
+          </section>
+        </div>
+      </div>
+    </QueryClientProvider>
+  )
+}
+
+export const SearchLayer = {render: () => <SearchLayerPreview />}

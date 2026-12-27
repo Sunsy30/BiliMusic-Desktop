@@ -1,5 +1,5 @@
 import type {QueryClient} from '@tanstack/react-query'
-import type {Track} from '../../domain/track'
+import {isLocalTrack, type Track} from '../../domain/track'
 import type {LyricCandidate} from '../../domain/lyrics'
 import {candidateLines} from '../../domain/lrc'
 import {accountEpoch} from '../../services/accountScope'
@@ -18,6 +18,7 @@ export async function saveTrackLyrics(track: Track, candidate: LyricCandidate, u
   const pair = await saveLyricsWithMetadata(track.id, candidate, lines, metadata, version)
   if (epoch !== accountEpoch()) return
   usePlayerStore.getState().updateTrack(pair.track)
+  if (isLocalTrack(track)) return pair.stored
   for (const key of ['library', 'playlists', 'playlist-tracks', 'home-recent']) void client.invalidateQueries({queryKey: [key]})
   return pair.stored
 }

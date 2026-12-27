@@ -2,10 +2,10 @@
 //! thread. Dropping or saturating this cache must not block image delivery.
 use super::{CACHE_TTL, ImageKey, Partition, inspect};
 use crate::infrastructure::storage_governance::{
-    ARTWORK_CACHE_LIMIT_BYTES, StorageReclaimer, StorageState, WriteClass,
-    plugin_artwork_cache_path,
+    ARTWORK_CACHE_LIMIT_BYTES, StorageReclaimer, StorageState, WriteClass, cache_directory_exists,
+    cache_file_exists, plugin_artwork_cache_path,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -22,6 +22,7 @@ enum Job {
     Write(ImageKey, Vec<u8>, Arc<Partition>),
     Retire([u8; 32]),
     Reclaim(u64, SyncSender<ReclaimStats>),
+    Clear(oneshot::Sender<Result<(), String>>),
 }
 struct DiskInner {
     queue: SyncSender<Job>,
@@ -65,6 +66,35 @@ pub(super) struct MediaDisk {
     reclaimer: OnceLock<Arc<DiskReclaimer>>,
 }
 impl MediaDisk {
+    pub(super) async fn clear_cache(
+        &self,
+        dir: PathBuf,
+        governance: StorageState,
+    ) -> Result<(), String> {
+        const UNAVAILABLE: &str = "无法访问插件封面缓存";
+        // The broker is normally started lazily. A user may clear yesterday's
+        // cache before opening a plugin in this session.
+        if self.inner.get().is_none() {
+            let root = dir.clone();
+            let exists = tokio::task::spawn_blocking(move || database_exists(&root))
+                .await
+                .map_err(|_| UNAVAILABLE)?
+                .map_err(|_| UNAVAILABLE)?;
+            if !exists {
+                return Ok(());
+            }
+            self.configure(dir, governance);
+        }
+        let (tx, rx) = oneshot::channel();
+        self.inner
+            .get()
+            .ok_or(UNAVAILABLE)?
+            .queue
+            .try_send(Job::Clear(tx))
+            .map_err(|_| "插件封面缓存正忙，请稍后重试")?;
+        rx.await.map_err(|_| UNAVAILABLE)?
+    }
+
     pub(super) fn configure(&self, dir: PathBuf, governance: StorageState) {
         let inner = self.inner.get_or_init(|| {
             let (tx, rx) = sync_channel(12);
@@ -77,7 +107,7 @@ impl MediaDisk {
                         return;
                     }
                     let db_path = plugin_artwork_cache_path(&worker_dir);
-                    let Ok(mut connection) = Connection::open(&db_path) else {
+                    let Some(mut connection) = open_cache(&worker_dir, false) else {
                         return;
                     };
                     if init(&connection).is_err() {
@@ -124,6 +154,10 @@ impl MediaDisk {
                                     reclaim(&mut connection, &db_path, needed).unwrap_or_default();
                                 let _ = response.send(stats);
                             }
+                            Job::Clear(response) => {
+                                let result = clear_media(&mut connection, &worker_dir);
+                                let _ = response.send(result);
+                            }
                         }
                     }
                 });
@@ -162,6 +196,84 @@ impl MediaDisk {
         }
     }
 }
+
+fn database_exists(dir: &Path) -> std::io::Result<bool> {
+    if !cache_directory_exists(dir)? {
+        return Ok(false);
+    }
+    let path = plugin_artwork_cache_path(dir);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        cache_file_exists(Path::new(&sidecar))?;
+    }
+    cache_file_exists(&path)
+}
+
+fn open_cache(dir: &Path, read_only: bool) -> Option<Connection> {
+    let exists = database_exists(dir).ok()?;
+    if read_only && !exists {
+        return None;
+    }
+    let flags = if read_only {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::default()
+    };
+    // Resolve OS aliases in the parent (e.g. /var on iOS) before asking
+    // SQLite to reject linked database files.
+    let path = plugin_artwork_cache_path(&dir.canonicalize().ok()?);
+    let db = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW).ok()?;
+    if read_only {
+        db.busy_timeout(std::time::Duration::from_millis(60)).ok()?;
+    }
+    // Never initialize or clear another database found at this path.
+    let recognized: bool = db
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)
+                OR (NOT EXISTS(SELECT 1 FROM sqlite_master
+                               WHERE type IN ('table','trigger','view')
+                                 AND name NOT GLOB 'sqlite_*'
+                                 AND NOT (type='table' AND name='media'))
+                    AND (SELECT group_concat(name, ',') FROM pragma_table_info('media'))
+                        IS 'owner,hash,variant,created,touched,body')",
+            [],
+            |row| row.get(0),
+        )
+        .ok()?;
+    recognized.then_some(db)
+}
+
+pub(crate) fn has_cached_artwork(dir: &Path) -> bool {
+    open_cache(dir, true).is_some_and(|db| {
+        db.query_row("SELECT EXISTS(SELECT 1 FROM media)", [], |row| row.get(0))
+            .unwrap_or(false)
+    })
+}
+
+// Unlike budget reclamation, a manual clear also removes tiny entries and
+// supports old cache databases without automatic page reclamation.
+fn clear_media(db: &mut Connection, dir: &Path) -> Result<(), String> {
+    if !matches!(database_exists(dir), Ok(true)) {
+        return Err("无法访问插件封面缓存".into());
+    }
+    clear_rows(db).map_err(|_| "无法清理插件封面缓存，请稍后重试".to_owned())
+}
+
+fn clear_rows(db: &mut Connection) -> rusqlite::Result<()> {
+    let mode: i64 = db.query_row("PRAGMA auto_vacuum", [], |row| row.get(0))?;
+    let transaction = db.transaction()?;
+    transaction.execute("DELETE FROM media", [])?;
+    if mode == 2 {
+        incremental_vacuum(&transaction)?;
+    }
+    transaction.commit()?;
+    if mode == 0 {
+        db.execute_batch("VACUUM")?;
+    }
+    Ok(())
+}
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -359,6 +471,131 @@ mod tests {
         )
         .unwrap()
             > 0
+    }
+
+    #[tokio::test]
+    async fn clear_cache_processes_queued_writes_and_keeps_worker_usable() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_owned();
+        let path = plugin_artwork_cache_path(&dir);
+        let state = governed(Arc::new(AtomicU64::new(9_000_000)));
+        let disk = MediaDisk::default();
+        assert!(!has_cached_artwork(&dir));
+        disk.clear_cache(dir.clone(), state.clone()).await.unwrap();
+        assert!(!path.exists());
+        disk.configure(dir.clone(), state.clone());
+        let partition = Arc::new(Partition::new("instance"));
+        let key = image_key(partition.owner, "cover", None, Size::Thumbnail);
+        let body = super::super::tests::png(3, 3);
+        disk.put(key, &body, partition.clone());
+        assert_eq!(disk.get(key).await.unwrap(), body);
+        assert!(has_cached_artwork(&dir));
+        disk.put(key, &body, partition.clone());
+        disk.clear_cache(dir.clone(), state).await.unwrap();
+        assert!(!has_cached_artwork(&dir));
+        assert!(disk.get(key).await.is_none());
+        assert!(path.is_file());
+        disk.put(key, &body, partition);
+        assert_eq!(disk.get(key).await.unwrap(), body);
+    }
+
+    #[tokio::test]
+    async fn clear_cache_opens_cold_legacy_database_and_frees_pages() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_owned();
+        let path = plugin_artwork_cache_path(&dir);
+        let mut db = Connection::open(&path).unwrap();
+        init(&db).unwrap();
+        db.execute_batch("PRAGMA auto_vacuum = NONE; VACUUM;")
+            .unwrap();
+        let key = image_key([1; 32], "cover", None, Size::Thumbnail);
+        put(&mut db, key, &[1; 16 * 1024], 1, DISK_BYTES).unwrap();
+        drop(db);
+        let before = file_len(&path);
+        assert!(has_cached_artwork(&dir));
+        let disk = MediaDisk::default();
+        disk.clear_cache(dir.clone(), StorageState::default())
+            .await
+            .unwrap();
+        assert!(!has_cached_artwork(&dir));
+        assert!(file_len(&path) < before);
+        assert_eq!(row_count(&Connection::open(path).unwrap()), 0);
+    }
+
+    #[tokio::test]
+    async fn clear_cache_refuses_an_unrelated_database() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_owned();
+        let path = plugin_artwork_cache_path(&dir);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE media(id TEXT, touched INT); INSERT INTO media VALUES('keep', 0);",
+        )
+        .unwrap();
+        assert!(!has_cached_artwork(&dir));
+        let disk = MediaDisk::default();
+        assert!(
+            disk.clear_cache(dir, StorageState::default())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            db.query_row("SELECT id FROM media", [], |row| row.get::<_, String>(0))
+                .unwrap(),
+            "keep"
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sqlite_master", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn reject_hard_links_to_database_and_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let path = plugin_artwork_cache_path(dir);
+        let other = dir.join("original.sqlite");
+        std::fs::write(&other, b"private").unwrap();
+        for file in [path.clone(), path.with_extension("sqlite-journal")] {
+            std::fs::hard_link(&other, &file).unwrap();
+            assert!(database_exists(dir).is_err());
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn clear_cache_rejects_linked_database_and_sidecars() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_owned();
+        let path = plugin_artwork_cache_path(&dir);
+        let other = dir.join("private.sqlite");
+        let mut db = Connection::open(&other).unwrap();
+        init(&db).unwrap();
+        let key = image_key([1; 32], "cover", None, Size::Thumbnail);
+        put(&mut db, key, &[1; 64], 1, DISK_BYTES).unwrap();
+        symlink(&other, &path).unwrap();
+        let disk = MediaDisk::default();
+        assert!(!has_cached_artwork(&dir));
+        assert!(
+            disk.clear_cache(dir.clone(), StorageState::default())
+                .await
+                .is_err()
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::copy(&other, &path).unwrap();
+        symlink(&other, path.with_extension("sqlite-journal")).unwrap();
+        assert!(
+            disk.clear_cache(dir, StorageState::default())
+                .await
+                .is_err()
+        );
+        assert_eq!(row_count(&db), 1);
     }
 
     #[test]

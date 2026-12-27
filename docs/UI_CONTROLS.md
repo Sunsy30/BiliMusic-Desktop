@@ -30,7 +30,7 @@
 | `CardList` / `CardItem` | `src/shared/Rows.tsx` | 独立卡片列表与卡片行，保留卡片间距 |
 | 布局变量 | `src/styles/global.css` | `--layout-page-inline`、`--layout-row-inline`、`--layout-row-gap`、`--layout-card-gap`、`--layout-group-gap`、行高与尾槽变量；字号直接复用现有 `--text-*` 变量 |
 
-`tests/ui/Rows.stories.tsx` 覆盖全部行型和 `StorageOverviewContent` 的常规、低空间、多卷错误、加载与错误状态。存储空间是首个接入页面，缓存清理仍由 `PlaybackCacheSettings` 负责。
+`tests/ui/Rows.stories.tsx` 覆盖全部行型和 `StorageOverviewContent` 的常规、低空间、多卷错误、加载与错误状态。存储空间使用紧凑行展示占用，缓存按项选择，播放缓存默认不选。两个清理入口共用播放缓存命令，诊断记录经独立查看和确认后才能清空。
 
 ### 固定栏与滚动根（R36）
 

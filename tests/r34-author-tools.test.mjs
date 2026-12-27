@@ -6,7 +6,7 @@ import {request as httpRequest} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {defineEffect, defineLayout, definePreset, defineWidget, VISUAL} from '@bilimusic/plugin-sdk/visual'
 import {analyzeVisualBudget, convertCurve, cubicBezier, evaluateCurveKeys, previewScenario} from '@bilimusic/plugin-sdk/authoring'
 
@@ -324,6 +324,12 @@ test('visual-vite template scaffolds real authoring sources, Vite plugin and off
   for (const file of ['vite.config.ts', 'src/effects/focus.ts', 'vendor/plugin-sdk/visual.mjs', 'vendor/plugin-sdk/authoring.mjs', 'vendor/plugin-tools/dist/vite.mjs', 'vendor/plugin-tools/dist/cli.mjs']) {
     assert.ok((await readFile(join(target, file))).length > 0, file)
   }
+  const tools = JSON.parse(await readFile(join(root, 'packages/plugin-tools/package.json'), 'utf8'))
+  const vendor = JSON.parse(await readFile(join(target, 'vendor/plugin-tools/package.json'), 'utf8'))
+  assert.equal(vendor.version, tools.version)
+  assert.deepEqual(vendor.dependencies, {...tools.dependencies, '@bilimusic/plugin-sdk': 'file:../plugin-sdk'})
+  const theme = await import(pathToFileURL(join(target, 'vendor/plugin-sdk/theme.mjs')).href)
+  assert.equal(typeof theme.validateThemeStyles, 'function')
   await mkdir(join(target, 'node_modules/@bilimusic'), {recursive: true})
   await symlink(join(target, 'vendor/plugin-sdk'), join(target, 'node_modules/@bilimusic/plugin-sdk'), 'dir')
   const source = await readFile(join(target, 'src/effects/focus.ts'), 'utf8')
