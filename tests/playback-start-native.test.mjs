@@ -8,13 +8,22 @@ import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 
 const rows = JSON.parse(await readFile('tests/fixtures/playback-start.json', 'utf8'))
-const policy = row => ({enabled: row.threshold !== null, thresholdSeconds: row.threshold ?? 0, collection: !!row.collection, durationSeconds: row.listed})
+const policy = row => ({enabled: row.threshold !== null, thresholdSeconds: row.threshold ?? 0, collection: !!row.collection, durationSeconds: row.listed ?? 0, introSeconds: row.intro ?? 0})
+const introRows = [
+  {name: 'short video keeps intro floor when resume threshold rejects checkpoint', threshold: 600, duration: 180, position: 42, intro: 42, expected: 42},
+  {name: 'disabled resume keeps intro floor', threshold: null, duration: 180, position: 42, intro: 42, expected: 42},
+  {name: 'rejected checkpoint falls back to intro floor', threshold: 600, duration: 180, position: 85, intro: 42, expected: 42},
+  {name: 'accepted checkpoint longer than intro wins', threshold: 600, duration: 1800, position: 85, intro: 42, expected: 85},
+  {name: 'resume-all keeps intro floor without a checkpoint', threshold: 0, duration: 180, position: 0, intro: 42, expected: 42},
+  {name: 'intro floor beyond actual duration is ignored', threshold: 600, duration: 30, position: 10, intro: 42, expected: 0}
+]
 
 test('Harmony native start policy executes the shared duration and checkpoint cases', async () => {
   const output = await build({entryPoints: ['native/ohos-player/ohos/ResumePolicy.ets'], loader: {'.ets': 'ts'}, bundle: true, write: false, platform: 'node', format: 'cjs'})
   const m = {exports: {}}
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), m, m.exports)
   for (const row of rows) assert.equal(m.exports.playbackStartPosition(row.position, row.duration, row.explicit ? undefined : policy(row)), row.expected, row.name)
+  for (const row of introRows) assert.equal(m.exports.playbackStartPosition(row.position, row.duration, policy(row)), row.expected, row.name)
   assert.equal(m.exports.playbackStartPosition(NaN, 120), 0)
   assert.throws(() => m.exports.playbackStartPosition(85, 0, {enabled: true, thresholdSeconds: 600, collection: false, durationSeconds: 0}), /无法读取视频总时长/)
 })

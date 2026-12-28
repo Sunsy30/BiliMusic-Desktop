@@ -34,7 +34,7 @@ import {playbackPositionScope, readPlaybackCheckpoint, readPlaybackPosition, usa
 import {clearPlaylistProgress, recordPlaylistProgress} from '../../services/playlistProgress'
 import {trackMetadataVersion} from '../../services/trackMetadataCommands'
 import {effectiveTrackBounds, getTrackTrim} from '../../services/trackTrim'
-import {automaticResumePolicy, automaticResumePosition, isCollectionPlayback, normalizeResumeThreshold, shouldResumeVideo, type ResumeThreshold} from './resumePolicy'
+import {automaticResumePolicy, automaticResumePosition, isCollectionPlayback, normalizeResumeThreshold, shouldResumeVideo, withIntroBound, type ResumeThreshold} from './resumePolicy'
 import {preparePlaybackStart} from './playbackStart'
 import {moveQueueTracks, reorderQueueTracks, type QueueReorderScope} from './queueGroups'
 import {replaceSeasonEntry} from './seasonQueue'
@@ -431,10 +431,12 @@ function maybeSkipTrackOutro(trackId: string, seconds: number, duration: number,
   void usePlayerStore.getState().next(true)
   return true
 }
+function introBoundSeconds(trackId: string, durationSeconds: number, allowIntro: boolean) {
+  if (!allowIntro) return 0
+  return effectiveTrackBounds(getTrackTrim(trackId), durationSeconds).introSeconds
+}
 function applyIntroBound(position: number, trackId: string, durationSeconds: number, allowIntro: boolean) {
-  if (!allowIntro) return position
-  const {introSeconds} = effectiveTrackBounds(getTrackTrim(trackId), durationSeconds)
-  return Math.max(position, introSeconds)
+  return Math.max(position, introBoundSeconds(trackId, durationSeconds, allowIntro))
 }
 
 export function updatePlaybackQueue(expected: readonly string[], next: Track[]) {
@@ -1133,9 +1135,10 @@ export const usePlayerStore = create<PlayerState>()(
           const managed = get().occurrences
           let queue = get().queue
           if (!managed && !(local && queue.includes(storedTrack))) queue = queue.some(item => item.id === storedTrack.id) ? queue.map(item => (item.id === storedTrack.id ? storedTrack : item)) : [...queue, storedTrack]
-          let resumePolicy = startAt === undefined ? automaticResumePolicy(get().resumeThresholdSeconds, storedTrack.durationSeconds, isCollectionPlayback(track, get().queue, get().queueSource)) : undefined
-          const allowIntro = startAt === undefined && checkpointAt === undefined
-          let position = applyIntroBound(Number.isFinite(resumeAt) ? Math.max(0, resumeAt) : 0, storedTrack.id, storedTrack.durationSeconds, allowIntro)
+          const allowIntro = checkpointAt === undefined && (startAt === undefined || startAt <= 0)
+          const introSeconds = introBoundSeconds(storedTrack.id, storedTrack.durationSeconds, allowIntro)
+          let resumePolicy = startAt === undefined ? withIntroBound(automaticResumePolicy(get().resumeThresholdSeconds, storedTrack.durationSeconds, isCollectionPlayback(track, get().queue, get().queueSource)), introSeconds) : undefined
+          let position = Math.max(Number.isFinite(resumeAt) ? Math.max(0, resumeAt) : 0, introSeconds)
           resetOutroState()
           const base = get().queueBase ?? queue
           const offline = useOfflinePlayback.getState().offline
@@ -1169,7 +1172,7 @@ export const usePlayerStore = create<PlayerState>()(
           const {gain} = await refreshPlanGain(storedTrack.id, plan.loudnessGainDb, loudness, () => request === playRequest)
           if (request !== playRequest) return
           // Settings may change while the playback URL is resolving.
-          if (resumePolicy) resumePolicy = automaticResumePolicy(get().resumeThresholdSeconds, storedTrack.durationSeconds, resumePolicy.collection)
+          if (resumePolicy) resumePolicy = withIntroBound(automaticResumePolicy(get().resumeThresholdSeconds, storedTrack.durationSeconds, resumePolicy.collection), resumePolicy.introSeconds ?? 0)
           if (desktopSeekRevision !== seekRevision) {
             position = get().progressSeconds
             resumePolicy = undefined

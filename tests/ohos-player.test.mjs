@@ -1079,6 +1079,24 @@ test('Harmony decides resume from prepared media duration and preserves pause/re
   }
 })
 
+test('Harmony keeps a track intro skip when the default resume threshold rejects a short video', async () => {
+  for (const [threshold, listed, position, intro, expected] of [
+    [600, 180, 42, 42, 42],
+    [null, 180, 42, 42, 42],
+    [600, 180, 85, 42, 42],
+    [120, 0, 85, 42, 85]
+  ]) {
+    const h = setup()
+    try {
+      const reply = await h.command('play', {id: 'song', url: 'http://127.0.0.1:1234/media', position, automaticResume: {enabled: threshold !== null, thresholdSeconds: threshold ?? 0, collection: false, durationSeconds: listed, introSeconds: intro}})
+      assert.equal(reply.ok, true)
+      assert.equal(h.player.currentTime, expected * 1000)
+    } finally {
+      await h.plugin.destroy()
+    }
+  }
+})
+
 const nativeTracks = ['A', 'B', 'C'].map((id, i) => ({id, title: id, durationSeconds: 180, source: {provider: 'bilibili', bvid: `BV${id}`, cid: i + 1, page: 1}}))
 const mirror = (tracks = nativeTracks, repeatMode = 'off', version = 1, extra = {}) => ({tracks, repeatMode, version, shuffled: false, accountSession: 'opaque-account', owner: 'webview', ...extra})
 const drain = async () => {
