@@ -177,6 +177,9 @@ test('iOS restores the parts of a video expanded during background queue playbac
 test('iOS background queue receives automatic resume preference changes', async () => {
   const {usePlayerStore: store} = setup()
   await store.getState().playFromList([track('1'), track('2')], '1')
+  assert.equal(iosTest.queues.at(-1)[3], 600)
+  store.getState().setResumeThreshold(0)
+  await Promise.resolve()
   assert.equal(iosTest.queues.at(-1)[3], 0)
   store.getState().setResumeThreshold(null)
   await Promise.resolve()
