@@ -161,15 +161,27 @@ function browserStorage(): Pick<Storage, 'removeItem' | 'setItem'> | undefined {
 }
 
 export function resetExtensionThemeStorage(storage: Pick<Storage, 'removeItem' | 'setItem'> | undefined = browserStorage(), root: HTMLElement | undefined = typeof document !== 'undefined' ? document.documentElement : undefined) {
-  try {
-    storage?.setItem(EXTENSION_THEME_KEY, 'default')
-    storage?.removeItem(EXTENSION_THEME_BOOT_KEY)
-  } catch {
-    // Storage may be blocked in restricted environments; continue cleaning DOM state.
+  let preferenceSaved = false
+  let cacheCleared = false
+  if (storage) {
+    try {
+      storage.setItem(EXTENSION_THEME_KEY, 'default')
+      preferenceSaved = true
+    } catch {
+      // A full store can still allow removal of the boot cache.
+    }
+    try {
+      storage.removeItem(EXTENSION_THEME_BOOT_KEY)
+      cacheCleared = true
+    } catch {
+      // Restricted WebViews may block removal. Still restore the current page.
+    }
   }
-  if (!root) return
-  delete root.dataset.extensionTheme
-  for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  if (root) {
+    delete root.dataset.extensionTheme
+    for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  }
+  return {preferenceSaved, cacheCleared}
 }
 
 export async function enablePluginSafeMode(callInvoke: typeof invoke = invoke, desktop: boolean = isTauri()): Promise<boolean> {
