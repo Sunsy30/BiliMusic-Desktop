@@ -8,7 +8,7 @@ import {installDom, removeDom} from './helpers/jsdom.mjs'
 const dom = installDom()
 globalThis.CustomEvent = dom.window.CustomEvent
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
-dom.window.matchMedia = media => ({media, matches: false})
+dom.window.matchMedia = media => ({media, matches: false, addEventListener() {}, removeEventListener() {}})
 globalThis.isTauri = true
 let invoke = async command => {
   if (command === 'account_session') return 'session'
@@ -41,7 +41,8 @@ globalThis.__r13Dialog = {open: async () => null}
 
 const bundle = await build({
   stdin: {
-    contents: "export * from './src/large-screen/DownloadDialog'; export * from './src/features/downloads/downloadRequest'; export * from './src/services/accountScope'; export * from './src/features/downloads/downloadOptions'; export * from './src/features/downloads/downloadBatch'",
+    contents:
+      "export * from './src/large-screen/DownloadDialog'; export * from './src/features/downloads/DownloadDialog'; export * from './src/features/downloads/downloadRequest'; export * from './src/services/accountScope'; export * from './src/features/downloads/downloadOptions'; export * from './src/features/downloads/downloadBatch'",
     resolveDir: process.cwd()
   },
   bundle: true,
@@ -64,7 +65,7 @@ const bundle = await build({
 })
 const module = {exports: {}}
 new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(module, module.exports, require)
-const {LargeDownloadDialogHost, chooseDownload, clearDownloadRequest, useDownloadRequest, advanceAccountEpoch, downloadOptionsStorageKey, useDownloadBatch} = module.exports
+const {LargeDownloadDialogHost, DownloadDialogHost, chooseDownload, clearDownloadRequest, useDownloadRequest, advanceAccountEpoch, downloadOptionsStorageKey, useDownloadBatch} = module.exports
 
 const track = (cid, title = `歌曲 ${cid}`) => ({
   id: `bilibili:BVtest:${cid}`,
@@ -75,6 +76,7 @@ const track = (cid, title = `歌曲 ${cid}`) => ({
 })
 
 function installInvoke() {
+  const downloads = []
   invoke = async (command, args) => {
     if (command === 'account_session') return 'session'
     if (command === 'playback_queue_read') return {session: 'session', stamp: null, document: null, checkpoint: null}
@@ -96,15 +98,19 @@ function installInvoke() {
         liked: false
       }
     }
-    if (command === 'download_run') return 'completed'
+    if (command === 'download_run') {
+      downloads.push(args.request)
+      return 'completed'
+    }
     return null
   }
+  return downloads
 }
 
-function renderHost() {
+function renderHost(Host = LargeDownloadDialogHost) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}}})
   const container = document.body.appendChild(document.createElement('div'))
-  render(createElement(QueryClientProvider, {client}, createElement(LargeDownloadDialogHost)), {container})
+  render(createElement(QueryClientProvider, {client}, createElement(Host)), {container})
   return {client}
 }
 
@@ -162,20 +168,11 @@ test('large download dialog cancel clears the request when idle', async () => {
 
 test('large download dialog ignores cancel while a download batch is starting', async () => {
   installInvoke()
-  let resolveDirectory
-  const directory = new Promise(resolve => {
-    resolveDirectory = resolve
-  })
-  storeGet = key => (key === 'downloadDirectory' ? directory : Promise.resolve(''))
-  chooseDownload([track(1)])
-  renderHost()
-  await waitFor(() => assert.equal(screen.getByRole('button', {name: '开始下载'}).disabled, false))
-  fireEvent.click(screen.getByRole('button', {name: '开始下载'}))
-  await waitFor(() => assert.equal(screen.getByRole('button', {name: '取消'}).disabled, true))
+  const directory = await startWaitingForDirectory(LargeDownloadDialogHost)
   fireEvent.click(screen.getByRole('button', {name: '取消'}))
   assert.ok(useDownloadRequest.getState().request)
   assert.ok(screen.getByRole('dialog', {name: '下载歌曲'}))
-  resolveDirectory('')
+  directory.resolve('')
   await waitFor(() => assert.equal(screen.getByRole('button', {name: '取消'}).disabled, false))
   assert.ok(useDownloadRequest.getState().request)
 })
@@ -193,6 +190,99 @@ test('large download dialog saves options and clears the request after a success
   assert.deepEqual(JSON.parse(localStorage.getItem(downloadOptionsStorageKey)), {audioId: 30280, exportFormat: 'original'})
   await waitFor(() => assert.equal(useDownloadBatch.getState().busy, false))
 })
+
+const startButton = () => screen.getByRole('button', {name: '开始下载'})
+
+async function startWaitingForDirectory(Host) {
+  const directory = Promise.withResolvers()
+  storeGet = key => (key === 'downloadDirectory' ? directory.promise : Promise.resolve(''))
+  chooseDownload([track(1)])
+  renderHost(Host)
+  await waitFor(() => assert.equal(startButton().disabled, false))
+  fireEvent.click(startButton())
+  await waitFor(() => assert.equal(screen.getByRole('button', {name: '取消'}).disabled, true))
+  return directory
+}
+
+test('large download dialog keeps a real directory failure retryable', async () => {
+  const downloads = installInvoke()
+  const directory = await startWaitingForDirectory(LargeDownloadDialogHost)
+  await act(async () => directory.reject(new Error('directory unavailable')))
+  assert.ok(screen.getByRole('alert').textContent)
+  assert.equal(downloads.length, 0)
+  assert.equal(localStorage.getItem(downloadOptionsStorageKey), null)
+  assert.equal(startButton().disabled, false)
+
+  storeGet = async () => '/retry'
+  fireEvent.click(startButton())
+  await waitFor(() => assert.equal(downloads.length, 1))
+  await waitFor(() => assert.equal(useDownloadBatch.getState().busy, false))
+  assert.equal(downloads[0].targetDirectory, '/retry')
+  assert.equal(useDownloadRequest.getState().request, null)
+})
+
+test('large download dialog closes after a single successful start even when saving preferences fails', async t => {
+  const downloads = installInvoke()
+  chooseDownload([track(1)], '/music')
+  renderHost()
+  await waitFor(() => assert.equal(startButton().disabled, false))
+  const storage = Object.getPrototypeOf(localStorage)
+  const original = storage.setItem
+  let attempts = 0
+  t.mock.method(storage, 'setItem', function (key, value) {
+    if (key !== downloadOptionsStorageKey) return original.call(this, key, value)
+    attempts++
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  fireEvent.click(startButton())
+  await waitFor(() => assert.equal(downloads.length, 1))
+  await waitFor(() => assert.equal(useDownloadBatch.getState().busy, false))
+  assert.equal(attempts, 1)
+  assert.equal(screen.queryByRole('alert')?.textContent, undefined)
+  assert.ok(!screen.queryByRole('dialog'))
+  assert.equal(useDownloadRequest.getState().request, null)
+})
+
+for (const [name, Host] of [
+  ['large', LargeDownloadDialogHost],
+  ['standard', DownloadDialogHost]
+]) {
+  test(name + ' download dialog keeps a newer request and its preferences when an old start succeeds', async () => {
+    const downloads = installInvoke()
+    const directory = await startWaitingForDirectory(Host)
+    const options = JSON.stringify({audioId: 30280, exportFormat: 'original'})
+    localStorage.setItem(downloadOptionsStorageKey, options)
+    act(() => chooseDownload([track(2)], '/second'))
+    const newer = useDownloadRequest.getState().request
+    await act(async () => directory.resolve('/first'))
+    await waitFor(() => assert.equal(downloads.length, 1))
+    await waitFor(() => assert.equal(useDownloadBatch.getState().busy, false))
+    assert.equal(useDownloadRequest.getState().request, newer)
+    assert.equal(localStorage.getItem(downloadOptionsStorageKey), options)
+    await waitFor(() => assert.equal(startButton().disabled, false))
+    fireEvent.click(startButton())
+    await waitFor(() => assert.equal(downloads.length, 2))
+    await waitFor(() => assert.equal(useDownloadBatch.getState().busy, false))
+    assert.deepEqual(
+      downloads.map(item => item.targetDirectory),
+      ['/first', '/second']
+    )
+    assert.equal(downloads[1].exportFormat, 'original')
+    assert.equal(useDownloadRequest.getState().request, null)
+  })
+
+  test(name + ' download dialog ignores an old failure after reopening the same track', async () => {
+    const downloads = installInvoke()
+    const directory = await startWaitingForDirectory(Host)
+    act(() => chooseDownload([track(1)], '/second'))
+    assert.equal(startButton().disabled, false)
+    await act(async () => directory.reject(new Error('old directory unavailable')))
+    assert.equal(screen.queryByRole('alert')?.textContent, undefined)
+    assert.equal(startButton().disabled, false)
+    assert.equal(useDownloadRequest.getState().request.directory, '/second')
+    assert.equal(downloads.length, 0)
+  })
+}
 
 test('account change mid-submit keeps newer options and request intact', async () => {
   installInvoke()
