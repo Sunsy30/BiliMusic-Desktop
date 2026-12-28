@@ -58,9 +58,25 @@ function normalizeOptions(input?: AbortSignal | RequestOptions): RequestOptions 
   if (typeof (input as AbortSignal).aborted === 'boolean' && typeof (input as AbortSignal).addEventListener === 'function') return {signal: input as AbortSignal}
   return input as RequestOptions
 }
+type ListFilters = NonNullable<DirectoryQuery['filters']>
+function orderedFilters(filters: ListFilters) {
+  return filters.map(({key, value}) => ({key, value})).sort((a, b) => a.key.localeCompare(b.key) || a.value.localeCompare(b.value))
+}
+function validFilters(filters: DirectoryQuery['filters']): filters is ListFilters {
+  return Array.isArray(filters) && filters.every(filter => typeof filter?.key === 'string' && typeof filter?.value === 'string')
+}
+// Queue origins retain the list selection, but not the page size used to fetch it.
+export function sameListQuery(a: DirectoryQuery, b: DirectoryQuery): boolean {
+  if (a.directory !== b.directory || a.sort !== b.sort) return false
+  if (a.filters === undefined || b.filters === undefined) return a.filters === b.filters
+  if (!validFilters(a.filters) || !validFilters(b.filters) || a.filters.length !== b.filters.length) return false
+  if (a.filters === b.filters) return true
+  const right = orderedFilters(b.filters)
+  return orderedFilters(a.filters).every((filter, i) => filter.key === right[i].key && filter.value === right[i].value)
+}
 function queryFor(input: DirectoryQuery): DirectoryQuery {
   const {directory, sort, filters, limit} = input
-  const ordered = filters?.map(({key, value}) => ({key, value})).sort((a, b) => a.key.localeCompare(b.key) || a.value.localeCompare(b.value))
+  const ordered = filters === undefined ? undefined : orderedFilters(filters)
   return validateProtocolPayload('BrowseRequest', {directory, ...(sort !== undefined && {sort}), ...(ordered && {filters: ordered}), limit: limit ?? PROTOCOL_LIMITS.pageEntries})
 }
 export async function orderDigest(ids: readonly string[]) {
