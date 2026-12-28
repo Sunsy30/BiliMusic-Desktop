@@ -3,7 +3,7 @@ import {PlaylistRequest, QueueEdits} from './queueRequests'
 import {type PluginSession, type Call, requireAction, failure, integer, record, string, list} from './context'
 import {prepareSource} from './sourceQueue'
 import type {createContentRegistry, ContentSource} from './contentProviders'
-import {orderDigest, type ContentDirectory, type DirectoryQuery, type FixedOrder, type Snapshot} from './content'
+import {orderDigest, sameListQuery, type ContentDirectory, type DirectoryQuery, type FixedOrder, type Snapshot} from './content'
 import {usePlayerStore, entryPlayer, playbackIntent} from '../player/playerStore'
 import {playbackIndex} from '../player/queueJournal'
 import {rowLabel, visibleRows, type QueueSourceAdapter} from '../player/entryPlayer'
@@ -48,8 +48,8 @@ function adapterBinding(adapter: QueueSourceAdapter): PluginSourceBinding {
   if (normalized.origin.kind === 'plugin' && normalized.binding) return normalized.binding
   failure('stale_context', '内容来源已失效')
 }
-function sourceMatches(origin: QueueOrigin, directory: string) {
-  return origin.kind === 'plugin' && origin.query.directory === directory
+function sourceMatches(origin: QueueOrigin, query: DirectoryQuery) {
+  return origin.kind === 'plugin' && sameListQuery(origin.query, query)
 }
 function position(session: PluginSession, q: EntryQueue) {
   const token = queueToken(q)
@@ -233,7 +233,7 @@ function pendingHydrationAdapter(record: RecoveryRecord, source: ContentSource, 
     signal: source.signal,
     origin,
     binding: record.binding,
-    matches: candidate => sourceMatches(candidate, record.query.directory),
+    matches: candidate => sourceMatches(candidate, record.query),
     hydrate: async (cancel, explicitSelection = false) => {
       await ensureHydrated(cancel, explicitSelection)
     },
@@ -263,7 +263,7 @@ function freshAdapter(record: RecoveryRecord, source: ContentSource, sessionFor?
     if (source.signal.aborted) throw new PluginError('permission_denied', '内容来源授权已暂停或撤销')
   }
   const validate = (value: Snapshot) => {
-    if (openDirectory().query.directory !== record.query.directory || value.revision !== record.listRevision || Boolean(value.continuous) !== Boolean(record.continuous)) stale()
+    if (!sameListQuery(openDirectory().query, record.query) || value.revision !== record.listRevision || Boolean(value.continuous) !== Boolean(record.continuous)) stale()
     return value
   }
   const latestPage = (expected: Snapshot) => {
@@ -354,7 +354,7 @@ function freshAdapter(record: RecoveryRecord, source: ContentSource, sessionFor?
     signal: source.signal,
     origin: recordOrigin(record),
     binding: record.binding,
-    matches: candidate => sourceMatches(candidate, record.query.directory),
+    matches: candidate => sourceMatches(candidate, record.query),
     read: ref => session().read('track', ref),
     async details(ids, cancel) {
       check(cancel)
@@ -746,7 +746,7 @@ export function entryHandlers(registry: Registry, sessionFor?: SessionResolver):
       if (!raw || row.sourceEntryId !== id) return false
       const normalized = normalizeQueueSource(raw)
       const source = normalized.origin
-      if (!sourceMatches(source, directory.query.directory) || source.listRevision !== snapshot.revision) return false
+      if (!sourceMatches(source, directory.query) || source.listRevision !== snapshot.revision) return false
       const persisted = usePlayerStore.getState().queueSourceBindings
       const binding = (row.sourceId && recovery.get(row.sourceId)?.binding) ?? (row.sourceId && entryPlayer.sourceBinding(row.sourceId)) ?? (row.sourceId && persisted?.[row.sourceId]) ?? normalized.binding
       return !!binding && samePluginBinding(binding, owner.binding)
