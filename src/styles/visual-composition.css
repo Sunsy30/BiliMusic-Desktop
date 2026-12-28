@@ -903,6 +903,11 @@
   pointer-events: auto;
 }
 
+/* The host forms a stacking context. Raise it with the editor so the dock cannot paint over the footer. */
+.desktop-lyrics-surface > .lyrics-host-layer:has(> .dialog-backdrop > .metadata-dialog) {
+  z-index: var(--layer-standard-dialog);
+}
+
 .visual-layout-surface:not(.builtin-page-layout) + .lyrics-host-layer[data-panel-open] {
   transform: none;
 }

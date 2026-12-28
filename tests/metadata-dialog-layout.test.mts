@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {test} from 'node:test'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+import {findChromium} from './helpers/chromium.mjs'
+
+const browserPath = findChromium()
+
+async function editorBundle() {
+  // Preserve the desktop entry's CSS order, including viewport and player layout rules.
+  const entry = await readFile('src/main.tsx', 'utf8')
+  const styles = [...entry.matchAll(/^import ['"](.+?\.css)['"]/gm)].map(([, file]) => `import '${file}'`).join('\n')
+  const {outputFiles} = await build({
+    stdin: {
+      resolveDir: resolve('src'),
+      loader: 'tsx',
+      contents: `
+        ${styles}
+        import {createRoot} from 'react-dom/client'
+        import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+        import {MetadataDialog} from './features/library/MetadataDialog'
+        import {ViewportProvider} from './shared/ViewportProvider'
+
+        const track = {id:'track', title:'原曲', artist:'歌手', titleOverridden:true, source:{provider:'bilibili',cid:42,page:1}}
+        createRoot(document.querySelector('#root')).render(
+          <ViewportProvider><QueryClientProvider client={new QueryClient()}>
+            <div className="app-shell desktop-lyrics-present">
+              <div className="desktop-lyrics-surface lyrics-immersive" data-panel-open="">
+                <div className="visual-layout-surface desktop-player-layout builtin-page-layout">
+                  <footer className="player-dock"><span/><div className="dock-center"><button className="play-toggle">Ⅱ</button></div></footer>
+                </div>
+                <section className="lyrics-view lyrics-host-layer" data-panel-open="" style={{contain:'none',display:'block',background:'transparent',pointerEvents:'none'}}>
+                  <MetadataDialog track={track} onClose={()=>{}} onSaved={saved=>document.title=saved.title}/>
+                </section>
+              </div>
+            </div>
+          </QueryClientProvider></ViewportProvider>
+        )`
+    },
+    write: false,
+    bundle: true,
+    jsx: 'automatic',
+    outfile: 'editor.js',
+    define: {'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"'},
+    loader: {'.svg': 'dataurl', '.woff2': 'dataurl', '.png': 'dataurl'},
+    plugins: [
+      {
+        name: 'metadata-catalog',
+        setup(builder) {
+          builder.onResolve({filter: /services\/desktopApi$/}, args => (args.importer.endsWith('MetadataDialog.tsx') ? {path: 'catalog', namespace: 'fixture'} : undefined))
+          builder.onLoad({filter: /.*/, namespace: 'fixture'}, () => ({
+            contents: `
+          export const commandErrorMessage=String, getVideoParts=async()=>{}, updateStoredMetadata=async(id,fields)=>fields
+          export const searchMetadataCatalog=async()=>Array.from({length:40},(_,i)=>({trackId:String(i), trackName:'候选 '+(i+1), artistName:'歌手', source:'测试目录'}))
+        `
+          }))
+        }
+      }
+    ]
+  })
+  const css = outputFiles.find(file => file.path.endsWith('.css'))
+  const js = outputFiles.find(file => file.path.endsWith('.js'))
+  assert.ok(css && js)
+  return {css: css.text, js: js.text}
+}
+
+test('desktop lyrics editor keeps the save footer above the player dock after manual matching', {skip: browserPath ? false : 'Chromium unavailable'}, async t => {
+  const files = await editorBundle()
+  const browser = await chromium.launch({executablePath: browserPath})
+  t.after(() => browser.close())
+  const page = await browser.newPage({viewport: {width: 1080, height: 640}, reducedMotion: 'reduce'})
+  page.setDefaultTimeout(5000)
+  await page.setContent('<!doctype html><html data-layout="desktop" data-platform="desktop" data-theme="light"><body><div id="root"></div></body></html>')
+  await page.addStyleTag({content: files.css})
+  await page.addScriptTag({content: files.js})
+  await page.getByRole('button', {name: '匹配歌曲信息'}).click()
+  await page.locator('.metadata-match-result').last().click()
+  const footer = page.locator('.metadata-dialog > footer')
+  const save = footer.getByRole('button', {name: '保存修改'})
+  const bounds = await save.boundingBox()
+  assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 640, 'Save must be visible without scrolling the dialog')
+  // An inert dock still paints over the editor even when Playwright can click through it.
+  const withDock = await footer.screenshot()
+  const dock = page.locator('.player-dock')
+  await dock.evaluate(el => {
+    el.style.visibility = 'hidden'
+  })
+  const withoutDock = await footer.screenshot()
+  await dock.evaluate(el => {
+    el.style.visibility = ''
+  })
+  assert.ok(withDock.equals(withoutDock), 'The player dock obscures the metadata footer')
+  await save.click()
+  await page.waitForFunction(() => document.title === '候选 40')
+})
