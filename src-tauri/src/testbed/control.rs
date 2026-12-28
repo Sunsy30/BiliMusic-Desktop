@@ -226,35 +226,31 @@ fn start_with_registration(
 }
 
 fn write_ready_file(path: &Path, ready: &str) -> Result<(), TestbedError> {
-    let Some(name) = path.file_name() else {
-        return Err(TestbedError::new(
-            EXIT_INTERNAL,
-            "invalid testbed ready file path",
-        ));
-    };
-    let temp = path.with_file_name(format!(
-        "{}.{}.tmp",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    let _ = fs::remove_file(&temp);
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file"))?;
-        file.write_all(format!("{ready}\n").as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file"))?;
-        drop(file);
-        fs::rename(&temp, path)
-            .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to publish testbed ready file"))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    let invalid = || TestbedError::new(EXIT_INTERNAL, "invalid testbed ready file path");
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(invalid)?;
+    // Windows also resolves case variants and trailing dots/spaces to the credential.
+    if name
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(CONTROL_TOKEN_FILE)
+    {
+        return Err(invalid());
     }
-    result
+    let parent = path.parent().ok_or_else(invalid)?;
+    let failed = |_| TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file");
+    // Only clean up a file we created. Keep it on the destination filesystem.
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
+    writeln!(temp, "{ready}")
+        .and_then(|()| temp.as_file().sync_all())
+        .map_err(failed)?;
+    temp.persist(path)
+        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to publish testbed ready file"))?;
+    Ok(())
 }
 
 fn write_private_token(path: &Path, token: &str) -> Result<(), TestbedError> {
@@ -989,6 +985,31 @@ mod tests {
         assert_eq!(fs::read_dir(&ready_dir).expect("entries").count(), 1);
         handle.stop();
         assert!(!token_file.exists());
+    }
+
+    #[test]
+    fn ready_failure_preserves_unowned_files_and_credentials() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("ready");
+        fs::create_dir(&target).unwrap();
+        let other = root
+            .path()
+            .join(format!("ready.{}.tmp", std::process::id()));
+        fs::write(&other, "owned by driver").unwrap();
+        assert!(write_ready_file(&target, "{}").is_err());
+        assert_eq!(fs::read_to_string(other).unwrap(), "owned by driver");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        let token = root.path().join(CONTROL_TOKEN_FILE);
+        fs::write(&token, "credential").unwrap();
+        for name in [
+            CONTROL_TOKEN_FILE,
+            "Control.Token",
+            "control.token. ",
+            "control.token:stream",
+        ] {
+            assert!(write_ready_file(&root.path().join(name), "{}").is_err());
+        }
+        assert_eq!(fs::read_to_string(token).unwrap(), "credential");
     }
 
     #[test]
