@@ -15,7 +15,12 @@ pub(super) struct StandardInvocation {
     pub message: Value,
 }
 pub(super) const API_VERSION: u32 = 2;
-pub(super) const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+// Shared 8 MiB single-frame limit for the runtime transport and the testbed
+// control plane. It also bounds a single eval result payload: v0 delivers the
+// result as one frame without chunking or streaming. Supporting larger results
+// requires extending the transport protocol (chunking, streaming, or batched
+// handle reads), not raising this single-frame cap.
+pub(crate) const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 pub(super) const SOURCE_LIMIT: usize =
     crate::infrastructure::plugins::limits_generated::ENTRY_SOURCE_BYTES;
 const _: () = assert!(SOURCE_LIMIT < FRAME_LIMIT);

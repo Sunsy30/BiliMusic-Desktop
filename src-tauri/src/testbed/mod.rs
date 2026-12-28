@@ -159,6 +159,7 @@ fn parse_request(
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MinimalConfig {
+    ready_file: Option<std::path::PathBuf>,
     parent_pid: Option<u32>,
 }
 
@@ -178,6 +179,9 @@ fn parse_minimal_config(env: impl Fn(&str) -> Option<OsString>) -> Result<Minima
             "online testbed mode is not supported in DEV-02a1",
         ));
     }
+    let ready_file = env("BILIMUSIC_PLUGIN_TESTBED_READY_FILE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
     let parent_pid = match env("BILIMUSIC_PLUGIN_TESTBED_PARENT_PID") {
         None => None,
         Some(value) => {
@@ -194,13 +198,19 @@ fn parse_minimal_config(env: impl Fn(&str) -> Option<OsString>) -> Result<Minima
             Some(pid)
         }
     };
-    Ok(MinimalConfig { parent_pid })
+    Ok(MinimalConfig {
+        ready_file,
+        parent_pid,
+    })
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 enum SessionMode {
     Prepare,
-    Minimal(Option<process::ParentProcess>),
+    Minimal {
+        parent: Option<process::ParentProcess>,
+        ready_file: Option<std::path::PathBuf>,
+    },
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -276,7 +286,13 @@ fn execute(action: CliAction) -> Option<i32> {
                     return Some(error.exit_code);
                 }
             };
-            open_session(directory, SessionMode::Minimal(parent))
+            open_session(
+                directory,
+                SessionMode::Minimal {
+                    parent,
+                    ready_file: config.ready_file,
+                },
+            )
         }
     }
 }
@@ -297,7 +313,7 @@ fn open_session(directory: OsString, mode: SessionMode) -> Option<i32> {
         eprintln!("BiliMusic testbed: {}", error.message);
         return Some(error.exit_code);
     }
-    if matches!(mode, SessionMode::Minimal(_))
+    if matches!(mode, SessionMode::Minimal { .. })
         && let Err(error) = process::contain_process_tree()
     {
         eprintln!("BiliMusic testbed: {}", error.message);
@@ -351,7 +367,7 @@ pub fn is_minimal() -> bool {
     {
         SESSION
             .get()
-            .is_some_and(|session| matches!(session.mode, SessionMode::Minimal(_)))
+            .is_some_and(|session| matches!(session.mode, SessionMode::Minimal { .. }))
     }
     #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
     {
@@ -360,7 +376,7 @@ pub fn is_minimal() -> bool {
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-fn request_exit(code: i32) {
+pub(crate) fn request_exit(code: i32) {
     if let Some(session) = SESSION.get() {
         let _ = session.requested_exit.compare_exchange(
             0,
@@ -390,7 +406,7 @@ pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
     let Some(session) = SESSION.get() else {
         return Ok(());
     };
-    let SessionMode::Minimal(parent) = &session.mode else {
+    let SessionMode::Minimal { parent, ready_file } = &session.mode else {
         return Ok(());
     };
     if let Some(parent) = parent
@@ -399,11 +415,23 @@ pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
         return Err(process::EXIT_PARENT_GONE);
     }
     let host_version = app.package_info().version.to_string();
-    let exit_app = app.clone();
-    let handle = control::start(&session.paths, &host_version, move || {
-        request_exit(profile::EXIT_INTERNAL);
-        exit_app.exit(profile::EXIT_INTERNAL);
-    })
+    let identifier = app.config().identifier.clone();
+    let fatal_app = app.clone();
+    let shutdown_app = app.clone();
+    let handle = control::start(
+        &session.paths,
+        &host_version,
+        &identifier,
+        ready_file.clone(),
+        move || {
+            request_exit(profile::EXIT_INTERNAL);
+            fatal_app.exit(profile::EXIT_INTERNAL);
+        },
+        move |code| {
+            request_exit(code);
+            shutdown_app.exit(code);
+        },
+    )
     .map_err(|error| {
         eprintln!("BiliMusic testbed: {}", error.message);
         error.exit_code
@@ -454,6 +482,21 @@ pub fn start_minimal(_app: &tauri::AppHandle) -> Result<(), i32> {
     Ok(())
 }
 
+#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+pub fn mark_ready() -> Result<(), &'static str> {
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    if let Some(session) = SESSION.get() {
+        let guard = session
+            .control
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(handle) = guard.as_ref() {
+            return handle.mark_ready().map_err(|error| error.message);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "plugin-testbed")]
 pub(crate) fn check_file_picker(active: bool) -> Result<(), crate::interface::error::CommandError> {
     if active {
@@ -496,7 +539,7 @@ pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R
     if let Some(session) = SESSION.get() {
         use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
         let paths = &session.paths;
-        let minimal = matches!(session.mode, SessionMode::Minimal(_));
+        let minimal = matches!(session.mode, SessionMode::Minimal { .. });
         let config = context.config_mut();
         config.app.app_directories_override =
             Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
@@ -665,7 +708,10 @@ mod tests {
     fn minimal_environment_validates_contract_offline_and_parent_pid() {
         assert_eq!(
             parse_minimal_config(env(&[])).expect("defaults"),
-            MinimalConfig { parent_pid: None }
+            MinimalConfig {
+                ready_file: None,
+                parent_pid: None,
+            }
         );
         assert_eq!(
             parse_minimal_config(env(&[
@@ -674,11 +720,21 @@ mod tests {
                     "bilimusic.plugin-testbed/1"
                 ),
                 ("BILIMUSIC_PLUGIN_TESTBED_OFFLINE", "1"),
+                ("BILIMUSIC_PLUGIN_TESTBED_READY_FILE", "ready.json"),
                 ("BILIMUSIC_PLUGIN_TESTBED_PARENT_PID", "42"),
             ]))
             .expect("valid"),
             MinimalConfig {
+                ready_file: Some(std::path::PathBuf::from("ready.json")),
                 parent_pid: Some(42),
+            }
+        );
+        assert_eq!(
+            parse_minimal_config(env(&[("BILIMUSIC_PLUGIN_TESTBED_READY_FILE", "")]))
+                .expect("empty ready file"),
+            MinimalConfig {
+                ready_file: None,
+                parent_pid: None,
             }
         );
         assert!(parse_minimal_config(env(&[("BILIMUSIC_PLUGIN_TESTBED_CONTRACT", "2")])).is_err());

@@ -7,7 +7,7 @@ mod page;
 mod preparation;
 #[cfg(desktop)]
 mod process_limits;
-mod protocol;
+pub(crate) mod protocol;
 mod schedule;
 mod timers;
 mod worker;
