@@ -1,11 +1,12 @@
 use super::executable_package::{
-    DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog, verify_local_package,
+    DesktopCatalog, DesktopRelease, LocalPackageError, PermissionRequest, local_catalog,
+    verify_local_package,
 };
 use super::schema::Revocation;
-use super::{LocalSource, PluginError, PluginRegistry};
-use semver::Version;
+use super::{Grant, InstallPlan, LocalSource, PlanConsent, PluginError, PluginRegistry};
+use semver::{Version, VersionReq};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_PACKAGES: usize = 32;
 const MAX_LOCAL_BYTES: usize = 64 * 1024 * 1024;
@@ -19,7 +20,13 @@ pub(crate) enum TestbedOverlayError {
     Storage,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug)]
+pub(crate) enum TestbedSelectionError {
+    PackageNotFound,
+    RangeUnsatisfied,
+    Plugin(PluginError),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LocalPackageInfo {
     pub(crate) id: String,
@@ -54,7 +61,6 @@ impl TestbedOverlay {
             .map(|package| package.bytes.clone())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn add(
         &mut self,
         bytes: &[u8],
@@ -156,6 +162,102 @@ impl TestbedOverlay {
     }
 }
 
+pub(crate) fn testbed_declared_grants(plan: &InstallPlan) -> BTreeMap<String, Vec<Grant>> {
+    plan.packages
+        .iter()
+        .filter(|row| !row.already_active && !row.permissions.is_empty())
+        .map(|row| {
+            (
+                row.id.clone(),
+                row.permissions
+                    .iter()
+                    .map(PermissionRequest::grant)
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+impl PluginRegistry {
+    pub(crate) fn testbed_select_install_version(
+        &self,
+        id: &str,
+        range: &VersionReq,
+    ) -> Result<Version, TestbedSelectionError> {
+        let catalog = self
+            .cached_desktop_catalog()
+            .ok_or(TestbedSelectionError::Plugin(PluginError::Unavailable))?;
+        if catalog.expires_at <= super::time_now() {
+            return Err(TestbedSelectionError::Plugin(PluginError::Expired));
+        }
+        let entry = super::desktop::find_entry(&catalog, id)
+            .ok_or(TestbedSelectionError::PackageNotFound)?;
+        if entry.releases.is_empty() {
+            return Err(TestbedSelectionError::PackageNotFound);
+        }
+        let all_revoked = entry
+            .releases
+            .iter()
+            .all(|release| catalog.revoked(id, &release.version));
+        if all_revoked {
+            return Err(TestbedSelectionError::Plugin(PluginError::Revoked));
+        }
+        let mut matching = entry
+            .releases
+            .iter()
+            .filter(|release| {
+                !catalog.revoked(id, &release.version) && range.matches(&release.version)
+            })
+            .collect::<Vec<_>>();
+        if matching.is_empty() {
+            return Err(TestbedSelectionError::RangeUnsatisfied);
+        }
+        matching.sort_by(|a, b| b.version.cmp(&a.version));
+        for release in matching {
+            if self.trusted_release(&catalog, id, &release.version).is_ok() {
+                return Ok(release.version.clone());
+            }
+        }
+        Err(TestbedSelectionError::Plugin(PluginError::Incompatible))
+    }
+
+    pub(crate) async fn testbed_preview_install(
+        &self,
+        target: &str,
+        version: &Version,
+        omitted: &BTreeSet<String>,
+    ) -> Result<InstallPlan, PluginError> {
+        self.preview_install_plan(target, version, omitted, "testbed", || Ok(()))
+            .await
+    }
+
+    pub(crate) async fn testbed_apply_install(
+        &self,
+        consent: PlanConsent,
+    ) -> Result<(), PluginError> {
+        self.apply_install_plan(
+            consent,
+            "testbed",
+            |candidate, previous, storage| async move {
+                #[cfg(not(test))]
+                {
+                    crate::plugin_runtime::prepare_candidate(candidate, previous, storage, None)
+                        .await
+                }
+                #[cfg(test)]
+                {
+                    // Unit-test executables cannot spawn the plugin worker.
+                    let _ = (candidate, previous);
+                    Ok(storage)
+                }
+            },
+            || Ok(()),
+        )
+        .await
+        .map(|_| ())
+    }
+}
+
 impl PluginRegistry {
     /// Enables the testbed-only local package overlay. Only constructed in
     /// the isolated Windows testbed profile (D-37).
@@ -182,7 +284,6 @@ impl PluginRegistry {
         update(&mut overlay)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn testbed_add_local_package(
         &self,
         bytes: &[u8],

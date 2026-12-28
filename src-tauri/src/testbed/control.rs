@@ -751,7 +751,7 @@ fn parse_params<T: serde::de::DeserializeOwned>(
 async fn handle_request(
     text: &str,
     host: Option<&TestbedHost>,
-    _resolver: Option<&mut PackageResolver<'_>>,
+    resolver: Option<&mut PackageResolver<'_>>,
 ) -> Outcome {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
         return reply_error(Value::Null, "invalid_request", "request must be valid JSON");
@@ -794,6 +794,15 @@ async fn handle_request(
                 return reply_error(id, "internal_error", "testbed registry is unavailable");
             };
             reply_result(id, host.state().await)
+        }
+        "install" => {
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            match super::install::install(&value, host, resolver).await {
+                Ok(result) => reply_result(id, result),
+                Err(error) => reply_error(id, error.code, &error.message),
+            }
         }
         "activate" | "deactivate" => {
             let params: IdParams = match parse_params(&value, "params.id is required") {
@@ -1251,7 +1260,7 @@ mod tests {
         assert_eq!(reply["error"]["code"], "invalid_request");
 
         let reply: Value = serde_json::from_str(
-            &request(r#"{"v":1,"id":"s1","method":"install","params":{}}"#).reply,
+            &request(r#"{"v":1,"id":"s1","method":"eval","params":{}}"#).reply,
         )
         .expect("json");
         assert_eq!(reply["error"]["code"], "unsupported_capability");

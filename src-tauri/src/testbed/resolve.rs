@@ -4,8 +4,6 @@
 //! `install`. A request is answered by a result header followed immediately
 //! by one binary frame on the same connection; only one exchange is in flight
 //! at a time because the session handles requests sequentially.
-// The `install` slice consumes the resolved package bytes.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use super::host::CommandError;
 use crate::infrastructure::plugins::testbed_sha256;
