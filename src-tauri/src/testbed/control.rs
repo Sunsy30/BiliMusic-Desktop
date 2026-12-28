@@ -16,6 +16,7 @@ use super::{
     host::TestbedHost,
     paths::ProfilePaths,
     profile::{self, CONTROL_TOKEN_FILE, EXIT_INIT, EXIT_INTERNAL, TestbedError},
+    resolve::{PackageResolver, RESOLVE_TIMEOUT},
 };
 use crate::plugin_runtime::protocol::FRAME_LIMIT;
 use axum::{
@@ -602,6 +603,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
 
     let host = state.host.clone();
     let mut shutdown_code = None;
+    let mut resolve_next = 0u64;
     loop {
         tokio::select! {
             () = state.cancel.cancelled() => {
@@ -611,7 +613,15 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
-                        let outcome = handle_request(text.as_str(), host.as_ref()).await;
+                        let outcome = {
+                            let mut resolver = PackageResolver::socket(
+                                &mut socket,
+                                &mut resolve_next,
+                                RESOLVE_TIMEOUT,
+                                std::env::consts::OS,
+                            );
+                            handle_request(text.as_str(), host.as_ref(), Some(&mut resolver)).await
+                        };
                         let (reply, shutdown) = bounded_outcome(outcome);
                         let sent = socket.send(Message::Text(reply.into())).await.is_ok();
                         if let Some(code) = shutdown {
@@ -738,7 +748,11 @@ fn parse_params<T: serde::de::DeserializeOwned>(
     })
 }
 
-async fn handle_request(text: &str, host: Option<&TestbedHost>) -> Outcome {
+async fn handle_request(
+    text: &str,
+    host: Option<&TestbedHost>,
+    _resolver: Option<&mut PackageResolver<'_>>,
+) -> Outcome {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
         return reply_error(Value::Null, "invalid_request", "request must be valid JSON");
     };
@@ -1339,7 +1353,7 @@ mod tests {
         tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("runtime")
-            .block_on(handle_request(text, host))
+            .block_on(handle_request(text, host, None))
     }
 
     #[test]
@@ -1433,6 +1447,20 @@ mod tests {
         let (reply, shutdown) = bounded_outcome(small);
         assert_eq!(shutdown, Some(3));
         assert!(reply.contains("\"ok\":true"));
+    }
+
+    #[test]
+    fn late_resolve_replies_and_client_resolve_requests_are_rejected() {
+        let late = request(
+            r#"{"v":1,"id":"resolve-1","result":{"id":"demo","version":"1.0.0","sha256":"00","size":1}}"#,
+        );
+        let late: Value = serde_json::from_str(&late.reply).expect("json");
+        assert_eq!(late["id"], "resolve-1");
+        assert_eq!(late["error"]["code"], "invalid_request");
+
+        let client = request(r#"{"v":1,"id":"c1","method":"resolvePackage","params":{}}"#);
+        let client: Value = serde_json::from_str(&client.reply).expect("json");
+        assert_eq!(client["error"]["code"], "unsupported_capability");
     }
 
     #[test]
