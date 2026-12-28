@@ -5,8 +5,10 @@ import {trackHidden, visibilityChange} from '../domain/contentVisibility'
 import {accountQueryKey} from '../services/queryKeys'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {Captions, Download, Eye, EyeOff, Heart, Link2, ListMusic, ListPlus, ListVideo, LoaderCircle, Pencil, Play, Puzzle, RefreshCw, RotateCw, Sparkles, Trash2, X} from '../shared/icons'
+import {Captions, Download, Eye, EyeOff, Heart, Link2, ListMusic, ListPlus, ListVideo, LoaderCircle, Pencil, Play, Puzzle, RefreshCw, RotateCw, Sparkles, Trash2, UserRound, X} from '../shared/icons'
 import type {DownloadRecord} from '../domain/downloads'
+import type {Collection} from '../services/collections'
+import {useTrackUploader} from '../features/library/useTrackUploader'
 import type {Track} from '../domain/track'
 import type {IconReference} from '../../packages/plugin-sdk/sdk.mjs'
 import {FAVORITES_PLAYLIST_ID, removeTrackFromPlaylist, addTrackToPlaylist, changeLinkedVideo, getVideoParts, listPlaylists, saveLibraryTrack, commandErrorMessage, listDownloads, removeDownloads} from '../services/desktopApi'
@@ -57,6 +59,8 @@ function actionIcon(action: TrackAction): ReactNode {
       return <ListPlus />
     case 'open-parts':
       return <ListVideo />
+    case 'open-uploader':
+      return <UserRound />
     case 'replace-video':
       return <RefreshCw />
     case 'download':
@@ -135,6 +139,7 @@ export function LargeTrackActions({
   linked,
   onDeleteHistory,
   rowPrimary,
+  onOpenUploader,
   onOpenDownloads,
   onNotify
 }: {
@@ -148,6 +153,7 @@ export function LargeTrackActions({
   readonly queue?: boolean
   readonly linked?: LinkedTrackActions
   readonly rowPrimary?: TrackActionRowPrimary
+  readonly onOpenUploader?: (item: Collection) => void
   readonly onOpenDownloads?: () => void
   readonly onNotify?: (message: string) => void
 }) {
@@ -181,6 +187,12 @@ export function LargeTrackActions({
   const hasDeleteHistory = Boolean(onDeleteHistory)
   const actionToken = useMemo(() => ({track, playlistId, visibilityScope, queue, linked, replaceVideo, rowPrimary, hasDeleteHistory, epoch}), [track, playlistId, visibilityScope, queue, linked, replaceVideo, rowPrimary, hasDeleteHistory, epoch])
   const latestActionToken = useRef(actionToken)
+  const {openUploader, pending: uploaderPending} = useTrackUploader(actionToken, {
+    onOpen: onOpenUploader,
+    close,
+    onError: setError,
+    isCurrent: () => active.current && latestActionToken.current === actionToken
+  })
   const previousActionToken = useRef(actionToken)
   useLayoutEffect(() => {
     latestActionToken.current = actionToken
@@ -282,6 +294,7 @@ export function LargeTrackActions({
     playNext: actionAvailable,
     favorite: when(!track.resolveParts && playlistId !== FAVORITES_PLAYLIST_ID, actionAvailable),
     addToPlaylist: actionAvailable,
+    openUploader,
     openParts: when(partsAvailable, actionAvailable),
     replaceVideo: when(Boolean(replaceVideo), actionAvailable),
     download: when(track.source.provider === 'bilibili', actionAvailable),
@@ -307,6 +320,7 @@ export function LargeTrackActions({
       },
       favorite: when(!track.resolveParts && playlistId !== FAVORITES_PLAYLIST_ID, () => run(() => onFavorite(track))),
       addToPlaylist: () => setPage('playlists'),
+      openUploader,
       openParts: when(partsAvailable, () => {
         close()
         linked?.openParts()
@@ -420,6 +434,7 @@ export function LargeTrackActions({
   const input = buildInput(buildAvailability(), downloads)
   const actions = selectTrackActions(input)
   const execute = (id: string) => {
+    if (uploaderPending) return
     if (!active.current || latestActionToken.current !== actionToken) return
     if (epoch !== accountEpoch()) {
       close()
@@ -443,6 +458,8 @@ export function LargeTrackActions({
         return void callbacks.favorite?.()
       case 'add-to-playlist':
         return void callbacks.addToPlaylist?.()
+      case 'open-uploader':
+        return void callbacks.openUploader?.()
       case 'open-parts':
         return void callbacks.openParts?.()
       case 'replace-video':
@@ -486,9 +503,9 @@ export function LargeTrackActions({
       )
     }
     menuButtons.push(
-      <button key={action.id} type="button" className={action.danger ? 'action-danger' : undefined} disabled={action.disabled} onClick={() => execute(action.id)}>
+      <button key={action.id} data-focus={action.kind === 'open-uploader' ? 'track-open-uploader' : undefined} type="button" className={action.danger ? 'action-danger' : undefined} disabled={action.disabled || uploaderPending} onClick={() => execute(action.id)}>
         {actionIcon(action)}
-        {action.label}
+        {action.kind === 'open-uploader' && uploaderPending ? '正在读取 UP 主…' : action.label}
       </button>
     )
   }

@@ -17,6 +17,7 @@ export type TrackActionKind =
   | 'favorite'
   | 'add-to-playlist'
   | 'open-parts'
+  | 'open-uploader'
   | 'replace-video'
   | 'download'
   | 'download-progress'
@@ -37,6 +38,7 @@ export type TrackActionCallbacks = {
   playNext?: () => void | Promise<void>
   favorite?: () => void | Promise<void>
   addToPlaylist?: () => void | Promise<void>
+  openUploader?: () => void | Promise<void>
   openParts?: () => void | Promise<void>
   replaceVideo?: () => void | Promise<void>
   hide?: () => void | Promise<void>
@@ -203,6 +205,9 @@ function playbackActions(input: TrackActionInput, callbacks: TrackActionCallback
   if (callbacks.favorite) actions.push({id: 'favorite', kind: 'favorite', label: track.liked ? '取消喜欢' : '喜欢', group: 'library', disabled: Boolean(input.favoritePending)})
   if (callbacks.addToPlaylist) actions.push({id: 'add-to-playlist', kind: 'add-to-playlist', label: '收藏到歌单…', group: 'library'})
   if (callbacks.openParts) actions.push({id: 'open-parts', kind: 'open-parts', label: input.parts === 'video' ? '查看分 P' : '查看分集', group: 'source'})
+  if (callbacks.openUploader && (input.playlistId || input.linked) && track.source.provider === 'bilibili' && track.source.bvid) {
+    actions.push({id: 'open-uploader', kind: 'open-uploader', label: '查看 UP 主', group: 'source', disabled: input.offline || Boolean(track.sourceExpired || input.linked?.expired)})
+  }
   if (callbacks.replaceVideo) actions.push({id: 'replace-video', kind: 'replace-video', label: '更换视频', group: 'source'})
   return actions
 }

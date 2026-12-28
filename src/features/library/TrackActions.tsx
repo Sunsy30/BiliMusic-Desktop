@@ -10,11 +10,13 @@ import {accountQueryKey} from '../../services/queryKeys'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ContributionIcon} from '../plugins/Contributions'
 import {executeExtension, hasExtensionHost, useDesktopExtensions} from '../plugins/host'
-import {Captions, Download, Eye, EyeOff, FolderPlus, Heart, ListMusic, ListVideo, LoaderCircle, Pencil, Play, Puzzle, RefreshCw, RotateCw, Sparkles, Trash2, X} from '../../shared/icons'
+import {Captions, Download, Eye, EyeOff, FolderPlus, Heart, ListMusic, ListVideo, LoaderCircle, Pencil, Play, Puzzle, RefreshCw, RotateCw, Sparkles, Trash2, UserRound, X} from '../../shared/icons'
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
 import type {IconReference} from '../../../packages/plugin-sdk/sdk.mjs'
 import type {DownloadRecord} from '../../domain/downloads'
+import type {Collection} from '../../services/collections'
+import {useTrackUploader} from './useTrackUploader'
 import type {Track} from '../../domain/track'
 import {accountEpoch} from '../../services/accountScope'
 import {commandErrorMessage, FAVORITES_PLAYLIST_ID, listDownloads, removeDownloads, removeTrackFromPlaylist, saveLibraryTrack} from '../../services/desktopApi'
@@ -52,6 +54,8 @@ function actionIcon(action: TrackAction): ReactNode {
       return <FolderPlus size={15} />
     case 'open-parts':
       return <ListVideo size={15} />
+    case 'open-uploader':
+      return <UserRound size={15} />
     case 'replace-video':
       return <RefreshCw size={15} />
     case 'download':
@@ -80,7 +84,7 @@ function actionIcon(action: TrackAction): ReactNode {
   }
 }
 
-export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: () => void} = {}) {
+export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly onOpenUploader?: (item: Collection) => void; readonly onOpenDownloads?: () => void} = {}) {
   const offlineState = useOfflinePlayback()
   const {menu, adding} = useTrackActions()
   useVisibilityRules()
@@ -125,6 +129,15 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
     }
   }, [])
   const closeMenu = () => useTrackActions.setState({menu: null})
+  const {openUploader, pending: uploaderPending} = useTrackUploader(menu, {
+    onOpen: onOpenUploader,
+    close: closeMenu,
+    isCurrent: () => useTrackActions.getState().menu === menu,
+    onError: message => {
+      closeMenu()
+      setError(message)
+    }
+  })
   useOverlayDismiss(menuLayer, Boolean(menu), closeMenu, true)
   useLayoutEffect(() => {
     const panel = element.current
@@ -206,6 +219,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
       editMetadata: !linked?.multipart ? actionAvailable : undefined,
       editLyrics: menuValue.editLyrics && !linked?.multipart ? actionAvailable : undefined,
       hide: menuValue.visibilityScope ? actionAvailable : undefined,
+      openUploader,
       openParts: menuValue.openParts ? actionAvailable : undefined,
       replaceVideo: menuValue.replaceVideo ? actionAvailable : undefined,
       removeLinked: linked ? actionAvailable : undefined,
@@ -278,6 +292,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
             }
           }
         : undefined,
+      openUploader,
       openParts: menuValue.openParts
         ? () => {
             const openParts = menuValue.openParts
@@ -364,6 +379,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
   const input = menu ? buildInput(menu, buildAvailability(menu), downloads) : undefined
   const actions = input ? selectTrackActions(input) : []
   const execute = (id: string) => {
+    if (uploaderPending) return
     if (!menu) return
     const liveMenu = useTrackActions.getState().menu
     if (!liveMenu || liveMenu !== menu || liveMenu.token !== menu.token) return
@@ -376,6 +392,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
     if (!latest || latest.disabled) return
     const current = useTrackActions.getState().menu
     if (!current || current !== menu || current.token !== menu.token) return
+    if (latest.kind === 'open-uploader') return void latestInput.callbacks?.openUploader?.()
     useTrackActions.setState({menu: null})
     if (latest.extension) {
       const extension = latest.extension
@@ -436,9 +453,9 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
       )
     }
     menuButtons.push(
-      <button key={action.id} type="button" role="menuitem" className={[action.danger ? 'action-danger' : '', action.kind === 'download-progress' ? 'track-menu-progress' : ''].filter(Boolean).join(' ') || undefined} disabled={action.disabled} onClick={() => execute(action.id)}>
+      <button key={action.id} type="button" role="menuitem" className={[action.danger ? 'action-danger' : '', action.kind === 'download-progress' ? 'track-menu-progress' : ''].filter(Boolean).join(' ') || undefined} disabled={action.disabled || uploaderPending} onClick={() => execute(action.id)}>
         {actionIcon(action)}
-        {action.label}
+        {action.kind === 'open-uploader' && uploaderPending ? '正在读取 UP 主…' : action.label}
       </button>
     )
   }

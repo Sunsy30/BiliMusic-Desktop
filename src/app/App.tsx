@@ -2022,6 +2022,7 @@ export function App() {
         )}
         <LocalMusicDialogs lyrics={(track, onClose) => <TrackLyricsDialog track={track} onClose={onClose} />} />
         <TrackActionsHost
+          onOpenUploader={openCollection}
           onOpenDownloads={() => {
             setLibraryTab('downloads')
             setActiveNav('音乐库')
