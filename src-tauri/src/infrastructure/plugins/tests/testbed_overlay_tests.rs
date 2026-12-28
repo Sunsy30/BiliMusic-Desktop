@@ -271,3 +271,57 @@ fn local_sources_validate_the_same_package_but_never_share_authority() {
         ));
     });
 }
+
+#[test]
+fn testbed_lifecycle_and_state_track_installed_packages() {
+    run(async {
+        let directory = TemporaryRegistry::new();
+        let registry = overlay(&directory);
+        let id = "demo.lifecycle";
+        registry
+            .testbed_add_local_package(&valid(id, "1.0.0"), Some(id))
+            .unwrap();
+        let plan = preview_plan(&registry, id).await.unwrap();
+        let consent = PlanConsent {
+            id: plan.id,
+            target: id.into(),
+            version: Version::new(1, 0, 0),
+            omitted: BTreeSet::new(),
+            grants: BTreeMap::new(),
+        };
+        let unchanged = |_, _, storage| async move { Ok(storage) };
+        registry
+            .apply_install_plan(consent, "first", unchanged, || Ok(()))
+            .await
+            .unwrap();
+        let state = registry.testbed_state_json().await;
+        assert_eq!(state["catalog"]["revision"], 1);
+        assert_eq!(state["active"], json!([id]));
+        assert_eq!(state["installed"][0]["permissions"], json!([]));
+
+        registry.testbed_set_active(id, false).await.unwrap();
+        let state = registry.testbed_state_json().await;
+        assert_eq!(state["active"], json!([]));
+        assert_eq!(state["installed"][0]["enabled"], false);
+        assert!(registry.active_executable(id).await.is_none());
+
+        registry.testbed_set_active(id, true).await.unwrap();
+        assert!(registry.active_executable(id).await.is_some());
+        registry
+            .testbed_revoke_local_package(id, &Version::new(1, 0, 0))
+            .unwrap();
+        let state = registry.testbed_state_json().await;
+        assert_eq!(state["installed"][0]["enabled"], true);
+        assert_eq!(state["installed"][0]["revoked"], true);
+        assert_eq!(state["active"], json!([]));
+        registry.testbed_uninstall(id, true).await.unwrap();
+        registry.testbed_uninstall(id, true).await.unwrap();
+        let state = registry.testbed_state_json().await;
+        assert_eq!(state["installed"], json!([]));
+        assert_eq!(state["active"], json!([]));
+        assert!(matches!(
+            registry.testbed_set_active(id, true).await,
+            Err(PluginError::NotInstalled)
+        ));
+    });
+}

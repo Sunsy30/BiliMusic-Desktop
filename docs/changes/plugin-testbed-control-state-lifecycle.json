@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "为 plugin-testbed 控制面接入状态查询、启停、卸载与目录过期/撤销控制。",
+  "detail": "仅在 Windows debug 的 plugin-testbed 隔离 profile 中启用：控制会话可读取隔离目录/安装状态，启停和卸载本地测试包，并触发测试目录过期或版本撤销；错误以稳定控制协议错误码返回，普通宿主不暴露这些能力。"
+}

@@ -13,6 +13,7 @@
 
 use super::{
     CONTRACT,
+    host::TestbedHost,
     paths::ProfilePaths,
     profile::{self, CONTROL_TOKEN_FILE, EXIT_INIT, EXIT_INTERNAL, TestbedError},
 };
@@ -28,6 +29,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use semver::Version;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},
@@ -90,16 +93,22 @@ struct Inner {
     auth: Mutex<Auth>,
     token_file: PathBuf,
     hello: Value,
+    host: Option<TestbedHost>,
     cancel: CancellationToken,
     on_fatal: Box<dyn Fn() + Send + Sync>,
     on_shutdown: Box<dyn Fn(i32) + Send + Sync>,
+}
+
+pub(crate) struct ControlHost {
+    pub(crate) ready_file: Option<PathBuf>,
+    pub(crate) host: Option<TestbedHost>,
 }
 
 pub(crate) fn start(
     paths: &ProfilePaths,
     host_version: &str,
     identifier: &str,
-    ready_file: Option<PathBuf>,
+    control_host: ControlHost,
     on_fatal: impl Fn() + Send + Sync + 'static,
     on_shutdown: impl Fn(i32) + Send + Sync + 'static,
 ) -> Result<ControlHandle, TestbedError> {
@@ -108,7 +117,7 @@ pub(crate) fn start(
         tokio::net::TcpListener::from_std,
         host_version,
         identifier,
-        ready_file,
+        control_host,
         on_fatal,
         on_shutdown,
     )
@@ -119,10 +128,11 @@ fn start_with_registration(
     register: impl FnOnce(std::net::TcpListener) -> std::io::Result<tokio::net::TcpListener>,
     host_version: &str,
     identifier: &str,
-    ready_file: Option<PathBuf>,
+    control_host: ControlHost,
     on_fatal: impl Fn() + Send + Sync + 'static,
     on_shutdown: impl Fn(i32) + Send + Sync + 'static,
 ) -> Result<ControlHandle, TestbedError> {
+    let ControlHost { ready_file, host } = control_host;
     // Do not publish a credential or spawn a task until registration has succeeded.
     let listener = {
         let runtime = tauri::async_runtime::handle();
@@ -198,6 +208,7 @@ fn start_with_registration(
         }),
         token_file,
         hello,
+        host,
         cancel: cancel.clone(),
         on_fatal: Box::new(on_fatal),
         on_shutdown: Box::new(on_shutdown),
@@ -568,6 +579,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
         return;
     }
 
+    let host = state.host.clone();
     let mut shutdown_code = None;
     loop {
         tokio::select! {
@@ -577,7 +589,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
             }
             incoming = socket.recv() => {
                 match incoming {
-                    Some(Ok(Message::Text(text))) => match handle_request(text.as_str()) {
+                    Some(Ok(Message::Text(text))) => match handle_request(text.as_str(), host.as_ref()).await {
                         Outcome { reply, shutdown: Some(code) } => {
                             let _ = socket.send(Message::Text(reply.into())).await;
                             shutdown_code = Some(code);
@@ -642,7 +654,48 @@ fn reply_error(id: Value, code: &str, message: &str) -> Outcome {
     }
 }
 
-fn handle_request(text: &str) -> Outcome {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IdParams {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UninstallParams {
+    id: String,
+    retain_private: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RevokeParams {
+    id: String,
+    version: String,
+}
+
+fn reply_result(id: Value, result: Value) -> Outcome {
+    Outcome {
+        reply: json!({"v": 1, "id": id, "result": result}).to_string(),
+        shutdown: None,
+    }
+}
+
+fn parse_params<T: serde::de::DeserializeOwned>(
+    value: &Value,
+    message: &'static str,
+) -> Result<T, Outcome> {
+    let params = value.get("params").cloned().unwrap_or(Value::Null);
+    serde_json::from_value(params).map_err(|_| {
+        reply_error(
+            value.get("id").cloned().unwrap_or(Value::Null),
+            "invalid_request",
+            message,
+        )
+    })
+}
+
+async fn handle_request(text: &str, host: Option<&TestbedHost>) -> Outcome {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
         return reply_error(Value::Null, "invalid_request", "request must be valid JSON");
     };
@@ -675,6 +728,85 @@ fn handle_request(text: &str) -> Outcome {
             Outcome {
                 reply: json!({"v": 1, "id": id, "result": {"ok": true}}).to_string(),
                 shutdown: Some(code as i32),
+            }
+        }
+        "state" => {
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            reply_result(id, host.state().await)
+        }
+        "activate" | "deactivate" => {
+            let params: IdParams = match parse_params(&value, "params.id is required") {
+                Ok(params) => params,
+                Err(reply) => return reply,
+            };
+            let active = method == "activate";
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            match host.set_active(&params.id, active).await {
+                Ok(()) => reply_result(id, json!({"ok": true, "id": params.id, "active": active})),
+                Err(error) => reply_error(id, error.code, &error.message),
+            }
+        }
+        "uninstall" => {
+            let params: UninstallParams = match parse_params(
+                &value,
+                "params.id is required and retainPrivate must be a boolean",
+            ) {
+                Ok(params) => params,
+                Err(reply) => return reply,
+            };
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            let retain = params.retain_private.unwrap_or(true);
+            match host.uninstall(&params.id, retain).await {
+                Ok(()) => reply_result(id, json!({"ok": true, "id": params.id})),
+                Err(error) => reply_error(id, error.code, &error.message),
+            }
+        }
+        "catalog.expire" => {
+            let params = value.get("params").filter(|p| !p.is_null());
+            if params.is_some_and(|p| {
+                !p.is_object() || p.get("id").is_some() || p.get("version").is_some()
+            }) {
+                return reply_error(id, "invalid_request", "invalid params for catalog.expire");
+            }
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            match host.expire_catalog().await {
+                Ok(()) => reply_result(id, json!({"ok": true})),
+                Err(error) => reply_error(id, error.code, &error.message),
+            }
+        }
+        "catalog.revoke" => {
+            let params: RevokeParams =
+                match parse_params(&value, "params.id and params.version are required") {
+                    Ok(params) => params,
+                    Err(reply) => return reply,
+                };
+            let version = match Version::parse(&params.version) {
+                Ok(version) => version,
+                Err(_) => {
+                    return reply_error(
+                        id,
+                        "invalid_request",
+                        "params.version must be a semantic version",
+                    );
+                }
+            };
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            match host.revoke_package(&params.id, &version).await {
+                Ok(()) => reply_result(
+                    id,
+                    json!({"ok": true, "id": params.id, "version": version.to_string()}),
+                ),
+                Err(error) => reply_error(id, error.code, &error.message),
             }
         }
         _ => reply_error(
@@ -714,7 +846,15 @@ fn finish_session(state: &Inner) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infrastructure::plugins::PluginRegistry;
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+    fn control_host(ready_file: Option<PathBuf>) -> ControlHost {
+        ControlHost {
+            ready_file,
+            host: None,
+        }
+    }
 
     fn state_with_token(
         token_file: PathBuf,
@@ -740,6 +880,7 @@ mod tests {
             }),
             token_file,
             hello: Value::Null,
+            host: None,
             cancel: CancellationToken::new(),
             on_fatal: Box::new(move || fatal.store(true, Ordering::SeqCst)),
             on_shutdown: Box::new(move |code| shutdown.store(code, Ordering::SeqCst)),
@@ -819,7 +960,7 @@ mod tests {
             &next.paths,
             "test-version",
             "test.identifier",
-            None,
+            control_host(None),
             || {},
             |_| {},
         )
@@ -905,7 +1046,7 @@ mod tests {
             |_| Err(std::io::Error::other("registration failed")),
             "test-version",
             "test.identifier",
-            None,
+            control_host(None),
             || {},
             |_| {},
         );
@@ -917,7 +1058,7 @@ mod tests {
             &retry.paths,
             "test-version",
             "test.identifier",
-            None,
+            control_host(None),
             || {},
             |_| {},
         )
@@ -939,7 +1080,7 @@ mod tests {
             &session.paths,
             "test-version",
             "test.identifier",
-            Some(ready_file.clone()),
+            control_host(Some(ready_file.clone())),
             || {},
             |_| {},
         )
@@ -1029,30 +1170,34 @@ mod tests {
         assert_eq!(error.exit_code, EXIT_INTERNAL);
     }
 
+    fn request(text: &str) -> Outcome {
+        request_with_host(text, None)
+    }
+
     #[test]
     fn request_envelope_accepts_only_shutdown_in_dev02a1() {
-        let reply = handle_request("not json");
+        let reply = request("not json");
         let reply: Value = serde_json::from_str(&reply.reply).expect("json");
         assert_eq!(reply["id"], Value::Null);
         assert_eq!(reply["error"]["code"], "invalid_request");
 
         let reply: Value =
-            serde_json::from_str(&handle_request(r#"{"v":2,"id":"s1","method":"shutdown"}"#).reply)
+            serde_json::from_str(&request(r#"{"v":2,"id":"s1","method":"shutdown"}"#).reply)
                 .expect("json");
         assert_eq!(reply["id"], "s1");
         assert_eq!(reply["error"]["code"], "contract_mismatch");
 
         let reply: Value =
-            serde_json::from_str(&handle_request(r#"{"v":1,"id":"s1"}"#).reply).expect("json");
+            serde_json::from_str(&request(r#"{"v":1,"id":"s1"}"#).reply).expect("json");
         assert_eq!(reply["error"]["code"], "invalid_request");
 
         let reply: Value = serde_json::from_str(
-            &handle_request(r#"{"v":1,"id":"s1","method":"install","params":{}}"#).reply,
+            &request(r#"{"v":1,"id":"s1","method":"install","params":{}}"#).reply,
         )
         .expect("json");
         assert_eq!(reply["error"]["code"], "unsupported_capability");
 
-        let outcome = handle_request(r#"{"v":1,"id":"s1","method":"shutdown"}"#);
+        let outcome = request(r#"{"v":1,"id":"s1","method":"shutdown"}"#);
         let reply: Value = serde_json::from_str(&outcome.reply).expect("json");
         assert_eq!(reply["v"], 1);
         assert_eq!(reply["id"], "s1");
@@ -1060,8 +1205,7 @@ mod tests {
         assert_eq!(outcome.shutdown, Some(0));
 
         assert_eq!(
-            handle_request(r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":125}}"#)
-                .shutdown,
+            request(r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":125}}"#).shutdown,
             Some(125)
         );
         for text in [
@@ -1069,7 +1213,7 @@ mod tests {
             r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":-1}}"#,
             r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":"0"}}"#,
         ] {
-            let outcome = handle_request(text);
+            let outcome = request(text);
             let reply: Value = serde_json::from_str(&outcome.reply).expect("json");
             assert_eq!(reply["error"]["code"], "invalid_request", "{text}");
             assert_eq!(outcome.shutdown, None, "{text}");
@@ -1125,5 +1269,108 @@ mod tests {
     #[test]
     fn websocket_limit_uses_shared_frame_limit() {
         assert_eq!(FRAME_LIMIT, 8 * 1024 * 1024);
+    }
+
+    fn local_package(id: &str) -> Vec<u8> {
+        use std::io::{Cursor, Write};
+
+        let manifest = json!({
+            "format": "bmplugin/1", "id": id, "version": "1.0.0",
+            "hostApiVersion": 1, "minAppVersion": "0.4.7",
+            "platforms": ["windows"], "permissions": [], "entry": "code/main.js",
+        });
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("manifest.json", options).unwrap();
+        zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        zip.start_file("code/main.js", options).unwrap();
+        zip.write_all(b"export function activate() {}").unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn request_with_host(text: &str, host: Option<&TestbedHost>) -> Outcome {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(handle_request(text, host))
+    }
+
+    #[test]
+    fn control_plane_state_and_lifecycle_map_registry_errors() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let registry = Arc::new(
+            PluginRegistry::new(
+                root.path().to_path_buf(),
+                Version::new(0, 6, 5),
+                "app.bilimusic",
+            )
+            .with_testbed_overlay(),
+        );
+        let id = "demo.control";
+        registry
+            .testbed_add_local_package(&local_package(id), Some(id))
+            .unwrap();
+        let host = TestbedHost::registry(registry.clone());
+        let call = |text: &str| request_with_host(text, Some(&host));
+        let json = |text: &str| -> Value { serde_json::from_str(&call(text).reply).expect("json") };
+
+        let state = json(r#"{"v":1,"id":"s","method":"state"}"#);
+        assert_eq!(state["result"]["catalog"]["revision"], 1);
+        assert_eq!(state["result"]["catalog"]["expired"], false);
+        assert_eq!(state["result"]["installed"], json!([]));
+        assert_eq!(state["result"]["active"], json!([]));
+
+        for method in ["activate", "deactivate"] {
+            let text =
+                format!(r#"{{"v":1,"id":"a","method":"{method}","params":{{"id":"{id}"}}}}"#);
+            assert_eq!(json(&text)["error"]["code"], "not_installed", "{method}");
+        }
+        let text = r#"{"v":1,"id":"a","method":"activate","params":{"id":"bad id"}}"#.to_string();
+        assert_eq!(json(&text)["error"]["code"], "not_installed");
+        let text = format!(r#"{{"v":1,"id":"u","method":"uninstall","params":{{"id":"{id}"}}}}"#);
+        assert_eq!(json(&text)["result"]["ok"], true);
+        let text = format!(
+            r#"{{"v":1,"id":"u","method":"uninstall","params":{{"id":"{id}","retainPrivate":"yes"}}}}"#
+        );
+        assert_eq!(json(&text)["error"]["code"], "invalid_request");
+
+        for params in [r#"{"id":"demo.control"}"#, r#"{"version":"1.0.0"}"#] {
+            let text = format!(r#"{{"v":1,"id":"e","method":"catalog.expire","params":{params}}}"#);
+            assert_eq!(json(&text)["error"]["code"], "invalid_request", "{params}");
+        }
+        let expired = json(r#"{"v":1,"id":"e","method":"catalog.expire","params":{}}"#);
+        assert_eq!(expired["result"]["ok"], true);
+        let state = json(r#"{"v":1,"id":"s","method":"state"}"#);
+        assert_eq!(state["result"]["catalog"]["expired"], true);
+
+        let revoked = json(
+            r#"{"v":1,"id":"r","method":"catalog.revoke","params":{"id":"demo.control","version":"1.0.0"}}"#,
+        );
+        assert_eq!(revoked["result"]["ok"], true);
+        assert_eq!(revoked["result"]["version"], "1.0.0");
+        let revoked = json(
+            r#"{"v":1,"id":"r","method":"catalog.revoke","params":{"id":"demo.control","version":"latest"}}"#,
+        );
+        assert_eq!(revoked["error"]["code"], "invalid_request");
+
+        let unavailable = request_with_host(r#"{"v":1,"id":"s","method":"state"}"#, None);
+        let unavailable: Value = serde_json::from_str(&unavailable.reply).expect("json");
+        assert_eq!(unavailable["error"]["code"], "internal_error");
+    }
+
+    #[test]
+    fn control_plane_catalog_controls_require_testbed_overlay() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let registry = Arc::new(PluginRegistry::new(
+            root.path().to_path_buf(),
+            Version::new(0, 6, 5),
+            "app.bilimusic",
+        ));
+        let host = TestbedHost::registry(registry);
+        let reply = request_with_host(r#"{"v":1,"id":"e","method":"catalog.expire"}"#, Some(&host));
+        let reply: Value = serde_json::from_str(&reply.reply).expect("json");
+        assert_eq!(reply["error"]["code"], "unsupported_capability");
     }
 }
