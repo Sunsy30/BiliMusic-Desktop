@@ -1312,8 +1312,8 @@
   opacity: 0.55;
   cursor: default;
 }
-:global(.action-menu-trigger)[aria-disabled='true'],
-:global(.action-menu-item)[data-action-locked] {
+.menuTrigger[aria-disabled='true'],
+.menuItem[data-action-locked] {
   opacity: 0.55;
   cursor: default;
 }

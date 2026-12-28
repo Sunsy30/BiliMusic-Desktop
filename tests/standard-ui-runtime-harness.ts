@@ -20,7 +20,7 @@ export type Frame = {type: string; id?: number; method?: string; args?: unknown[
 export type RuntimeApi = {
   getInternalRuntime: () => Record<string, (...args: unknown[]) => unknown>
   setInvocation: (invocation: number | null, page?: string | null, generation?: number | null, message?: boolean) => void
-  activatePage: (page: string, generation?: number) => void
+  activatePage: (page: string, generation?: number) => boolean
   suspendPage: (page: string) => void
   closePage: (page: string) => void
   request: (method: string, args?: unknown[]) => Promise<unknown>
@@ -97,7 +97,7 @@ const uninstrumentedHooksCjs = (
 ).outputFiles[0].text
 let preactCounter = 1
 
-export async function buildStandardEntries(views: Record<string, string>): Promise<Record<string, string>> {
+export async function buildStandardEntries(views: Record<string, string>, options: {minAppVersion?: string} = {}): Promise<Record<string, string>> {
   const cache = join(ROOT, 'node_modules', '.cache')
   await mkdir(cache, {recursive: true})
   const dir = await mkdtemp(join(cache, 'bm-standard-ui-'))
@@ -108,7 +108,7 @@ export async function buildStandardEntries(views: Record<string, string>): Promi
       id: 'bilimusic-examples.ui-harness',
       version: '1.0.0',
       hostApiVersion: 2,
-      minAppVersion: '0.6.2',
+      minAppVersion: options.minAppVersion ?? '0.6.6',
       platforms: ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
       entry: 'code/main.js',
       permissions: [{name: 'views.open', scope: {renderers: ['standard']}}],

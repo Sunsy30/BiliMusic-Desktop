@@ -273,13 +273,13 @@ impl<'js> Pages<'js> {
         budget: &Budget,
         page: &str,
         generation: Option<u64>,
-    ) -> Result<(), PluginFailure> {
+    ) -> Result<bool, PluginFailure> {
         let Some(bridge) = &self.bridge else {
-            return Ok(());
+            return Ok(false);
         };
         bridge
             .activate_page
-            .call::<_, ()>((page, generation))
+            .call::<_, bool>((page, generation))
             .map_err(|_| budget.failure(ctx))
     }
 
@@ -313,14 +313,23 @@ impl<'js> Pages<'js> {
             .map_err(|_| budget.failure(ctx))
     }
 
-    fn resolved_js(&self, ctx: &Ctx<'js>, budget: &Budget) -> Result<Promise<'js>, PluginFailure> {
+    fn resolved_value_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+        value: JsValue<'js>,
+    ) -> Result<Promise<'js>, PluginFailure> {
         let Some(bridge) = &self.bridge else {
             return Err(stale());
         };
         bridge
             .resolved
-            .call::<_, Promise>((JsValue::new_null(ctx.clone()),))
+            .call::<_, Promise>((value,))
             .map_err(|_| budget.failure(ctx))
+    }
+
+    fn resolved_js(&self, ctx: &Ctx<'js>, budget: &Budget) -> Result<Promise<'js>, PluginFailure> {
+        self.resolved_value_js(ctx, budget, JsValue::new_null(ctx.clone()))
     }
 
     fn run_timer_js(
@@ -463,8 +472,9 @@ impl<'js> Pages<'js> {
         if self.page_failed_js(ctx, budget, &page)? {
             return Err(stale());
         }
+        let mut remount_required = false;
         if matches!(kind, "open" | "resume") {
-            self.activate_page_js(ctx, budget, &page, generation)?;
+            remount_required = self.activate_page_js(ctx, budget, &page, generation)?;
         }
         self.prepare_normal_task_js(ctx, budget, kind)?;
         let data = ctx.json_parse(encoded).map_err(|_| budget.failure(ctx))?;
@@ -535,12 +545,16 @@ impl<'js> Pages<'js> {
             "suspend" | "resume" => {
                 if kind == "suspend" {
                     self.suspend_page_js(ctx, budget, &page)?;
-                } else if self.instances.contains_key(&page) {
-                    self.activate_page_js(ctx, budget, &page, generation)?;
-                } else {
+                } else if !self.instances.contains_key(&page) {
                     return Err(stale());
                 }
-                let promise = self.resolved_js(ctx, budget)?;
+                let value = if kind == "resume" {
+                    ctx.json_parse(json!({"remountRequired": remount_required}).to_string())
+                        .map_err(|_| budget.failure(ctx))?
+                } else {
+                    JsValue::new_null(ctx.clone())
+                };
+                let promise = self.resolved_value_js(ctx, budget, value)?;
                 return Ok(StandardJob {
                     promise,
                     opening: None,

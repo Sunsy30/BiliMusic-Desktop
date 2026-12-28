@@ -490,7 +490,7 @@ function StandardMenu({page, id, focus, props, locked, busy}: Readonly<{page: St
       description={props.description}
       triggerText={triggerText}
       triggerFocus={focus}
-      triggerClassName="standard-menu-trigger"
+      triggerClassName={`standard-menu-trigger ${css.menuTrigger}`}
       icon={triggerIcon}
       disabled={locked}
       triggerAttributes={{'aria-disabled': locked ? 'true' : undefined, 'aria-busy': busy ? 'true' : undefined, 'data-busy': busy ? 'true' : undefined, 'data-action-locked': locked ? 'true' : undefined}}
@@ -507,7 +507,7 @@ function StandardMenu({page, id, focus, props, locked, busy}: Readonly<{page: St
               aria-checked={item.checked === undefined ? undefined : item.checked}
               aria-labelledby={labelId}
               aria-describedby={descriptionId}
-              className={'action-menu-item' + (item.tone === 'danger' ? ' action-menu-item-danger' : '')}
+              className={`action-menu-item ${css.menuItem}` + (item.tone === 'danger' ? ' action-menu-item-danger' : '')}
               data-tone={item.tone}
               data-focus={focus + '-' + item.id}
               disabled={item.disabled}

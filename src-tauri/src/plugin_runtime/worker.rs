@@ -1920,8 +1920,7 @@ mod tests {
         });
     }
 
-    #[test]
-    fn standard_view_round_trip() {
+    fn standard_fixture_source() -> String {
         let bundle = std::process::Command::new("node")
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
             .arg("scripts/plugins/build-ui-fixture.mjs")
@@ -1932,7 +1931,12 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&bundle.stderr)
         );
-        let source = String::from_utf8(bundle.stdout).unwrap();
+        String::from_utf8(bundle.stdout).unwrap()
+    }
+
+    #[test]
+    fn standard_view_round_trip() {
+        let source = standard_fixture_source();
         let mut input = json!({"page":"fixture","entry":"code/test.js","source":source});
         let calls = [
             json!({"kind":"open","value":"hello"}),
@@ -1955,6 +1959,44 @@ mod tests {
         let frames = execute("export function activate(){}", &calls);
         assert!(
             matches!(&frames[..],[_,WorkerFrame::Return{outcome:Ok(first),..},WorkerFrame::Return{outcome:Ok(_),..},WorkerFrame::Return{outcome:Ok(last),..}] if first["batch"]["changes"].as_array().unwrap().iter().any(|c|c["value"]["props"]["label"]=="hello") && last["result"]=="hello"),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn standard_view_resume_reports_remount_requirement() {
+        let source = standard_fixture_source();
+        let mut input = json!({"page":"fixture","entry":"code/test.js","source":source});
+        let calls = [
+            json!({"kind":"open","value":"hello"}),
+            json!({"kind":"ack","sequence":1,"revision":"1"}),
+            json!({"kind":"suspend"}),
+            json!({"kind":"resume"}),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, message)| {
+            input["message"] = message;
+            let args = std::mem::replace(&mut input, json!({"page":"fixture"}));
+            HostFrame::Invoke {
+                id: index as u64 + 1,
+                method: "$standard".to_owned(),
+                args,
+                native_codec: 0,
+            }
+        })
+        .collect::<Vec<_>>();
+        let frames = execute("export function activate(){}", &calls);
+        let resume = frames.iter().find_map(|frame| match frame {
+            WorkerFrame::Return {
+                id: 4,
+                outcome: Ok(value),
+                ..
+            } => Some(value),
+            _ => None,
+        });
+        assert!(
+            matches!(resume, Some(value) if value["remountRequired"] == false),
             "{frames:?}"
         );
     }

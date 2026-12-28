@@ -87,6 +87,7 @@ function pageRecord(page, create) {
       registered: false,
       pendingCleanups: [],
       suspendedCleanup: false,
+      remountRequired: false,
     }
     pages.set(page, record)
   }
@@ -396,9 +397,9 @@ function clearTimeout(id) {
 }
 
 export function activatePage(page, generation) {
-  if (!page) return
+  if (!page) return false
   const record = pageRecord(page, true)
-  if (record.failed) return
+  if (record.failed) return false
   const normalized = typeof generation === 'number' ? generation : record.generation
   if (normalized != null && record.generation != null && record.generation !== normalized) resetPageGeneration(record, normalized)
   else if (normalized != null) record.generation = normalized
@@ -407,6 +408,7 @@ export function activatePage(page, generation) {
   if (page === currentPage || currentPage == null) currentGeneration = record.generation
   if (currentPage === page) baseContext = {page, generation: record.generation, mode: 'normal', invocation: currentInvocation, message: baseContext?.page === page ? baseContext.message !== false : true}
   pageStates.set(page, 'active')
+  return Boolean(record.remountRequired)
 }
 
 function cleanupRecordedPassives(record) {
@@ -450,6 +452,7 @@ export function suspendPage(page) {
   pageStates.set(page, 'suspended')
   if (record && record.asyncPage && !contaminated) {
     const lifecycle = record.lifecycle
+    if (typeof lifecycle?.suspend === 'function') record.remountRequired = true
     const previousContext = context()
     baseContext = {page, generation: record.generation, mode: 'normal', invocation: currentInvocation}
     contexts.length = 0
@@ -498,6 +501,7 @@ function clearRecordRegistrations(record) {
   record.lifecycle = null
   record.registered = false
   record.pendingCleanups = []
+  record.remountRequired = false
 }
 
 export function runTimer(id) {
@@ -765,6 +769,7 @@ function installPreact(options) {
     for (const page of pagesToBump) {
       const record = pages.get(page)
       if (!record || !record.registered || record.failed || record.closing || !pageMatches(record, record.generation)) continue
+      if (record.remountRequired) record.remountRequired = false
       if (frameContext) {
         frameContext.touch(record)
         frameContext.worked = true

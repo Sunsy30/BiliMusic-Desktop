@@ -14,7 +14,10 @@ const {outputFiles} = await build({
       name: 'ipc',
       setup(plugin) {
         plugin.onResolve({filter: /^@tauri-apps\/api\/core$/}, () => ({path: 'ipc', namespace: 'ipc'}))
-        plugin.onLoad({filter: /.*/, namespace: 'ipc'}, () => ({contents: 'export const isTauri = () => false;export const invoke = (command, args) => globalThis.send({command, ...args})'}))
+        plugin.onResolve({filter: /^@tauri-apps\/api\/event$/}, () => ({path: 'event', namespace: 'ipc'}))
+        plugin.onLoad({filter: /.*/, namespace: 'ipc'}, args => ({
+          contents: args.path === 'event' ? 'export const listen = async () => () => {}' : 'export const isTauri = () => false;export const invoke = (command, args) => globalThis.send({command, ...args})'
+        }))
       }
     }
   ]

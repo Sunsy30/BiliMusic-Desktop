@@ -256,7 +256,7 @@ describe('standard UI async state runtime', () => {
     expect(harness.internal.isActive('p1')).toBe(false)
     expect(syncLog.cleanup).toBe(cleanupsBefore)
     harness.rt.setInvocation(3, 'p1', 2, true)
-    harness.rt.activatePage('p1', 2)
+    expect(harness.rt.activatePage('p1', 2)).toBe(false)
     const resumed = (await legacy({kind: 'state', value: 'resumed'})) as Batch
     expect(findText(resumed, 'sync:')).toBe('sync:resumed;n:1')
     await ack(legacy, resumed)
@@ -278,17 +278,48 @@ describe('standard UI async state runtime', () => {
     // Old generation cannot write back into the new mount.
     const oldSetter = asyncHarness.sandbox.__setN as (value: number) => void
     asyncHarness.rt.setInvocation(4, 'p2', 2, true)
-    asyncHarness.rt.activatePage('p2', 2)
+    expect(asyncHarness.rt.activatePage('p2', 2)).toBe(true)
     const remounted = (await asyncHandler({kind: 'state', value: 'back'})) as Batch
     expect(findText(remounted)).toBe('state:back;n:0')
     await ack(asyncHandler, remounted)
+    // Fresh components and listeners from the remounted tree handle events.
+    const remountAction = findAction(remounted, 'press')
+    expect(remountAction).toBeTruthy()
+    const pressedAgain = (await asyncHandler({kind: 'event', action: remountAction!.action, value: undefined, revision: remounted.batch!.revision})) as Batch
+    expect(findText(pressedAgain)).toBe('state:back;n:1')
+    await ack(asyncHandler, pressedAgain)
     const mountedVersion = asyncHarness.internal.snapshotVersion('p2')
     oldSetter(5)
     await asyncHarness.runMicrotasks()
     asyncHarness.rt.flushPendingNotifications()
     expect(asyncHarness.internal.snapshotVersion('p2')).toBe(mountedVersion)
     const stateAfterOld = (await asyncHandler({kind: 'state', value: 'again'})) as Batch
-    expect(findText(stateAfterOld)).toBe('state:again;n:0')
+    expect(findText(stateAfterOld)).toBe('state:again;n:1')
+    await ack(asyncHandler, stateAfterOld)
+    // A fresh suspend reports the remount requirement again; the previous
+    // successful state commit cleared the consumed flag.
+    asyncHarness.rt.suspendPage('p2')
+    asyncHarness.rt.setInvocation(5, 'p2', 3, true)
+    expect(asyncHarness.rt.activatePage('p2', 3)).toBe(true)
+  })
+
+  it('runs a synchronous bundle built for an older host as an unmarked legacy page in the new host', async () => {
+    const legacyBuilt = await buildStandardEntries({sync: SYNC_VIEW}, {minAppVersion: '0.6.2'})
+    expect(legacyBuilt.sync).not.toContain('@bilimusic/standard-view-runtime')
+    expect(legacyBuilt.sync).not.toContain('standard-ui.async-state/1')
+    const harness = await createHarness({})
+    const view = harness.loadRaw(legacyBuilt.sync)
+    harness.rt.setInvocation(1, 'p1', 1, true)
+    harness.rt.activatePage('p1', 1)
+    const handler = await view('p1', 'init')
+    const open = (await handler({kind: 'open', value: 'init'})) as Batch
+    expect(findText(open, 'sync:')).toBe('sync:init;n:0')
+    await ack(handler, open)
+    const action = findAction(open, 'press')!
+    const updated = (await handler({kind: 'event', action: action.action, value: undefined, revision: open.batch!.revision})) as Batch
+    expect(findText(updated, 'sync:')).toBe('sync:init;n:1')
+    await ack(handler, updated)
+    expect(harness.internal.pageFailed('p1')).toBe(false)
   })
 
   it('rejects evaluation of new marked entries after legacy contamination and cleans up without calling hooks', async () => {

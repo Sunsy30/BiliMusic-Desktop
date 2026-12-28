@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {dirname, isAbsolute, join, relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import test from 'node:test'
-import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, STANDARD_PREACT_VERSION, StandardPreactError, validateAuthorPreactProject} from './dist/standard-preact.js'
+import {classifyStandardPreactSpecifier, hasStandardAsyncStateHook, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, STANDARD_PREACT_VERSION, STANDARD_UI_ASYNC_STATE_MIN_APP, StandardPreactError, validateAuthorPreactProject} from './dist/standard-preact.js'
 import {readPluginArchive} from './dist/archive.js'
 import {initializeProject} from './dist/cli.mjs'
 import {buildProject} from './dist/project.mjs'
@@ -37,17 +37,19 @@ async function makeStandardProject(
     packageJson,
     ui = defaultUi,
     installedPreact,
-    extraFiles = {}
+    extraFiles = {},
+    minAppVersion = STANDARD_UI_ASYNC_STATE_MIN_APP
   }: {
     packageJson?: unknown
     ui?: string
     installedPreact?: string
     extraFiles?: Record<string, string>
+    minAppVersion?: string
   } = {}
 ) {
   const root = await tempDir(t)
   await mkdir(join(root, 'code'), {recursive: true})
-  await writeJson(join(root, 'manifest.json'), {...structuredClone(standardManifest), id: 'test-author.preact'})
+  await writeJson(join(root, 'manifest.json'), {...structuredClone(standardManifest), id: 'test-author.preact', minAppVersion})
   await writeFile(join(root, 'code/main.ts'), 'export function activate(){}')
   await writeFile(join(root, 'code/ui.tsx'), ui)
   if (packageJson !== undefined) await writeFile(join(root, 'package.json'), JSON.stringify(packageJson))
@@ -83,6 +85,15 @@ function assertOnlyBarePreactExternal(ui: string) {
   const imports = externalImports(ui)
   assert.ok(imports.length > 0, 'standard UI keeps the host-provided preact import')
   assert.deepEqual([...new Set(imports)].sort(), [standardRuntimeImport, 'preact'])
+  assert.doesNotMatch(ui, /["']preact\/(?:hooks|jsx-runtime|jsx-dev-runtime)["']/u)
+}
+
+function assertOnlyLegacyPreactExternal(ui: string) {
+  const imports = externalImports(ui)
+  assert.ok(imports.length > 0, 'legacy standard UI keeps the host-provided preact import')
+  assert.deepEqual([...new Set(imports)], ['preact'])
+  assert.equal(ui.includes(standardRuntimeImport), false)
+  assert.equal(ui.includes('standard-ui.async-state/1'), false)
   assert.doesNotMatch(ui, /["']preact\/(?:hooks|jsx-runtime|jsx-dev-runtime)["']/u)
 }
 
@@ -384,4 +395,62 @@ test('P-10 rejects author imports of the internal standard runtime', async t => 
     assert.match(String(error), /Standard UI cannot import "@bilimusic\/standard-view-runtime"/u)
     return true
   })
+})
+
+test('P-11 keeps legacy minAppVersion standard views synchronous without the internal runtime import', async t => {
+  const syncUi = `import {useState, useLayoutEffect} from 'preact/hooks'
+export default function Page() {
+  const [count] = useState(0)
+  useLayoutEffect(() => {}, [])
+  return <div data-count={count}>Legacy</div>
+}
+`
+  const legacy = await makeStandardProject(t, {packageJson: declaredPackage, ui: syncUi, minAppVersion: '0.6.2'})
+  const built = await buildProject(legacy, {write: false})
+  const ui = uiOf(built)
+  assertOnlyLegacyPreactExternal(ui)
+  assert.equal(readPluginArchive(built.bytes).manifest.minAppVersion, '0.6.2')
+
+  // The same source targeted at the async-state host takes the marked modern path.
+  const modern = await makeStandardProject(t, {packageJson: declaredPackage, ui: syncUi})
+  assertOnlyBarePreactExternal(uiOf(await buildProject(modern, {write: false})))
+})
+
+test('P-12 rejects useEffect in standard views that declare an older minAppVersion', async t => {
+  const asyncUi = `import {useState, useEffect} from 'preact/hooks'
+export default function Page() {
+  const [count, setCount] = useState(0)
+  useEffect(() => { setCount(1) }, [])
+  return <div>{count}</div>
+}
+`
+  for (const minAppVersion of ['0.6.0', '0.6.2', '0.6.5']) {
+    const root = await makeStandardProject(t, {packageJson: declaredPackage, ui: asyncUi, minAppVersion})
+    await assert.rejects(buildProject(root, {write: false}), (error: unknown) => {
+      assert.ok(error instanceof StandardPreactError, minAppVersion)
+      assert.equal(error.code, STANDARD_PREACT_ERRORS.minApp)
+      assert.match(error.message, /useEffect/u)
+      assert.match(error.message, /minAppVersion/u)
+      assert.ok(error.message.includes(`manifest minAppVersion is "${minAppVersion}"`), error.message)
+      assert.ok(error.message.includes(`in app ${STANDARD_UI_ASYNC_STATE_MIN_APP} or newer`), error.message)
+      return true
+    })
+  }
+  const modern = await makeStandardProject(t, {packageJson: declaredPackage, ui: asyncUi})
+  assertOnlyBarePreactExternal(uiOf(await buildProject(modern, {write: false})))
+})
+
+test('P-13 detects useEffect imports across aliases, re-exports and comments without false positives', () => {
+  for (const source of [`import {useEffect} from 'preact/hooks'\n`, `import {useState, useEffect as effect} from "preact/hooks";\n`, `export {useEffect} from 'preact/hooks'\n`, `import * as hooks from 'preact/hooks'\nconst value = hooks.useEffect\n`, `import foo, {useEffect} from 'preact/hooks'\n`]) {
+    assert.equal(hasStandardAsyncStateHook(source), true, source)
+  }
+  for (const source of [
+    `import {useState, useLayoutEffect} from 'preact/hooks'\n`,
+    `import type {useEffect} from 'preact/hooks'\n`,
+    `import {type useEffect, useState} from 'preact/hooks'\n`,
+    `// import {useEffect} from 'preact/hooks'\n/* import {useEffect} from 'preact/hooks' */\nexport const hint = "import {useEffect} from 'preact/hooks'"\n`,
+    `import * as hooks from 'preact/hooks'\nconst value = hooks.useState\n`
+  ]) {
+    assert.equal(hasStandardAsyncStateHook(source), false, source)
+  }
 })

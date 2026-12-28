@@ -11,10 +11,22 @@ import {expandLayoutJsonBytes} from './fragments.mjs'
 import {assertFragmentInteractions, collectLayoutWidgetRefs} from './fragment-interactions.mjs'
 import {contract, sdkRoot} from '../dist/sdk-source.js'
 import {enhanceVisualReferenceError} from './visual-reference-diagnostics.mjs'
-import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, StandardPreactError, validateAuthorPreactProject, type StandardPreactRuntime, type StandardPreactRuntimeSubpath} from '../dist/standard-preact.js'
+import {
+  classifyStandardPreactSpecifier,
+  hasStandardAsyncStateHook,
+  resolveStandardPreactRuntime,
+  standardAsyncStateVersionError,
+  standardPreactSubpathMessage,
+  STANDARD_PREACT_ERRORS,
+  STANDARD_UI_ASYNC_STATE_MIN_APP,
+  StandardPreactError,
+  validateAuthorPreactProject,
+  type StandardPreactRuntime,
+  type StandardPreactRuntimeSubpath
+} from '../dist/standard-preact.js'
 
 export {sdkRoot}
-const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest} = contract
+const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest, visualVersionAtLeast} = contract
 const entryExtensions = ['.ts', '.tsx', '.jsx', '.js', '.mjs']
 const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons', 'layouts', 'widgets', 'effects', 'presets']
 const outputName = (name: string): string => name.replace(/\.(?:ts|tsx|jsx|mjs)$/, '.js')
@@ -89,7 +101,7 @@ function instrumentStandardHooks(source: string): string {
   return `import { createCopyHandle as __bmCreateHandle } from "${INTERNAL_STANDARD_RUNTIME}";var __bm = __bmCreateHandle();\n${transformed}`
 }
 
-function isolateStandardView(runtime: StandardPreactRuntime): Plugin {
+function isolateStandardView(runtime: StandardPreactRuntime, modern: boolean): Plugin {
   const runtimeEntries: Record<StandardPreactRuntimeSubpath, string> = {
     'preact/hooks': runtime.hooks,
     'preact/jsx-runtime': runtime.jsxRuntime,
@@ -108,19 +120,23 @@ function isolateStandardView(runtime: StandardPreactRuntime): Plugin {
         return {errors: [{text: standardPreactSubpathMessage(path)}]}
       })
       api.onResolve({filter: /^@bilimusic\/standard-view-runtime$/}, ({path, importer}) => {
-        if (isPluginUiImporter(importer, hooksPath)) return {path, external: true}
+        if (modern && isPluginUiImporter(importer, hooksPath)) return {path, external: true}
         return {errors: [{text: 'Standard UI cannot import "' + path + '"; it is internal to the toolchain runtime'}]}
       })
-      api.onResolve({filter: /^\.\/runtime\.mjs$/}, ({importer}) => {
-        if (!normalizedPath(importer).includes('/plugin-ui/')) return undefined
-        if (isPluginUiImporter(importer, hooksPath)) return {path: INTERNAL_STANDARD_RUNTIME, external: true}
-        return undefined
-      })
+      if (modern) {
+        api.onResolve({filter: /^\.\/runtime\.mjs$/}, ({importer}) => {
+          if (!normalizedPath(importer).includes('/plugin-ui/')) return undefined
+          if (isPluginUiImporter(importer, hooksPath)) return {path: INTERNAL_STANDARD_RUNTIME, external: true}
+          return undefined
+        })
+      }
       api.onResolve({filter: /^(?:node:|@bilimusic\/plugin-sdk(?:\/|$))/}, ({path}) => ({errors: [{text: 'Standard UI cannot import ' + path + '; send an action to the logic entry'}]}))
-      api.onLoad({filter: /hooks[/\\]dist[/\\]hooks\.mjs$/}, async args => {
-        if (normalizedPath(args.path) !== hooksPath) return undefined
-        return {contents: instrumentStandardHooks(await readFile(args.path, 'utf8')), loader: 'js'}
-      })
+      if (modern) {
+        api.onLoad({filter: /hooks[/\\]dist[/\\]hooks\.mjs$/}, async args => {
+          if (normalizedPath(args.path) !== hooksPath) return undefined
+          return {contents: instrumentStandardHooks(await readFile(args.path, 'utf8')), loader: 'js'}
+        })
+      }
     }
   }
 }
@@ -131,6 +147,8 @@ interface BundleInput {
   kind: 'logic' | 'standard' | 'webview'
   viewTargets: readonly string[]
   runtime?: StandardPreactRuntime
+  modernStandard?: boolean
+  minAppVersion?: string
 }
 
 function standardBuildError(error: unknown): StandardPreactError | undefined {
@@ -140,8 +158,8 @@ function standardBuildError(error: unknown): StandardPreactError | undefined {
   return message ? new StandardPreactError(STANDARD_PREACT_ERRORS.subpath, message) : undefined
 }
 
-function buildPlugins(kind: BundleInput['kind'], runtime?: StandardPreactRuntime): Plugin[] {
-  if (runtime) return [isolateStandardView(runtime)]
+function buildPlugins(kind: BundleInput['kind'], runtime?: StandardPreactRuntime, modernStandard = false): Plugin[] {
+  if (runtime) return [isolateStandardView(runtime, modernStandard)]
   if (kind !== 'webview') return []
   return [
     {
@@ -153,7 +171,7 @@ function buildPlugins(kind: BundleInput['kind'], runtime?: StandardPreactRuntime
   ]
 }
 
-function buildOptions({directory, relative, kind, viewTargets, runtime}: BundleInput): EsbuildOptions {
+function buildOptions({directory, relative, kind, viewTargets, runtime, modernStandard = false}: BundleInput): EsbuildOptions {
   const logic = kind === 'logic'
   const standard = kind === 'standard'
   return {
@@ -172,8 +190,8 @@ function buildOptions({directory, relative, kind, viewTargets, runtime}: BundleI
     write: false,
     logLevel: 'silent',
     external: logic ? ['@bilimusic/plugin-sdk'] : [],
-    ...(standard ? {banner: {js: `import { registerEntryBuild as __bilimusicRegisterEntryBuild } from "${INTERNAL_STANDARD_RUNTIME}";__bilimusicRegisterEntryBuild("${ENTRY_BUILD_MARKER}");`}} : {}),
-    plugins: buildPlugins(kind, runtime)
+    ...(standard && modernStandard ? {banner: {js: `import { registerEntryBuild as __bilimusicRegisterEntryBuild } from "${INTERNAL_STANDARD_RUNTIME}";__bilimusicRegisterEntryBuild("${ENTRY_BUILD_MARKER}");`}} : {}),
+    plugins: buildPlugins(kind, runtime, modernStandard)
   }
 }
 
@@ -187,20 +205,40 @@ async function runBundle(input: BundleInput) {
   }
 }
 
-function assertStandardImport(imported: NonNullable<Metafile['outputs'][string]['imports']>[number]): void {
+function assertStandardImport(imported: NonNullable<Metafile['outputs'][string]['imports']>[number], modern: boolean): void {
   if (imported.path === 'preact') {
     if (!imported.external) throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: preact core is not a host import')
     return
   }
-  if (imported.path === INTERNAL_STANDARD_RUNTIME && imported.external) return
+  if (imported.path === INTERNAL_STANDARD_RUNTIME) {
+    if (modern && imported.external) return
+    throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
+  }
   if (imported.external || imported.path.startsWith('preact/')) {
     throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
   }
 }
 
-function assertStandardImports(outputs: Metafile['outputs'][string][]): void {
+function assertStandardImports(outputs: Metafile['outputs'][string][], modern: boolean): void {
   for (const output of outputs) {
-    for (const imported of output.imports ?? []) assertStandardImport(imported)
+    for (const imported of output.imports ?? []) assertStandardImport(imported, modern)
+  }
+}
+
+const standardSourceExtensions = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx']
+
+async function assertLegacyStandardSynchronous(input: BundleInput, metafile: Metafile | undefined, runtime: StandardPreactRuntime): Promise<void> {
+  const {directory} = input
+  const preactRoot = normalizedPath(runtime.packageRoot)
+  const runtimeFiles = new Set([runtime.core, runtime.hooks, runtime.jsxRuntime, runtime.jsxDevRuntime].map(normalizedPath))
+  for (const name of Object.keys(metafile?.inputs ?? {})) {
+    if (!standardSourceExtensions.some(extension => name.toLowerCase().endsWith(extension))) continue
+    const resolved = resolve(directory, name)
+    const normalized = normalizedPath(resolved)
+    if (normalized === preactRoot || normalized.startsWith(preactRoot + '/') || runtimeFiles.has(normalized)) continue
+    if (isPluginUiImporter(resolved)) continue
+    const source = await readFile(resolved, 'utf8')
+    if (hasStandardAsyncStateHook(source)) throw standardAsyncStateVersionError(input.minAppVersion)
   }
 }
 
@@ -223,7 +261,9 @@ async function bundle(input: BundleInput): Promise<Buffer> {
   const outputs = Object.values(metafile?.outputs ?? {})
   if (kind === 'standard' && !outputs.some(o => o.exports.includes('default'))) throw new Error('Standard UI must export a default view: ' + relative)
   if (runtime) {
-    assertStandardImports(outputs)
+    const modern = input.modernStandard === true
+    if (kind === 'standard' && !modern) await assertLegacyStandardSynchronous(input, metafile, runtime)
+    assertStandardImports(outputs, modern)
     assertNoToolchainPath(Buffer.from(code[0].contents).toString('utf8'), runtime)
   }
   return Buffer.from(code[0].contents)
@@ -388,11 +428,25 @@ export async function buildProject(root: string, {version, write = true, output}
   const entries = new Map<string, Uint8Array>([['manifest.json', Buffer.from(json(manifest))]])
 
   const standardRuntime = await prepareStandardRuntime(directory, manifest, entries)
+  const modernStandard = visualVersionAtLeast(manifest.minAppVersion, STANDARD_UI_ASYNC_STATE_MIN_APP)
 
   async function compile(entry: string, kind: 'logic' | 'standard') {
     const candidates = sourceFiles.filter(name => isJsFile(name) && outputName(name) === entry)
     if (candidates.length !== 1) throw new Error('Provide exactly one source file for ' + entry)
-    addEntry(entries, entry, await bundle({directory, relative: candidates[0], kind, viewTargets, runtime: kind === 'standard' ? standardRuntime : undefined}))
+    const standard = kind === 'standard'
+    addEntry(
+      entries,
+      entry,
+      await bundle({
+        directory,
+        relative: candidates[0],
+        kind,
+        viewTargets,
+        runtime: standard ? standardRuntime : undefined,
+        modernStandard: standard && modernStandard,
+        minAppVersion: manifest.minAppVersion
+      })
+    )
   }
   if (manifest.entry) await compile(manifest.entry, 'logic')
   for (const view of manifest.contributes?.views ?? []) {

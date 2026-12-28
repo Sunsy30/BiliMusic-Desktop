@@ -116,12 +116,20 @@ const stubs = new Map([
      export const invoke = (command, args) => globalThis.__standardDialogHost.invoke(command, args)
      export class Channel { onmessage = null }
      export const addPluginListener = async () => ({unregister: async () => {}})`
+  ],
+  [
+    '@tauri-apps/api/event',
+    `export const listen = async (name, handler) => {
+      const control = globalThis.__standardDialogEventControl
+      if (control && typeof control.listen === 'function') return await control.listen(name, handler)
+      return () => {}
+    }`
   ]
 ])
 const stubPlugin: Plugin = {
   name: 'standard-dialog-host-exit-test-stubs',
   setup(builder) {
-    builder.onResolve({filter: /ActionMenu|ListBackToTop|ListSkeleton|Artwork|ContentList|icons|^@tauri-apps\/api\/core$/}, args => ({path: args.path, namespace: 'stub'}))
+    builder.onResolve({filter: /ActionMenu|ListBackToTop|ListSkeleton|Artwork|ContentList|icons|^@tauri-apps\/api\/core$|^@tauri-apps\/api\/event$/}, args => ({path: args.path, namespace: 'stub'}))
     builder.onResolve({filter: /\.module\.css$/}, args => ({path: args.path, namespace: 'css-stub'}))
     builder.onLoad({filter: /.*/, namespace: 'stub'}, args => {
       const iconStub = args.path.includes('icons') ? (stubs.get('./icons') ?? '') : 'export {}'

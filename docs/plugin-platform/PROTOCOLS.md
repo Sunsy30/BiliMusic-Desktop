@@ -56,7 +56,7 @@
 
 ## 标准页异步状态与受控取消
 
-- 需要 `standard-ui.async-state`。支持 `useEffect`：提交后由宿主受控 frame tick 执行，依赖变化与卸载时按顺序清理；`useState` 在消息处理外提交（微任务、Promise、计时器、effect、`onCancel`）通过 `dirty`/`render` 事务写回宿主树，页挂起会卸载异步状态页并在恢复时以新 generation 全新挂载，旧打包视图保持原有保留 root 行为。
+- 需要 `standard-ui.async-state`。支持 `useEffect`：提交后由宿主受控 frame tick 执行，依赖变化与卸载时按顺序清理；`useState` 在消息处理外提交（微任务、Promise、计时器、effect、`onCancel`）通过 `dirty`/`render` 事务写回宿主树，页挂起会卸载异步状态页，恢复响应通过 `remountRequired` 告知前端按需以新 generation 和最近确认的页面状态重新挂载，无参数重开同样恢复最近确认状态，旧打包视图保持原有保留 root 行为。前端打开页面前先等待刷新监听就绪；未被消费的 render 预约在 5 秒后释放并重新置 dirty，避免首次刷新通知丢失后停止更新。仅显式协议回复中的 `pageGeneration` 参与代际校验，业务 `dispatch` 返回的状态原样透传，其中同名 `pageGeneration` 字段不会改变宿主代际。
 - 宿主动作进行期间为单页前台动作并自动呈现忙碌；其他离散动作控件设置 `aria-disabled`，Input 保留本地编辑并合并到动作终态后派发一次。`Button`/`IconButton` 的 `cancellable: true` 在锚点有效时提供取消入口并派发 `cancel`（载荷 `void`，可省略 `onCancel`）；`cancelLabel` 省略时为“取消”，UTF-16 长度 1–64，必须包含可见非空白基础字符，拒绝 `Cc`/`Zl`/`Zp`/`Cs` 与除 `U+200D` 外的 `Cf`，非法值整批失败并保留上一确认树。`cancel` 不触发普通 dispatch；`onCancel` 仅更新页面本地/异步状态并走后续 render；`Progress`/`Pressable` 不接受取消字段或事件。
 
 ## 标准组件语义

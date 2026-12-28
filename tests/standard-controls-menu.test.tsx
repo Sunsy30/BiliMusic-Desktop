@@ -52,6 +52,8 @@ afterEach(() => {
 
 function makePage(models: Record<number, Model>, rows: Record<number, Row>, roots = [1]) {
   const events: unknown[][] = []
+  let snapshot: {busy: boolean} = {busy: false}
+  const listeners = new Set<() => void>()
   const page = {
     id: 1,
     owner: {manifest: {id: 'test.ui'}},
@@ -61,9 +63,18 @@ function makePage(models: Record<number, Model>, rows: Record<number, Row>, root
     event: async (...args: unknown[]) => {
       events.push(args)
     },
+    subscribeAction: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    getActionSnapshot: () => snapshot,
     runtime: {tree: {roots, subscribe: () => () => {}, row: (id: number) => rows[id], model: (id: number) => models[id]}}
   }
-  return {page: page as unknown as ViewPage, events}
+  const setBusy = (busy: boolean) => {
+    snapshot = {busy}
+    for (const listener of [...listeners]) listener()
+  }
+  return {page: page as unknown as ViewPage, events, setBusy}
 }
 
 function menuModels(trigger?: Record<string, unknown>, extra: Record<number, {component: string; props: Record<string, unknown>}> = {}) {
@@ -237,6 +248,41 @@ test('Menu trigger variants keep default icons, visible labels and icon-only acc
   assert.equal(text.getAttribute('data-icon-only'), null)
   assert.equal(text.textContent, '筛选')
   assert.equal(text.querySelector('[data-more-horizontal]') === null, true)
+})
+
+test('standard Menu lock feedback uses local classes through Portal in desktop and compact sheet modes', async () => {
+  const standard = readFileSync(resolve(process.cwd(), 'src/features/plugins/standard.module.css'), 'utf8')
+  assert.match(standard, /\.menuTrigger\[aria-disabled='true'\],\s*\.menuItem\[data-action-locked\]\s*\{[^}]*opacity:\s*0\.55;[^}]*cursor:\s*default;/)
+  assert.equal(standard.includes(':global(.action-menu'), false, 'standard menu lock styles must not escape the standard page surface')
+
+  for (const compact of [false, true]) {
+    compactLayout = compact
+    const {models, rows} = menuModels({icon: {kind: 'host', id: 'more-horizontal'}, label: '选项'})
+    const fixture = makePage(models, rows)
+    render(<StandardView page={fixture.page} />)
+    const trigger = screen.getByRole('button', {name: '播放选项'})
+    const triggerClass = trigger.className
+    assert.match(triggerClass, /\bstandard-menu-trigger\b/)
+    const menu = await openMenu(trigger)
+    assert.equal(menu.closest('.action-menu-portal') !== null, true, 'portal overlay keeps standard lock classes')
+    const play = within(menu).getByRole('menuitemcheckbox', {name: '立即播放'})
+    assert.match(play.className, /\baction-menu-item\b/)
+    const playClass = play.className
+    assert.notEqual(playClass, 'action-menu-item')
+    if (compact) assert.match(menu.className, /\baction-menu-sheet\b/)
+    act(() => {
+      fixture.setBusy(true)
+    })
+    await waitFor(() => assert.equal(trigger.getAttribute('aria-disabled'), 'true'))
+    assert.equal(trigger.getAttribute('data-action-locked'), 'true')
+    assert.equal(trigger.className, triggerClass)
+    assert.equal(play.getAttribute('aria-disabled'), 'true')
+    assert.equal(play.getAttribute('data-action-locked'), 'true')
+    assert.equal(play.className, playClass)
+    fireEvent.click(play)
+    assert.equal(fixture.events.length, 0, 'locked menu item ignores activation')
+    cleanup()
+  }
 })
 
 test('control and menu styles keep 44px touch targets, semantic theme variables and reduced motion', () => {

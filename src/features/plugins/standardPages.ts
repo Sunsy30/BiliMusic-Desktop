@@ -1,4 +1,5 @@
 import {invoke} from '@tauri-apps/api/core'
+import {listen as listenEvent} from '@tauri-apps/api/event'
 import {create} from 'zustand'
 import type {StandardAction} from '../../../packages/plugin-ui/index.mjs'
 import {PROTOCOL_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
@@ -171,15 +172,23 @@ function asError(reason: unknown): Error {
 function sameActionSnapshot(a: StandardActionSnapshot, b: StandardActionSnapshot) {
   return a.busy === b.busy && a.phase === b.phase && a.triggerNode === b.triggerNode && a.cancel?.node === b.cancel?.node && a.cancel?.token === b.cancel?.token && a.cancel?.label === b.cancel?.label && a.cancel?.phase === b.cancel?.phase
 }
-let dirtyListenerStarted = false
-function ensureDirtyListener() {
-  if (dirtyListenerStarted || typeof window === 'undefined') return
-  dirtyListenerStarted = true
-  void import('@tauri-apps/api/event')
-    .then(({listen}) => listen(STANDARD_DIRTY_EVENT, event => dispatchStandardDirty(event.payload)))
-    .catch(() => {
-      dirtyListenerStarted = false
+const PROTOCOL_GENERATION_KINDS = new Set(['open', 'state', 'resume', 'event', 'ack', 'resync', 'render', 'cancel', 'retry', 'close', 'suspend'])
+let dirtyListener: Promise<void> | undefined
+function ensureDirtyListener(): Promise<void> {
+  if (dirtyListener) return dirtyListener
+  if (typeof window === 'undefined') return Promise.resolve()
+  const pending = Promise.resolve()
+    .then(async () => {
+      if (typeof listenEvent !== 'function') throw new Error('标准页刷新监听不可用')
+      await listenEvent(STANDARD_DIRTY_EVENT, event => dispatchStandardDirty(event.payload))
+      return undefined
     })
+    .catch(error => {
+      if (dirtyListener === pending) dirtyListener = undefined
+      throw error
+    })
+  dirtyListener = pending
+  return pending
 }
 export function dispatchStandardDirty(payload: unknown) {
   for (const page of pages()) page.handleDirty(payload)
@@ -199,6 +208,7 @@ export class StandardPage {
   private active = true
   private exited = false
   private notifiedSuspend = false
+  private resumeRemountRequired = false
   private suspending: Promise<void> = Promise.resolve()
   private opened = false
   private initial: unknown
@@ -235,7 +245,6 @@ export class StandardPage {
       () => this.onConfirmedTree()
     )
     this.runtime.setCancelResolver(token => this.resolveCancelAnchor(token))
-    ensureDirtyListener()
     this.accountRoutes()
   }
   private accountRoutes() {
@@ -298,8 +307,12 @@ export class StandardPage {
       this.notifyAction()
     }
   }
-  private acceptResponse(raw: unknown) {
+  private acceptResponse(raw: unknown, kind: unknown) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+    // Action dispatch replies are plugin business state. Only explicit protocol
+    // replies carry the host page generation, even if business data happens to
+    // contain a field with the same name.
+    if (typeof kind !== 'string' || !PROTOCOL_GENERATION_KINDS.has(kind)) return raw
     if (!Object.prototype.hasOwnProperty.call(raw, 'pageGeneration')) return raw
     const {pageGeneration, ...rest} = raw as Record<string, unknown>
     if (typeof pageGeneration === 'number' && Number.isSafeInteger(pageGeneration) && pageGeneration >= 0) {
@@ -373,7 +386,7 @@ export class StandardPage {
             if (entry.cancelled) return undefined
             this.pendingRequests.delete(requestId)
             try {
-              resolve(this.acceptResponse(raw) as T)
+              resolve(this.acceptResponse(raw, message.kind) as T)
             } catch (error) {
               reject(asError(error))
             }
@@ -657,10 +670,12 @@ export class StandardPage {
         return true
     }
   }
-  private showRuntime(initial: unknown, restoring?: Route) {
+  private showRuntime(initial: unknown, restoring: Route | undefined, remountRequired: boolean) {
     if (!this.opened) return this.runtime.open(this.initial)
     if (initial !== undefined) return this.runtime.update(initial)
-    return this.runtime.resume(restoring ? restoring.state : this.latest)
+    const value = restoring ? restoring.state : this.latest
+    if (remountRequired) return this.runtime.update(value)
+    return this.runtime.resume(value)
   }
   async show(initial: unknown) {
     if (this.action) {
@@ -677,16 +692,19 @@ export class StandardPage {
     if (this.opened && this.notifiedSuspend) {
       // A hidden page can exchange resync/state messages to restore a parent.
       // Only a real show may re-enable timers, including when the tree is idle.
+      this.resumeRemountRequired = false
       this.suspending = this.suspending
         .catch(() => undefined)
         .then(async () => {
-          if (!this.visible || this.exited) return
+          if (!this.visible || this.exited) return undefined
           try {
-            await this.call({kind: 'resume'})
+            const resumed = await this.call<{remountRequired?: unknown}>({kind: 'resume'})
+            this.resumeRemountRequired = resumed?.remountRequired === true
           } catch (error) {
             this.notifiedSuspend = true
             throw error
           }
+          return undefined
         })
     }
     this.notifiedSuspend = false
@@ -699,9 +717,12 @@ export class StandardPage {
     this.initial = this.latest
     this.accountRoutes()
     try {
+      await ensureDirtyListener()
       await this.suspending
       if (!this.alive || revision !== this.version) return
-      await this.showRuntime(initial, restoring)
+      const remountRequired = this.resumeRemountRequired
+      this.resumeRemountRequired = false
+      await this.showRuntime(initial, restoring, remountRequired)
       this.opened = true
       this.check()
       if (revision !== this.version) return

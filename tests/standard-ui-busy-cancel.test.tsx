@@ -21,6 +21,7 @@ type BatchPacket = {
 }
 type StandardPage = {
   id: string
+  readonly generation: number
   status: {getState(): {loading: boolean; error: boolean; exited: boolean}; subscribe(listener: () => void): () => void}
   runtime: {tree: {model(id: number): {component: string; props: Record<string, unknown>} | undefined}}
   event(node: number, event: string, value?: unknown): Promise<void>
@@ -34,6 +35,7 @@ type Compiled = {
   discardStandard: (session: PluginSession) => void
   useStandardPages: {getState(): {pages: StandardPage[]}}
   useEmbeddedExtensionView: {getState(): {current?: {view: string}}; setState(state: {current?: undefined}): void}
+  dismissEmbeddedView: (focus?: boolean, animate?: boolean) => void
   PluginSession: new (instance: string, manifest: Record<string, unknown>, grants: readonly Record<string, unknown>[]) => PluginSession
   installOverlayBack: () => void
 }
@@ -79,7 +81,7 @@ class ResizeObserverStub {
 const stubPlugin: Plugin = {
   name: 'standard-ui-busy-cancel-test-stubs',
   setup(builder) {
-    builder.onResolve({filter: /ActionMenu|ListBackToTop|ListSkeleton|Artwork|ContentList|icons|^@tauri-apps\/api\/core$/}, args => ({path: args.path, namespace: 'stub'}))
+    builder.onResolve({filter: /ActionMenu|ListBackToTop|ListSkeleton|Artwork|ContentList|icons|^@tauri-apps\/api\/core$|^@tauri-apps\/api\/event$/}, args => ({path: args.path, namespace: 'stub'}))
     builder.onResolve({filter: /\.module\.css$/}, args => ({path: args.path, namespace: 'css-stub'}))
     builder.onLoad({filter: /.*/, namespace: 'stub'}, args => {
       if (args.path === '../../shared/ActionMenu') return {contents: 'export const ActionMenu = () => null', loader: 'js'}
@@ -97,6 +99,16 @@ const stubPlugin: Plugin = {
           loader: 'js'
         }
       }
+      if (args.path === '@tauri-apps/api/event') {
+        return {
+          contents: `export const listen = async (name, handler) => {
+            const control = globalThis.__standardBusyEventControl
+            if (control && typeof control.listen === 'function') return await control.listen(name, handler)
+            return () => {}
+          }`,
+          loader: 'js'
+        }
+      }
       return {contents: 'export {}', loader: 'js'}
     })
     builder.onLoad({filter: /.*/, namespace: 'css-stub'}, () => ({contents: 'export default new Proxy({}, {get: (_, name) => String(name)})', loader: 'js'}))
@@ -110,7 +122,7 @@ const {
     contents: `
       export {StandardOutlet} from './src/features/plugins/StandardView'
       export {openStandard, discardStandard, useStandardPages} from './src/features/plugins/standardPages'
-      export {useEmbeddedExtensionView} from './src/features/plugins/embeddedView'
+      export {useEmbeddedExtensionView, dismissEmbeddedView} from './src/features/plugins/embeddedView'
       export {PluginSession} from './src/features/plugins/context'
       export {installOverlayBack} from './src/shared/overlayStack'
     `,
@@ -128,7 +140,7 @@ const {
 })
 const compiled: {exports: Compiled} = {exports: {} as Compiled}
 compileFunction(output.text, ['module', 'exports', 'require'])(compiled, compiled.exports, require)
-const {StandardOutlet, openStandard, discardStandard, useStandardPages, PluginSession, installOverlayBack} = compiled.exports
+const {StandardOutlet, openStandard, discardStandard, useStandardPages, dismissEmbeddedView, PluginSession, installOverlayBack} = compiled.exports
 installOverlayBack()
 
 const {createElement} = require('react')
@@ -146,8 +158,25 @@ type Host = {
   setNode(changes: Change[]): void
   nextChanges: Change[]
 }
+type EventHandler = (event: {payload: unknown}) => void
+const dirtyListeners = new Map<string, Set<EventHandler>>()
+const eventControl = {
+  async listen(name: string, handler: EventHandler) {
+    const handlers = dirtyListeners.get(name) ?? new Set<EventHandler>()
+    handlers.add(handler)
+    dirtyListeners.set(name, handlers)
+    return () => {
+      handlers.delete(handler)
+    }
+  }
+}
+globalThis.__standardBusyEventControl = eventControl
+function emitDirty(payload: unknown) {
+  for (const handler of dirtyListeners.get('bilimusic-standard-page-dirty') ?? []) handler({payload})
+}
 declare global {
   var __standardBusyHost: Host | undefined
+  var __standardBusyEventControl: typeof eventControl | undefined
 }
 
 const STACK = 1
@@ -207,10 +236,16 @@ function initialTree(text = 'idle'): NodeSpec[] {
   ]
 }
 
-function createHost(options: {onEvent?: (message: StandardRequest) => Promise<unknown> | unknown} = {}): Host {
+function createHost(
+  options: {
+    onEvent?: (message: StandardRequest) => Promise<unknown> | unknown
+    onResume?: (generation: number, message: StandardRequest) => {remountRequired?: boolean} | undefined
+  } = {}
+): Host {
   const requests: StandardRequest[] = []
   const cancellations: string[] = []
   const states = new Map<string, {sequence: number; revision: string}>()
+  let generation = 1
   let currentChanges = changesFor(initialTree())
   const heldIds = new Map<string, HeldEntry>()
   function heldResponse(kind: string, message: StandardRequest, requestId: string): Promise<unknown> | undefined {
@@ -273,20 +308,28 @@ function createHost(options: {onEvent?: (message: StandardRequest) => Promise<un
       assert.equal(command, 'extension_standard_view')
       const {page, message, requestId} = args as {page: string; message: StandardRequest; requestId: string}
       requests.push({...message, requestId})
-      if (message.kind === 'open') return host.packetFor(page, currentChanges, true)
-      if (message.kind === 'close' || message.kind === 'ack') return {}
-      if (message.kind === 'resync') {
+      let response: unknown
+      if (message.kind === 'open') response = host.packetFor(page, currentChanges, true)
+      else if (message.kind === 'close' || message.kind === 'ack') response = {}
+      else if (message.kind === 'resync') {
         currentChanges = changesFor(initialTree('recovered'))
-        const packet = host.packetFor(page, currentChanges, true)
-        host.resyncRevision = packet.batch.revision
-        return packet
+        response = host.packetFor(page, currentChanges, true)
+        host.resyncRevision = (response as BatchPacket).batch.revision
+      } else if (message.kind === 'cancel') response = {}
+      else if (message.kind === 'render') response = host.packetFor(page, host.nextChanges.splice(0))
+      else if (message.kind === 'state') response = await stateResponse(page, message, requestId)
+      else if (message.kind === 'dispatch') return heldResponse('dispatch', message, requestId) ?? {result: null}
+      else if (message.kind === 'event') response = await eventResponse(message, requestId)
+      else if (message.kind === 'suspend') response = {}
+      else if (message.kind === 'resume') {
+        generation += 1
+        response = await (options.onResume?.(generation, message) ?? {})
+      } else response = {}
+      if (message.kind === 'resume') return {...(response as Record<string, unknown>), pageGeneration: generation}
+      if (response && typeof response === 'object' && !Array.isArray(response) && !('pageGeneration' in response)) {
+        return {...(response as Record<string, unknown>), pageGeneration: generation}
       }
-      if (message.kind === 'cancel') return {}
-      if (message.kind === 'render') return host.packetFor(page, host.nextChanges.splice(0))
-      if (message.kind === 'state') return stateResponse(page, message, requestId)
-      if (message.kind === 'dispatch') return heldResponse('dispatch', message, requestId) ?? {result: null}
-      if (message.kind === 'event') return eventResponse(message, requestId)
-      return {}
+      return response
     }
   }
   return host
@@ -304,7 +347,7 @@ function manifest(declaration: Record<string, unknown>) {
   }
 }
 
-async function renderPage(host: Host) {
+async function renderPage(host: Host, initial?: unknown) {
   globalThis.__standardBusyHost = host
   const declaration = {
     id: 'busy-view',
@@ -319,7 +362,7 @@ async function renderPage(host: Host) {
   const session = new PluginSession('instance-1', pluginManifest, pluginManifest.permissions)
   let pageId = ''
   await act(async () => {
-    pageId = openStandard(session, declaration, owner, {}, undefined)
+    pageId = openStandard(session, declaration, owner, {}, initial)
   })
   const page = useStandardPages.getState().pages.find(item => item.id === pageId)
   assert.ok(page)
@@ -329,6 +372,16 @@ async function renderPage(host: Host) {
     page,
     view,
     session,
+    async reopen(nextInitial?: unknown) {
+      await act(async () => {
+        openStandard(session, declaration, owner, {}, nextInitial)
+      })
+    },
+    async suspend() {
+      await act(async () => {
+        dismissEmbeddedView(false, false)
+      })
+    },
     async close() {
       cleanup()
       view.unmount()
@@ -523,6 +576,104 @@ test('cancel aborts pending dispatch and update-state requests without failing t
     const before = host.requests.length
     fireEvent.click(other)
     await waitFor(() => assert.ok(host.requests.slice(before).some(request => request.kind === 'event' && request.action === '4-press')))
+  } finally {
+    await close()
+  }
+})
+
+test('resume with remountRequired restores the last confirmed state after suspend and keeps new events usable', async () => {
+  const host = createHost({
+    onResume: generation => ({remountRequired: generation === 2})
+  })
+  const initial = {step: 'confirmed', count: 2}
+  const {page, view, close, reopen, suspend} = await renderPage(host, initial)
+  try {
+    await waitFor(() => assert.ok(host.requests.some(request => request.kind === 'open')))
+    assert.equal(page.generation, 1)
+    await waitFor(() => assert.equal(view.getByRole('button', {name: 'Other'}).getAttribute('data-busy'), null))
+    host.setNode([])
+    await suspend()
+    await waitFor(() => assert.ok(host.requests.some(request => request.kind === 'suspend')))
+    await reopen(undefined)
+    await waitFor(() => assert.ok(host.requests.some(request => request.kind === 'resume')))
+    await waitFor(() => assert.ok(host.requests.some(request => request.kind === 'state')))
+    const resumeIndex = host.requests.findIndex(request => request.kind === 'resume')
+    const stateIndex = host.requests.findIndex(request => request.kind === 'state')
+    assert.ok(resumeIndex >= 0 && stateIndex > resumeIndex)
+    assert.deepEqual(host.requests[stateIndex].value, initial)
+    assert.equal(page.generation, 2)
+    assert.equal(host.requests.filter(request => request.kind === 'open').length, 1)
+    // New tree components/events after the remount are usable.
+    const before = host.requests.length
+    const other = view.getByRole('button', {name: 'Other'})
+    await waitFor(() => assert.equal(other.getAttribute('aria-disabled'), null))
+    fireEvent.click(other)
+    await waitFor(() => assert.ok(host.requests.slice(before).some(request => request.kind === 'event' && request.action === '4-press')))
+    assert.equal(page.status.getState().error, false)
+  } finally {
+    await close()
+  }
+})
+
+test('resume without remountRequired only resumes and keeps synchronous page state local', async () => {
+  const host = createHost({
+    onResume: () => ({remountRequired: false})
+  })
+  const initial = {step: 'sync', count: 3}
+  const {page, close, reopen, suspend} = await renderPage(host, initial)
+  try {
+    await waitFor(() => assert.ok(host.requests.some(request => request.kind === 'open')))
+    await suspend()
+    await waitFor(() => assert.ok(host.requests.some(request => request.kind === 'suspend')))
+    const beforeState = host.requests.filter(request => request.kind === 'state').length
+    await reopen(undefined)
+    await waitFor(() => assert.ok(host.requests.some(request => request.kind === 'resume')))
+    await waitFor(() => assert.equal(page.generation, 2))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    assert.equal(host.requests.filter(request => request.kind === 'state').length, beforeState)
+    assert.equal(host.requests.filter(request => request.kind === 'open').length, 1)
+    assert.equal(page.status.getState().error, false)
+  } finally {
+    await close()
+  }
+})
+
+test('dispatch business state keeps a same-named pageGeneration field and does not change host generation', async () => {
+  const host = createHost({
+    onEvent: message => (message.action === '4-press' ? {result: 'work'} : {result: null})
+  })
+  const {page, view, close} = await renderPage(host)
+  try {
+    assert.equal(page.generation, 1)
+    const heldState = host.hold('state')
+    const dispatchGate = host.hold('dispatch')
+    const other = view.getByRole('button', {name: 'Other'})
+    fireEvent.click(other)
+    await waitFor(() => assert.ok(dispatchGate.getMessage()))
+    assert.equal(dispatchGate.getMessage()!.action, 'work')
+    const business = {pageGeneration: 500, name: 'A'}
+    await act(async () => {
+      dispatchGate.release(business)
+      await Promise.resolve()
+    })
+    await waitFor(() => assert.ok(heldState.getMessage()))
+    assert.equal(heldState.getMessage()!.kind, 'state')
+    assert.deepEqual(heldState.getMessage()!.value, business)
+    assert.equal(page.generation, 1)
+    await act(async () => {
+      heldState.release({})
+      await Promise.resolve()
+    })
+    await waitFor(() => assert.equal(other.getAttribute('aria-disabled'), null))
+    // A host refresh event for the real generation still re-renders the page.
+    host.nextChanges.push({kind: 'update', node: TEXT, value: {component: 'Text', props: {value: 'refreshed'}}})
+    const before = host.requests.length
+    emitDirty({instance: 'instance-1', plugin: 'test.standard.busy', viewId: 'busy-view', page: page.id, generation: 1})
+    await waitFor(() => assert.ok(host.requests.slice(before).some(request => request.kind === 'render')))
+    await view.findByText('refreshed')
+    assert.equal(page.generation, 1)
   } finally {
     await close()
   }

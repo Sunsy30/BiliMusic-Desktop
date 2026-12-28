@@ -22,6 +22,10 @@ const PAGE_RATE: i64 = 60;
 const PLUGIN_RATE: i64 = 120;
 const ONE_TOKEN: i64 = 1_000;
 const MAX_FRAME_PAGES: usize = 64;
+/// An emitted dirty event normally leads to an acknowledged `render` control
+/// that consumes the reservation. If the event was lost (for example before
+/// the frontend listener was ready), re-arm it after this bounded interval.
+const RENDER_RESERVATION_TIMEOUT_MS: u64 = 5_000;
 
 #[derive(Clone)]
 pub(crate) enum StandardClock {
@@ -56,6 +60,7 @@ struct PageRecord {
     last_ms: u64,
     dirty_pending: bool,
     render_reserved: bool,
+    render_reserved_at_ms: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -214,6 +219,7 @@ impl StandardState {
         record.last_ms = now;
         record.dirty_pending = false;
         record.render_reserved = false;
+        record.render_reserved_at_ms = None;
     }
 
     fn reset_plugin(inner: &mut Inner, now: u64) {
@@ -295,6 +301,7 @@ impl StandardState {
                 last_ms: now,
                 dirty_pending: false,
                 render_reserved: false,
+                render_reserved_at_ms: None,
             },
         );
         inner.by_page.insert(page.to_owned(), key);
@@ -496,6 +503,7 @@ impl StandardState {
                             return Err(protocol("标准页面 render 缺少宿主预约"));
                         }
                         record.render_reserved = false;
+                        record.render_reserved_at_ms = None;
                         generation = given;
                     }
                     _ => {
@@ -546,6 +554,7 @@ impl StandardState {
                                 last_ms: now,
                                 dirty_pending: false,
                                 render_reserved: false,
+                                render_reserved_at_ms: None,
                             },
                         );
                         inner.by_page.insert(page.to_owned(), key);
@@ -614,6 +623,7 @@ impl StandardState {
                             return Err(protocol("标准页面 render 缺少宿主预约"));
                         }
                         record.render_reserved = false;
+                        record.render_reserved_at_ms = None;
                         generation = record.generation;
                     }
                     _ => {
@@ -733,7 +743,29 @@ impl StandardState {
         valid
     }
 
+    fn expire_render_reservations_locked(inner: &mut Inner, now: u64) {
+        for record in inner.pages.values_mut() {
+            if record.status != PageStatus::Active || !record.render_reserved {
+                continue;
+            }
+            let Some(reserved_at) = record.render_reserved_at_ms else {
+                record.render_reserved_at_ms = Some(now);
+                continue;
+            };
+            if now.saturating_sub(reserved_at) < RENDER_RESERVATION_TIMEOUT_MS {
+                continue;
+            }
+            record.render_reserved = false;
+            record.render_reserved_at_ms = None;
+            // The previous notification was never consumed by a render.
+            // Release the reservation and re-arm the dirty report so a later
+            // worker report or wake tick can deliver the refresh again.
+            record.dirty_pending = true;
+        }
+    }
+
     fn dispatch_dirty_locked(inner: &mut Inner, now: u64) -> Vec<(String, String, u64)> {
+        Self::expire_render_reservations_locked(inner, now);
         Self::refill_plugin(&mut inner.plugin, now);
         let mut keys: Vec<(String, String)> = inner
             .pages
@@ -760,6 +792,7 @@ impl StandardState {
             }
             record.tokens -= ONE_TOKEN;
             record.render_reserved = true;
+            record.render_reserved_at_ms = Some(now);
             record.dirty_pending = false;
             inner.plugin.tokens -= ONE_TOKEN;
             out.push((record.view.clone(), record.page.clone(), record.generation));
@@ -1016,10 +1049,16 @@ impl StandardState {
             waits.push(plugin_def);
         }
         for record in inner.pages.values() {
-            if record.status != PageStatus::Active
-                || !record.dirty_pending
-                || record.render_reserved
-            {
+            if record.status != PageStatus::Active {
+                continue;
+            }
+            if record.render_reserved {
+                let reserved_at = record.render_reserved_at_ms.unwrap_or(now);
+                let elapsed = now.saturating_sub(reserved_at);
+                waits.push(RENDER_RESERVATION_TIMEOUT_MS.saturating_sub(elapsed));
+                continue;
+            }
+            if !record.dirty_pending {
                 continue;
             }
             let elapsed = now
@@ -1150,6 +1189,92 @@ mod tests {
         let mut forged = json!({"page": "a", "generation": 1, "message": {"kind": "render"}});
         assert!(state.prepare_job(&mut forged, "a", Some("view")).is_err());
         assert_eq!(state.rejected_render(), 1);
+    }
+
+    #[test]
+    fn lost_dirty_notification_recovers_after_bounded_reservation_timeout() {
+        let (state, clock) = StandardState::manual(0);
+        state.set_identity("bilimusic.test", "instance");
+        let events = dirty_sink(&state);
+        state.open("view", "a").unwrap();
+        assert!(state.report_dirty("a", 1));
+        assert_eq!(events.lock().unwrap().len(), 1);
+        assert!(state.render_reserved("view", "a"));
+        assert_eq!(state.next_wake_ms(), Some(RENDER_RESERVATION_TIMEOUT_MS));
+
+        // Simulate the first notification being lost before a receiver attaches.
+        events.lock().unwrap().clear();
+        StandardState::advance_clock(&clock, RENDER_RESERVATION_TIMEOUT_MS - 1);
+        assert_eq!(state.next_wake_ms(), Some(1));
+        state.retry_dispatch();
+        assert!(events.lock().unwrap().is_empty());
+        assert!(state.render_reserved("view", "a"));
+
+        StandardState::advance_clock(&clock, 1);
+        assert_eq!(state.next_wake_ms(), Some(0));
+        state.retry_dispatch();
+        {
+            let received = events.lock().unwrap();
+            assert_eq!(received.len(), 1);
+            assert_eq!(received[0]["page"], json!("a"));
+            assert_eq!(received[0]["generation"], json!(1));
+        }
+        assert!(state.render_reserved("view", "a"));
+        assert_eq!(state.next_wake_ms(), Some(RENDER_RESERVATION_TIMEOUT_MS));
+
+        // A later worker report re-arms and delivers after the timer has expired.
+        events.lock().unwrap().clear();
+        StandardState::advance_clock(&clock, RENDER_RESERVATION_TIMEOUT_MS);
+        assert!(state.report_dirty("a", 1));
+        {
+            let received = events.lock().unwrap();
+            assert_eq!(received.len(), 1);
+            assert_eq!(received[0]["generation"], json!(1));
+        }
+        assert!(state.render_reserved("view", "a"));
+        let mut args = json!({
+            "page": "a",
+            "generation": 1,
+            "message": {"kind": "render"},
+        });
+        state
+            .prepare_job(&mut args, "a", Some("view"))
+            .expect("render prepared");
+        assert!(!state.render_reserved("view", "a"));
+    }
+
+    #[test]
+    fn stale_generation_dirty_notification_cannot_refresh_resumed_page() {
+        let (state, clock) = StandardState::manual(0);
+        state.set_identity("bilimusic.test", "instance");
+        let events = dirty_sink(&state);
+        state.open("view", "a").unwrap();
+        assert!(state.report_dirty("a", 1));
+        assert_eq!(events.lock().unwrap().len(), 1);
+        assert!(state.render_reserved("view", "a"));
+        state.suspend(Some("view"), "a").unwrap();
+        assert!(!state.render_reserved("view", "a"));
+        assert_eq!(state.resume(Some("view"), "a").unwrap(), 2);
+        events.lock().unwrap().clear();
+
+        // A late notification for the suspended generation is rejected.
+        assert!(!state.report_dirty("a", 1));
+        assert!(events.lock().unwrap().is_empty());
+        assert!(!state.render_reserved("view", "a"));
+        StandardState::advance_clock(&clock, RENDER_RESERVATION_TIMEOUT_MS);
+        state.retry_dispatch();
+        assert!(events.lock().unwrap().is_empty());
+        assert!(!state.render_reserved("view", "a"));
+
+        // The resumed generation can still request and receive a refresh.
+        assert!(state.report_dirty("a", 2));
+        {
+            let received = events.lock().unwrap();
+            assert_eq!(received.len(), 1);
+            assert_eq!(received[0]["generation"], json!(2));
+            assert_eq!(received[0]["page"], json!("a"));
+        }
+        assert!(state.render_reserved("view", "a"));
     }
 
     #[test]
