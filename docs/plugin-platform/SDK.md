@@ -86,6 +86,8 @@ type PluginError = {
 
 ## 2. 清单贡献
 
+[插件入口位置](DEVELOPER.md#插件入口位置)列出了命令和插槽的可选位置、各端显示条件及共用命令示例。
+
 清单使用唯一的 `contributes` 对象。声明负责描述入口、放置位置、页面和权限，功能由包内代码实现。局部 ID 由插件管理，宿主以 `<插件 ID>.<局部 ID>` 作为全局身份。
 
 | 字段 | 对象字段 | 约束 |
@@ -166,7 +168,7 @@ type RankedListModel = {
 | `settings.get(ids?)` / `settings.update(patch)`（SDK 1） | 读取或修改旧版声明设置 | 保留给采用旧 SDK 的开发包 |
 | `settings.read()` / `settings.update({expectedRevision, patch})`（SDK 2） | 读取版本、写入修订和设置值；提交成功后返回新快照 | 仅可修改清单声明的键，修订不符时返回 `conflict` |
 
-SDK 2 在 `contributes.configuration` 中声明 `settingsVersion` 和有序的 `fields`。每个字段指定 `key`、`label`、`scope: 'device' | 'account'`、`type` 和 `default`。布尔类型使用 `boolean`，枚举使用 `enum` 和 `values`，整数使用 `integer` 和 `min`、`max`，文本使用 `string` 和 `maxLength`。用户可从插件详情编辑设置。设置留在本机，账号切换后重新读取。调用 `settings.onChanged(handler)` 可订阅本插件的已保存快照。
+SDK 2 在 `contributes.configuration` 中声明 `settingsVersion` 和有序的 `fields`。每个字段指定 `key`、`label`、`scope: 'device' | 'account'`、`type` 和 `default`。布尔类型使用 `boolean`，枚举使用 `enum` 和 `values`，整数使用 `integer` 和 `min`、`max`，文本使用 `string` 和 `maxLength`。用户可从「插件设置 → 已启用的插件」或「插件详情」编辑同一份设置。设置留在本机，账号切换后重新读取。调用 `settings.onChanged(handler)` 可订阅本插件的已保存快照。
 
 设置结构变化时递增 `settingsVersion`，可从代码入口导出 `migrateSettings({from, to, values})`。每次仅传入一个作用域的已保存值。返回同一作用域的新键值，未设置的字段使用新清单默认值。迁移与候选版本一起提交。
 | `diagnostics.log(level, event, fields?)` / `diagnostics.readOwn(cursor?)` | 写入和分页读取本插件脱敏日志 | 应用诊断显示插件 ID、版本、阶段和错误码，可启用诊断查看 |

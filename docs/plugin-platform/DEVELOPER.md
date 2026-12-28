@@ -19,7 +19,49 @@
 
 共用能力在各端采用相同的接口名、参数、返回值及错误码，文件选择、系统权限、容器、布局和导航的差异由宿主实现。平台专有能力可按平台列入清单，其可用状态由宿主报告。插件含自定义页面并依赖新版引擎时，可以按需填写 `minWebView`。 [页面兼容性](PACKAGE.md#页面兼容性)
 
+## 插件入口位置
+
+先决定用户会在哪里找这个功能。经常打开的独立页面可以放在发现页，并在插件详情保留入口。处理单首歌曲或整个歌单的工具适合放在对应的「更多」菜单。只需调整选项时，直接声明配置字段即可。
+
+### 可选位置
+
+下表中的字段均位于 `manifest.json` 的 `contributes` 下。一个命令的 `placements` 可以包含多个位置。每个发现页插槽用单数 `placement` 指定一个位置，通过 `command` 引用同包命令。
+
+| 用户在哪里操作 | 清单写法 | 显示条件与行为 |
+| --- | --- | --- |
+| 发现页（搜索首页）卡片 | `slots[].placement: "explore.cards"`，`template: "card"` | 普通版和车机／TV 均支持。点击执行卡片的 `action`，未提供时使用声明的 `command`。两者都没有时卡片不可点击。 |
+| 发现页榜单 | `slots[].placement: "explore.rankings"`，`template: "rankedList"` | 榜单标签取 `tabLabel`，省略时取 `title`。通过 `sdk.views.publishSlot` 发布榜单内容，需要 `views.contribute` 权限。 |
+| 设置 → 插件 → 插件详情 | `commands[].placements` 含 `plugin.tools` | 在已安装并启用的插件详情中显示命令按钮。 |
+| 歌曲「更多」 | `commands[].placements` 含 `track.context` | 普通版和车机／TV 的歌曲菜单支持，操作对象为所选歌曲。 |
+| 歌单「更多」 | `commands[].placements` 含 `playlist.context` | 普通版歌单条目菜单提供歌单及其歌曲。车机／TV 的独立歌单菜单未接入。 |
+| 播放页工具栏 | `commands[].placements` 含 `player.toolbar` | 桌面端有当前曲目且播放布局渲染扩展命令槽时可见。手机、平板和车机／TV 请另提供可点击入口。 |
+| 插件命令面板 | `commands[].placements` 含 `commandPalette` | 用 Ctrl+Shift+P 或 macOS 的 ⌘+Shift+P 打开。单个命令还可声明 `shortcut`，触屏设备建议同时提供可点击入口。 |
+
+### 插件设置与专用入口
+
+- **设置 → 插件设置 → 已启用的插件** 和 **插件详情** 共用同一份配置。宿主根据 API v2 的 `configuration.settingsVersion` 和非空的 `configuration.fields` 自动生成表单，不能在「插件设置」里挂任意页面或命令。自定义编辑页可用 `plugin.tools` 打开。字段类型见 [SDK 设置接口](SDK.md#3-生命周期界面和开发工具)。
+- 安全区编辑器由 `deviceLayout.safeArea` 在支持的设备上提供。独立壁纸使用 `wallpapers`，由宿主在「插件设置 → 通用」提供壁纸选项。主题、图标和播放搭配使用各自的外观或搭配选择器，无需为选择器注册命令。
+
+### 示例：从发现页和插件详情打开同一页面
+
+以下片段放在 `contributes` 内。卡片和详情按钮共用 `open` 命令，用户在任一位置点击都进入同一页面。
+
+```json
+{
+  "commands": [
+    {"id": "open", "title": "打开推荐", "placements": ["plugin.tools"]}
+  ],
+  "slots": [
+    {"id": "recommend", "title": "每日推荐", "placement": "explore.cards", "template": "card", "command": "open"}
+  ]
+}
+```
+
+在业务入口用 `sdk.commands.bind('open', async () => { await sdk.views.open('home') })` 绑定命令。还需按[页面与内容入口](#页面与内容入口)声明 `home` 和对应的 `views.open` 权限。单独声明 `views` 不会自动生成按钮，`presentation` 只决定页面打开后的呈现方式。完整清单可参考[每日推荐](../../plugins/desktop/bilimusic.daily/manifest.json)。
+
 ## 页面与内容入口
+
+查找卡片、菜单、命令和设置的显示位置，请看[插件入口位置](#插件入口位置)。
 
 下列入口面向 0.6.0 开发版，使用宿主 API v2、SDK 和 CLI 1.2.0、标准页 UI 包 1.0.0。开发时可用本地构建的 tarball。发布前保留旧版本，市场按客户端版本、平台和 WebView 能力选择兼容包。应用和工具包分别发布。
 
