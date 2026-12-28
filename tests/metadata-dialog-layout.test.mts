@@ -31,7 +31,7 @@ async function editorBundle() {
                 <div className="visual-layout-surface desktop-player-layout builtin-page-layout">
                   <footer className="player-dock"><span/><div className="dock-center"><button className="play-toggle">Ⅱ</button></div></footer>
                 </div>
-                <section className="lyrics-view lyrics-host-layer" data-panel-open="" style={{contain:'none',display:'block',background:'transparent',pointerEvents:'none'}}>
+                <section className="lyrics-view lyrics-host-layer" data-panel-open="" data-metadata-open="" style={{contain:'none',display:'block',background:'transparent',pointerEvents:'none'}}>
                   <MetadataDialog track={track} onClose={()=>{}} onSaved={saved=>document.title=saved.title}/>
                 </section>
               </div>
