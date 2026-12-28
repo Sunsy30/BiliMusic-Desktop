@@ -42,5 +42,8 @@
         <receiver android:name="app.bilimusic.player.WidgetLyricModeReceiver" android:exported="true" android:permission="android.permission.DUMP">
             <intent-filter><action android:name="app.bilimusic.player.WIDGET_LYRIC_MODE" /></intent-filter>
         </receiver>
+        <receiver android:name="app.bilimusic.player.WidgetLayoutReceiver" android:exported="true" android:permission="android.permission.DUMP">
+            <intent-filter><action android:name="app.bilimusic.player.WIDGET_LAYOUT" /></intent-filter>
+        </receiver>
     </application>
 </manifest>
