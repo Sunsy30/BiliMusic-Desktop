@@ -56,7 +56,6 @@ export type {AssetFetcher, PublishArtifactInput, PublishDependencies, PublishOpt
 export {mergeRelease, openSubmission} from './submission.js'
 export {
   classifyStandardPreactSpecifier,
-  hasStandardAsyncStateHook,
   resolveStandardPreactRuntime,
   standardAsyncStateVersionError,
   standardPreactSubpathMessage,

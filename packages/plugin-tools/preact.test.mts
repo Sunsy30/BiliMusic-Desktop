@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {dirname, isAbsolute, join, relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import test from 'node:test'
-import {classifyStandardPreactSpecifier, hasStandardAsyncStateHook, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, STANDARD_PREACT_VERSION, STANDARD_UI_ASYNC_STATE_MIN_APP, StandardPreactError, validateAuthorPreactProject} from './dist/standard-preact.js'
+import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, STANDARD_PREACT_VERSION, STANDARD_UI_ASYNC_STATE_MIN_APP, StandardPreactError, validateAuthorPreactProject} from './dist/standard-preact.js'
 import {readPluginArchive} from './dist/archive.js'
 import {initializeProject} from './dist/cli.mjs'
 import {buildProject} from './dist/project.mjs'
@@ -440,17 +440,26 @@ export default function Page() {
   assertOnlyBarePreactExternal(uiOf(await buildProject(modern, {write: false})))
 })
 
-test('P-13 detects useEffect imports across aliases, re-exports and comments without false positives', () => {
-  for (const source of [`import {useEffect} from 'preact/hooks'\n`, `import {useState, useEffect as effect} from "preact/hooks";\n`, `export {useEffect} from 'preact/hooks'\n`, `import * as hooks from 'preact/hooks'\nconst value = hooks.useEffect\n`, `import foo, {useEffect} from 'preact/hooks'\n`]) {
-    assert.equal(hasStandardAsyncStateHook(source), true, source)
-  }
-  for (const source of [
-    `import {useState, useLayoutEffect} from 'preact/hooks'\n`,
-    `import type {useEffect} from 'preact/hooks'\n`,
-    `import {type useEffect, useState} from 'preact/hooks'\n`,
-    `// import {useEffect} from 'preact/hooks'\n/* import {useEffect} from 'preact/hooks' */\nexport const hint = "import {useEffect} from 'preact/hooks'"\n`,
-    `import * as hooks from 'preact/hooks'\nconst value = hooks.useState\n`
+test('P-13 checks live hook bindings across aliases, namespaces and dependencies on legacy hosts', async t => {
+  for (const binding of [
+    "import {useEffect as effect} from 'preact/hooks'",
+    "import * as hooks from 'preact/hooks'; const effect = hooks.useEffect",
+    "import * as hooks from 'preact/hooks'; const {useEffect: effect} = hooks",
+    "import * as hooks from 'preact/hooks'; const effect = hooks['useEffect']",
+    "import {effect} from './alias'"
   ]) {
-    assert.equal(hasStandardAsyncStateHook(source), false, source)
+    const ui = binding + '\nexport default function Page(){effect(()=>{},[]);return <div/>}'
+    const root = await makeStandardProject(t, {packageJson: declaredPackage, ui, minAppVersion: '0.6.5'})
+    await writeFile(join(root, 'code/alias.ts'), "export {useEffect as effect} from 'preact/hooks'")
+    await assert.rejects(buildProject(root, {write: false}), (error: unknown) => error instanceof StandardPreactError && error.code === STANDARD_PREACT_ERRORS.minApp, binding)
   }
+})
+
+test('P-14 ignores type imports, comments and synchronous namespace hooks on legacy hosts', async t => {
+  const ui = `import type {useEffect} from 'preact/hooks'
+import * as hooks from 'preact/hooks'
+// hooks.useEffect()
+export default function Page(){const [value] = hooks.useState('hooks.useEffect'); return <div>{value}</div>}`
+  const root = await makeStandardProject(t, {packageJson: declaredPackage, ui, minAppVersion: '0.6.5'})
+  assertOnlyLegacyPreactExternal(uiOf(await buildProject(root, {write: false})))
 })

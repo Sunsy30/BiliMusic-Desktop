@@ -13,7 +13,6 @@ import {contract, sdkRoot} from '../dist/sdk-source.js'
 import {enhanceVisualReferenceError} from './visual-reference-diagnostics.mjs'
 import {
   classifyStandardPreactSpecifier,
-  hasStandardAsyncStateHook,
   resolveStandardPreactRuntime,
   standardAsyncStateVersionError,
   standardPreactSubpathMessage,
@@ -101,6 +100,9 @@ function instrumentStandardHooks(source: string): string {
   return `import { createCopyHandle as __bmCreateHandle } from "${INTERNAL_STANDARD_RUNTIME}";var __bm = __bmCreateHandle();\n${transformed}`
 }
 
+const legacyNamespace = 'bilimusic-legacy-hooks'
+const passiveEffect = 'passive-effect'
+
 function isolateStandardView(runtime: StandardPreactRuntime, modern: boolean): Plugin {
   const runtimeEntries: Record<StandardPreactRuntimeSubpath, string> = {
     'preact/hooks': runtime.hooks,
@@ -111,6 +113,16 @@ function isolateStandardView(runtime: StandardPreactRuntime, modern: boolean): P
   return {
     name: 'bilimusic-standard-boundary',
     setup(api) {
+      if (!modern) {
+        // Let esbuild follow bindings through aliases, re-exports and namespace
+        // access. A live useEffect keeps this isolated input in the output graph.
+        api.onResolve({filter: /^preact\/hooks$/}, () => ({namespace: legacyNamespace, path: 'hooks'}))
+        api.onResolve({filter: /^pinned$/, namespace: legacyNamespace}, () => ({path: runtime.hooks}))
+        api.onResolve({filter: /^passive-effect$/, namespace: legacyNamespace}, () => ({namespace: legacyNamespace, path: passiveEffect}))
+        api.onLoad({filter: /.*/, namespace: legacyNamespace}, ({path}) => ({
+          contents: path === passiveEffect ? 'export function useEffect() {}' : 'export * from "pinned"; export {useEffect} from "passive-effect"'
+        }))
+      }
       // Only the exact core module is supplied by the host; hooks and JSX
       // runtimes come from the toolchain's pinned Preact, never the author's.
       api.onResolve({filter: /^preact(?:\/|$)/}, ({path}) => {
@@ -225,23 +237,6 @@ function assertStandardImports(outputs: Metafile['outputs'][string][], modern: b
   }
 }
 
-const standardSourceExtensions = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx']
-
-async function assertLegacyStandardSynchronous(input: BundleInput, metafile: Metafile | undefined, runtime: StandardPreactRuntime): Promise<void> {
-  const {directory} = input
-  const preactRoot = normalizedPath(runtime.packageRoot)
-  const runtimeFiles = new Set([runtime.core, runtime.hooks, runtime.jsxRuntime, runtime.jsxDevRuntime].map(normalizedPath))
-  for (const name of Object.keys(metafile?.inputs ?? {})) {
-    if (!standardSourceExtensions.some(extension => name.toLowerCase().endsWith(extension))) continue
-    const resolved = resolve(directory, name)
-    const normalized = normalizedPath(resolved)
-    if (normalized === preactRoot || normalized.startsWith(preactRoot + '/') || runtimeFiles.has(normalized)) continue
-    if (isPluginUiImporter(resolved)) continue
-    const source = await readFile(resolved, 'utf8')
-    if (hasStandardAsyncStateHook(source)) throw standardAsyncStateVersionError(input.minAppVersion)
-  }
-}
-
 function assertNoToolchainPath(source: string, runtime: StandardPreactRuntime): void {
   // The pinned runtime is bundled into the view. A path from the build
   // machine would make the signed bytes depend on the toolchain location.
@@ -262,7 +257,7 @@ async function bundle(input: BundleInput): Promise<Buffer> {
   if (kind === 'standard' && !outputs.some(o => o.exports.includes('default'))) throw new Error('Standard UI must export a default view: ' + relative)
   if (runtime) {
     const modern = input.modernStandard === true
-    if (kind === 'standard' && !modern) await assertLegacyStandardSynchronous(input, metafile, runtime)
+    if (!modern && outputs.some(output => (output.inputs[legacyNamespace + ':' + passiveEffect]?.bytesInOutput ?? 0) > 0)) throw standardAsyncStateVersionError(input.minAppVersion)
     assertStandardImports(outputs, modern)
     assertNoToolchainPath(Buffer.from(code[0].contents).toString('utf8'), runtime)
   }
