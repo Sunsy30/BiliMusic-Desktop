@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 default = ["external-desktop-plugins"]
 external-desktop-plugins = []
 test-platform-adapter = []
-plugin-testbed = []
+plugin-testbed = ["axum/ws"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
