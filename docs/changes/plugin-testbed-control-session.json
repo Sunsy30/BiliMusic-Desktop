@@ -1,0 +1,9 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "为隐藏最小 testbed 的回环控制面增加 Bearer 认证的 /session WebSocket 握手与 token 轮换。",
+  "detail": "plugin-testbed 启用 axum/ws 并新增 GET /session WebSocket 路由：要求 profile 私有 run 目录一次性 token 的 Authorization Bearer（常量时间比较），缺失返回 401、错误返回 403、5 次失败后返回 429，同一时间仅允许一个会话（冲突返回 409）；停止、握手准入、token 删除与连接结束轮换在同一互斥边界内执行，停止后延迟完成的握手不再发送 hello 或触碰新实例凭据；正常断线轮换 token 使旧 token 失效，轮换写入失败时标记控制面停止（/health 返回 503）并通知宿主按内部错误退出；帧与消息上限 64KiB，保留 Origin/Sec-Fetch-*/Host 防护与 no-store。此切片不处理控制请求、不输出 ready stdout/READY_FILE，也不在 hello 中宣告未实现能力；shutdown 协议与 ready 记录在后续 PR3b 交付。"
+}

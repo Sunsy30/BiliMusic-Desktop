@@ -401,6 +401,127 @@ test('recovery shell works offline without plugins on database open failure and 
   view.unmount()
 })
 
+async function renderRecovery(t, status, invoke) {
+  const dom = installDom()
+  const {render, act, fireEvent} = await import('@testing-library/react')
+  let copied = ''
+  globalThis.r15Test = {
+    isTauri: () => true,
+    invoke,
+    copyText: async text => {
+      copied = text
+    }
+  }
+  const view = render(createElement(runtime.RecoveryShell, {status}))
+  t.after(() => {
+    view.unmount()
+    delete globalThis.r15Test
+    removeDom(dom)
+  })
+  const click = name =>
+    act(async () => {
+      fireEvent.click(view.getByRole('button', {name}))
+    })
+  const checkSafeMode = async enabled => {
+    assert.equal(view.getByText('插件安全模式').nextElementSibling.textContent, enabled ? '已开启（不启动外部插件）' : '未开启')
+    const button = view.getByRole('button', {name: enabled ? '已开启插件安全模式' : '开启插件安全模式'})
+    assert.equal(button.disabled, enabled)
+    await click('复制恢复摘要')
+    assert.ok(copied.includes(enabled ? '插件安全模式：已开启' : '插件安全模式：未开启'))
+  }
+  return {view, click, checkSafeMode}
+}
+
+for (const method of ['setItem', 'removeItem']) {
+  test('theme reset reports ' + method + ' failure, completes the other cleanup and can retry', async t => {
+    const {view, click} = await renderRecovery(t, runtime.defaultStartupBootStatus())
+    const theme = 'bilimusic-extension-theme'
+    const cache = 'bilimusic-extension-theme-boot'
+    localStorage.setItem(theme, 'broken.theme:dark')
+    localStorage.setItem(cache, 'old')
+    document.documentElement.dataset.extensionTheme = 'broken.theme'
+    document.documentElement.style.setProperty('--cyan', '#ff0000')
+    const blocked = t.mock.method(Object.getPrototypeOf(localStorage), method, () => {
+      throw new DOMException('storage unavailable', method === 'setItem' ? 'QuotaExceededError' : 'SecurityError')
+    })
+
+    await click('重置扩展主题')
+    assert.equal(localStorage.getItem(theme), method === 'setItem' ? 'broken.theme:dark' : 'default')
+    assert.equal(localStorage.getItem(cache), method === 'removeItem' ? 'old' : null)
+    assert.equal(document.documentElement.dataset.extensionTheme, undefined)
+    assert.equal(document.documentElement.style.getPropertyValue('--cyan'), '')
+    assert.match(view.getByRole('status').textContent, method === 'setItem' ? /未能保存默认主题.*重试/ : /未能清除启动缓存.*重试/)
+
+    blocked.mock.restore()
+    await click('重置扩展主题')
+    assert.equal(localStorage.getItem(theme), 'default')
+    assert.equal(localStorage.getItem(cache), null)
+    assert.match(view.getByRole('status').textContent, /已清除扩展主题缓存/)
+  })
+}
+
+test('theme reset does not report success when the WebView blocks access to storage', async t => {
+  const {view, click} = await renderRecovery(t, runtime.defaultStartupBootStatus())
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('blocked', 'SecurityError')
+    }
+  })
+  document.documentElement.dataset.extensionTheme = 'broken.theme'
+  await click('重置扩展主题')
+  assert.equal(document.documentElement.dataset.extensionTheme, undefined)
+  assert.match(view.getByRole('status').textContent, /未能重置本地主题数据.*重试/)
+})
+
+async function unavailableBootStatus() {
+  return runtime.fetchStartupBootStatus(async () => {
+    throw new Error('unavailable')
+  }, true)
+}
+
+test('a refreshed boot status updates the safe mode label, button and copied summary', async t => {
+  const {click, checkSafeMode} = await renderRecovery(t, await unavailableBootStatus(), async command => {
+    assert.equal(command, 'startup_boot_status')
+    return {...runtime.defaultStartupBootStatus(), restartRequired: true, safeMode: true}
+  })
+  await click('重新尝试启动')
+  await checkSafeMode(true)
+})
+
+test('database retries reflect safe mode changes in both directions', async t => {
+  const status = {...runtime.defaultStartupBootStatus(), databaseOk: false, databaseStatus: 'failed', recoveryRequired: true}
+  let safeMode = true
+  const {click, checkSafeMode} = await renderRecovery(t, status, async command => {
+    assert.equal(command, 'startup_retry_database_open')
+    return {recovered: false, restartRequired: false, status: {...status, safeMode}}
+  })
+  await click('重新尝试启动')
+  await checkSafeMode(true)
+  safeMode = false
+  await click('重新尝试启动')
+  await checkSafeMode(false)
+})
+
+test('a browser without a client cannot report safe mode as enabled', async t => {
+  const {click, checkSafeMode, view} = await renderRecovery(t, runtime.defaultStartupBootStatus())
+  globalThis.r15Test.isTauri = () => false
+  await click('开启插件安全模式')
+  assert.match(view.getByRole('status').textContent, /请在客户端中开启/)
+  await checkSafeMode(false)
+})
+
+test('a failed status refresh preserves safe mode enabled from recovery', async t => {
+  const {click, checkSafeMode, view} = await renderRecovery(t, await unavailableBootStatus(), async command => {
+    if (command === 'extension_set_safe_mode') return null
+    throw new Error('still unavailable')
+  })
+  await click('开启插件安全模式')
+  await click('重新尝试启动')
+  assert.match(view.getByRole('status').textContent, /仍未读取到启动状态/)
+  await checkSafeMode(true)
+})
+
 test('startup status read failures stay unknown and never render as healthy', async t => {
   const dom = installDom()
   t.after(() => removeDom(dom))

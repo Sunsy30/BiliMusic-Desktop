@@ -1016,6 +1016,26 @@ test('registry dispatch through the host invoker cancels the backend after the l
   assert.equal(gates.has(dispatch.args.callContext.requestId), true)
 })
 
+test('plugin queue adapter matches the filtered and sorted list independently of page size', async () => {
+  const {mount, host} = setup()
+  mount(extension())
+  const source = host('demo.music')
+  const filters = [
+    {key: 'year', value: '2024'},
+    {key: 'genre', value: 'pop'}
+  ]
+  const query = {directory: 'music', sort: 'rank', filters}
+  const list = source.open({...query, limit: 50})
+  const first = await list.ensure()
+  const {adapter} = await prepareSource(source, list, first, ids[0], new AbortController().signal, async () => undefined)
+  const matches = candidate => adapter.matches({...adapter.origin, query: candidate})
+  assert.equal(matches(query), true)
+  assert.equal(matches({...query, sort: 'recent'}), false)
+  assert.equal(matches({...query, filters: filters.slice(1)}), false)
+  assert.equal(matches({...query, filters: [{key: 'region', value: '2024'}, filters[1]]}), false)
+  assert.equal(matches({...query, filters: [null, filters[1]]}), false)
+})
+
 test('cache hits and eviction retain no idle source listeners and an evicted queue still observes revocation', async () => {
   const gate = deferred()
   const {mount, host, calls} = setup(call => (call.payload.method === 'resolve' ? gate.promise : defaultResponse(call)))

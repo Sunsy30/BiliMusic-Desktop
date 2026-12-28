@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "linux-arm64-deb", "linux-arm64-appimage"],
+  "summary": "修复桌面播放页手动匹配歌曲信息时，底部播放栏遮挡保存区域的问题。",
+  "detail": "从歌词页打开歌曲信息编辑弹窗时，将弹窗所在的交互层置于播放栏上方，确保浏览长匹配列表时仍能看到取消和保存修改按钮。"
+}

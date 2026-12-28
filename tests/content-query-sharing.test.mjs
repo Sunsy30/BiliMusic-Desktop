@@ -1394,6 +1394,67 @@ test('host dispatch preserves structured IPC error code, message, retryAtMs and 
   }
 })
 
+test('a fresh ensure replaces an expired shared query before its timeout timer fires', async () => {
+  let now = 10_000
+  const pool = new InflightQueryPool()
+  const {directory, state} = setup({pool, now: () => now})
+  const pending = pendingMethod(state, 'browse')
+  const expired = assert.rejects(directory.ensure({timeoutMs: 1000}), {code: 'timeout'})
+  now += 1001
+  const retry = directory.ensure({timeoutMs: 5000})
+  const duplicate = directory.ensure({timeoutMs: 5000})
+  const results = Promise.allSettled([retry, duplicate])
+
+  await expired
+  assert.equal(pending[0].args[1].aborted, true)
+  assert.equal(pending.length, 2)
+  pending[0].resolve(browsePage(state, pending[0].args[0]))
+  await flush()
+  assert.equal(directory.current, undefined)
+  assert.equal(pool.size, 1)
+
+  pending[1].resolve(browsePage(state, pending[1].args[0]))
+  const [first, second] = await results
+  assert.equal(first.status, 'fulfilled')
+  assert.equal(second.status, 'fulfilled')
+  assert.equal(first.value, second.value)
+  assert.equal(directory.current, first.value)
+  assert.equal(pool.size, 0)
+})
+
+test('retry rechecks permissions when aborting an expired query revokes the source', async () => {
+  let now = 10_000
+  const pool = new InflightQueryPool()
+  const {directory, state} = setup({pool, now: () => now})
+  const pending = pendingMethod(state, 'browse')
+  const expired = assert.rejects(directory.ensure({timeoutMs: 1000}), {code: 'timeout'})
+  pending[0].args[1].addEventListener('abort', () => {
+    state.active = false
+  })
+
+  now += 1000
+  await assert.rejects(directory.ensure({timeoutMs: 5000}), {code: 'permission_denied'})
+  await expired
+  assert.equal(pending.length, 1)
+  assert.equal(pool.size, 0)
+})
+
+test('shared query failure respects each consumer deadline before timeout timers fire', async () => {
+  let now = 10_000
+  const pool = new InflightQueryPool()
+  const {directory, state} = setup({pool, now: () => now})
+  const pending = pendingMethod(state, 'browse')
+  const patient = directory.ensure({timeoutMs: 5000})
+  const impatient = directory.ensure({timeoutMs: 1000})
+  assert.equal(pending.length, 1)
+
+  now += 1000
+  const failure = new Error('provider failed')
+  pending[0].reject(failure)
+  await Promise.all([assert.rejects(patient, error => error === failure), assert.rejects(impatient, {code: 'timeout'})])
+  assert.equal(pool.size, 0)
+})
+
 test('shared query rejects expired consumer at delivery even before timeout timer fires', async () => {
   let fakeNow = 10_000
   const pool = new InflightQueryPool()

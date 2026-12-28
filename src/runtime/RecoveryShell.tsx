@@ -31,7 +31,7 @@ function recoveryDescription(state: ReturnType<typeof resolveDatabaseStatus>, st
 
 export function RecoveryShell({status, faults = [], onRetry}: {readonly status: StartupBootStatus; readonly faults?: readonly BootFault[]; readonly onRetry?: () => void}) {
   const [currentStatus, setCurrentStatus] = useState(status)
-  const [safeMode, setSafeMode] = useState(status.safeMode)
+  const {safeMode} = currentStatus
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const databaseState = resolveDatabaseStatus(currentStatus)
@@ -42,8 +42,8 @@ export function RecoveryShell({status, faults = [], onRetry}: {readonly status: 
     setNotice('')
     try {
       const applied = await enablePluginSafeMode()
-      setSafeMode(true)
-      setNotice(applied ? '已开启插件安全模式，重启后不会自动加载外部插件。' : '当前非客户端宿主环境，已记录安全模式建议。')
+      if (applied) setCurrentStatus(previous => ({...previous, safeMode: true}))
+      setNotice(applied ? '已开启插件安全模式，重启后不会自动加载外部插件。' : '请在客户端中开启插件安全模式。')
     } catch (cause) {
       setNotice(`开启插件安全模式失败：${cause instanceof Error ? cause.message : String(cause)}`)
     } finally {
@@ -52,13 +52,21 @@ export function RecoveryShell({status, faults = [], onRetry}: {readonly status: 
   }
 
   const handleResetTheme = () => {
-    resetExtensionThemeStorage()
-    setNotice('已清除扩展主题缓存并恢复默认主题，未修改任何曲库与同步数据。')
+    const {preferenceSaved, cacheCleared} = resetExtensionThemeStorage()
+    if (preferenceSaved && cacheCleared) {
+      setNotice('已清除扩展主题缓存并恢复默认主题，未修改任何曲库与同步数据。')
+    } else if (preferenceSaved) {
+      setNotice('已保存默认主题，但未能清除启动缓存。请重试。')
+    } else if (cacheCleared) {
+      setNotice('已清除启动缓存，但未能保存默认主题。请重试。')
+    } else {
+      setNotice('当前页面已恢复默认外观，但未能重置本地主题数据。请重试。')
+    }
   }
 
   const handleCopySummary = async () => {
     try {
-      await copyText(buildRecoverySummary({...currentStatus, safeMode}, faults))
+      await copyText(buildRecoverySummary(currentStatus, faults))
       setNotice('恢复摘要已复制到剪贴板，可离线保存用于排查。')
     } catch {
       setNotice('复制失败，请手动记录页面上的数据库路径与错误码。')
@@ -67,13 +75,15 @@ export function RecoveryShell({status, faults = [], onRetry}: {readonly status: 
 
   const refreshUnknownBootStatus = async (): Promise<boolean> => {
     const refreshed = await fetchStartupBootStatus()
-    setCurrentStatus(refreshed)
     const refreshedState = resolveDatabaseStatus(refreshed)
     if (refreshedState === 'unknown') {
+      // An unavailable status carries a placeholder safeMode, not a host update.
+      setCurrentStatus(previous => ({...refreshed, safeMode: previous.safeMode}))
       const reason = refreshed.statusReadError ?? refreshed.detail
       setNotice('仍未读取到启动状态，未打开数据库。' + (reason ? '原因：' + reason : ''))
       return true
     }
+    setCurrentStatus(refreshed)
     if (refreshedState !== 'ok') return false
     if (isRecoveredPendingRestart(refreshed)) {
       setNotice('数据库已恢复，请完全退出后重新打开 BiliMusic 以加载完整功能。')

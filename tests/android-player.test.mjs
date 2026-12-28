@@ -281,6 +281,7 @@ test('Android retains the paused position when returning to the app detects the 
 
 test('Android paused service fallback uses the latest checkpoint even after foreground detects its exit', async () => {
   const store = setup()
+  store.getState().setResumeThreshold(0)
   await store.getState().play(track)
   nativeTest.event({id: track.id, status: 'playing', position: 34})
   nativeTest.event({id: track.id, status: 'paused', position: 35, positionObservedAt: 100})

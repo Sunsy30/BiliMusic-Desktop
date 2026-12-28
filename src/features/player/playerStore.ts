@@ -1004,7 +1004,7 @@ export const usePlayerStore = create<PlayerState>()(
       muted: false,
       lastAudibleVolume: isMobile ? 1 : 0.7,
       rate: 1,
-      resumeThresholdSeconds: 0,
+      resumeThresholdSeconds: 10 * 60,
       setResumeThreshold: value => set({resumeThresholdSeconds: normalizeResumeThreshold(value)}),
       shuffled: false,
       repeatMode: 'all',
@@ -1742,7 +1742,8 @@ export const usePlayerStore = create<PlayerState>()(
           muted: saved.muted ?? initial.muted,
           lastAudibleVolume: saved.lastAudibleVolume ?? (saved.volume !== undefined && saved.volume > 0 ? saved.volume : initial.lastAudibleVolume),
           rate: playbackRates.find(option => option === saved.rate) ?? initial.rate,
-          resumeThresholdSeconds: saved.resumeThresholdSeconds !== undefined ? normalizeResumeThreshold(saved.resumeThresholdSeconds) : legacyAutoResume === false ? null : initial.resumeThresholdSeconds,
+          // Existing snapshots predate the slider if no threshold was stored. Keep their original resume-all default.
+          resumeThresholdSeconds: saved.resumeThresholdSeconds !== undefined ? normalizeResumeThreshold(saved.resumeThresholdSeconds) : legacyAutoResume === false ? null : 0,
           repeatMode: saved.shuffled ? 'all' : saved.repeatMode || initial.repeatMode,
           current: saved.current && !retiredCurrent ? normalize(saved.current) : initial.current,
           queue,

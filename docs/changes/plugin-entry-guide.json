@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件开发指南补充各端入口位置、设置表单和多入口共用命令的示例。"
+}

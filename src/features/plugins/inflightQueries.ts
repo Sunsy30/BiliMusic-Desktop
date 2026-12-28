@@ -21,6 +21,8 @@ type InflightConsumer = {
   done: boolean
 }
 
+type QueryResult = {value: unknown} | {error: unknown}
+
 type InflightEntry = {
   key: string
   controller: AbortController
@@ -115,9 +117,9 @@ export class InflightQueryPool {
     const existing = this.entries.get(options.key)
     if (existing) {
       if (existing.deadlineMs <= now()) {
-        timeline?.record({event: 'timeout', subject: 'content', outcome: 'timeout', code: 'timeout', hit: 'shared'})
         this.failEntry(existing, new PluginError('timeout', '请求已超时'))
-        throw new PluginError('timeout', '请求已超时')
+        // Abort listeners run synchronously and may invalidate the caller or start a replacement.
+        return this.run(options, execute)
       }
       for (const tag of options.tags ?? []) existing.tags.add(tag)
       const cancelExisting = (consumer: InflightConsumer, error: unknown) => {
@@ -195,9 +197,9 @@ export class InflightQueryPool {
     const executeEntry = async () => {
       try {
         const value = await execute(entry.controller.signal, underlyingContext)
-        this.resolveEntry(entry, value)
+        this.settleEntry(entry, {value})
       } catch (error) {
-        this.rejectEntry(entry, error)
+        this.settleEntry(entry, {error})
       }
     }
     void executeEntry()
@@ -231,7 +233,7 @@ export class InflightQueryPool {
     )
   }
 
-  private resolveEntry(entry: InflightEntry, value: unknown) {
+  private settleEntry(entry: InflightEntry, result: QueryResult) {
     if (entry.settled) return
     entry.settled = true
     this.removeEntry(entry)
@@ -244,11 +246,11 @@ export class InflightQueryPool {
       if (current.done) continue
       current.done = true
       current.cleanup()
-      this.deliverToConsumer(current, value, currentTime, groupExpired)
+      this.deliverToConsumer(current, result, currentTime, groupExpired)
     }
   }
 
-  private deliverToConsumer(consumer: InflightConsumer, value: unknown, currentTime: number, groupExpired: boolean) {
+  private deliverToConsumer(consumer: InflightConsumer, result: QueryResult, currentTime: number, groupExpired: boolean) {
     try {
       consumer.check?.()
     } catch (error) {
@@ -257,22 +259,8 @@ export class InflightQueryPool {
     }
     if (consumer.signal?.aborted) consumer.reject(new PluginError('cancelled', '请求已取消'))
     else if (groupExpired || consumer.deadlineMs <= currentTime) consumer.reject(new PluginError('timeout', '请求已超时'))
-    else consumer.resolve(value)
-  }
-
-  private rejectEntry(entry: InflightEntry, error: unknown) {
-    if (entry.settled) return
-    entry.settled = true
-    this.removeEntry(entry)
-    this.disposeEntry(entry)
-    const consumers = [...entry.consumers]
-    entry.consumers.clear()
-    for (const current of consumers) {
-      if (current.done) continue
-      current.done = true
-      current.cleanup()
-      current.reject(error)
-    }
+    else if ('error' in result) consumer.reject(result.error)
+    else consumer.resolve(result.value)
   }
 
   invalidate(predicate?: (key: string, tags: ReadonlySet<string>) => boolean, errorFactory?: () => unknown): void {
