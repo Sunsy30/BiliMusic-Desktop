@@ -246,7 +246,8 @@ impl PluginRegistry {
                 }
                 #[cfg(test)]
                 {
-                    // Unit-test executables cannot spawn the plugin worker.
+                    // Test-only bypass: unit-test executables cannot spawn the plugin worker;
+                    // real binaries prepare through the cfg(not(test)) prepare_candidate path.
                     let _ = (candidate, previous);
                     Ok(storage)
                 }
