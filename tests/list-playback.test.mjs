@@ -716,6 +716,7 @@ const reviewTrack = cid => storeTrack('bilibili:BV123:' + cid, 'BV123', cid, {re
 
 test('R07: a collection can resume a downloaded part from the unexpanded video row', async () => {
   const {store, module, audio} = setupDesktop()
+  store.getState().setResumeThreshold(0)
   const parent = reviewTrack(0),
     part = reviewTrack(2)
   module.useOfflinePlayback.setState({offline: true, library: module.indexOfflineTracks([part])})
@@ -792,6 +793,7 @@ test('R07: offline resume resolves an unexpanded whole-BV row with explicit loca
   const parent = reviewTrack(0),
     part = reviewTrack(2)
   const explicit = setupDesktop()
+  explicit.store.getState().setResumeThreshold(0)
   await explicit.store.getState().applyListPlayback({
     entries: [trackListEntry(parent)],
     selection: {kind: 'track', trackId: part.id},
@@ -802,6 +804,7 @@ test('R07: offline resume resolves an unexpanded whole-BV row with explicit loca
   assert.equal(explicit.store.getState().current?.id, part.id)
   assert.equal(explicit.audio[0].currentTime, 42)
   const offline = setupDesktop()
+  offline.store.getState().setResumeThreshold(0)
   offline.module.useOfflinePlayback.setState({offline: true, library: offline.module.indexOfflineTracks([part])})
   await offline.store.getState().applyListPlayback({
     entries: [trackListEntry(parent)],

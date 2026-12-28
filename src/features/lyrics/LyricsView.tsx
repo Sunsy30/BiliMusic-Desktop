@@ -1993,7 +1993,7 @@ export function LyricsView({
           <SeekPreviewRatio.Provider value={scrub}>{renderLayout(layoutSlots, layoutPresentation)}</SeekPreviewRatio.Provider>
         </SeekPreviewWriter.Provider>
         {layoutSurface && (
-          <section ref={hostInteractionLayer} className="lyrics-view lyrics-host-layer" data-lyrics-host-layer={layoutSurface} inert={!open || inert} style={HOST_INTERACTION_LAYER_STYLE}>
+          <section ref={hostInteractionLayer} className="lyrics-view lyrics-host-layer" data-lyrics-host-layer={layoutSurface} data-metadata-open={activeEditor ? '' : undefined} inert={!open || inert} style={HOST_INTERACTION_LAYER_STYLE}>
             {overlayContent}
           </section>
         )}

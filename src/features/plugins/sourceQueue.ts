@@ -1,5 +1,5 @@
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
-import {orderDigest, type ContentBindings, type ContentDirectory, type FixedOrder, type Snapshot} from './content'
+import {orderDigest, sameListQuery, type ContentBindings, type ContentDirectory, type FixedOrder, type Snapshot} from './content'
 import type {ContentEntry, ResolveCandidate} from '../../../packages/plugin-sdk/sdk.mjs'
 import type {Occurrence, PluginSourceBinding} from '../../domain/playbackQueue'
 import {newQueue, samePluginBinding} from '../../domain/playbackQueue'
@@ -88,7 +88,7 @@ export async function prepareSource(owner: Owner, directory: ContentDirectory, s
     signal: owner.signal,
     origin: {kind: 'plugin', query: directory.query, listRevision: current.revision, orderDigest: order.digest, continuous: current.continuous},
     binding,
-    matches: origin => origin.kind === 'plugin' && origin.query.directory === directory.query.directory,
+    matches: origin => origin.kind === 'plugin' && sameListQuery(origin.query, directory.query),
     async details(ids, cancel) {
       checkOwner(owner, cancel)
       const missing = ids.filter(key => !loaded.has(key))

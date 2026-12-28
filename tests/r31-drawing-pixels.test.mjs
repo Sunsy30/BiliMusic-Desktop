@@ -1,31 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {existsSync} from 'node:fs'
 import {mkdtemp, readFile, rm, writeFile, mkdir} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {dirname, join, resolve as resolvePath, sep} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
-
-function findChromium() {
-  const candidates = [
-    process.env.CHROMIUM_PATH,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
-  ].filter(Boolean)
-  try {
-    candidates.push(chromium.executablePath())
-  } catch {
-    // Playwright may not know its bundled executable path in every install.
-  }
-  return candidates.find(candidate => existsSync(candidate))
-}
+import {findChromium} from './helpers/chromium.mjs'
 
 async function buildHarness() {
   const dir = await mkdtemp(join(tmpdir(), 'r31-drawing-pixels-'))

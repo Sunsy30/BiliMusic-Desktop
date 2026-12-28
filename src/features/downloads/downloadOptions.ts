@@ -7,7 +7,17 @@ export const batchDownloadChoices = [
   {id: 30232, label: '标准 · AAC（132K 档）'},
   {id: 30216, label: '流畅 · AAC（64K 档）'}
 ]
-export function rememberedDownloadOptions(): Pick<DownloadOptions, 'audioId' | 'exportFormat'> {
+type DownloadPreferences = Pick<DownloadOptions, 'audioId' | 'exportFormat'>
+
+export function saveDownloadPreferences({audioId, exportFormat}: DownloadPreferences) {
+  try {
+    localStorage.setItem(downloadOptionsStorageKey, JSON.stringify({audioId, exportFormat}))
+  } catch {
+    // An accepted batch must stay successful even if storage is blocked or full.
+  }
+}
+
+export function rememberedDownloadOptions(): DownloadPreferences {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(downloadOptionsStorageKey) || '{}')
     if (typeof stored !== 'object' || stored === null) return {audioId: 0, exportFormat: 'auto'}

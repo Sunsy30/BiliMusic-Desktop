@@ -1121,6 +1121,35 @@ test('playFromList routes through applyListPlayback preserving deduplication, vi
   )
 })
 
+for (const [difference, other] of [
+  ['a different filter value', {filters: [{key: 'genre', value: 'rock'}]}],
+  ['an unfiltered list', {filters: undefined}],
+  ['a different sort order', {sort: 'recent'}]
+]) {
+  test('manual source selection ignores ' + difference + ' with the same revision and entry id', async () => {
+    const rows = makeRows('shared', 3)
+    const h = createHarness({rows})
+    const source = h.registry.forPlugin(h.extension.manifest.id)
+    const query = {directory: 'rank', sort: 'popular', filters: [{key: 'genre', value: 'pop'}]}
+    const playing = await source.open(query).ensure()
+    const unrelated = await source.open({...query, ...other}).ensure()
+    assert.notEqual(playing.query, unrelated.query)
+    assert.equal(playing.revision, unrelated.revision)
+    await h.registry.actions.play(h.session, playing, rows[0].sourceEntryId, 'Rank')
+
+    const id = rows[1].sourceEntryId
+    const row = () => h.engine.queue.entries.find(entry => entry.sourceEntryId === id)
+    const before = row()
+    h.registry.actions.select(h.session, unrelated, id, manualTrack)
+    assert.equal(row().bindingVersion, before.bindingVersion)
+    assert.notEqual(row().manual, true)
+
+    h.registry.actions.select(h.session, playing, id, manualTrack)
+    assert.equal(row().manual, true)
+    assert.equal(row().track.id, manualTrack.id)
+  })
+}
+
 test('v1 content provider and resolver work for arbitrary plugin ids through playList, rebind, refresh, native sync and late rejection', async () => {
   const rows = makeRows('v1', 6)
   let reversed = false
