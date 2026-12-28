@@ -63,6 +63,13 @@
     <dimen name="widget_progress_time">10sp</dimen>
     <dimen name="widget_progress_time_width">30dp</dimen>
     <dimen name="widget_progress_time_gap">6dp</dimen>
+    <!-- 长歌词布局：歌词放在原进度条位置，固定两行高度，单行时在区内垂直居中；
+         封面进度环紧贴封面内侧边缘，描边与圆角跟随密度档位缩放。 -->
+    <dimen name="widget_lyric_area_height">32dp</dimen>
+    <dimen name="widget_long_lyric_margin_top">4dp</dimen>
+    <dimen name="widget_long_lyric_margin_bottom">6dp</dimen>
+    <dimen name="widget_long_lyric_gap">2dp</dimen>
+    <dimen name="widget_cover_ring_stroke">2.5dp</dimen>
 
     <!-- Per-element nudge: translationX/Y, so 位置 can be tuned without re-flowing the layout.
          Positive x moves right, positive y moves down; the view keeps its slot in the flow. -->
@@ -164,6 +171,10 @@
 
 
 
+
+
+
+
     <!-- standard: 1:1 尺寸 ×1.2，由 tools/android-widget/mk-density.py 生成 -->
     <dimen name="widget_pad_standard">22.8dp</dimen>
     <dimen name="widget_card_radius_standard">26.4dp</dimen>
@@ -196,6 +207,11 @@
     <dimen name="widget_progress_time_standard">12sp</dimen>
     <dimen name="widget_progress_time_width_standard">36dp</dimen>
     <dimen name="widget_progress_time_gap_standard">7.2dp</dimen>
+    <dimen name="widget_lyric_area_height_standard">38.4dp</dimen>
+    <dimen name="widget_long_lyric_margin_top_standard">4.8dp</dimen>
+    <dimen name="widget_long_lyric_margin_bottom_standard">7.2dp</dimen>
+    <dimen name="widget_long_lyric_gap_standard">2.4dp</dimen>
+    <dimen name="widget_cover_ring_stroke_standard">3dp</dimen>
     <dimen name="widget_cover_2x2_shift_x_standard">-10.8dp</dimen>
     <dimen name="widget_cover_2x2_shift_y_standard">-10.8dp</dimen>
     <dimen name="widget_title_2x2_shift_x_standard">0.84dp</dimen>
@@ -244,6 +260,11 @@
     <dimen name="widget_progress_time_roomy">14.6sp</dimen>
     <dimen name="widget_progress_time_width_roomy">43.8dp</dimen>
     <dimen name="widget_progress_time_gap_roomy">8.76dp</dimen>
+    <dimen name="widget_lyric_area_height_roomy">46.72dp</dimen>
+    <dimen name="widget_long_lyric_margin_top_roomy">5.84dp</dimen>
+    <dimen name="widget_long_lyric_margin_bottom_roomy">8.76dp</dimen>
+    <dimen name="widget_long_lyric_gap_roomy">2.92dp</dimen>
+    <dimen name="widget_cover_ring_stroke_roomy">3.65dp</dimen>
     <dimen name="widget_cover_2x2_shift_x_roomy">-13.14dp</dimen>
     <dimen name="widget_cover_2x2_shift_y_roomy">-13.14dp</dimen>
     <dimen name="widget_title_2x2_shift_x_roomy">1.02dp</dimen>

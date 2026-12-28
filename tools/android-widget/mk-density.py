@@ -18,7 +18,7 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "native" / "android-player" / "android" / "src" / "main" / "res"
-LAYOUTS = ("widget_music_2x2", "widget_music_2x4")
+LAYOUTS = ("widget_music_2x2", "widget_music_2x4", "widget_music_2x4_long_lyrics")
 # 已经属于别的档位或 vivo 专用布局的 token 不再参与计算。
 OTHER_SUFFIXES = ("_vivo", "_standard", "_roomy")
 HEADER_MARK = "<!-- 由 tools/android-widget/mk-density.py 生成"

@@ -1,7 +1,10 @@
 package app.bilimusic.player
 
 import android.graphics.Color
+import android.view.LayoutInflater
+import android.view.View
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,6 +97,24 @@ class WidgetLyricModeTest {
         )
     }
 
+    @Test fun longLyricsShowsOneLineForOriginalAndTranslation() {
+        val translated = state(artist = "歌手", line = SystemTitleLyric("原文", "译文"))
+        assertEquals(WidgetLyricLines("原文", null), widgetLyricLines(translated, WidgetLyricMode.ORIGINAL))
+        assertEquals(WidgetLyricLines("译文", null), widgetLyricLines(translated, WidgetLyricMode.TRANSLATION))
+        val plain = state(artist = "歌手", line = SystemTitleLyric("原文", ""))
+        assertEquals(WidgetLyricLines("原文", null), widgetLyricLines(plain, WidgetLyricMode.TRANSLATION))
+        assertEquals(WidgetLyricLines(null, null), widgetLyricLines(state("歌手", null), WidgetLyricMode.TRANSLATION))
+        assertEquals(WidgetLyricLines(null, null), widgetLyricLines(null, WidgetLyricMode.ORIGINAL))
+    }
+
+    @Test fun longLyricsBilingualShowsTwoRowsAndFallsBackToOriginalOnly() {
+        val translated = state(artist = "歌手", line = SystemTitleLyric("原文", "译文"))
+        assertEquals(WidgetLyricLines("原文", "译文"), widgetLyricLines(translated, WidgetLyricMode.BILINGUAL))
+        val plain = state(artist = "歌手", line = SystemTitleLyric("原文", ""))
+        assertEquals(WidgetLyricLines("原文", null), widgetLyricLines(plain, WidgetLyricMode.BILINGUAL))
+        assertEquals(WidgetLyricLines(null, null), widgetLyricLines(state("歌手", null), WidgetLyricMode.BILINGUAL))
+    }
+
     private fun state(
         artist: String,
         line: SystemTitleLyric?,
@@ -142,6 +163,55 @@ class WidgetProgressRingTest {
         assertEquals(0x22C55E, top and 0x00FFFFFF)
         assertEquals(0xFF, Color.alpha(top))
         assertTrue(bitmap.getPixel(size / 2, size / 2) == Color.TRANSPARENT)
+    }
+
+    @Test fun drawStandardUsesTheStandardProgressColorAndTouchesTheCoverEdge() {
+        val context = RuntimeEnvironment.getApplication()
+        val density = context.resources.displayMetrics.density
+        val size = (63f * density).toInt()
+        val radius = 14f * density
+        val stroke = 2.5f * density
+        val bitmap = WidgetProgressRing.drawStandard(context, size, radius, stroke, 50.0, 100.0)!!
+        val expected = context.getColor(R.color.widget_progress) and 0x00FFFFFF
+        val frameCenter = (stroke / 2f).toInt()
+        val top = bitmap.getPixel(size / 2, frameCenter)
+        assertEquals(expected, top and 0x00FFFFFF)
+        assertEquals(0xFF, Color.alpha(top))
+        assertEquals(0, Color.alpha(bitmap.getPixel(0, 0)))
+        assertEquals(Color.TRANSPARENT, bitmap.getPixel(size / 2, size / 2))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WidgetCompactRingLayoutTest {
+    @Test fun compactLayoutsIncludeTheCoverRingOverlay() {
+        val context = RuntimeEnvironment.getApplication()
+        val inflater = LayoutInflater.from(context)
+        val layouts =
+            listOf(
+                R.layout.widget_music_2x2,
+                R.layout.widget_music_2x2_standard,
+                R.layout.widget_music_2x2_roomy,
+                R.layout.widget_music_2x2_vivo,
+            )
+        for (layout in layouts) {
+            val root = inflater.inflate(layout, null)
+            assertNotNull(root.findViewById<View>(R.id.widget_cover_ring))
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WidgetLayoutTest {
+    @Test fun layoutDefaultsNormalizesAndPersists() {
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(WidgetLayout.STANDARD, WidgetLayout.layout(context))
+        WidgetLayout.set(context, WidgetLayout.LONG_LYRICS)
+        assertEquals(WidgetLayout.LONG_LYRICS, WidgetLayout.layout(context))
+        WidgetLayout.set(context, "bogus")
+        assertEquals(WidgetLayout.STANDARD, WidgetLayout.layout(context))
     }
 }
 

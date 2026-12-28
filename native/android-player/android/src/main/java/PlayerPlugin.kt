@@ -874,6 +874,15 @@ class PlayerPlugin(
             } else if (args.action == "widgetLyricModeQuery") {
                 invoke.resolve(JSObject().put("mode", WidgetLyricMode.mode(activity)))
                 return@runOnUiThread
+            } else if (args.action == "widgetLayout") {
+                // 0 = standard, 1 = long lyrics.
+                val next = if (args.value.toInt() == 1) WidgetLayout.LONG_LYRICS else WidgetLayout.STANDARD
+                WidgetLayout.set(activity, next)
+                val service = PlaybackService.instance
+                if (service != null) service.refreshWidget() else PlaybackWidget.refresh(activity, null)
+            } else if (args.action == "widgetLayoutQuery") {
+                invoke.resolve(JSObject().put("layout", WidgetLayout.layout(activity)))
+                return@runOnUiThread
             } else {
                 val service = PlaybackService.instance
                 val wantsResume = args.action == "resume" || args.action == "resume-user"
