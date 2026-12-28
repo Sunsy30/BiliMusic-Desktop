@@ -16,6 +16,10 @@ assert.deepEqual(embeddedRules, PARAMETER_LEVEL_PERMISSIONS)
 const ui = await readFile('node_modules/@bilimusic/plugin-ui/README.md', 'utf8')
 const examples = Object.fromEntries([...ui.matchAll(/```(tsx|js)\n([\s\S]*?)```/g)].map(match => [match[1], match[2]]))
 const cli = join(process.cwd(), 'node_modules/@bilimusic/plugin-tools/dist/cli.mjs')
+const runtimePackage = join(process.cwd(), 'node_modules/@bilimusic/standard-view-runtime')
+await mkdir(runtimePackage, {recursive: true})
+await writeFile(join(runtimePackage, 'package.json'), JSON.stringify({name: '@bilimusic/standard-view-runtime', private: true, type: 'module', exports: './index.mjs'}) + '\n')
+await writeFile(join(runtimePackage, 'index.mjs'), "export * from '../plugin-ui/runtime.mjs'\n")
 const website = await verifyExamples(cli, manifestCases, resources)
 const tested = []
 for (const {id, manifest, error, legacyHostIcon} of manifestCases) {

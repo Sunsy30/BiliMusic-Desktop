@@ -29,6 +29,7 @@ type PlaylistReplacementProps = {playlistId: string; currentTrack: Track; onSave
 export type VideoPickerProps = {
   selection: {id: string; song: {title: string; artists: string[]; durationSeconds?: number; coverUrl?: string}; cover?: ReactNode}
   currentTrack?: Track
+  locked?: boolean
   onSelect: (choice: ImportChoice) => void | Promise<void>
   onClose: () => void
 }
@@ -47,6 +48,8 @@ export function ReplacementDialog(props: SearchProps) {
  * use exactly the same search/selection flow. Only the outer window differs. */
 export function ReplacementSearch(props: SearchProps) {
   const {currentTrack, onClose} = props
+  const locked = 'locked' in props && props.locked === true
+  const lock = locked ? ({'aria-disabled': 'true', 'data-action-locked': true} as const) : {}
   const entry = 'entry' in props ? props.entry : undefined
   const session = 'session' in props ? props.session : undefined
   const selection = 'selection' in props ? props.selection : undefined
@@ -76,6 +79,7 @@ export function ReplacementSearch(props: SearchProps) {
   const submitted = useRef(keyword)
   const valid = (ticket: number, epoch: number, signal: AbortSignal) => mounted.current && ticket === request.current && epoch === accountEpoch() && !signal.aborted
   const search = async (nextPage = 1, initialTerm?: string) => {
+    if (locked && initialTerm === undefined) return
     const term = nextPage === 1 ? (initialTerm ?? keyword).trim() : submitted.current
     if (!term || (!initialTerm && (saving || removed))) return
     abort.current?.abort()
@@ -136,7 +140,7 @@ export function ReplacementSearch(props: SearchProps) {
   }, [entry?.entryId, entry?.revision, session])
   const currentTrackId = target?.trackId ?? currentTrack?.id
   const applyChoice = async (choice: ImportChoice, keepExisting?: boolean) => {
-    if (savingEntry.current === identity || removed) return
+    if (locked || savingEntry.current === identity || removed) return
     savingEntry.current = identity
     setSaving(true)
     setError('')
@@ -200,6 +204,7 @@ export function ReplacementSearch(props: SearchProps) {
     }
   }
   const preview = async (choice: ImportChoice) => {
+    if (locked) return
     const epoch = accountEpoch(),
       ticket = request.current
     try {
@@ -209,7 +214,7 @@ export function ReplacementSearch(props: SearchProps) {
     }
   }
   const resolve = async (item: BiliSearchItem, listen = false) => {
-    if (saving || resolving || removed) return
+    if (locked || saving || resolving || removed) return
     abort.current?.abort()
     const controller = new AbortController()
     abort.current = controller
@@ -268,11 +273,11 @@ export function ReplacementSearch(props: SearchProps) {
         <Search size={19} aria-hidden="true" />
         <input data-dialog-autofocus data-primary-focus data-focus="replacement-search" aria-label="搜索替换视频" placeholder="搜索视频，或粘贴 BV / 链接" value={keyword} disabled={saving || removed} onChange={event => setKeyword(event.target.value)} />
         {keyword && (
-          <button type="button" className="import-match-clear" aria-label="清空搜索" disabled={saving} onClick={() => setKeyword('')}>
+          <button type="button" className="import-match-clear" {...lock} aria-label="清空搜索" disabled={saving} onClick={() => !locked && setKeyword('')}>
             <X size={15} />
           </button>
         )}
-        <button type="submit" className="import-match-submit" disabled={busy || saving || removed || !keyword.trim()}>
+        <button type="submit" className="import-match-submit" {...lock} disabled={busy || saving || removed || !keyword.trim()}>
           {busy && page === 0 ? <LoaderCircle size={17} className="spin" /> : '搜索'}
         </button>
       </form>
@@ -290,13 +295,13 @@ export function ReplacementSearch(props: SearchProps) {
         <div className="playlist-replacement-conflict" role="group" aria-label="选择保留位置">
           <p>「{duplicate.track.title}」已在这张歌单里。要保留哪个位置？</p>
           <div>
-            <button type="button" className="collection-flat-button" disabled={saving} onClick={() => setDuplicate(undefined)}>
+            <button type="button" className="collection-flat-button" {...lock} disabled={saving} onClick={() => !locked && setDuplicate(undefined)}>
               取消
             </button>
-            <button type="button" className="collection-flat-button" disabled={saving} onClick={() => void applyChoice(duplicate, true)}>
+            <button type="button" className="collection-flat-button" {...lock} disabled={saving} onClick={() => !locked && void applyChoice(duplicate, true)}>
               保留已有位置
             </button>
-            <button type="button" className="collection-primary" disabled={saving} onClick={() => void applyChoice(duplicate, false)}>
+            <button type="button" className="collection-primary" {...lock} disabled={saving} onClick={() => !locked && void applyChoice(duplicate, false)}>
               移到当前歌曲位置
             </button>
           </div>
@@ -306,7 +311,7 @@ export function ReplacementSearch(props: SearchProps) {
         {results.map(item => (
           <article className="import-match-result" key={item.bvid}>
             <div className="import-match-video">
-              <button data-focus={`replacement-preview-${item.bvid}`} className="import-match-cover" disabled={saving || removed || Boolean(resolving)} aria-label={`试听 ${item.title}`} onClick={() => void resolve(item, true)}>
+              <button data-focus={`replacement-preview-${item.bvid}`} className="import-match-cover" {...lock} disabled={saving || removed || Boolean(resolving)} aria-label={`试听 ${item.title}`} onClick={() => !locked && void resolve(item, true)}>
                 <Artwork src={item.coverUrl} adaptAspect />
                 <span className="import-match-cover-overlay">
                   <Play size={18} fill="currentColor" />
@@ -320,7 +325,7 @@ export function ReplacementSearch(props: SearchProps) {
                   <span>{formatDuration(item.durationSeconds)}</span>
                 </span>
               </div>
-              <button data-primary-focus data-focus={`replacement-use-${item.bvid}`} className="import-match-use" disabled={saving || removed || Boolean(resolving)} onClick={() => void resolve(item)} aria-label={`选择视频 ${item.title}`}>
+              <button data-primary-focus data-focus={`replacement-use-${item.bvid}`} className="import-match-use" {...lock} disabled={saving || removed || Boolean(resolving)} onClick={() => !locked && void resolve(item)} aria-label={`选择视频 ${item.title}`}>
                 {resolving === item.bvid ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}
                 <span>选择</span>
               </button>
@@ -330,14 +335,14 @@ export function ReplacementSearch(props: SearchProps) {
                 <p>选择分 P</p>
                 {parts.map(choice => (
                   <div className="import-match-part" key={choice.track.id}>
-                    <button data-focus={'replacement-part-play-' + choice.track.id} className="import-match-part-play" aria-label={`试听 ${choice.track.title}`} disabled={saving || removed} onClick={() => void preview(choice)}>
+                    <button data-focus={'replacement-part-play-' + choice.track.id} className="import-match-part-play" {...lock} aria-label={`试听 ${choice.track.title}`} disabled={saving || removed} onClick={() => !locked && void preview(choice)}>
                       <Play size={16} />
                     </button>
                     <span>
                       <strong>{choice.evidence.partTitle || choice.track.title}</strong>
                       <small>{formatDuration(choice.track.durationSeconds)}</small>
                     </span>
-                    <button data-focus={'replacement-part-use-' + choice.track.id} className="import-match-use" disabled={saving || removed || choice.track.id === currentTrackId} onClick={() => void applyChoice(choice)}>
+                    <button data-focus={'replacement-part-use-' + choice.track.id} className="import-match-use" {...lock} disabled={saving || removed || choice.track.id === currentTrackId} onClick={() => !locked && void applyChoice(choice)}>
                       {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
                       <span>{choice.track.id === currentTrackId ? '已选' : '使用'}</span>
                     </button>
@@ -355,14 +360,14 @@ export function ReplacementSearch(props: SearchProps) {
           </p>
         )}
         {hasMore && (
-          <button className="import-match-more" disabled={busy || saving || Boolean(resolving)} onClick={() => void search(page + 1)}>
+          <button className="import-match-more" {...lock} disabled={busy || saving || Boolean(resolving)} onClick={() => !locked && void search(page + 1)}>
             <ChevronDown size={17} />
             更多结果
           </button>
         )}
       </div>
       <div className="import-match-footer">
-        <button type="button" disabled={saving} onClick={onClose}>
+        <button type="button" {...lock} disabled={saving} onClick={() => !locked && onClose()}>
           取消
         </button>
         {saving && (

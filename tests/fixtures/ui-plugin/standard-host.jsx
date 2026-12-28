@@ -85,22 +85,25 @@ const openView = defineView((root, initial) => {
 })
 export function setup() {
   window.videoFixtures = covers.map((coverUrl, i) => ({title: songs[i] + ' · 现场版', bvid: 'BV123456789' + i, playCount: 137000, durationSeconds: 214, coverUrl, uploaderName: '现场音乐'}))
-  mockIPC(async (cmd, args) => {
-    if (cmd === 'extension_artwork') return (await fetch(args.input.source)).arrayBuffer()
-    if (cmd === 'extension_cancel') return null
-    if (cmd !== 'extension_standard_view') throw Error(cmd)
-    const {page, message} = args
-    if (message.kind === 'suspend' || message.kind === 'resume') return {}
-    if (message.kind === 'dispatch') {
-      if (message.action === 'tab') return message.payload
-      window.lastSong = message.payload
-      return null
-    }
-    if (message.kind === 'open') pages.set(page, await openView(page, message.value))
-    const result = await pages.get(page)(message)
-    if (message.kind === 'close') pages.delete(page)
-    return result
-  })
+  mockIPC(
+    async (cmd, args) => {
+      if (cmd === 'extension_artwork') return (await fetch(args.input.source)).arrayBuffer()
+      if (cmd === 'extension_cancel') return null
+      if (cmd !== 'extension_standard_view') throw Error(cmd)
+      const {page, message} = args
+      if (message.kind === 'suspend' || message.kind === 'resume') return {}
+      if (message.kind === 'dispatch') {
+        if (message.action === 'tab') return message.payload
+        window.lastSong = message.payload
+        return null
+      }
+      if (message.kind === 'open') pages.set(page, await openView(page, message.value))
+      const result = await pages.get(page)(message)
+      if (message.kind === 'close') pages.delete(page)
+      return result
+    },
+    {shouldMockEvents: true}
+  )
   const open = id => openStandard(session, {id, title: '音乐榜', renderer: 'standard', registration: id}, owner, registry)
   const direct = () => openStandard(session, {id: 'browse', title: '内容目录', directory: 'tab4', ranked: true}, owner, registry)
   window.views = {open, direct, back: () => dismissEmbeddedView(false), stop: () => discardStandard(session), stats: () => ({calls, pages: pages.size, entries: useStandardPages.getState().pages.length})}

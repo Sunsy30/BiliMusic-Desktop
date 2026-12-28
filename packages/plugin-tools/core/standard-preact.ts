@@ -4,6 +4,7 @@ import {createRequire} from 'node:module'
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 
 export const STANDARD_PREACT_VERSION = '11.3.0' as const
+export const STANDARD_UI_ASYNC_STATE_MIN_APP = '0.6.6' as const
 export const STANDARD_PREACT_RUNTIME_SUBPATHS = ['preact/hooks', 'preact/jsx-runtime', 'preact/jsx-dev-runtime'] as const
 export type StandardPreactRuntimeSubpath = (typeof STANDARD_PREACT_RUNTIME_SUBPATHS)[number]
 
@@ -11,7 +12,8 @@ export const STANDARD_PREACT_ERRORS = {
   declaration: 'standard_preact_declaration',
   installed: 'standard_preact_installed',
   subpath: 'standard_preact_subpath',
-  runtime: 'standard_preact_runtime'
+  runtime: 'standard_preact_runtime',
+  minApp: 'standard_preact_min_app'
 } as const
 export type StandardPreactErrorCode = (typeof STANDARD_PREACT_ERRORS)[keyof typeof STANDARD_PREACT_ERRORS]
 
@@ -107,7 +109,7 @@ export function resolveStandardPreactRuntime(anchorPackageJson: string): Standar
 }
 
 export interface StandardPreactIssue {
-  code: Exclude<StandardPreactErrorCode, 'standard_preact_subpath' | 'standard_preact_runtime'>
+  code: Exclude<StandardPreactErrorCode, 'standard_preact_subpath' | 'standard_preact_runtime' | 'standard_preact_min_app'>
   message: string
   field?: string
   actual?: string
@@ -189,4 +191,12 @@ export function classifyStandardPreactSpecifier(specifier: string): StandardPrea
 
 export function standardPreactSubpathMessage(specifier: string): string {
   return `Standard UI cannot import "${specifier}"; supported Preact entries are "preact" (host-provided), "preact/hooks", "preact/jsx-runtime" and "preact/jsx-dev-runtime" (bundled by the toolchain)`
+}
+
+export function standardAsyncStateVersionError(minAppVersion: string | undefined): StandardPreactError {
+  const declared = minAppVersion === undefined ? 'undeclared' : `"${minAppVersion}"`
+  return new StandardPreactError(
+    STANDARD_PREACT_ERRORS.minApp,
+    `Standard UI entry uses "useEffect" from preact/hooks, which requires the standard-ui.async-state runtime in app ${STANDARD_UI_ASYNC_STATE_MIN_APP} or newer; manifest minAppVersion is ${declared}. Raise minAppVersion to ${STANDARD_UI_ASYNC_STATE_MIN_APP} or newer, or keep legacy entries synchronous (useState/useLayoutEffect only)`
+  )
 }

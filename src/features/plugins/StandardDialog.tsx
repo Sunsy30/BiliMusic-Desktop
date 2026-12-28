@@ -11,6 +11,7 @@ type StandardDialogProps = {
   readonly page: StandardPage
   readonly id: number
   readonly active: boolean
+  readonly locked: boolean
   readonly renderNode: (id: number) => ReactNode
   readonly fallbackFocus: () => HTMLElement | null
   readonly restoreAllowed: {current: boolean}
@@ -94,7 +95,7 @@ function RenderSharedDialog({renderer, dialogProps}: {readonly renderer: SharedD
   return <>{renderer(dialogProps)}</>
 }
 
-export function StandardDialog({page, id, active, renderNode, fallbackFocus, restoreAllowed, onExit}: StandardDialogProps) {
+export function StandardDialog({page, id, active, locked, renderNode, fallbackFocus, restoreAllowed, onExit}: StandardDialogProps) {
   const tree = page.runtime.tree
   const row = useSyncExternalStore(
     useCallback(fn => tree.subscribe(id, fn), [tree, id]),
@@ -106,14 +107,14 @@ export function StandardDialog({page, id, active, renderNode, fallbackFocus, res
   const dialog = model?.component === 'Dialog' ? model : undefined
   const dismissible = Boolean(row && dialog && dialog.props.dismissible !== false)
   const requestDismiss = useCallback(() => {
-    if (!dismissible || pending.current || !active || page.visible === false) return
+    if (locked || !dismissible || pending.current || !active || page.visible === false) return
     pending.current = true
     const release = () => {
       pending.current = false
     }
     const result = page.event(id, 'dismiss')
     void Promise.resolve(result).then(release, release)
-  }, [active, dismissible, id, page])
+  }, [active, dismissible, id, locked, page])
   const initialFocus = useCallback((layer: HTMLElement) => resolveInitialFocus(layer, tree, id), [id, tree])
   const restoreFocus = useCallback(() => Boolean(restoreAllowed.current && active && page.visible !== false), [active, page, restoreAllowed])
   if (!row || !dialog) return null
@@ -132,6 +133,7 @@ export function StandardDialog({page, id, active, renderNode, fallbackFocus, res
     className: `standard-dialog ${css.dialogScope}`,
     presentation: modelProps.presentation ?? 'auto',
     dismissible,
+    closeLocked: locked,
     scroll: modelProps.scroll ?? 'body',
     footer,
     initialFocus,

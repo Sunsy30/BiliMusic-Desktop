@@ -1,6 +1,7 @@
 import {Window} from '@remote-dom/polyfill'
 import {bindings, limits, type Models} from './registry.mjs'
 import {transfer, type Change} from './transfer.mjs'
+import {coverSnapshot, isActive, registerLifecycle, registerRoot, snapshotVersion, unregisterLifecycle, unregisterRoot} from './runtime.mjs'
 
 /** 标准组件模型映射，键为组件名，值为属性与事件处理函数。 */
 export type {Models} from './registry.mjs'
@@ -43,7 +44,7 @@ function ensureDom() {
 
 /** 标准页视图函数：接收页面标识与初始状态，返回处理宿主消息的异步回调。 */
 export type View<T> = (page: string, initial: T) => Promise<(message: unknown) => Promise<unknown>>
-type Lifecycle<T> = {update?: (value: T) => unknown; close?: () => unknown}
+type Lifecycle<T> = {update?: (value: T) => unknown; close?: () => unknown; suspend?: () => unknown}
 
 /**
  * 创建一个标准组件对应的 Remote DOM 元素节点。
@@ -148,6 +149,72 @@ function diff(previous: Tree, next: Tree): Change[] {
   return changes
 }
 
+type ActionToken = {
+  token: string
+  node: number
+  entry?: string
+  event: string
+  callback?: (value: unknown) => unknown
+  revision?: string
+  state: 'active' | 'unbound'
+}
+
+function actionTokenValid(token: unknown): token is string {
+  return typeof token === 'string' && token.length >= 16 && token.length <= 64 && /^[A-Za-z0-9_-]+$/.test(token)
+}
+
+function entryMatches(props: Record<string, unknown>, entry: unknown): boolean {
+  if (!Object.prototype.hasOwnProperty.call(props, 'sourceEntryId')) return true
+  return props.sourceEntryId === entry
+}
+
+function triggerCallback(tree: Tree, node: number, event: string): ((value: unknown) => unknown) | undefined {
+  const row = tree.nodes.get(node)
+  if (!row) return undefined
+  const action = row.listeners[event]
+  if (!action) return undefined
+  const callback = tree.callbacks.get(action)
+  return typeof callback === 'function' ? callback : undefined
+}
+
+function cancelCallback(tree: Tree, node: number): ((value: unknown) => unknown) | undefined {
+  const callback = tree.callbacks.get(node + '-cancel')
+  return typeof callback === 'function' ? callback : undefined
+}
+
+function entryTarget(next: Tree, token: ActionToken): {node: number; callback: (value: unknown) => unknown} | undefined {
+  if (token.entry === undefined) return undefined
+  const matches: {node: number; callback: (value: unknown) => unknown}[] = []
+  for (const candidate of next.nodes.values()) {
+    const candidateProps = candidate.value.props
+    if (candidateProps.sourceEntryId !== token.entry || candidateProps.cancellable !== true) continue
+    const callback = triggerCallback(next, candidate.node, token.event)
+    if (callback && cancelCallback(next, candidate.node)) matches.push({node: candidate.node, callback})
+    if (matches.length > 1) break
+  }
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+function keepToken(token: ActionToken, next: Tree, revision: string): boolean {
+  const row = next.nodes.get(token.node)
+  const props = row?.value.props
+  const current = triggerCallback(next, token.node, token.event)
+  if (!row || !props || !current || props.cancellable !== true || !entryMatches(props, token.entry) || !cancelCallback(next, token.node)) return false
+  token.callback = current
+  token.revision = revision
+  token.state = 'active'
+  return true
+}
+
+function reportCancelFailure(event: string, failure: unknown): void {
+  try {
+    const reason = failure instanceof Error ? failure.message : String(failure)
+    console.warn('BiliMusic: plugin.standard.cancel_callback_failed', {event, reason})
+  } catch (ignored) {
+    console.warn('BiliMusic: plugin.standard.cancel_log_failed', String(ignored))
+  }
+}
+
 /**
  * 将自定义挂载函数包装为标准页视图，并维护 Remote DOM 树差异与传输批次。
  *
@@ -158,7 +225,25 @@ export function defineView<T>(mount: (root: HTMLElement, initial: T) => void | L
   return async function open(page: string, initial: T) {
     ensureDom()
     const root = document.createElement('div')
-    const lifecycle = await mount(root, initial)
+    if (!registerRoot(page, root)) throw new Error('Standard page runtime unavailable')
+    let lifecycle: Lifecycle<T> | undefined
+    const tokens = new Map<string, ActionToken>()
+    registerLifecycle(page, {
+      suspend: () => {
+        tokens.clear()
+        lifecycle?.suspend?.()
+      },
+      clear: () => tokens.clear()
+    })
+    try {
+      const mounted = await mount(root, initial)
+      if (mounted && typeof mounted === 'object') lifecycle = mounted
+    } catch (failure) {
+      tokens.clear()
+      unregisterLifecycle(page)
+      unregisterRoot(page)
+      throw failure
+    }
     const empty: Tree = {children: [], nodes: new Map(), callbacks: new Map()}
     let tree = empty
     let nextId = 0
@@ -169,34 +254,160 @@ export function defineView<T>(mount: (root: HTMLElement, initial: T) => void | L
     }
     const channel = transfer(page)
     let closed = false
-    return async (raw: unknown) => {
-      const message = raw as {kind?: string; action?: string; revision?: string; sequence?: number; value?: unknown}
-      if (closed) throw new Error('Closed page')
-      const {kind} = message
-      if (kind === 'close') {
-        closed = true
-        tree = empty
-        channel.clear()
-        await lifecycle?.close?.()
-        root.replaceChildren()
-        return null
+
+    function refreshTokens(next: Tree, revision: string): void {
+      for (const token of [...tokens.values()]) {
+        if (keepToken(token, next, revision)) continue
+        const rebound = entryTarget(next, token)
+        if (rebound) {
+          token.node = rebound.node
+          token.callback = rebound.callback
+          token.revision = revision
+          token.state = 'active'
+        } else {
+          token.callback = undefined
+          token.state = 'unbound'
+          token.revision = revision
+        }
       }
-      if (kind === 'ack') return channel.ack({sequence: message.sequence as number, revision: message.revision as string})
-      const full = kind === 'resync'
-      if (full) channel.reset({sequence: message.sequence as number, revision: message.revision as string})
-      if (channel.pending) throw new Error('Unacknowledged batch')
-      let result
-      if (kind === 'event') {
-        const callback = tree.callbacks.get(message.action as string)
-        if (!callback || message.revision !== channel.revision) throw new Error('Stale action')
-        result = await callback(message.value)
-      } else if (kind === 'state') await lifecycle?.update?.(message.value as T)
-      else if (kind !== 'open' && !full) throw new Error('Unknown view message')
-      await Promise.resolve()
+    }
+
+    function rememberToken(message: {action?: unknown; event?: unknown; entry?: unknown; actionToken?: unknown}): void {
+      if (!('actionToken' in message) || message.actionToken === undefined) return
+      if (!actionTokenValid(message.actionToken)) throw Object.assign(new Error('Invalid action token'), {code: 'invalid_argument'})
+      if (typeof message.event !== 'string') return
+      let node: number | undefined
+      for (const row of tree.nodes.values()) {
+        if (row.listeners[message.event] === message.action) {
+          node = row.node
+          break
+        }
+      }
+      if (node === undefined) return
+      const callback = tree.callbacks.get(message.action as string)
+      if (typeof callback !== 'function') return
+      tokens.clear()
+      tokens.set(message.actionToken, {
+        token: message.actionToken,
+        node,
+        entry: typeof message.entry === 'string' ? message.entry : undefined,
+        event: message.event,
+        callback,
+        revision: channel.revision,
+        state: 'active'
+      })
+    }
+
+    function respond(full: boolean) {
+      const snapshot = snapshotVersion(page)
       const next = readTree(root, identity)
       const changes = diff(full ? empty : tree, next)
       tree = next
-      return {...channel.send(changes, full), result}
+      const packet = channel.send(changes, full) as {batch?: {revision?: string}} | Record<string, never>
+      const revision = packet && 'batch' in packet && packet.batch && typeof packet.batch.revision === 'string' ? packet.batch.revision : channel.revision
+      coverSnapshot(page, snapshot)
+      refreshTokens(next, revision)
+      return packet
+    }
+
+    function acknowledge(message: {sequence?: number; revision?: string}) {
+      const next = channel.ack({sequence: message.sequence as number, revision: message.revision as string})
+      refreshTokens(tree, channel.revision)
+      return next
+    }
+
+    function closePage(): void {
+      closed = true
+      tree = empty
+      tokens.clear()
+      channel.clear()
+      lifecycle?.close?.()
+      root.replaceChildren()
+      unregisterLifecycle(page)
+      unregisterRoot(page)
+    }
+
+    function findCancelToken(message: {revision?: string; actionToken?: string; node?: number; entry?: string}): ActionToken | undefined {
+      if (!isActive(page)) return undefined
+      if (channel.pending) return undefined
+      if (message.revision !== channel.revision) return undefined
+      if (!actionTokenValid(message.actionToken)) return undefined
+      const token = tokens.get(message.actionToken)
+      if (!token || token.state !== 'active') return undefined
+      if (token.node !== message.node || token.entry !== message.entry) return undefined
+      if (token.revision !== undefined && token.revision !== message.revision) return undefined
+      const row = tree.nodes.get(message.node as number)
+      if (!row) return undefined
+      const props = row.value.props
+      if (props.cancellable !== true || !entryMatches(props, token.entry)) return undefined
+      const currentTrigger = triggerCallback(tree, token.node, token.event)
+      if (!currentTrigger || currentTrigger !== token.callback) return undefined
+      return token
+    }
+
+    async function handleCancel(message: {revision?: string; actionToken?: string; node?: number; entry?: string}): Promise<void> {
+      const token = findCancelToken(message)
+      if (!token) return
+      const cancel = cancelCallback(tree, token.node)
+      if (!cancel) return
+      tokens.delete(token.token)
+      const event = token.event
+      try {
+        const outcome = cancel(undefined)
+        if (outcome && (typeof outcome === 'object' || typeof outcome === 'function') && typeof (outcome as {then?: unknown}).then === 'function') {
+          Promise.resolve(outcome).catch((failure: unknown) => reportCancelFailure(event, failure))
+        }
+      } catch (failure) {
+        reportCancelFailure(event, failure)
+      }
+      await Promise.resolve()
+    }
+
+    async function dispatchEvent(message: {action?: string; event?: string; entry?: string; actionToken?: string; revision?: string; value?: unknown}): Promise<unknown> {
+      const callback = tree.callbacks.get(message.action as string)
+      if (!callback || message.revision !== channel.revision) throw new Error('Stale action')
+      if (actionTokenValid(message.actionToken)) tokens.clear()
+      rememberToken(message)
+      try {
+        const result = await callback(message.value)
+        if (actionTokenValid(message.actionToken) && result == null) {
+          const token = tokens.get(message.actionToken)
+          if (token && token.callback === callback) tokens.delete(message.actionToken)
+        }
+        return result
+      } catch (error) {
+        if (actionTokenValid(message.actionToken)) tokens.delete(message.actionToken)
+        throw error
+      }
+    }
+
+    return async (raw: unknown) => {
+      const message = raw as {kind?: string; action?: string; event?: string; entry?: string; actionToken?: string; revision?: string; node?: number; sequence?: number; value?: unknown}
+      if (closed) throw new Error('Closed page')
+      const {kind} = message
+      if (kind === 'close') {
+        closePage()
+        return null
+      }
+      if (kind === 'ack') return acknowledge(message)
+      if (kind === 'cancel') {
+        await handleCancel(message)
+        return null
+      }
+      const full = kind === 'resync'
+      if (full) channel.reset({sequence: message.sequence as number, revision: message.revision as string})
+      if (channel.pending) throw new Error('Unacknowledged batch')
+      if (kind === 'render') {
+        if (!isActive(page)) throw new Error('Stale page')
+        return respond(false)
+      }
+      let result: unknown
+      if (kind === 'event') result = await dispatchEvent(message)
+      else if (kind === 'state') await lifecycle?.update?.(message.value as T)
+      else if (kind !== 'open' && !full) throw new Error('Unknown view message')
+      await Promise.resolve()
+      if (!isActive(page)) throw new Error('Stale page')
+      return {...respond(full), result}
     }
   }
 }

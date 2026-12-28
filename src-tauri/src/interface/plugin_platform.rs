@@ -673,6 +673,7 @@ pub(super) async fn invoke_page_job(
     args: Value,
     page: &str,
     kind: PageJobKind,
+    view_id: &str,
 ) -> Reply {
     let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     validate_request_id(&request_id)?;
@@ -690,7 +691,8 @@ pub(super) async fn invoke_page_job(
         account,
         None,
     )
-    .with_page_job(page, kind);
+    .with_page_job(page, kind)
+    .with_page_view(view_id);
     let operation_id = Some(request_id.clone());
     let operation = {
         let invocation = invocation.clone();
@@ -2173,6 +2175,15 @@ impl PluginHost {
         });
         match ready {
             Ok(runtime) => {
+                let sink_app = app.clone();
+                runtime.configure_standard(
+                    &id,
+                    &owner.instance,
+                    Arc::new(move |payload| {
+                        let _ =
+                            sink_app.emit_to("main", crate::plugin_runtime::DIRTY_EVENT, payload);
+                    }),
+                );
                 let instance = Arc::new(Instance {
                     owner,
                     runtime,

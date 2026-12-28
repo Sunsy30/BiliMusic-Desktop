@@ -2,7 +2,7 @@ export const bindings = {
     'Stack': { 'events': [], 'children': true },
     'Grid': { 'events': [], 'children': true },
     'Text': { 'events': [], 'children': false },
-    'Button': { 'events': ['press'], 'children': false },
+    'Button': { 'events': ['press', 'cancel'], 'children': false },
     'Input': { 'events': ['input', 'submit', 'clear'], 'children': false },
     'Tabs': { 'events': ['change'], 'children': false },
     'Skeleton': { 'events': [], 'children': false },
@@ -18,7 +18,7 @@ export const bindings = {
     'Notice': { 'events': [], 'children': true },
     'Badge': { 'events': [], 'children': false },
     'Icon': { 'events': [], 'children': false },
-    'IconButton': { 'events': ['press'], 'children': false },
+    'IconButton': { 'events': ['press', 'cancel'], 'children': false },
     'Pressable': { 'events': ['press', 'doublePress'], 'children': true },
     'Dialog': { 'events': ['dismiss'], 'children': true },
     'DialogFooter': { 'events': [], 'children': true }

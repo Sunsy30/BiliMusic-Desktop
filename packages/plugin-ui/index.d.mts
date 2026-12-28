@@ -12,6 +12,7 @@ export type View<T> = (page: string, initial: T) => Promise<(message: unknown) =
 type Lifecycle<T> = {
     update?: (value: T) => unknown;
     close?: () => unknown;
+    suspend?: () => unknown;
 };
 /**
  * 创建一个标准组件对应的 Remote DOM 元素节点。

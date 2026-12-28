@@ -1,11 +1,12 @@
 import {invoke} from '@tauri-apps/api/core'
+import {listen as listenEvent} from '@tauri-apps/api/event'
 import {create} from 'zustand'
 import type {StandardAction} from '../../../packages/plugin-ui/index.mjs'
 import {PROTOCOL_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
 import type {ViewDeclaration, StandardNode, IconReference} from '../../../packages/plugin-sdk/sdk.mjs'
 import type {IconOwner} from '../../shared/icons'
 import {memoryAvailable, reserveMemory, serializedMemoryBytes, type MemoryLease} from '../../shared/memoryBudget'
-import {requireRandomUuid} from '../../shared/randomUuid'
+import {randomUuid, requireRandomUuid} from '../../shared/randomUuid'
 import {beginEmbeddedView, forgetEmbeddedView, useEmbeddedExtensionView} from './embeddedView'
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
 import {failure, type PluginSession} from './context'
@@ -118,20 +119,96 @@ export function isDetailHeader(tree: StandardSession['tree'], nested: boolean) {
   })
 }
 
+export const STANDARD_DIRTY_EVENT = 'bilimusic-standard-page-dirty'
+const DEFAULT_CANCEL_LABEL = '取消'
+type ActionPhase = 'active' | 'cancelling' | 'settled'
+type ActionRecord = {
+  token: string
+  node: number
+  entry?: string
+  event: string
+  phase: ActionPhase
+  treeRevision: string
+  currentRequestId?: string
+  cancellable: boolean
+  cancelLabel?: string
+  cancelled: boolean
+  terminal: boolean
+  cancelDone?: boolean
+  cancelTask?: Promise<void>
+}
+export type StandardActionSnapshot = {
+  readonly busy: boolean
+  readonly phase?: 'active' | 'cancelling'
+  readonly triggerNode?: number
+  readonly cancel?: {
+    readonly node: number
+    readonly token: string
+    readonly label: string
+    readonly phase: 'active' | 'cancelling'
+  }
+}
+const IDLE_ACTION: StandardActionSnapshot = Object.freeze({busy: false})
+type PendingRequest = {cancelled: boolean; reject?: (reason: unknown) => void}
+type PendingInput = {node: number; event: string; value: string; entry?: string; lifecycle: number}
+type PushRoute = {from: Route; applying: boolean; requestId?: string}
+function actionToken(): string {
+  const token = randomUuid()
+  if (!token) throw new Error('当前环境无法生成安全标识')
+  return token
+}
+function isCancelControl(component: string): boolean {
+  return component === 'Button' || component === 'IconButton'
+}
+function cancelledError() {
+  return new PluginError('cancelled', '操作已取消')
+}
+function asError(reason: unknown): Error {
+  if (reason instanceof Error) return reason
+  const detail = reason && typeof reason === 'object' ? (reason as {message?: unknown}).message : undefined
+  const error = new Error(typeof detail === 'string' ? detail : String(reason))
+  return reason && typeof reason === 'object' ? Object.assign(error, reason) : error
+}
+function sameActionSnapshot(a: StandardActionSnapshot, b: StandardActionSnapshot) {
+  return a.busy === b.busy && a.phase === b.phase && a.triggerNode === b.triggerNode && a.cancel?.node === b.cancel?.node && a.cancel?.token === b.cancel?.token && a.cancel?.label === b.cancel?.label && a.cancel?.phase === b.cancel?.phase
+}
+const PROTOCOL_GENERATION_KINDS = new Set(['open', 'state', 'resume', 'event', 'ack', 'resync', 'render', 'cancel', 'retry', 'close', 'suspend'])
+let dirtyListener: Promise<void> | undefined
+function ensureDirtyListener(): Promise<void> {
+  if (dirtyListener) return dirtyListener
+  if (typeof window === 'undefined') return Promise.resolve()
+  const pending = Promise.resolve()
+    .then(async () => {
+      if (typeof listenEvent !== 'function') throw new Error('标准页刷新监听不可用')
+      await listenEvent(STANDARD_DIRTY_EVENT, event => dispatchStandardDirty(event.payload))
+      return undefined
+    })
+    .catch(error => {
+      if (dirtyListener === pending) dirtyListener = undefined
+      throw error
+    })
+  dirtyListener = pending
+  return pending
+}
+export function dispatchStandardDirty(payload: unknown) {
+  for (const page of pages()) page.handleDirty(payload)
+}
+
 export class StandardPage {
   readonly id = requireRandomUuid()
   readonly runtime: StandardSession
   readonly status = create<PageState>(() => ({loading: true, error: false, route: 0, exited: false}))
   memory: ItemState = {input: new Map()}
   private readonly pageAbort = new AbortController()
-  private readonly pendingRequests = new Set<string>()
+  private readonly pendingRequests = new Map<string, PendingRequest>()
   private readonly history: Route[] = []
-  private pushing?: {from: Route; applying: boolean; requestId?: string}
+  private pushing?: PushRoute
   private restoring?: {revision: number; route: Route}
   private alive = true
   private active = true
   private exited = false
   private notifiedSuspend = false
+  private resumeRemountRequired = false
   private suspending: Promise<void> = Promise.resolve()
   private opened = false
   private initial: unknown
@@ -139,6 +216,14 @@ export class StandardPage {
   private latest: unknown
   private undeclared = new Set<string>()
   private routeMemory?: MemoryLease
+  private currentGeneration = 0
+  private pendingGenerations: number[] = []
+  private action?: ActionRecord
+  private readonly actionRecords = new Map<string, ActionRecord>()
+  private actionSnapshot: StandardActionSnapshot = IDLE_ACTION
+  private readonly actionListeners = new Set<() => void>()
+  private pendingInput?: PendingInput
+  private cancelFocusToken?: string
   constructor(
     readonly session: PluginSession,
     readonly declaration: Declaration,
@@ -155,9 +240,11 @@ export class StandardPage {
     this.runtime = new StandardSession(
       this.id,
       node => this.allowed(node),
-      message => this.call(message),
-      () => this.check()
+      (message, track) => this.call(message, track),
+      () => this.check(),
+      () => this.onConfirmedTree()
     )
+    this.runtime.setCancelResolver(token => this.resolveCancelAnchor(token))
     this.accountRoutes()
   }
   private accountRoutes() {
@@ -177,23 +264,151 @@ export class StandardPage {
   get source() {
     return this.registry.forPlugin(this.session.manifest.id)
   }
+  get generation() {
+    return this.currentGeneration
+  }
+  get activeAction() {
+    return this.action
+  }
+  subscribeAction = (callback: () => void) => {
+    this.actionListeners.add(callback)
+    return () => {
+      this.actionListeners.delete(callback)
+    }
+  }
+  getActionSnapshot = () => this.actionSnapshot
+  private notifyAction() {
+    for (const callback of [...this.actionListeners]) callback()
+  }
+  private refreshActionSnapshot() {
+    const record = this.action
+    if (!record || record.terminal) {
+      if (!sameActionSnapshot(this.actionSnapshot, IDLE_ACTION)) {
+        this.actionSnapshot = IDLE_ACTION
+        this.notifyAction()
+      }
+      return
+    }
+    const anchor = this.resolveAnchor(record)
+    const node = anchor?.node ?? record.node
+    const phase = record.phase === 'cancelling' ? 'cancelling' : 'active'
+    let cancel: StandardActionSnapshot['cancel']
+    if (anchor && record.cancellable) {
+      const row = this.runtime.tree.row(anchor.node)
+      const props = row?.value.props
+      if (row && props && 'cancellable' in props && props.cancellable === true && row.actions.cancel) {
+        const label = 'cancelLabel' in props && typeof props.cancelLabel === 'string' ? props.cancelLabel : DEFAULT_CANCEL_LABEL
+        cancel = {node: anchor.node, token: record.token, label, phase}
+      }
+    }
+    const next: StandardActionSnapshot = {busy: true, phase, triggerNode: node, cancel}
+    if (!sameActionSnapshot(this.actionSnapshot, next)) {
+      this.actionSnapshot = next
+      this.notifyAction()
+    }
+  }
+  private acceptResponse(raw: unknown, kind: unknown) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+    // Action dispatch replies are plugin business state. Only explicit protocol
+    // replies carry the host page generation, even if business data happens to
+    // contain a field with the same name.
+    if (typeof kind !== 'string' || !PROTOCOL_GENERATION_KINDS.has(kind)) return raw
+    if (!Object.prototype.hasOwnProperty.call(raw, 'pageGeneration')) return raw
+    const {pageGeneration, ...rest} = raw as Record<string, unknown>
+    if (typeof pageGeneration === 'number' && Number.isSafeInteger(pageGeneration) && pageGeneration >= 0) {
+      this.confirmGeneration(pageGeneration)
+    }
+    return rest
+  }
+  private confirmGeneration(generation: number) {
+    if (!this.alive || generation < this.currentGeneration) return
+    const matched = this.pendingGenerations.includes(generation)
+    if (generation > this.currentGeneration) this.currentGeneration = generation
+    this.pendingGenerations = this.pendingGenerations.filter(item => item > this.currentGeneration)
+    if (matched) this.scheduleRender()
+  }
+  handleDirty(payload: unknown) {
+    if (!this.alive || this.exited) return
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return
+    let size = 0
+    try {
+      size = new TextEncoder().encode(JSON.stringify(payload)).length
+    } catch {
+      return
+    }
+    if (size > 1024) return
+    const record = payload as Record<string, unknown>
+    const keys = Object.keys(record)
+    if (keys.length !== 5 || !keys.every(key => ['instance', 'plugin', 'viewId', 'page', 'generation'].includes(key))) return
+    const {instance, plugin, viewId, page, generation} = record
+    if (typeof instance !== 'string' || instance.length > 128 || typeof plugin !== 'string' || plugin.length > 128 || typeof viewId !== 'string' || viewId.length > 128 || typeof page !== 'string' || page.length > 128) return
+    if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return
+    if (instance !== this.session.instance || plugin !== this.session.manifest.id || viewId !== this.declaration.id || page !== this.id) return
+    if (generation < this.currentGeneration) return
+    if (generation === this.currentGeneration) {
+      if (this.active && this.visible && !this.exited) this.scheduleRender()
+      return
+    }
+    const merged = [...this.pendingGenerations.filter(item => item !== generation), generation].sort((a, b) => a - b)
+    this.pendingGenerations = merged.slice(-2)
+  }
+  private scheduleRender() {
+    if (!this.alive || !this.active || this.exited) return
+    void this.runtime.render().catch(error => {
+      const code = (error as {code?: string})?.code
+      if (code !== 'cancelled' && code !== 'stale_context') {
+        console.warn('BiliMusic: plugin.standard.render_failed', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, code})
+      }
+    })
+  }
   private call<T>(message: Record<string, unknown>, track?: (requestId: string) => void): Promise<T> {
     const requestId = requireRandomUuid()
-    track?.(requestId)
-    this.pendingRequests.add(requestId)
-    return invoke<T>('extension_standard_view', {
-      instance: this.session.instance,
-      id: this.declaration.id,
-      page: this.id,
-      message,
-      requestId
-    }).finally(() => {
-      this.pendingRequests.delete(requestId)
+    return new Promise<T>((resolve, reject) => {
+      const entry: PendingRequest = {cancelled: false, reject}
+      this.pendingRequests.set(requestId, entry)
+      try {
+        track?.(requestId)
+      } catch (error) {
+        this.pendingRequests.delete(requestId)
+        reject(asError(error))
+        return
+      }
+      if (entry.cancelled) return
+      invoke<unknown>('extension_standard_view', {
+        instance: this.session.instance,
+        id: this.declaration.id,
+        page: this.id,
+        message,
+        requestId
+      })
+        .then(
+          raw => {
+            if (entry.cancelled) return undefined
+            this.pendingRequests.delete(requestId)
+            try {
+              resolve(this.acceptResponse(raw, message.kind) as T)
+            } catch (error) {
+              reject(asError(error))
+            }
+            return undefined
+          },
+          error => {
+            if (entry.cancelled) return undefined
+            this.pendingRequests.delete(requestId)
+            reject(asError(error))
+            return undefined
+          }
+        )
+        .catch(error => reject(asError(error)))
     })
   }
   private cancelRequest(requestId: string) {
-    if (!this.pendingRequests.delete(requestId)) return
+    const entry = this.pendingRequests.get(requestId)
+    if (!entry) return
+    entry.cancelled = true
+    this.pendingRequests.delete(requestId)
     void invoke('extension_cancel', {requestId}).catch(() => undefined)
+    entry.reject?.(cancelledError())
   }
   private noticeSuspend() {
     if ('directory' in this.declaration || !this.alive || this.notifiedSuspend) return
@@ -211,15 +426,163 @@ export class StandardPage {
     this.suspending = this.suspending.then(notice, notice)
   }
   private cancelPending() {
-    for (const requestId of [...this.pendingRequests]) this.cancelRequest(requestId)
+    for (const requestId of [...this.pendingRequests.keys()]) this.cancelRequest(requestId)
   }
   check() {
     this.session.check()
     if (!this.alive) failure('stale_context', '页面已关闭')
     if (this.exited) failure('stale_context', '页面已退出')
   }
+  private finishAction(record: ActionRecord, cancelled: boolean, flush = true) {
+    if (record.terminal) return
+    record.terminal = true
+    record.phase = 'settled'
+    if (this.action === record) this.action = undefined
+    if (!cancelled || record.cancelDone) {
+      if (this.actionRecords.get(record.token) === record) this.actionRecords.delete(record.token)
+    }
+    this.refreshActionSnapshot()
+    if (flush) this.flushPendingInput()
+  }
+  private dropPendingInput(reason: string) {
+    const pending = this.pendingInput
+    if (!pending) return
+    this.pendingInput = undefined
+    console.warn('BiliMusic: plugin.standard.input_dropped', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, reason})
+  }
+  private abortAction(flush = false) {
+    const record = this.action
+    if (!record || record.terminal) return
+    record.cancelled = true
+    const requestId = record.currentRequestId
+    this.finishAction(record, true, flush)
+    if (this.actionRecords.get(record.token) === record) this.actionRecords.delete(record.token)
+    if (requestId) this.cancelRequest(requestId)
+  }
+  private cancelForLifecycle() {
+    this.cancelFocusToken = undefined
+    this.dropPendingInput('lifecycle')
+    const record = this.action
+    if (!record || record.terminal) return
+    record.cancelled = true
+    this.finishAction(record, true, false)
+    if (this.actionRecords.get(record.token) === record) this.actionRecords.delete(record.token)
+  }
+  private flushPendingInput() {
+    const pending = this.pendingInput
+    if (!pending || this.action || !this.alive || this.exited || !this.active) return
+    this.pendingInput = undefined
+    if (pending.lifecycle !== this.version) {
+      console.warn('BiliMusic: plugin.standard.input_dropped', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, reason: 'revision'})
+      return
+    }
+    const row = this.runtime.tree.row(pending.node)
+    if (!row || row.value.component !== 'Input' || !row.actions[pending.event] || ('disabled' in row.value.props && row.value.props.disabled)) {
+      console.warn('BiliMusic: plugin.standard.input_dropped', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, reason: 'node'})
+      return
+    }
+    void this.event(pending.node, pending.event, pending.value, pending.entry)
+  }
+  input(node: number, value: string, event = 'input', entry?: string) {
+    if (!this.alive || this.exited) return Promise.resolve()
+    if (this.action) {
+      this.pendingInput = {node, event, value, entry, lifecycle: this.version}
+      return Promise.resolve()
+    }
+    return this.event(node, event, value, entry)
+  }
+  private resolveAnchor(record: ActionRecord) {
+    const tree = this.runtime.tree
+    record.treeRevision = tree.currentRevision
+    const anchor = tree.resolveCancelAnchor(record.node, record.event, record.entry)
+    if (!anchor) return undefined
+    record.node = anchor.node
+    const row = tree.row(anchor.node)
+    const props = row?.value.props
+    record.cancellable = Boolean(props && 'cancellable' in props && props.cancellable === true)
+    record.cancelLabel = props && 'cancelLabel' in props && typeof props.cancelLabel === 'string' ? props.cancelLabel : undefined
+    return anchor
+  }
+  private resolveCancelAnchor(token: string): {node: number; entry?: string} | undefined {
+    const record = this.actionRecords.get(token) ?? (this.action?.token === token ? this.action : undefined)
+    if (!record) return undefined
+    if (!this.alive || this.exited || !this.active || !this.visible) return undefined
+    if (record.terminal && !record.cancelled) return undefined
+    const anchor = this.resolveAnchor(record)
+    if (!anchor) {
+      console.warn('BiliMusic: plugin.standard.cancel_anchor_missing', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, token})
+      return undefined
+    }
+    const row = this.runtime.tree.row(anchor.node)
+    if (!row || !row.actions[record.event] || !row.actions.cancel) {
+      console.warn('BiliMusic: plugin.standard.cancel_anchor_missing', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, token})
+      return undefined
+    }
+    const props = row.value.props as Record<string, unknown>
+    if (props.cancellable !== true) {
+      console.warn('BiliMusic: plugin.standard.cancel_anchor_missing', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, token})
+      return undefined
+    }
+    return record.entry === undefined ? {node: anchor.node} : {node: anchor.node, entry: record.entry}
+  }
+  onConfirmedTree() {
+    if (!this.alive) return
+    const record = this.action
+    if (record && !record.terminal) {
+      this.resolveAnchor(record)
+      this.refreshActionSnapshot()
+    }
+  }
+  cancelAction(token: string) {
+    const record = this.action
+    if (!record || record.token !== token || record.terminal) return false
+    if (record.phase === 'cancelling') return true
+    if (!this.alive || this.exited || !this.visible) {
+      this.cancelForLifecycle()
+      this.cancelPending()
+      return true
+    }
+    record.phase = 'cancelling'
+    record.cancelled = true
+    this.refreshActionSnapshot()
+    if (record.currentRequestId) this.cancelRequest(record.currentRequestId)
+    if (record.cancellable) {
+      const task = this.runtime
+        .cancel(token)
+        .then(
+          () => undefined,
+          error => {
+            const code = (error as {code?: string})?.code
+            if (code !== 'stale_context' && code !== 'cancelled') {
+              console.warn('BiliMusic: plugin.standard.cancel_failed', {plugin: this.session.manifest.id, viewId: this.declaration.id, page: this.id, token, code})
+            }
+          }
+        )
+        .finally(() => {
+          record.cancelDone = true
+          if (record.terminal && this.actionRecords.get(token) === record) this.actionRecords.delete(token)
+        })
+      record.cancelTask = task
+      void task
+    } else {
+      record.cancelDone = true
+    }
+    return true
+  }
+  noteCancelFocus(token: string) {
+    this.cancelFocusToken = token
+  }
+  clearCancelFocus(token: string) {
+    if (this.cancelFocusToken === token) this.cancelFocusToken = undefined
+  }
+  consumeCancelFocus(token: string) {
+    if (this.cancelFocusToken !== token) return false
+    this.cancelFocusToken = undefined
+    return true
+  }
   exit() {
     if (!this.alive || this.exited) return
+    this.cancelForLifecycle()
     this.exited = true
     ++this.version
     this.runtime.invalidate()
@@ -307,12 +670,18 @@ export class StandardPage {
         return true
     }
   }
-  private showRuntime(initial: unknown, restoring?: Route) {
+  private showRuntime(initial: unknown, restoring: Route | undefined, remountRequired: boolean) {
     if (!this.opened) return this.runtime.open(this.initial)
     if (initial !== undefined) return this.runtime.update(initial)
-    return this.runtime.resume(restoring ? restoring.state : this.latest)
+    const value = restoring ? restoring.state : this.latest
+    if (remountRequired) return this.runtime.update(value)
+    return this.runtime.resume(value)
   }
   async show(initial: unknown) {
+    if (this.action) {
+      this.dropPendingInput('show')
+      this.abortAction(false)
+    }
     this.active = true
     this.exited = false
     if (this.status.getState().exited) this.status.setState({exited: false})
@@ -323,16 +692,19 @@ export class StandardPage {
     if (this.opened && this.notifiedSuspend) {
       // A hidden page can exchange resync/state messages to restore a parent.
       // Only a real show may re-enable timers, including when the tree is idle.
+      this.resumeRemountRequired = false
       this.suspending = this.suspending
         .catch(() => undefined)
         .then(async () => {
-          if (!this.visible || this.exited) return
+          if (!this.visible || this.exited) return undefined
           try {
-            await this.call({kind: 'resume'})
+            const resumed = await this.call<{remountRequired?: unknown}>({kind: 'resume'})
+            this.resumeRemountRequired = resumed?.remountRequired === true
           } catch (error) {
             this.notifiedSuspend = true
             throw error
           }
+          return undefined
         })
     }
     this.notifiedSuspend = false
@@ -345,9 +717,12 @@ export class StandardPage {
     this.initial = this.latest
     this.accountRoutes()
     try {
+      await ensureDirtyListener()
       await this.suspending
       if (!this.alive || revision !== this.version) return
-      await this.showRuntime(initial, restoring)
+      const remountRequired = this.resumeRemountRequired
+      this.resumeRemountRequired = false
+      await this.showRuntime(initial, restoring, remountRequired)
       this.opened = true
       this.check()
       if (revision !== this.version) return
@@ -409,7 +784,10 @@ export class StandardPage {
   back = () => {
     if (!this.visible || this.exited) return false
     const pending = this.pushing
+    const record = this.action
+    this.dropPendingInput('back')
     this.pushing = undefined
+    this.abortAction(false)
     this.runtime.invalidate()
     this.accountRoutes()
     if (pending) {
@@ -421,6 +799,7 @@ export class StandardPage {
       else {
         ++this.version
         if (pending.requestId) this.cancelRequest(pending.requestId)
+        if (record?.currentRequestId) this.cancelRequest(record.currentRequestId)
       }
       return true
     }
@@ -430,22 +809,108 @@ export class StandardPage {
     void this.restore(previous)
     return true
   }
-  async event(node: number, event: string, value?: unknown, entry?: string) {
-    if (!this.visible || this.exited || this.restoring || this.pushing || !this.runtime.tree.row(node)?.actions[event]) return
-    const revision = event === 'range' ? this.version : ++this.version
+  private actionStillCurrent(record: ActionRecord, lifecycle: number) {
+    return this.alive && !this.exited && this.visible && !record.cancelled && this.action === record && lifecycle === this.version
+  }
+  private trackActionRequest(record: ActionRecord, id: string, push?: PushRoute) {
+    record.currentRequestId = id
+    if (push) push.requestId = id
+    if (record.cancelled) this.cancelRequest(id)
+  }
+  private releasePush(push: PushRoute | undefined) {
+    if (this.pushing !== push) return
+    this.pushing = undefined
+    if (this.alive) this.accountRoutes()
+  }
+  private commitPush(push: PushRoute | undefined, state: unknown) {
+    if (!push) {
+      this.latest = state
+      return
+    }
+    this.pushing = undefined
+    this.history.push(push.from)
+    this.commitRoute({state, memory: {input: new Map()}})
+  }
+  private shouldFailAction(record: ActionRecord, lifecycle: number, error: unknown) {
+    const code = (error as {code?: string})?.code
+    if (record.cancelled || code === 'cancelled' || code === 'stale_context') return false
+    return this.actionStillCurrent(record, lifecycle) || (this.visible && lifecycle === this.version)
+  }
+  private async runAction(record: ActionRecord, value: unknown, lifecycle: number) {
+    let push: PushRoute | undefined
+    try {
+      const result = await this.runtime.event(record.node, record.event, value, record.entry, record.token, id => this.trackActionRequest(record, id))
+      if (!this.actionStillCurrent(record, lifecycle)) return
+      this.onConfirmedTree()
+      if (result == null) return
+      const request = typeof result === 'string' ? {action: result} : (result as StandardAction)
+      if (!request || typeof request.action !== 'string') return
+      if (request.navigation === 'push' && navigationEvents.has(record.event)) {
+        push = {from: this.parentRoute(), applying: false}
+        this.pushing = push
+        this.accountRoutes()
+      }
+      const state = await this.call({kind: 'dispatch', action: request.action, payload: 'payload' in request ? request.payload : null, event: record.event, entry: record.entry}, id => this.trackActionRequest(record, id, push))
+      if (!this.actionStillCurrent(record, lifecycle)) return
+      if (state == null) return
+      if (push) push.applying = true
+      await this.runtime.update(state, id => this.trackActionRequest(record, id))
+      if (!this.actionStillCurrent(record, lifecycle)) return
+      this.commitPush(push, state)
+    } catch (error) {
+      if (this.shouldFailAction(record, lifecycle, error)) this.fail()
+    } finally {
+      this.releasePush(push)
+      if (!record.terminal) this.finishAction(record, record.cancelled)
+    }
+  }
+  private async rangeEvent(node: number, event: string, value?: unknown, entry?: string) {
+    const tree = this.runtime.tree
+    if (!tree.row(node)?.actions.range) return
+    const revision = this.version
     try {
       const result = await this.runtime.event(node, event, value, entry)
       if (result == null || !this.visible || this.exited || revision !== this.version) return
-      await this.dispatch(result, event, revision, entry)
+      await this.dispatchRange(result, event, revision, entry)
     } catch (error) {
       if (this.visible && revision === this.version && (error as {code?: string})?.code !== 'stale_context') this.fail()
     }
   }
-  private async dispatch(result: unknown, event: string, revision: number, entry?: string) {
+  async event(node: number, event: string, value?: unknown, entry?: string) {
+    if (!this.visible || this.exited || this.restoring || this.pushing) return
+    if (event === 'range') return this.rangeEvent(node, event, value, entry)
+    if (this.action) return
+    const tree = this.runtime.tree
+    const row = tree.row(node)
+    if (!row) return
+    const props = row.value.props as Record<string, unknown>
+    const source = props.sourceEntryId
+    const effectiveEntry = entry ?? (typeof source === 'string' ? source : undefined)
+    if (!tree.canAction(node, event, effectiveEntry)) return
+    if (event === 'cancel' && isCancelControl(row.value.component)) return
+    const token = actionToken()
+    const record: ActionRecord = {
+      token,
+      node,
+      entry: effectiveEntry,
+      event,
+      phase: 'active',
+      treeRevision: tree.currentRevision,
+      cancellable: props.cancellable === true,
+      cancelLabel: typeof props.cancelLabel === 'string' ? props.cancelLabel : undefined,
+      cancelled: false,
+      terminal: false
+    }
+    this.action = record
+    this.actionRecords.set(token, record)
+    this.refreshActionSnapshot()
+    await this.runAction(record, value, this.version)
+  }
+  private async dispatchRange(result: unknown, event: string, revision: number, entry?: string) {
     const request = typeof result === 'string' ? {action: result} : (result as StandardAction)
-    if (typeof request.action !== 'string') return
+    if (!request || typeof request.action !== 'string') return
     this.check()
-    const push: {from: Route; applying: boolean; requestId?: string} | undefined = request.navigation === 'push' && navigationEvents.has(event) ? {from: this.parentRoute(), applying: false} : undefined
+    const push: PushRoute | undefined = request.navigation === 'push' && navigationEvents.has(event) ? {from: this.parentRoute(), applying: false} : undefined
     if (push) this.pushing = push
     this.accountRoutes()
     try {
@@ -469,6 +934,7 @@ export class StandardPage {
     }
   }
   suspend = () => {
+    this.cancelForLifecycle()
     this.active = false
     this.runtime.invalidate()
     this.noticeSuspend()
@@ -483,6 +949,7 @@ export class StandardPage {
   }
   destroy(retain = false) {
     if (!this.alive) return
+    this.cancelForLifecycle()
     this.alive = false
     this.cancelPending()
     this.pageAbort.abort()

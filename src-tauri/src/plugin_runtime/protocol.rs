@@ -13,6 +13,8 @@ pub(super) struct StandardInvocation {
     pub entry: Option<String>,
     pub source: Option<String>,
     pub message: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
 }
 pub(super) const API_VERSION: u32 = 2;
 // Shared 8 MiB single-frame limit for the runtime transport and the testbed
@@ -126,6 +128,14 @@ pub(super) enum WorkerFrame {
         programmatic: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         invocation: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
+        #[serde(
+            default,
+            rename = "pageGeneration",
+            skip_serializing_if = "Option::is_none"
+        )]
+        page_generation: Option<u64>,
     },
     Cancel {
         id: u64,
@@ -137,6 +147,23 @@ pub(super) enum WorkerFrame {
         #[serde(default, skip_serializing_if = "is_zero_u64")]
         dropped: u64,
     },
+    StandardEvent {
+        event: StandardEvent,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum StandardEvent {
+    Dirty { page: String, generation: u64 },
+    FramePending { pages: Vec<StandardPageRef> },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct StandardPageRef {
+    pub page: String,
+    pub generation: u64,
 }
 
 fn frame_length(header: [u8; 4]) -> io::Result<usize> {
@@ -220,6 +247,8 @@ mod tests {
             args: vec![],
             programmatic: false,
             invocation: None,
+            page: None,
+            page_generation: None,
         };
         write(&mut bytes, &frame).unwrap();
         let mut stream = bytes.as_slice();

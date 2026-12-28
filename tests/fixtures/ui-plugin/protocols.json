@@ -32,7 +32,8 @@
     },
     "Button": {
       "events": [
-        "press"
+        "press",
+        "cancel"
       ],
       "children": false
     },
@@ -124,7 +125,8 @@
     },
     "IconButton": {
       "events": [
-        "press"
+        "press",
+        "cancel"
       ],
       "children": false
     },
@@ -154,7 +156,8 @@
     "standard-ui.overlay",
     "standard-ui.controls",
     "standard-ui.menu",
-    "standard-ui.timers"
+    "standard-ui.timers",
+    "standard-ui.async-state"
   ],
   "examples": {
     "BrowseRequest": {

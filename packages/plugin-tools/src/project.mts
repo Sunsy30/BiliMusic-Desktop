@@ -11,10 +11,21 @@ import {expandLayoutJsonBytes} from './fragments.mjs'
 import {assertFragmentInteractions, collectLayoutWidgetRefs} from './fragment-interactions.mjs'
 import {contract, sdkRoot} from '../dist/sdk-source.js'
 import {enhanceVisualReferenceError} from './visual-reference-diagnostics.mjs'
-import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, StandardPreactError, validateAuthorPreactProject, type StandardPreactRuntime, type StandardPreactRuntimeSubpath} from '../dist/standard-preact.js'
+import {
+  classifyStandardPreactSpecifier,
+  resolveStandardPreactRuntime,
+  standardAsyncStateVersionError,
+  standardPreactSubpathMessage,
+  STANDARD_PREACT_ERRORS,
+  STANDARD_UI_ASYNC_STATE_MIN_APP,
+  StandardPreactError,
+  validateAuthorPreactProject,
+  type StandardPreactRuntime,
+  type StandardPreactRuntimeSubpath
+} from '../dist/standard-preact.js'
 
 export {sdkRoot}
-const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest} = contract
+const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest, visualVersionAtLeast} = contract
 const entryExtensions = ['.ts', '.tsx', '.jsx', '.js', '.mjs']
 const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons', 'layouts', 'widgets', 'effects', 'presets']
 const outputName = (name: string): string => name.replace(/\.(?:ts|tsx|jsx|mjs)$/, '.js')
@@ -50,15 +61,68 @@ async function projectFiles(directory: string): Promise<string[]> {
   return files
 }
 
-function isolateStandardView(runtime: StandardPreactRuntime): Plugin {
+const INTERNAL_STANDARD_RUNTIME = '@bilimusic/standard-view-runtime'
+const ENTRY_BUILD_MARKER = 'standard-ui.async-state/1'
+const normalizedPath = (path: string): string => path.replace(/\\/g, '/').toLowerCase()
+
+function isPluginUiImporter(importer: string, hooksPath?: string): boolean {
+  const normalized = normalizedPath(importer)
+  if (hooksPath && normalized === hooksPath) return true
+  return normalized.includes('/node_modules/@bilimusic/plugin-ui/') || normalized.includes('/packages/plugin-ui/')
+}
+
+function instrumentStandardHooks(source: string): string {
+  const replacements: [string, string][] = [
+    ['function m(n){var u=t++;e.__h&&e.__h(r,u,i||n),i=0;', 'function m(n){var u=t++;__bm.claimComponent(r);e.__h&&e.__h(r,u,i||n),i=0;'],
+    [
+      'e.__r=function(n){a&&a(n);var u=n.__c,o=u.__H;o&&(r==u?u.__h=[]:(o.__h.some(z),o.__h.some(B)),o.__h=[],o.__.some(function(n){n.__N&&(n.__=n.__N),n.u=n.__N=void 0})),r=u,t=0},',
+      'e.__r=__bm.wrap("render",function(n){var __b=__bm.beforeChain("render");a&&a(n);__bm.afterChain("render",__b);var prev=r,u=n.__c;r=u;t=0;i=0;if(u&&__bm.owns(u)){var o=u.__H;o&&(prev==u?u.__h=[]:(o.__h.some(z),o.__h.some(B)),o.__h=[],o.__.some(function(n){n.__N&&(n.__=n.__N),n.u=n.__N=void 0}))}}),'
+    ],
+    [
+      'e.diffed=function(n){v&&v(n);var t=n.__c;t&&t.__H&&(t.__H.__h.length&&k(f.push(t)),t.__H.__.some(function(n){n.u&&(n.__H=n.u)})),r=null},',
+      'e.diffed=__bm.wrap("diffed",function(n){var __b=__bm.beforeChain("diffed");v&&v(n);__bm.afterChain("diffed",__b);var t=n.__c;if(t&&t.__H&&__bm.owns(t)){t.__H.__h.length&&k(f.push(t));t.__H.__.some(function(n){n.u&&(n.__H=n.u)})}r=null}),'
+    ],
+    [
+      'e.__c=function(n,t){t.some(function(n){try{n.__h.some(z),n.__h=n.__h.filter(function(n){return!n.__||B(n)})}catch(t){n.__h=[function(){throw t}]}}),l&&l(n,t)},',
+      'e.__c=__bm.wrap("commit",function(v,q){var __b=__bm.beforeChain("commit");q.forEach(function(c){if(!__bm.owns(c))return;try{c.__h.some(z);c.__h=c.__h.filter(function(n){return!n.__||B(n)})}catch(err){c.__h=[function(){throw err}]}});l&&l(v,q);__bm.afterChain("commit",__b)}),'
+    ],
+    [
+      'e.unmount=function(n){h&&h(n);var t,r,u=n.__c;u&&u.__H&&(u.__H.__.some(function(u){try{if(u.__P&&u.__c){if(void 0===r){for(r=n.__;r&&(!r.__c||!r.__c.__P);)r=r.__;r=r&&r.__c}u.__P=r,k(c.push(u))}else z(u)}catch(n){t=n}}),u.__H=void 0,t&&e.__e(t,u.__v))};',
+      'e.unmount=__bm.wrap("unmount",function(n){var __b=__bm.beforeChain("unmount");h&&h(n);__bm.afterChain("unmount",__b);var t,r,u=n.__c;if(!u||!u.__H||!__bm.owns(u))return;u.__H.__.some(function(u){try{if(u.__P&&u.__c){if(void 0===r){for(r=n.__;r&&(!r.__c||!r.__c.__P);)r=r.__;r=r&&r.__c}u.__P=r,k(c.push(u))}else z(u)}catch(n){t=n}});u.__H=void 0;t&&e.__e(t,u.__v)});'
+    ],
+    ['function k(n){1!=n&&u==e.requestAnimationFrame||((u=e.requestAnimationFrame)||g)(O)}', 'function k(n){__bm.noteAfterPaint(O);1!=n&&u==e.requestAnimationFrame||((u=e.requestAnimationFrame)||g)(O)}']
+  ]
+  let transformed = source
+  for (const [from, to] of replacements) {
+    if (!transformed.includes(from)) throw new Error('Unable to instrument the pinned preact/hooks@11.3.0 runtime')
+    transformed = transformed.replace(from, to)
+  }
+  return `import { createCopyHandle as __bmCreateHandle } from "${INTERNAL_STANDARD_RUNTIME}";var __bm = __bmCreateHandle();\n${transformed}`
+}
+
+const legacyNamespace = 'bilimusic-legacy-hooks'
+const passiveEffect = 'passive-effect'
+
+function isolateStandardView(runtime: StandardPreactRuntime, modern: boolean): Plugin {
   const runtimeEntries: Record<StandardPreactRuntimeSubpath, string> = {
     'preact/hooks': runtime.hooks,
     'preact/jsx-runtime': runtime.jsxRuntime,
     'preact/jsx-dev-runtime': runtime.jsxDevRuntime
   }
+  const hooksPath = normalizedPath(runtime.hooks)
   return {
     name: 'bilimusic-standard-boundary',
     setup(api) {
+      if (!modern) {
+        // Let esbuild follow bindings through aliases, re-exports and namespace
+        // access. A live useEffect keeps this isolated input in the output graph.
+        api.onResolve({filter: /^preact\/hooks$/}, () => ({namespace: legacyNamespace, path: 'hooks'}))
+        api.onResolve({filter: /^pinned$/, namespace: legacyNamespace}, () => ({path: runtime.hooks}))
+        api.onResolve({filter: /^passive-effect$/, namespace: legacyNamespace}, () => ({namespace: legacyNamespace, path: passiveEffect}))
+        api.onLoad({filter: /.*/, namespace: legacyNamespace}, ({path}) => ({
+          contents: path === passiveEffect ? 'export function useEffect() {}' : 'export * from "pinned"; export {useEffect} from "passive-effect"'
+        }))
+      }
       // Only the exact core module is supplied by the host; hooks and JSX
       // runtimes come from the toolchain's pinned Preact, never the author's.
       api.onResolve({filter: /^preact(?:\/|$)/}, ({path}) => {
@@ -67,7 +131,24 @@ function isolateStandardView(runtime: StandardPreactRuntime): Plugin {
         if (specifier.kind === 'runtime') return {path: runtimeEntries[specifier.specifier]}
         return {errors: [{text: standardPreactSubpathMessage(path)}]}
       })
+      api.onResolve({filter: /^@bilimusic\/standard-view-runtime$/}, ({path, importer}) => {
+        if (modern && isPluginUiImporter(importer, hooksPath)) return {path, external: true}
+        return {errors: [{text: 'Standard UI cannot import "' + path + '"; it is internal to the toolchain runtime'}]}
+      })
+      if (modern) {
+        api.onResolve({filter: /^\.\/runtime\.mjs$/}, ({importer}) => {
+          if (!normalizedPath(importer).includes('/plugin-ui/')) return undefined
+          if (isPluginUiImporter(importer, hooksPath)) return {path: INTERNAL_STANDARD_RUNTIME, external: true}
+          return undefined
+        })
+      }
       api.onResolve({filter: /^(?:node:|@bilimusic\/plugin-sdk(?:\/|$))/}, ({path}) => ({errors: [{text: 'Standard UI cannot import ' + path + '; send an action to the logic entry'}]}))
+      if (modern) {
+        api.onLoad({filter: /hooks[/\\]dist[/\\]hooks\.mjs$/}, async args => {
+          if (normalizedPath(args.path) !== hooksPath) return undefined
+          return {contents: instrumentStandardHooks(await readFile(args.path, 'utf8')), loader: 'js'}
+        })
+      }
     }
   }
 }
@@ -78,6 +159,8 @@ interface BundleInput {
   kind: 'logic' | 'standard' | 'webview'
   viewTargets: readonly string[]
   runtime?: StandardPreactRuntime
+  modernStandard?: boolean
+  minAppVersion?: string
 }
 
 function standardBuildError(error: unknown): StandardPreactError | undefined {
@@ -87,8 +170,8 @@ function standardBuildError(error: unknown): StandardPreactError | undefined {
   return message ? new StandardPreactError(STANDARD_PREACT_ERRORS.subpath, message) : undefined
 }
 
-function buildPlugins(kind: BundleInput['kind'], runtime?: StandardPreactRuntime): Plugin[] {
-  if (runtime) return [isolateStandardView(runtime)]
+function buildPlugins(kind: BundleInput['kind'], runtime?: StandardPreactRuntime, modernStandard = false): Plugin[] {
+  if (runtime) return [isolateStandardView(runtime, modernStandard)]
   if (kind !== 'webview') return []
   return [
     {
@@ -100,7 +183,7 @@ function buildPlugins(kind: BundleInput['kind'], runtime?: StandardPreactRuntime
   ]
 }
 
-function buildOptions({directory, relative, kind, viewTargets, runtime}: BundleInput): EsbuildOptions {
+function buildOptions({directory, relative, kind, viewTargets, runtime, modernStandard = false}: BundleInput): EsbuildOptions {
   const logic = kind === 'logic'
   const standard = kind === 'standard'
   return {
@@ -119,7 +202,8 @@ function buildOptions({directory, relative, kind, viewTargets, runtime}: BundleI
     write: false,
     logLevel: 'silent',
     external: logic ? ['@bilimusic/plugin-sdk'] : [],
-    plugins: buildPlugins(kind, runtime)
+    ...(standard && modernStandard ? {banner: {js: `import { registerEntryBuild as __bilimusicRegisterEntryBuild } from "${INTERNAL_STANDARD_RUNTIME}";__bilimusicRegisterEntryBuild("${ENTRY_BUILD_MARKER}");`}} : {}),
+    plugins: buildPlugins(kind, runtime, modernStandard)
   }
 }
 
@@ -133,17 +217,23 @@ async function runBundle(input: BundleInput) {
   }
 }
 
-function assertStandardImports(outputs: Metafile['outputs'][string][]): void {
+function assertStandardImport(imported: NonNullable<Metafile['outputs'][string]['imports']>[number], modern: boolean): void {
+  if (imported.path === 'preact') {
+    if (!imported.external) throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: preact core is not a host import')
+    return
+  }
+  if (imported.path === INTERNAL_STANDARD_RUNTIME) {
+    if (modern && imported.external) return
+    throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
+  }
+  if (imported.external || imported.path.startsWith('preact/')) {
+    throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
+  }
+}
+
+function assertStandardImports(outputs: Metafile['outputs'][string][], modern: boolean): void {
   for (const output of outputs) {
-    for (const imported of output.imports ?? []) {
-      if (imported.path === 'preact') {
-        if (!imported.external) throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: preact core is not a host import')
-        continue
-      }
-      if (imported.external || imported.path.startsWith('preact/')) {
-        throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
-      }
-    }
+    for (const imported of output.imports ?? []) assertStandardImport(imported, modern)
   }
 }
 
@@ -166,7 +256,9 @@ async function bundle(input: BundleInput): Promise<Buffer> {
   const outputs = Object.values(metafile?.outputs ?? {})
   if (kind === 'standard' && !outputs.some(o => o.exports.includes('default'))) throw new Error('Standard UI must export a default view: ' + relative)
   if (runtime) {
-    assertStandardImports(outputs)
+    const modern = input.modernStandard === true
+    if (!modern && outputs.some(output => (output.inputs[legacyNamespace + ':' + passiveEffect]?.bytesInOutput ?? 0) > 0)) throw standardAsyncStateVersionError(input.minAppVersion)
+    assertStandardImports(outputs, modern)
     assertNoToolchainPath(Buffer.from(code[0].contents).toString('utf8'), runtime)
   }
   return Buffer.from(code[0].contents)
@@ -331,11 +423,25 @@ export async function buildProject(root: string, {version, write = true, output}
   const entries = new Map<string, Uint8Array>([['manifest.json', Buffer.from(json(manifest))]])
 
   const standardRuntime = await prepareStandardRuntime(directory, manifest, entries)
+  const modernStandard = visualVersionAtLeast(manifest.minAppVersion, STANDARD_UI_ASYNC_STATE_MIN_APP)
 
   async function compile(entry: string, kind: 'logic' | 'standard') {
     const candidates = sourceFiles.filter(name => isJsFile(name) && outputName(name) === entry)
     if (candidates.length !== 1) throw new Error('Provide exactly one source file for ' + entry)
-    addEntry(entries, entry, await bundle({directory, relative: candidates[0], kind, viewTargets, runtime: kind === 'standard' ? standardRuntime : undefined}))
+    const standard = kind === 'standard'
+    addEntry(
+      entries,
+      entry,
+      await bundle({
+        directory,
+        relative: candidates[0],
+        kind,
+        viewTargets,
+        runtime: standard ? standardRuntime : undefined,
+        modernStandard: standard && modernStandard,
+        minAppVersion: manifest.minAppVersion
+      })
+    )
   }
   if (manifest.entry) await compile(manifest.entry, 'logic')
   for (const view of manifest.contributes?.views ?? []) {

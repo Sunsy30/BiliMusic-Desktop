@@ -254,7 +254,7 @@ export type TextProps = {
  * @remarks
  * 不接收子节点；内容由 `label` 与 `icon` 提供。
  * - `label` 必填并作为可访问名称；`accessibleLabel` 仅补充上下文，不替换可见文字。
- * - 同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`busy` 时阻止重复 `press`，宿主动作 in-flight 自动 busy 留待 Phase 4。
+ * - 同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`busy` 时阻止重复 `press`，宿主动作进行期间自动呈现 busy。
  * - `size` 为 `compact`/`default`，均保持至少 44px 触控目标；使用扩展属性前检查 `standard-ui.controls`。
  *
  * @example
@@ -283,6 +283,12 @@ export type ButtonProps = {
   busy?: boolean
   /** 补充可见文字之外的上下文，输出为 `aria-label`，不会替换可见 `label`。 */
   accessibleLabel?: string
+  /** 关联内容条目 ID；传入 `entry` 的动作或取消事件须与其相等，用于取消锚点唯一重绑。 */
+  sourceEntryId?: string
+  /** 设为 `true` 时，宿主动作进行中允许取消按钮触发 `cancel`；需要 `standard-ui.async-state`。 */
+  cancellable?: boolean
+  /** 取消按钮文案，UTF-16 长度 1–64，需含至少一个可见基础字符；拒绝控制字符、行/段分隔符、未配对代理项与除 ZWJ 外的格式字符；缺省为宿主文案“取消”；需要 `standard-ui.async-state`。 */
+  cancelLabel?: string
 }
 
 /**
@@ -553,7 +559,7 @@ export type StatusProps = {
  *
  * @remarks
  * 不接收子节点；进度条与文案由属性生成。
- * - 仅接受 `state`、成对 `completed`/`total`、`label` 与 `message`，不产生事件；`cancel`/`cancellable`/`cancelLabel` 在 Phase 4 前不发布。
+ * - 仅接受 `state`、成对 `completed`/`total`、`label` 与 `message`，不产生事件，也不接受 `cancel`/`cancellable`/`cancelLabel`；取消入口由按钮类控件提供。
  * - 省略 `state` 时提供计数按 `determinate` 处理，否则按 `indeterminate`；`determinate` 必须提供计数且 `completed <= total`，`indeterminate` 不接受计数，`idle` 可带可选计数。
  * - 宿主渲染 `role="progressbar"`：带计数的 `determinate`/`idle` 输出 `aria-valuemin="0"`、`aria-valuemax`、`aria-valuenow` 与 `aria-valuetext`，`indeterminate` 设置 `aria-busy="true"` 且省略数值；`label` 通过 `aria-labelledby` 关联，`message` 通过 `aria-describedby` 关联并可见展示。
  * - 不创建额外 live region；减少动效模式下停用不确定进度动画并显示静态标记；使用前确认 `standard-ui: 2` 与宿主 `components` 包含 `Progress`。
@@ -697,7 +703,7 @@ export type IconProps = {
  * 不接收子节点；内容由 `icon` 提供。
  * - `icon` 与 `label` 均必填；`label` 由插件提供完整业务上下文并作为 `aria-label` 与 `title`。
  * - `icon` 使用严格 `IconReference`；`disabled`/`busy` 阻止 `press`，`busy` 同时设置 `aria-busy`。
- * - `tone` 默认 `default`，`size` 为 `compact`/`default` 且始终保留至少 44px 触控目标；使用前确认 `standard-ui.controls`。
+ * - `tone` 默认 `default`，`size` 为 `compact`/`default` 且始终保留至少 44px 触控目标；使用取消字段前另需确认 `standard-ui.async-state`。
  *
  * @example
  * ```tsx
@@ -719,6 +725,12 @@ export type IconButtonProps = {
   busy?: boolean
   /** 尺寸档位；`compact` 或 `default`，始终保留至少 44px 触控目标。 */
   size?: 'compact' | 'default'
+  /** 关联内容条目 ID；传入 `entry` 的动作或取消事件须与其相等，用于取消锚点唯一重绑。 */
+  sourceEntryId?: string
+  /** 设为 `true` 时，宿主动作进行中允许取消按钮触发 `cancel`；需要 `standard-ui.async-state`。 */
+  cancellable?: boolean
+  /** 取消按钮文案，UTF-16 长度 1–64，需含至少一个可见基础字符；拒绝控制字符、行/段分隔符、未配对代理项与除 ZWJ 外的格式字符；缺省为宿主文案“取消”；需要 `standard-ui.async-state`。 */
+  cancelLabel?: string
 }
 
 /**
@@ -806,6 +818,8 @@ export type Models = {
   Button: ButtonProps & {
     /** 用户激活按钮时派发；`disabled`、`busy` 或宿主动作处理期间不派发；载荷为 `void`。 */
     onPress?: (value: void) => unknown
+    /** 用户在宿主动作忙碌态点击取消入口时派发；载荷为 `void`；仅在 `cancellable: true`、节点仍有监听且页面有效时通知，返回值忽略；需要 `standard-ui.async-state`。 */
+    onCancel?: (value: void) => unknown
   }
   /** 受控单行文本输入框，支持标签、说明、校验样式、清空、草稿归属与 IME 组合输入。 */
   Input: InputProps & {
@@ -880,6 +894,8 @@ export type Models = {
   IconButton: IconButtonProps & {
     /** 用户激活图标按钮时派发；`disabled`、`busy` 时不派发；载荷为 `void`。 */
     onPress?: (value: void) => unknown
+    /** 用户在宿主动作忙碌态点击取消入口时派发；载荷为 `void`；仅在 `cancellable: true`、节点仍有监听且页面有效时通知，返回值忽略；需要 `standard-ui.async-state`。 */
+    onCancel?: (value: void) => unknown
   }
   /** 提供 button 语义的非按钮外观交互容器，适合整行或卡片点击并支持桌面双击。 */
   Pressable: PressableProps & {
@@ -900,7 +916,7 @@ export const bindings = {
   'Stack': {'events': [], 'children': true},
   'Grid': {'events': [], 'children': true},
   'Text': {'events': [], 'children': false},
-  'Button': {'events': ['press'], 'children': false},
+  'Button': {'events': ['press', 'cancel'], 'children': false},
   'Input': {'events': ['input', 'submit', 'clear'], 'children': false},
   'Tabs': {'events': ['change'], 'children': false},
   'Skeleton': {'events': [], 'children': false},
@@ -916,7 +932,7 @@ export const bindings = {
   'Notice': {'events': [], 'children': true},
   'Badge': {'events': [], 'children': false},
   'Icon': {'events': [], 'children': false},
-  'IconButton': {'events': ['press'], 'children': false},
+  'IconButton': {'events': ['press', 'cancel'], 'children': false},
   'Pressable': {'events': ['press', 'doublePress'], 'children': true},
   'Dialog': {'events': ['dismiss'], 'children': true},
   'DialogFooter': {'events': [], 'children': true}

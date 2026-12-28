@@ -1287,6 +1287,36 @@
 .button[data-busy] {
   cursor: progress;
 }
+.cancelAction {
+  flex: none;
+  min-width: var(--control-touch, 44px);
+  min-height: var(--control-touch, 44px);
+  padding: 5px 12px;
+}
+.page [data-action-locked],
+.dialogScope [data-action-locked] {
+  cursor: default;
+}
+.page button[data-action-locked][aria-disabled='true'],
+.page [role='button'][data-action-locked][aria-disabled='true'],
+.dialogScope button[data-action-locked][aria-disabled='true'],
+.dialogScope [role='button'][data-action-locked][aria-disabled='true'],
+.picker [aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+.input[data-action-locked] {
+  cursor: text;
+}
+.dialogScope [data-standard-dialog-close][aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+.menuTrigger[aria-disabled='true'],
+.menuItem[data-action-locked] {
+  opacity: 0.55;
+  cursor: default;
+}
 .buttonIcon {
   display: inline-flex;
   flex: none;
@@ -1337,6 +1367,10 @@
   outline-offset: 2px;
 }
 .pressable[data-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+.pressable[data-action-locked] {
   opacity: 0.55;
   cursor: default;
 }

@@ -45,6 +45,7 @@ pub(crate) enum PageJobKind {
 pub(crate) struct PageJobMeta {
     pub page: String,
     pub kind: PageJobKind,
+    pub view_id: Option<String>,
 }
 
 struct BudgetState {
@@ -599,7 +600,15 @@ impl CallContext {
         self.page_job = Some(PageJobMeta {
             page: page.into(),
             kind,
+            view_id: None,
         });
+        self
+    }
+
+    pub(crate) fn with_page_view(mut self, view_id: impl Into<String>) -> Self {
+        if let Some(meta) = self.page_job.as_mut() {
+            meta.view_id = Some(view_id.into());
+        }
         self
     }
 

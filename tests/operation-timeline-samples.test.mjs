@@ -22,6 +22,7 @@ const {cleanup, render, waitFor} = require('@testing-library/react')
 
 const stubs = {
   '@tauri-apps/api/core': `export const isTauri = () => false; export const invoke = (command, args) => globalThis.timelineSamples.invoke(command, args); export const addPluginListener = async () => ({unregister: async () => {}}); export class Channel { onmessage = null }`,
+  '@tauri-apps/api/event': `export const listen = async () => () => {}; export const emitTo = async () => undefined`,
   '@tauri-apps/plugin-dialog': `export const open = async () => null; export const save = async () => null; export const ask = async () => false`,
   '../../services/desktopApi': `export const listPlaylists = null; export const inDesktopShell = false; export const configureLoudnessMode = async () => ({gainDb: 0}); export const getTrackPlaybackPlan = async () => ({url: ''}); export const recordPlayedTrack = async track => track; export const getVideoParts = async () => ({parts: []}); export const commandErrorMessage = error => String(error); export const FAVORITES_PLAYLIST_ID = 'favorites'; export const replacePlaylistVideo = async () => undefined; export const getAccountProfile = async () => ({loggedIn: false})`,
   '../../services/pluginPrivateStorage': `export const legacyPluginRows = () => undefined`,

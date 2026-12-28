@@ -14,6 +14,7 @@ async function open(t, components, options = {}) {
   const messages = []
   const {openStandard, findStandard} = await loadComponent('src/features/plugins/standardPages.ts', {
     zustand: {create},
+    '@tauri-apps/api/event': {listen: async () => () => {}},
     '@tauri-apps/api/core': {
       invoke: async (_, {message}) => {
         messages.push(message.kind)

@@ -212,6 +212,6 @@ export function preactView<T>(App: ComponentType<{state: T}>): View<T> {
   return defineView<T>((root, initial) => {
     const update = (state: T) => render(h(App, {state}), root)
     update(initial)
-    return {update, close: () => render(null, root)}
+    return {update, close: () => render(null, root), suspend: () => render(null, root)}
   })
 }

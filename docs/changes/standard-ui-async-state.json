@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "标准页支持 useEffect、异步状态、宿主管理的在途忙碌状态与受控取消。",
+  "detail": "发布 standard-ui.async-state 功能标识。工具链按构建依赖检查旧宿主入口，阻止仍使用 useEffect 的视图声明低于 0.6.6 的最低版本。标准视图可使用共享 Preact 11.3.0 hooks 运行时的 useEffect，由受控 frame tick 驱动并受每页 60 次/秒、每插件 120 次/秒配额约束；effect/cleanup 异常与 rejection 记录诊断但不影响页面和 worker，被配额跳过的 effect 不补跑，持续 JS 驱动更新约 30Hz。工具链按清单 minAppVersion 选择打包路径：低于 0.6.6 的同步入口只外置裸 preact，不注入内部运行时或标记，旧宿主可加载；导入 useEffect 的入口声明低于 0.6.6 时以 standard_preact_min_app 拒绝，声明 0.6.6 或更高的入口使用支持异步状态的运行时打包。消息外的异步提交经 Dirty 与 render 串行队列写回；前端在打开页面前等待刷新监听就绪，未被消费的 render 预约在 5 秒后释放并重新置 dirty 以恢复刷新。使用异步状态或 useEffect 的页面挂起时卸载并重置组件本地状态，恢复响应返回 remountRequired，前端按需以新 generation 和最近确认的页面状态重新挂载，无参数重开同样恢复最近确认状态；同步页保留本地状态和 root。仅显式协议回复中的 pageGeneration 参与代际校验，业务 dispatch 返回的状态原样透传。Button/IconButton 新增 cancellable、cancelLabel、sourceEntryId 与 cancel 事件；进行中的动作由宿主显示忙碌并锁定其他离散控件（aria-disabled、保留焦点和滚动，不设原生 disabled），Input 保留本地编辑并在终态合并派发，取消入口按唯一锚点显示，合作式 abort 丢弃迟到结果并通过 resync 恢复。旧宿主、旧构建物与不使用新功能的页面保持原有同步和挂起行为。"
+}

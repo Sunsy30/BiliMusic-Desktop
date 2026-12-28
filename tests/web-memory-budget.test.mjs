@@ -4,6 +4,7 @@ import {build} from 'esbuild'
 
 const stubs = {
   '@tauri-apps/api/core': `export const isTauri = () => false; export const invoke = (command, args) => globalThis.__webMemory.invoke(command, args)`,
+  '@tauri-apps/api/event': `export const listen = async () => () => {}; export const emitTo = async () => undefined`,
   '@tauri-apps/plugin-dialog': `export const ask = async () => false`,
   './embeddedView': `export const beginEmbeddedView = () => () => true; export const forgetEmbeddedView = () => {}; export const useEmbeddedExtensionView = {getState: () => ({current: undefined})}`
 }

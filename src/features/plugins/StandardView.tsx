@@ -6,7 +6,7 @@ import {Artwork} from '../../shared/Artwork'
 import {createPortal} from 'react-dom'
 import {ResourceIcon} from '../../shared/icons'
 import {useStickyState} from '../../shared/useStickyState'
-import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
+import {isDetailHeader, useStandardPages, type StandardActionSnapshot, type StandardPage} from './standardPages'
 import {ContentList} from './ContentList'
 import {StandardDialog} from './StandardDialog'
 import {dismissEmbeddedView, useEmbeddedExtensionView} from './embeddedView'
@@ -15,6 +15,48 @@ import type {IconReference, StandardNode} from '../../../packages/plugin-sdk/sdk
 import css from './standard.module.css'
 
 type PropsOf<C extends StandardNode['component']> = Extract<StandardNode, {component: C}>['props']
+
+const noActionSubscribe = () => () => {}
+const IDLE_ACTION_SNAPSHOT = {busy: false} as const
+const idleActionSnapshot = () => IDLE_ACTION_SNAPSHOT
+function useActionSnapshot(page: StandardPage): StandardActionSnapshot {
+  const subscribe = typeof page.subscribeAction === 'function' ? page.subscribeAction : noActionSubscribe
+  const snapshot = typeof page.getActionSnapshot === 'function' ? page.getActionSnapshot : idleActionSnapshot
+  return useSyncExternalStore<StandardActionSnapshot>(subscribe, snapshot, snapshot)
+}
+function triggerAccessibleName(component: 'Button' | 'IconButton', props: PropsOf<'Button'> | PropsOf<'IconButton'>) {
+  if (component === 'Button') {
+    const model = props as PropsOf<'Button'>
+    return model.accessibleLabel ?? model.label
+  }
+  return (props as PropsOf<'IconButton'>).label
+}
+function CancelButton({page, node, focus, token, label, triggerName, phase}: Readonly<{page: StandardPage; node: number; focus: string; token: string; label: string; triggerName: string; phase: 'active' | 'cancelling'}>) {
+  return (
+    <button
+      type="button"
+      className={`ui-btn ${css.button} ${css.cancelAction}`}
+      data-focus={focus + '-cancel'}
+      data-action-cancel={token}
+      data-action-node={node}
+      data-phase={phase}
+      data-busy={phase === 'cancelling' || undefined}
+      aria-label={`${label}：${triggerName}`}
+      aria-busy={phase === 'cancelling' || undefined}
+      aria-disabled={phase === 'cancelling' ? 'true' : undefined}
+      onFocus={() => page.noteCancelFocus(token)}
+      onBlur={() => page.clearCancelFocus(token)}
+      onClick={event => {
+        event.preventDefault()
+        if (phase === 'cancelling') return
+        page.cancelAction(token)
+      }}
+    >
+      {phase === 'cancelling' && <span className={css.spinner} aria-hidden="true" />}
+      <span>{label}</span>
+    </button>
+  )
+}
 
 type TextModel = PropsOf<'Text'>
 type TextViewAttributes = {
@@ -196,7 +238,7 @@ function focusPageAutofocus(host: HTMLElement, tree: StandardPage['runtime']['tr
   return false
 }
 
-function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: InputModel}>) {
+function StandardInput({page, id, focus, props, actionBusy}: Readonly<{page: StandardPage; id: number; focus: string; props: InputModel; actionBusy: boolean}>) {
   const above = props.labelPosition === 'above'
   // Legacy submit-only plugins rely on the host restoring their draft across
   // page navigation. Plugins that explicitly own input state opt out.
@@ -250,6 +292,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
   }, [draftKey, draftMap, props.value, props.resetKey])
 
   const emit = (event: string, data?: unknown) => void page.event(id, event, data)
+  const emitInput = (value: string) => void emitPageInput(page, id, value)
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const next = event.target.value
     if (composingRef.current) {
@@ -275,7 +318,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     draftRef.current = next
     setHasContent(next.length > 0)
     rememberDraft(next)
-    emit('input', next)
+    emitInput(next)
   }
   const startComposition = () => {
     composingRef.current = true
@@ -299,7 +342,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
       rememberDraft(targetValue)
       if (input) writeInputValue(input, targetValue)
       skipNextInputRef.current = targetValue
-      if (targetValue !== startValue) emit('input', targetValue)
+      if (targetValue !== startValue) emitInput(targetValue)
       return
     }
     if (!inputValueAllowed(finalValue, props)) {
@@ -314,20 +357,20 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     setHasContent(finalValue.length > 0)
     rememberDraft(finalValue)
     skipNextInputRef.current = finalValue
-    if (finalValue !== startValue) emit('input', finalValue)
+    if (finalValue !== startValue) emitInput(finalValue)
   }
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return
     const native = event.nativeEvent as unknown as {isComposing?: boolean; keyCode?: number}
     if (native.isComposing || native.keyCode === 229 || composingRef.current) return
-    if (props.disabled) return
+    if (props.disabled || actionBusy) return
     const value = inputRef.current?.value ?? draftRef.current
     if (!inputValueAllowed(value, props)) return
     emit('submit', value)
   }
   const clearInput = () => {
     const input = inputRef.current
-    if (!input || props.disabled || clearingRef.current) return
+    if (!input || props.disabled || actionBusy || clearingRef.current) return
     clearingRef.current = true
     composingRef.current = false
     pendingSyncRef.current = false
@@ -340,7 +383,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     input.focus({preventScroll: true})
     void (async () => {
       try {
-        await page.event(id, 'input', '')
+        await emitPageInput(page, id, '')
         await page.event(id, 'clear')
       } finally {
         clearingRef.current = false
@@ -371,8 +414,10 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
           data-material-role="control"
           data-focus={focus}
           data-dialog-autofocus={props.autofocus && !props.disabled ? '' : undefined}
+          data-action-locked={actionBusy || undefined}
           aria-label={above ? undefined : props.label}
           aria-invalid={props.invalid ? 'true' : undefined}
+          aria-disabled={actionBusy ? 'true' : undefined}
           aria-describedby={descriptionId}
           disabled={props.disabled}
           placeholder={props.placeholder}
@@ -387,7 +432,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
           onKeyDown={handleKeyDown}
         />
         {showClear && (
-          <button type="button" className={css.inputClear} data-focus={focus + '-clear'} aria-label={'清空' + props.label} onClick={clearInput}>
+          <button type="button" className={css.inputClear} data-focus={focus + '-clear'} aria-label={'清空' + props.label} aria-disabled={actionBusy ? 'true' : undefined} data-action-locked={actionBusy || undefined} onClick={clearInput}>
             <ResourceIcon owner={page.owner} icon={clearIcon} size={16} />
           </button>
         )}
@@ -432,13 +477,24 @@ function desktopDoublePress(event: {nativeEvent: MouseEvent}) {
     return true
   }
 }
-function StandardMenu({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Menu'>}>) {
+function StandardMenu({page, id, focus, props, locked, busy}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Menu'>; locked: boolean; busy: boolean}>) {
   const trigger = props.trigger
   const hasTriggerLabel = Boolean(trigger?.label) && !trigger?.iconOnly
   const triggerText = hasTriggerLabel ? trigger?.label : undefined
   const triggerIcon = trigger?.icon ? <ResourceIcon owner={page.owner} icon={trigger.icon} size={18} /> : undefined
   return (
-    <ActionMenu label={props.label} sheet heading={props.title} description={props.description} triggerText={triggerText} triggerFocus={focus} triggerClassName="standard-menu-trigger" icon={triggerIcon}>
+    <ActionMenu
+      label={props.label}
+      sheet
+      heading={props.title}
+      description={props.description}
+      triggerText={triggerText}
+      triggerFocus={focus}
+      triggerClassName={`standard-menu-trigger ${css.menuTrigger}`}
+      icon={triggerIcon}
+      disabled={locked}
+      triggerAttributes={{'aria-disabled': locked ? 'true' : undefined, 'aria-busy': busy ? 'true' : undefined, 'data-busy': busy ? 'true' : undefined, 'data-action-locked': locked ? 'true' : undefined}}
+    >
       {close =>
         props.items.map((item, index) => {
           const descriptionId = item.description ? `${page.id}-menu-${id}-item-${index}-desc` : undefined
@@ -451,11 +507,14 @@ function StandardMenu({page, id, focus, props}: Readonly<{page: StandardPage; id
               aria-checked={item.checked === undefined ? undefined : item.checked}
               aria-labelledby={labelId}
               aria-describedby={descriptionId}
-              className={'action-menu-item' + (item.tone === 'danger' ? ' action-menu-item-danger' : '')}
+              className={`action-menu-item ${css.menuItem}` + (item.tone === 'danger' ? ' action-menu-item-danger' : '')}
               data-tone={item.tone}
               data-focus={focus + '-' + item.id}
               disabled={item.disabled}
+              aria-disabled={locked ? 'true' : undefined}
+              data-action-locked={locked || undefined}
               onClick={() => {
+                if (locked) return
                 close()
                 void page.event(id, 'select', item.id)
               }}
@@ -570,100 +629,122 @@ function IconView({page, props}: Readonly<{page: StandardPage; props: PropsOf<'I
 function emitPageEvent(page: StandardPage, id: number, event: string, data?: unknown) {
   void page.event(id, event, data)
 }
+function emitPageInput(page: StandardPage, id: number, value: string) {
+  return typeof page.input === 'function' ? page.input(id, value) : page.event(id, 'input', value)
+}
 const iconButtonToneClasses = {default: 'ui-btn', ghost: 'ui-btn ui-btn-ghost', danger: 'ui-btn ui-btn-danger'} as const
-function ButtonView({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Button'>}>) {
+function ButtonView({page, id, focus, props, action}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Button'>; action: StandardActionSnapshot}>) {
   const variant = buttonVariant(props)
-  const busy = Boolean(props.busy)
+  const triggerBusy = action.busy && action.triggerNode === id
+  const locked = action.busy && !triggerBusy
+  const busy = Boolean(props.busy) || triggerBusy
+  const cancel = action.cancel?.node === id && (props as {cancellable?: boolean}).cancellable === true ? action.cancel : undefined
   return (
-    <button
-      type="button"
-      data-material-role={props.variant !== undefined || variant === 'ghost' ? 'control' : undefined}
-      className={`${css.button} ${buttonVariantClass(variant)}`}
-      data-variant={variant}
-      data-size={props.size ?? 'default'}
-      data-full={props.full || undefined}
-      data-busy={busy || undefined}
-      data-focus={focus}
-      data-tone={props.variant === undefined ? props.tone : undefined}
-      aria-label={props.accessibleLabel}
-      aria-busy={busy || undefined}
-      aria-disabled={busy || undefined}
-      disabled={props.disabled}
-      onClick={() => {
-        if (props.disabled || busy) return
-        emitPageEvent(page, id, 'press')
-      }}
-    >
-      {busy ? (
-        <span className={css.spinner} aria-hidden="true" />
-      ) : (
-        props.icon && (
-          <span className={css.buttonIcon} aria-hidden="true">
-            <ResourceIcon owner={page.owner} icon={props.icon} />
-          </span>
-        )
-      )}
-      <span className={css.buttonLabel}>{props.label}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        data-material-role={props.variant !== undefined || variant === 'ghost' ? 'control' : undefined}
+        className={`${css.button} ${buttonVariantClass(variant)}`}
+        data-variant={variant}
+        data-size={props.size ?? 'default'}
+        data-full={props.full || undefined}
+        data-busy={busy || undefined}
+        data-focus={focus}
+        data-tone={props.variant === undefined ? props.tone : undefined}
+        data-action-locked={locked || undefined}
+        aria-label={props.accessibleLabel}
+        aria-busy={busy || undefined}
+        aria-disabled={busy || locked ? 'true' : undefined}
+        disabled={props.disabled}
+        onClick={() => {
+          if (props.disabled || busy || locked) return
+          emitPageEvent(page, id, 'press')
+        }}
+      >
+        {busy ? (
+          <span className={css.spinner} aria-hidden="true" />
+        ) : (
+          props.icon && (
+            <span className={css.buttonIcon} aria-hidden="true">
+              <ResourceIcon owner={page.owner} icon={props.icon} />
+            </span>
+          )
+        )}
+        <span className={css.buttonLabel}>{props.label}</span>
+      </button>
+      {cancel && <CancelButton page={page} node={id} focus={focus} token={cancel.token} label={cancel.label} triggerName={triggerAccessibleName('Button', props)} phase={cancel.phase} />}
+    </>
   )
 }
-function IconButtonView({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'IconButton'>}>) {
+function IconButtonView({page, id, focus, props, action}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'IconButton'>; action: StandardActionSnapshot}>) {
   const tone = props.tone ?? 'default'
-  const busy = Boolean(props.busy)
+  const triggerBusy = action.busy && action.triggerNode === id
+  const locked = action.busy && !triggerBusy
+  const busy = Boolean(props.busy) || triggerBusy
+  const cancel = action.cancel?.node === id && (props as {cancellable?: boolean}).cancellable === true ? action.cancel : undefined
   return (
-    <button
-      type="button"
-      data-material-role="control"
-      className={`${css.button} ${css.iconButton} ${iconButtonToneClasses[tone]}`}
-      data-variant={tone}
-      data-size={props.size ?? 'default'}
-      data-busy={busy || undefined}
-      data-focus={focus}
-      data-tone={tone === 'default' ? undefined : tone}
-      aria-label={props.label}
-      title={props.label}
-      aria-busy={busy || undefined}
-      aria-disabled={busy || undefined}
-      disabled={props.disabled}
-      onClick={() => {
-        if (props.disabled || busy) return
-        emitPageEvent(page, id, 'press')
-      }}
-    >
-      {busy ? (
-        <span className={css.spinner} aria-hidden="true" />
-      ) : (
-        <span className={css.buttonIcon} aria-hidden="true">
-          <ResourceIcon owner={page.owner} icon={props.icon} size={props.size === 'compact' ? 16 : 18} />
-        </span>
-      )}
-    </button>
+    <>
+      <button
+        type="button"
+        data-material-role="control"
+        className={`${css.button} ${css.iconButton} ${iconButtonToneClasses[tone]}`}
+        data-variant={tone}
+        data-size={props.size ?? 'default'}
+        data-busy={busy || undefined}
+        data-focus={focus}
+        data-tone={tone === 'default' ? undefined : tone}
+        data-action-locked={locked || undefined}
+        aria-label={props.label}
+        title={props.label}
+        aria-busy={busy || undefined}
+        aria-disabled={busy || locked ? 'true' : undefined}
+        disabled={props.disabled}
+        onClick={() => {
+          if (props.disabled || busy || locked) return
+          emitPageEvent(page, id, 'press')
+        }}
+      >
+        {busy ? (
+          <span className={css.spinner} aria-hidden="true" />
+        ) : (
+          <span className={css.buttonIcon} aria-hidden="true">
+            <ResourceIcon owner={page.owner} icon={props.icon} size={props.size === 'compact' ? 16 : 18} />
+          </span>
+        )}
+      </button>
+      {cancel && <CancelButton page={page} node={id} focus={focus} token={cancel.token} label={cancel.label} triggerName={triggerAccessibleName('IconButton', props)} phase={cancel.phase} />}
+    </>
   )
 }
-function PressableView({page, id, focus, props, nodes}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Pressable'>; nodes: readonly number[]}>) {
+function PressableView({page, id, focus, props, nodes, action}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Pressable'>; nodes: readonly number[]; action: StandardActionSnapshot}>) {
+  const locked = action.busy
+  const triggerBusy = action.busy && action.triggerNode === id
   return (
     <div
       className={css.pressable}
       role="button"
       tabIndex={props.disabled ? -1 : 0}
       aria-label={props.label}
-      aria-disabled={props.disabled ? 'true' : undefined}
+      aria-disabled={props.disabled || locked ? 'true' : undefined}
+      aria-busy={triggerBusy || undefined}
       aria-current={props.current ? 'true' : undefined}
       data-disabled={props.disabled || undefined}
+      data-busy={triggerBusy || undefined}
+      data-action-locked={locked || undefined}
       data-current={props.current || undefined}
       data-focus={focus}
       data-material-role="row"
       onClick={() => {
-        if (!props.disabled) emitPageEvent(page, id, 'press')
+        if (!props.disabled && !locked) emitPageEvent(page, id, 'press')
       }}
       onKeyDown={event => {
-        if (props.disabled || event.repeat || event.target !== event.currentTarget) return
+        if (props.disabled || locked || event.repeat || event.target !== event.currentTarget) return
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         emitPageEvent(page, id, 'press')
       }}
       onDoubleClick={event => {
-        if (props.disabled || !desktopDoublePress(event)) return
+        if (props.disabled || locked || !desktopDoublePress(event)) return
         emitPageEvent(page, id, 'doublePress')
       }}
     >
@@ -673,13 +754,17 @@ function PressableView({page, id, focus, props, nodes}: Readonly<{page: Standard
     </div>
   )
 }
-function StatusView({page, id, focus, props, retry, refresh}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Status'>; retry: boolean; refresh: boolean}>) {
+function StatusView({page, id, focus, props, retry, refresh, action}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Status'>; retry: boolean; refresh: boolean; action: StandardActionSnapshot}>) {
   const loading = props.state === 'loading'
-  const busy = Boolean(props.busy || loading)
+  const ownBusy = Boolean(props.busy || loading)
+  const triggerBusy = action.busy && action.triggerNode === id
+  const locked = action.busy
+  const busy = ownBusy || triggerBusy
   if (loading && props.message === undefined && !props.busy && props.role === undefined) return <Skeleton variant={page.declaration.skeleton} />
   const role = props.role ?? (props.state === 'error' ? 'alert' : 'status')
   const message = props.message ?? ''
   const fallbackLabel = loading && !message ? '加载中' : undefined
+  const controlDisabled = ownBusy || locked
   // Keep one persistent live region per Status node. Keyed children and stable
   // wrappers prevent re-renders and busy toggles with unchanged message/role
   // from clearing or recreating the text node, so identical announcements are
@@ -695,12 +780,21 @@ function StatusView({page, id, focus, props, retry, refresh}: Readonly<{page: St
         ) : null}
       </div>
       {retry && (
-        <button type="button" data-focus={focus} className="ui-btn" disabled={busy || undefined} onClick={() => !busy && emitPageEvent(page, id, 'retry')}>
+        <button type="button" data-focus={focus} className="ui-btn" disabled={ownBusy || undefined} aria-disabled={controlDisabled ? 'true' : undefined} aria-busy={triggerBusy || undefined} data-action-locked={locked && !ownBusy ? true : undefined} onClick={() => !controlDisabled && emitPageEvent(page, id, 'retry')}>
           重试
         </button>
       )}
       {refresh && (
-        <button type="button" data-focus={focus + '-refresh'} className="ui-btn" disabled={busy || undefined} onClick={() => !busy && emitPageEvent(page, id, 'refresh')}>
+        <button
+          type="button"
+          data-focus={focus + '-refresh'}
+          className="ui-btn"
+          disabled={ownBusy || undefined}
+          aria-disabled={controlDisabled ? 'true' : undefined}
+          aria-busy={triggerBusy || undefined}
+          data-action-locked={locked && !ownBusy ? true : undefined}
+          onClick={() => !controlDisabled && emitPageEvent(page, id, 'refresh')}
+        >
           刷新
         </button>
       )}
@@ -747,6 +841,7 @@ function ProgressView({page, id, props}: Readonly<{page: StandardPage; id: numbe
 }
 function Frame({page, id, persistent = false}: Readonly<Target & {persistent?: boolean}>) {
   const tree = page.runtime.tree
+  const action = useActionSnapshot(page)
   const row = useSyncExternalStore(
     useCallback(fn => tree.subscribe(id, fn), [tree, id]),
     () => tree.row(id)
@@ -797,23 +892,44 @@ function Frame({page, id, persistent = false}: Readonly<Target & {persistent?: b
     case 'Icon':
       return <IconView page={page} props={value.props} />
     case 'Button':
-      return <ButtonView page={page} id={id} focus={focus} props={value.props} />
+      return <ButtonView page={page} id={id} focus={focus} props={value.props} action={action} />
     case 'IconButton':
-      return <IconButtonView page={page} id={id} focus={focus} props={value.props} />
+      return <IconButtonView page={page} id={id} focus={focus} props={value.props} action={action} />
     case 'Pressable':
-      return <PressableView page={page} id={id} focus={focus} props={value.props} nodes={row.children} />
+      return <PressableView page={page} id={id} focus={focus} props={value.props} nodes={row.children} action={action} />
     case 'Input':
-      return <StandardInput page={page} id={id} focus={focus} props={value.props} />
-    case 'Tabs':
+      return <StandardInput page={page} id={id} focus={focus} props={value.props} actionBusy={action.busy} />
+    case 'Tabs': {
+      const locked = action.busy
+      const triggerBusy = action.busy && action.triggerNode === id
       return (
-        <div role="group" className={css.tabs} data-material-role={persistent ? undefined : 'surface'} data-surface={persistent ? undefined : 'group'} data-compact={value.props.items.every(item => Array.from(item.label).length <= 2) || undefined}>
+        <div
+          role="group"
+          className={css.tabs}
+          data-material-role={persistent ? undefined : 'surface'}
+          data-surface={persistent ? undefined : 'group'}
+          data-compact={value.props.items.every(item => Array.from(item.label).length <= 2) || undefined}
+          data-busy={triggerBusy || undefined}
+          aria-busy={triggerBusy || undefined}
+        >
           {value.props.items.map(item => (
-            <button type="button" data-material-role={persistent ? undefined : 'control'} key={item.id} data-focus={focus + '-' + item.id} className="ui-btn ui-btn-ghost" aria-pressed={value.props.selected === item.id} onClick={() => emit('change', item.id)}>
+            <button
+              type="button"
+              data-material-role={persistent ? undefined : 'control'}
+              key={item.id}
+              data-focus={focus + '-' + item.id}
+              className="ui-btn ui-btn-ghost"
+              aria-pressed={value.props.selected === item.id}
+              aria-disabled={locked ? 'true' : undefined}
+              data-action-locked={locked || undefined}
+              onClick={() => !locked && emit('change', item.id)}
+            >
               {item.label}
             </button>
           ))}
         </div>
       )
+    }
     case 'Artwork':
       return (
         <span className={css.media} data-shape={value.props.shape} role="img" aria-label={value.props.label}>
@@ -825,11 +941,11 @@ function Frame({page, id, persistent = false}: Readonly<Target & {persistent?: b
     case 'VideoPicker':
       return <ContentList key={value.props.snapshot} page={page} id={id} model={value} />
     case 'Menu':
-      return <StandardMenu page={page} id={id} focus={focus} props={value.props} />
+      return <StandardMenu page={page} id={id} focus={focus} props={value.props} locked={action.busy} busy={action.busy && action.triggerNode === id} />
     case 'Skeleton':
       return <Skeleton variant={value.props.variant} rows={value.props.rows} />
     case 'Status':
-      return <StatusView page={page} id={id} focus={focus} props={value.props} retry={Boolean(row.actions.retry)} refresh={Boolean(row.actions.refresh)} />
+      return <StatusView page={page} id={id} focus={focus} props={value.props} retry={Boolean(row.actions.retry)} refresh={Boolean(row.actions.refresh)} action={action} />
     case 'Progress':
       return <ProgressView page={page} id={id} props={value.props} />
   }
@@ -1016,6 +1132,8 @@ function PageSearch({page, id, slot}: Readonly<{page: StandardPage; id: number; 
   )
   const model = tree.model(id)
   const props = model?.component === 'Input' ? model.props : undefined
+  const action = useActionSnapshot(page)
+  const locked = action.busy
   const [open, setOpen] = useState(Boolean(props?.value))
   const trigger = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -1035,6 +1153,7 @@ function PageSearch({page, id, slot}: Readonly<{page: StandardPage; id: number; 
   }, [open])
   if (!props) return null
   const cancel = () => {
+    if (locked) return
     restore.current = true
     setOpen(false)
     if (submitted.current || props.value) void page.event(id, 'submit', '')
@@ -1062,6 +1181,7 @@ function PageSearch({page, id, slot}: Readonly<{page: StandardPage; id: number; 
           role="search"
           onSubmit={event => {
             event.preventDefault()
+            if (locked) return
             submitted.current = true
             void page.event(id, 'submit', input.current?.value ?? '')
           }}
@@ -1084,10 +1204,10 @@ function PageSearch({page, id, slot}: Readonly<{page: StandardPage; id: number; 
             maxLength={props.maxLength ?? 4096}
             enterKeyHint="search"
           />
-          <button type="submit" className="ui-btn ui-btn-ghost" data-focus="page-search-submit" aria-label="搜索">
+          <button type="submit" className="ui-btn ui-btn-ghost" data-focus="page-search-submit" aria-label="搜索" aria-disabled={locked ? 'true' : undefined} data-action-locked={locked || undefined}>
             <ResourceIcon owner={page.owner} icon={{kind: 'host', id: 'search'}} size={19} />
           </button>
-          <button type="button" className="ui-btn ui-btn-ghost" data-focus="page-search-close" aria-label="取消搜索" onClick={cancel}>
+          <button type="button" className="ui-btn ui-btn-ghost" data-focus="page-search-close" aria-label="取消搜索" aria-disabled={locked ? 'true' : undefined} data-action-locked={locked || undefined} onClick={cancel}>
             取消
           </button>
         </form>
@@ -1122,7 +1242,9 @@ function leadingSearch(tree: StandardPage['runtime']['tree'], id: number) {
 export function StandardView({page, active = true, searchSlot}: Readonly<{page: StandardPage; active?: boolean; searchSlot?: HTMLElement | null}>) {
   const tree = page.runtime.tree
   const {loading, error, route, exited} = page.status()
+  const action = useActionSnapshot(page)
   const pageHost = useRef<HTMLDivElement>(null)
+  const lastCancel = useRef<{token: string; node: number} | undefined>(undefined)
   const scrollHost = useRef<HTMLDivElement | null>(null)
   const [, setExitRevision] = useState(0)
   const stickyRef = useRef<HTMLDivElement>(null)
@@ -1184,6 +1306,51 @@ export function StandardView({page, active = true, searchSlot}: Readonly<{page: 
     if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
     target.focus({preventScroll: true})
   }, [active, dialogOpen, fallbackFocus, hidden])
+  useLayoutEffect(() => {
+    const previous = lastCancel.current
+    const cancel = action.cancel
+    if (cancel) {
+      lastCancel.current = {token: cancel.token, node: cancel.node}
+      return
+    }
+    if (!previous) return
+    lastCancel.current = undefined
+    const restoreFocus = page.consumeCancelFocus(previous.token)
+    if (!restoreFocus || !active || hidden || typeof document === 'undefined') return
+    const focusable = (element: HTMLElement | null | undefined): element is HTMLElement => {
+      if (!element || !element.isConnected) return false
+      if (element.hasAttribute('disabled') || (element as HTMLButtonElement).disabled) return false
+      for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+        if (node.hidden || node.hasAttribute('hidden') || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true') return false
+        const owner = node.getAttribute('data-standard-page')
+        if (owner !== null && owner !== page.id) return false
+        if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') continue
+        const style = window.getComputedStyle(node)
+        if (style.display === 'none' || style.visibility === 'hidden') return false
+      }
+      return true
+    }
+    const selector = `[data-focus="standard-${previous.node}"]`
+    const host = pageHost.current?.isConnected ? pageHost.current : Array.from(document.querySelectorAll<HTMLElement>('[data-standard-page]')).find(element => element.dataset.standardPage === page.id)
+    const direct = host?.querySelector<HTMLElement>(selector)
+    if (focusable(direct)) {
+      direct.focus({preventScroll: true})
+      return
+    }
+    const matches = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(focusable)
+    if (matches.length) {
+      matches[0].focus({preventScroll: true})
+      return
+    }
+    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"].standard-dialog')).find(focusable)
+    if (!dialog) return
+    const control = dialog.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex="0"]')
+    if (focusable(control)) control.focus({preventScroll: true})
+    else {
+      if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1
+      dialog.focus({preventScroll: true})
+    }
+  }, [action.cancel, active, hidden, page])
   useLayoutEffect(() => {
     autofocusApplied.current = false
   }, [active, route])
@@ -1248,7 +1415,7 @@ export function StandardView({page, active = true, searchSlot}: Readonly<{page: 
   const content = <StandardBody page={page} shell={shell} roots={bodyRoots} route={route} loading={loading} error={error} active={active} directory={directory} nodes={nodes} stickyHeader={stickyHeader} stackBodyProps={stackBodyProps} />
   const persistentHeader = shell.mode === 'persistent' || shell.mode === 'stack-persistent'
   return (
-    <div className={'stage-scroll ' + css.page} ref={pageHost} data-standard-page={page.id} data-material-role="canvas" data-detail-header={detail || undefined} data-chrome-mode={persistentHeader ? 'persistent' : undefined} aria-busy={loading}>
+    <div className={'stage-scroll ' + css.page} ref={pageHost} data-standard-page={page.id} data-material-role="canvas" data-detail-header={detail || undefined} data-chrome-mode={persistentHeader ? 'persistent' : undefined} data-busy={action.busy || undefined} aria-busy={loading || action.busy}>
       {active && !hidden && !exited && searchId !== undefined && <PageSearch page={page} id={searchId} slot={searchSlot} />}
       {shell.mode === 'persistent' && (
         <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
@@ -1269,7 +1436,7 @@ export function StandardView({page, active = true, searchSlot}: Readonly<{page: 
           {content}
         </div>
       )}
-      {active && !hidden && !exited && dialogId !== undefined && <StandardDialog key={dialogId} page={page} id={dialogId} active={active} renderNode={renderNode} fallbackFocus={fallbackFocus} restoreAllowed={restoreAllowed} onExit={exitPage} />}
+      {active && !hidden && !exited && dialogId !== undefined && <StandardDialog key={dialogId} page={page} id={dialogId} active={active} locked={action.busy} renderNode={renderNode} fallbackFocus={fallbackFocus} restoreAllowed={restoreAllowed} onExit={exitPage} />}
     </div>
   )
 }
