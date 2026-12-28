@@ -1,30 +1,27 @@
 import {accountKeyAt} from '../services/queryKeys'
-import {useState} from 'react'
-import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {useQuery} from '@tanstack/react-query'
 import {Download, FileAudio, Headphones, LoaderCircle} from '../shared/icons'
 import {accountEpoch} from '../services/accountScope'
-import {commandErrorMessage, getVideoParts} from '../services/desktopApi'
+import {getVideoParts} from '../services/desktopApi'
 import {getMediaOptions} from '../services/mediaSources'
 import {isAndroid} from '../services/platform'
 import {androidDownloadDestination, androidDownloadDestinationKey} from '../services/androidDownloads'
 import {AndroidDownloadDestinationField} from '../features/downloads/AndroidDownloadDestination'
-import {clearDownloadRequest, useDownloadRequest} from '../features/downloads/downloadRequest'
-import {batchDownloadChoices, downloadOptionsStorageKey, rememberedDownloadOptions} from '../features/downloads/downloadOptions'
-import {startDownloadBatch, useDownloadBatch} from '../features/downloads/downloadBatch'
+import {useDownloadRequest, type DownloadRequest} from '../features/downloads/downloadRequest'
+import {batchDownloadChoices} from '../features/downloads/downloadOptions'
+import {useDownloadBatch} from '../features/downloads/downloadBatch'
+import {useDownloadSubmission} from '../features/downloads/useDownloadSubmission'
 import {LargeDialog} from './LargeDialog'
 import {Failure} from './Library'
 
 export function LargeDownloadDialogHost() {
   const request = useDownloadRequest(s => s.request)
-  return request ? <LargeDownloadDialog key={`${accountEpoch()}:${request.tracks.map(t => t.id).join(',')}`} request={request} /> : null
+  return request ? <LargeDownloadDialog key={request.id} request={request} /> : null
 }
-function LargeDownloadDialog({request}: {readonly request: NonNullable<ReturnType<typeof useDownloadRequest.getState>['request']>}) {
-  const client = useQueryClient(),
-    epoch = accountEpoch(),
-    busy = useDownloadBatch(s => s.busy)
-  const [options, setOptions] = useState(rememberedDownloadOptions),
-    [starting, setStarting] = useState(false),
-    [error, setError] = useState('')
+function LargeDownloadDialog({request}: {readonly request: DownloadRequest}) {
+  const epoch = accountEpoch()
+  const busy = useDownloadBatch(s => s.busy)
+  const {options, setOptions, starting, error, close, submit} = useDownloadSubmission(request, {skipExisting: true})
   const single = request.tracks.length === 1,
     track = request.tracks[0]
   const destination = useQuery({queryKey: androidDownloadDestinationKey, queryFn: () => androidDownloadDestination(), enabled: isAndroid, retry: false})
@@ -42,24 +39,6 @@ function LargeDownloadDialog({request}: {readonly request: NonNullable<ReturnTyp
   const choices = single ? quality.data?.audio || [] : batchDownloadChoices
   const missing = options.audioId !== 0 && !choices.some(c => c.id === options.audioId)
   const lossless = !single || !!choices.some(c => c.id === 30251)
-  const close = () => {
-    if (!starting) clearDownloadRequest()
-  }
-  const submit = async () => {
-    setStarting(true)
-    setError('')
-    try {
-      if (await startDownloadBatch(request.tracks, client, {...options, directory: request.directory, skipExisting: true})) {
-        if (epoch !== accountEpoch()) return
-        localStorage.setItem(downloadOptionsStorageKey, JSON.stringify(options))
-        clearDownloadRequest()
-      }
-    } catch (cause) {
-      setError(commandErrorMessage(cause))
-    } finally {
-      setStarting(false)
-    }
-  }
   return (
     <LargeDialog title="下载歌曲" className="large-download-dialog" onClose={close}>
       <p className="large-download-title">{single ? track.displayTitle || track.title : `已选 ${request.tracks.length} 首歌曲`}</p>

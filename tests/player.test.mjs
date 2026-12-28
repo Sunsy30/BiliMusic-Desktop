@@ -806,9 +806,9 @@ test('chosen playback rate is restored on restart and used at the first play', a
   assert.equal(setup({version: 2, state: {rate: 9}}).store.getState().rate, 1)
 })
 
-test('resume slider defaults to all, persists disabled, and permits explicit positions', async () => {
+test('resume slider defaults to ten minutes, persists disabled, and permits explicit positions', async () => {
   const initial = setup()
-  assert.equal(initial.store.getState().resumeThresholdSeconds, 0)
+  assert.equal(initial.store.getState().resumeThresholdSeconds, 600)
   initial.store.getState().setResumeThreshold(null)
   initial.listeners.pagehide()
   const saved = JSON.parse(initial.storage.get('resonance-player-v1'))
@@ -833,6 +833,15 @@ test('retired local audio is removed from restored current track and queue witho
     ['1']
   )
   listeners.pagehide()
+})
+
+test('upgrades preserve existing resume preferences and pre-slider defaults', () => {
+  for (const threshold of [null, 0, 300, 1200, undefined]) {
+    const state = threshold === undefined ? {} : {resumeThresholdSeconds: threshold}
+    const {store, listeners} = setup({state, version: 0})
+    assert.equal(store.getState().resumeThresholdSeconds, threshold === undefined ? 0 : threshold)
+    listeners.pagehide()
+  }
 })
 
 test('legacy resume switches migrate to the matching slider endpoints', () => {
@@ -937,7 +946,7 @@ test('pausing before audible progress defers automatic desktop quality preparati
   listeners.pagehide()
 })
 
-test('automatic resume compares prepared video total duration even when list metadata is missing or wrong', async () => {
+test('fresh installs apply the ten-minute default to prepared video duration even when list metadata is missing or wrong', async () => {
   for (const [listed, actual, expected] of [
     [0, 1800, 85],
     [1800, 300, 0],
@@ -946,7 +955,6 @@ test('automatic resume compares prepared video total duration even when list met
     [1800, 599, 0]
   ]) {
     const {store, audio, listeners} = setup()
-    store.getState().setResumeThreshold(600)
     testApi.mediaDuration = actual
     testApi.positions.set('1', 85)
     await store.getState().play({...track('1'), durationSeconds: listed})
@@ -970,6 +978,7 @@ test('continuing paused playback adopts a newer synced checkpoint before playing
   let now = 1_800_000_000_000
   t.mock.method(Date, 'now', () => now)
   const {store, audio, listeners, module} = setup()
+  store.getState().setResumeThreshold(0)
   const current = track('1')
   await store.getState().play(current, 18)
   await store.getState().toggle()
@@ -1198,6 +1207,7 @@ test('a failed local checkpoint read does not silently restart and replace the s
 
 test('pausing an initial seek never persists zero over the previous checkpoint, and retry reads it again', async () => {
   const {store, audio, listeners} = setup()
+  store.getState().setResumeThreshold(0)
   testApi.readyState = 0
   testApi.positions.set('1', 85)
   const pending = store.getState().play(track('1'))
@@ -1611,6 +1621,7 @@ test('offline video rows resolve only saved parts and keep per-part visibility r
 
 test('offline resume can explicitly start a non-first saved part inside a grouped queue', async () => {
   const {store, module} = setup()
+  store.getState().setResumeThreshold(0)
   const group = {...track('0'), resolveParts: true}
   const first = track('1')
   const second = {...track('2'), source: {...track('2').source, page: 2}}
