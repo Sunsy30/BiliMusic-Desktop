@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows"],
+  "summary": "为 plugin-testbed 增加本地开发包校验与测试目录覆盖层。",
+  "detail": "仅在 Windows debug 的 plugin-testbed 隔离 profile 中启用：本地 .bmplugin 仍执行 archive、manifest、权限、兼容性、大小与路径校验，仅绕过目录公私钥信任链；普通宿主与 release 不受影响。"
+}

@@ -18,6 +18,8 @@ mod schema;
 mod service;
 mod settings;
 mod statistics;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod testbed_overlay;
 mod visual_generated;
 mod webview;
 
@@ -196,6 +198,8 @@ pub struct PluginRegistry {
     preview_cache: std::sync::Mutex<desktop::PreviewCache>,
     #[cfg(test)]
     desktop_test_catalog: std::sync::Mutex<Option<executable_package::DesktopCatalog>>,
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    testbed_overlay: std::sync::Mutex<testbed_overlay::TestbedOverlay>,
     desktop_clock: desktop_trust::TrustClock,
     recovery_key: Option<[u8; 32]>,
     origins: Vec<Url>,
@@ -316,6 +320,8 @@ impl PluginRegistry {
             preview_cache: std::sync::Mutex::default(),
             #[cfg(test)]
             desktop_test_catalog: std::sync::Mutex::new(None),
+            #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+            testbed_overlay: std::sync::Mutex::default(),
             desktop_clock: desktop_trust::TrustClock::default(),
             recovery_key: None,
             origins,
