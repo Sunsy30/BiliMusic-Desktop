@@ -481,9 +481,24 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     difference == 0
 }
 
+fn error_text(id: &Value, code: &str, message: &str) -> String {
+    let text = json!({"v": 1, "id": id, "error": {"code": code, "message": message}}).to_string();
+    if text.len() <= FRAME_LIMIT {
+        return text;
+    }
+    let fallback =
+        json!({"v": 1, "error": {"code": code, "message": "control response exceeds the frame limit"}})
+            .to_string();
+    if fallback.len() <= FRAME_LIMIT {
+        return fallback;
+    }
+    json!({"v": 1, "error": {"code": "response_too_large", "message": "response exceeds the frame limit"}})
+        .to_string()
+}
+
 async fn send_error(socket: &mut WebSocket, id: Value, code: &str, message: &str) {
-    let body = json!({"v": 1, "id": id, "error": {"code": code, "message": message}});
-    let _ = socket.send(Message::Text(body.to_string().into())).await;
+    let text = error_text(&id, code, message);
+    let _ = socket.send(Message::Text(text.into())).await;
 }
 
 fn stop_plane(state: &Inner) {
@@ -568,10 +583,16 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
     };
     let mut hello = state.hello.clone();
     hello["sessionId"] = Value::String(session_id);
+    let hello = hello.to_string();
+    if hello.len() > FRAME_LIMIT {
+        finish_session(&state);
+        let _ = socket.send(Message::Close(None)).await;
+        return;
+    }
     let sent = tokio::select! {
         biased;
         () = state.cancel.cancelled() => false,
-        result = socket.send(Message::Text(hello.to_string().into())) => result.is_ok(),
+        result = socket.send(Message::Text(hello.into())) => result.is_ok(),
     };
     if !sent {
         finish_session(&state);
@@ -589,18 +610,18 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
             }
             incoming = socket.recv() => {
                 match incoming {
-                    Some(Ok(Message::Text(text))) => match handle_request(text.as_str(), host.as_ref()).await {
-                        Outcome { reply, shutdown: Some(code) } => {
-                            let _ = socket.send(Message::Text(reply.into())).await;
+                    Some(Ok(Message::Text(text))) => {
+                        let outcome = handle_request(text.as_str(), host.as_ref()).await;
+                        let (reply, shutdown) = bounded_outcome(outcome);
+                        let sent = socket.send(Message::Text(reply.into())).await.is_ok();
+                        if let Some(code) = shutdown {
                             shutdown_code = Some(code);
                             break;
                         }
-                        Outcome { reply, shutdown: None } => {
-                            if socket.send(Message::Text(reply.into())).await.is_err() {
-                                break;
-                            }
+                        if !sent {
+                            break;
                         }
-                    },
+                    }
                     Some(Ok(Message::Binary(_))) => {
                         send_error(
                             &mut socket,
@@ -643,13 +664,33 @@ fn request_shutdown(state: &Inner, code: i32) {
 }
 
 struct Outcome {
+    id: Value,
     reply: String,
     shutdown: Option<i32>,
 }
 
+fn bounded_outcome(outcome: Outcome) -> (String, Option<i32>) {
+    let Outcome {
+        id,
+        reply,
+        shutdown,
+    } = outcome;
+    let reply = if reply.len() <= FRAME_LIMIT {
+        reply
+    } else {
+        error_text(
+            &id,
+            "response_too_large",
+            "control response exceeds the frame limit",
+        )
+    };
+    (reply, shutdown)
+}
+
 fn reply_error(id: Value, code: &str, message: &str) -> Outcome {
     Outcome {
-        reply: json!({"v": 1, "id": id, "error": {"code": code, "message": message}}).to_string(),
+        id: id.clone(),
+        reply: error_text(&id, code, message),
         shutdown: None,
     }
 }
@@ -675,8 +716,10 @@ struct RevokeParams {
 }
 
 fn reply_result(id: Value, result: Value) -> Outcome {
+    let reply = json!({"v": 1, "id": id, "result": result}).to_string();
     Outcome {
-        reply: json!({"v": 1, "id": id, "result": result}).to_string(),
+        id,
+        reply,
         shutdown: None,
     }
 }
@@ -725,8 +768,10 @@ async fn handle_request(text: &str, host: Option<&TestbedHost>) -> Outcome {
                     }
                 },
             };
+            let reply = json!({"v": 1, "id": id, "result": {"ok": true}}).to_string();
             Outcome {
-                reply: json!({"v": 1, "id": id, "result": {"ok": true}}).to_string(),
+                id,
+                reply,
                 shutdown: Some(code as i32),
             }
         }
@@ -1358,6 +1403,36 @@ mod tests {
         let unavailable = request_with_host(r#"{"v":1,"id":"s","method":"state"}"#, None);
         let unavailable: Value = serde_json::from_str(&unavailable.reply).expect("json");
         assert_eq!(unavailable["error"]["code"], "internal_error");
+    }
+
+    #[test]
+    fn oversized_control_replies_fail_closed_with_response_too_large() {
+        let outcome = Outcome {
+            id: json!("r1"),
+            reply: "x".repeat(FRAME_LIMIT + 1),
+            shutdown: None,
+        };
+        let (reply, shutdown) = bounded_outcome(outcome);
+        assert!(reply.len() <= FRAME_LIMIT);
+        let value: Value = serde_json::from_str(&reply).expect("json");
+        assert_eq!(value["id"], "r1");
+        assert_eq!(value["error"]["code"], "response_too_large");
+        assert_eq!(shutdown, None);
+
+        let huge_id = json!("i".repeat(FRAME_LIMIT));
+        let text = error_text(&huge_id, "invalid_request", &"m".repeat(FRAME_LIMIT));
+        assert!(text.len() <= FRAME_LIMIT);
+        let value: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(value["error"]["code"], "invalid_request");
+
+        let small = Outcome {
+            id: json!("s1"),
+            reply: r#"{"v":1,"id":"s1","result":{"ok":true}}"#.into(),
+            shutdown: Some(3),
+        };
+        let (reply, shutdown) = bounded_outcome(small);
+        assert_eq!(shutdown, Some(3));
+        assert!(reply.contains("\"ok\":true"));
     }
 
     #[test]
