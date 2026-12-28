@@ -1,27 +1,26 @@
 import {accountQueryKey} from '../../services/queryKeys'
-import {useState} from 'react'
-import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {useQuery} from '@tanstack/react-query'
 import {Download, LoaderCircle, Headphones, FileAudio} from '../../shared/icons'
 import {CollectionDialog} from '../../shared/CollectionDialog'
-import {accountEpoch} from '../../services/accountScope'
+import {useDownloadSubmission} from './useDownloadSubmission'
 import {getMediaOptions} from '../../services/mediaSources'
 import {commandErrorMessage, getVideoParts} from '../../services/desktopApi'
-import {startDownloadBatch, useDownloadBatch} from './downloadBatch'
-import {clearDownloadRequest, useDownloadRequest} from './downloadRequest'
+import {useDownloadBatch} from './downloadBatch'
+import {useDownloadRequest, type DownloadRequest} from './downloadRequest'
 import {isAndroid, isOHOS} from '../../services/platform'
 import {androidDownloadDestination, androidDownloadDestinationKey} from '../../services/androidDownloads'
 import {AndroidDownloadDestinationField} from './AndroidDownloadDestination'
-import {downloadOptionsStorageKey as storageKey, rememberedDownloadOptions as remembered, batchDownloadChoices as batchChoices} from './downloadOptions'
+import {batchDownloadChoices as batchChoices} from './downloadOptions'
 export function DownloadDialogHost() {
   const request = useDownloadRequest(state => state.request)
-  return request ? <DownloadDialog key={`${accountEpoch()}:${request.tracks.map(t => t.id).join(',')}`} request={request} /> : null
+  return request ? <DownloadDialog key={request.id} request={request} /> : null
 }
-function DownloadDialog({request}: {readonly request: NonNullable<ReturnType<typeof useDownloadRequest.getState>['request']>}) {
-  const client = useQueryClient(),
-    batchBusy = useDownloadBatch(state => state.busy)
-  const [options, setOptions] = useState(remembered),
-    [starting, setStarting] = useState(false),
-    [error, setError] = useState('')
+function DownloadDialog({request}: {readonly request: DownloadRequest}) {
+  const batchBusy = useDownloadBatch(state => state.busy)
+  const {options, setOptions, starting, error, close, submit} = useDownloadSubmission(request, {
+    retryDirectories: request.retryDirectories,
+    skipExisting: !request.retryDirectories && request.tracks.length > 1
+  })
   const destination = useQuery({queryKey: androidDownloadDestinationKey, queryFn: () => androidDownloadDestination(), enabled: isAndroid, retry: false})
   const single = request.tracks.length === 1,
     track = request.tracks[0]
@@ -43,29 +42,6 @@ function DownloadDialog({request}: {readonly request: NonNullable<ReturnType<typ
   const missing = options.audioId !== 0 && !choices.some(choice => choice.id === options.audioId)
   const formatMissing = options.exportFormat === 'flac' && single && !!quality.data && !choices.some(choice => choice.id === 30251)
   const busy = starting
-  const close = () => {
-    if (!starting) clearDownloadRequest()
-  }
-  const submit = async () => {
-    const scope = accountEpoch()
-    setStarting(true)
-    setError('')
-    try {
-      if (await startDownloadBatch(request.tracks, client, {...options, directory: request.directory, retryDirectories: request.retryDirectories, skipExisting: !request.retryDirectories && request.tracks.length > 1})) {
-        if (scope !== accountEpoch()) return
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(options))
-        } catch {
-          /* storage may be unavailable */
-        }
-        clearDownloadRequest()
-      } else if (useDownloadBatch.getState().busy) setError('所选歌曲已在下载队列中')
-    } catch (cause) {
-      setError(commandErrorMessage(cause))
-    } finally {
-      setStarting(false)
-    }
-  }
   return (
     <CollectionDialog mobileSheet title="下载歌曲" className="download-quality-dialog" onClose={close} canClose={() => !starting}>
       <div className="download-selection-summary">
