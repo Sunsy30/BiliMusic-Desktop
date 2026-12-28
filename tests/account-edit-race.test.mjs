@@ -53,6 +53,7 @@ const scope = {
   offlineUnavailable() {
     return false
   },
+  useTrackUploader: (_, {onOpen}) => ({openUploader: onOpen, pending: false}),
   useTrackAutoMatch: () => ({matching: new Set(), notice: undefined, dismiss() {}, run: async () => {}}),
   useMemo: factory => factory(),
   useQuery: () => ({data: [], error: null}),
@@ -88,7 +89,7 @@ const scope = {
   window: new EventTarget(),
   document: new EventTarget()
 }
-const icons = ['Captions', 'Download', 'Eye', 'EyeOff', 'FolderPlus', 'Heart', 'ListMusic', 'ListVideo', 'LoaderCircle', 'MoreHorizontal', 'Pencil', 'Play', 'Puzzle', 'RefreshCw', 'RotateCw', 'Sparkles', 'Trash2', 'X']
+const icons = ['Captions', 'Download', 'Eye', 'EyeOff', 'FolderPlus', 'Heart', 'ListMusic', 'ListVideo', 'LoaderCircle', 'MoreHorizontal', 'Pencil', 'Play', 'Puzzle', 'RefreshCw', 'RotateCw', 'Sparkles', 'Trash2', 'UserRound', 'X']
 const components = ['PanelTransition', 'ContributionIcon', 'DownloadDialogHost', 'MetadataDialog', 'PlaylistPicker', 'ExtensionCommands', 'TrackTrimDialog']
 for (const key of [...icons, ...components]) scope[key] = key
 scope.document.body = {}
@@ -126,7 +127,7 @@ test('track menus keep video actions outside playlists and only offer removal fo
   const labels = id => {
     playlistId = id
     index = 0
-    return nodes(component())
+    return nodes(component({onOpenUploader() {}}))
       .filter(node => node.props?.role === 'menuitem')
       .flatMap(node => node.children.filter(child => typeof child === 'string'))
   }
@@ -137,9 +138,11 @@ test('track menus keep video actions outside playlists and only offer removal fo
   assert.ok(base.includes('编辑歌曲信息'))
   assert.ok(!base.includes('播放'))
   assert.ok(!base.includes('查看简介'))
+  assert.ok(!base.includes('查看 UP 主'))
   for (const id of ['system:favorites', 'custom']) {
     const items = labels(id)
     assert.ok(items.includes('下一首播放'))
+    assert.ok(items.includes('查看 UP 主'))
     assert.equal(items.includes('移出歌单'), id === 'custom')
     assert.ok(!items.some(label => ['播放', '查看简介', '取消喜欢'].includes(label)))
   }

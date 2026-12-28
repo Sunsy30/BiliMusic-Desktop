@@ -57,16 +57,28 @@ internal data class WidgetSubtitleRows(
     val lower: String?,
 )
 
+/** The one or two lyric lines of the long-lyrics wide layout, without the artist row. */
+internal data class WidgetLyricLines(
+    val first: String?,
+    val second: String?,
+)
+
+internal fun widgetArtist(
+    state: WidgetPlayback?,
+    idleSubtitle: String,
+    unknownArtist: String,
+): String =
+    state?.artist.orEmpty().ifBlank {
+        if (state == null) idleSubtitle else unknownArtist
+    }
+
 internal fun widgetSubtitleRows(
     state: WidgetPlayback?,
     mode: String,
     idleSubtitle: String,
     unknownArtist: String,
 ): WidgetSubtitleRows {
-    val artist =
-        state?.artist.orEmpty().ifBlank {
-            if (state == null) idleSubtitle else unknownArtist
-        }
+    val artist = widgetArtist(state, idleSubtitle, unknownArtist)
     val lyric = state?.lyric?.takeIf { it.original.isNotBlank() }
     return when (mode) {
         WidgetLyricMode.TRANSLATION -> {
@@ -88,6 +100,35 @@ internal fun widgetSubtitleRows(
     }
 }
 
+/**
+ * Lines for the long-lyrics wide layout, which keeps the artist under the title and moves the
+ * current lyric into the old progress row. Original and translation show one line; bilingual shows
+ * the original above the translation when one exists, otherwise only the original line.
+ */
+internal fun widgetLyricLines(
+    state: WidgetPlayback?,
+    mode: String,
+): WidgetLyricLines {
+    val lyric = state?.lyric?.takeIf { it.original.isNotBlank() } ?: return WidgetLyricLines(null, null)
+    return when (mode) {
+        WidgetLyricMode.TRANSLATION -> {
+            WidgetLyricLines(lyric.translation.ifBlank { lyric.original }, null)
+        }
+
+        WidgetLyricMode.BILINGUAL -> {
+            if (lyric.translation.isNotBlank()) {
+                WidgetLyricLines(lyric.original, lyric.translation)
+            } else {
+                WidgetLyricLines(lyric.original, null)
+            }
+        }
+
+        else -> {
+            WidgetLyricLines(lyric.original, null)
+        }
+    }
+}
+
 /** Mirrors the media card on the home screen. RemoteViews cannot blur, so the shell is a flat scrim. */
 internal object PlaybackWidget {
     private const val REQUEST_PREVIOUS = 11
@@ -103,6 +144,7 @@ internal object PlaybackWidget {
     ) {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val scaled = WidgetHostScale.rendersWidgetsScaled()
+        val longLyrics = !scaled && WidgetLayout.layout(context) == WidgetLayout.LONG_LYRICS
         update(
             context,
             manager,
@@ -110,7 +152,8 @@ internal object PlaybackWidget {
             compactLayout(context),
             state,
             compact = true,
-            showRing = scaled,
+            showRing = true,
+            standardRing = !scaled,
         )
         update(
             context,
@@ -119,8 +162,10 @@ internal object PlaybackWidget {
             wideLayout(context),
             state,
             compact = false,
-            showProgress = !scaled,
-            showRing = scaled,
+            showProgress = !scaled && !longLyrics,
+            showRing = scaled || longLyrics,
+            standardRing = !scaled,
+            longLyrics = longLyrics,
         )
     }
 
@@ -133,11 +178,13 @@ internal object PlaybackWidget {
         compact: Boolean,
         showProgress: Boolean = false,
         showRing: Boolean = false,
+        standardRing: Boolean = false,
+        longLyrics: Boolean = false,
     ) {
         val ids = manager.getAppWidgetIds(provider)
         if (ids.isEmpty()) return
         val views = RemoteViews(context.packageName, layout)
-        bind(context, views, state, compact, showProgress, showRing)
+        bind(context, views, state, compact, showProgress, showRing, standardRing, longLyrics)
         runCatching { manager.updateAppWidget(ids, views) }
             .onFailure { android.util.Log.w("BiliWidget", "update failed", it) }
     }
@@ -162,6 +209,8 @@ internal object PlaybackWidget {
         compact: Boolean,
         showProgress: Boolean,
         showRing: Boolean,
+        standardRing: Boolean,
+        longLyrics: Boolean,
     ) {
         val playing = state?.playing == true
         val canSkip = state?.canSkip == true
@@ -205,18 +254,27 @@ internal object PlaybackWidget {
         )
         views.setOnClickPendingIntent(R.id.widget_heart, control(context, "favorite", REQUEST_FAVORITE))
         if (!compact) {
-            val rows =
-                widgetSubtitleRows(
-                    state,
-                    WidgetLyricMode.mode(context),
-                    context.getString(R.string.widget_idle_subtitle),
-                    context.getString(R.string.widget_unknown_artist),
-                )
-            views.setTextViewText(R.id.widget_artist, rows.upper)
-            views.setTextViewText(R.id.widget_lyric, rows.lower.orEmpty())
-            // The lyric line only exists in the wide layout; an empty line collapses to GONE so the
-            // title/artist column keeps its old two-line centring for tracks without lyrics.
-            views.setViewVisibility(R.id.widget_lyric, if (rows.lower == null) View.GONE else View.VISIBLE)
+            val modeName = WidgetLyricMode.mode(context)
+            val idleSubtitle = context.getString(R.string.widget_idle_subtitle)
+            val unknownArtist = context.getString(R.string.widget_unknown_artist)
+            if (longLyrics) {
+                views.setTextViewText(R.id.widget_artist, widgetArtist(state, idleSubtitle, unknownArtist))
+                val lines = widgetLyricLines(state, modeName)
+                val hasLyric = lines.first != null
+                views.setViewVisibility(R.id.widget_lyric_row, if (hasLyric) View.VISIBLE else View.GONE)
+                if (hasLyric) {
+                    views.setTextViewText(R.id.widget_lyric, lines.first)
+                    views.setTextViewText(R.id.widget_lyric_second, lines.second.orEmpty())
+                    views.setViewVisibility(R.id.widget_lyric_second, if (lines.second == null) View.GONE else View.VISIBLE)
+                }
+            } else {
+                val rows = widgetSubtitleRows(state, modeName, idleSubtitle, unknownArtist)
+                views.setTextViewText(R.id.widget_artist, rows.upper)
+                views.setTextViewText(R.id.widget_lyric, rows.lower.orEmpty())
+                // The lyric line only exists in the wide layout; an empty line collapses to GONE so the
+                // title/artist column keeps its old two-line centring for tracks without lyrics.
+                views.setViewVisibility(R.id.widget_lyric, if (rows.lower == null) View.GONE else View.VISIBLE)
+            }
             val mode = state?.mode
             views.setImageViewResource(R.id.widget_mode, mode?.icon ?: R.drawable.ic_widget_repeat)
             views.setContentDescription(R.id.widget_mode, context.getString(mode?.description ?: R.string.widget_mode))
@@ -226,7 +284,7 @@ internal object PlaybackWidget {
             bindProgress(views, state)
         }
         if (showRing) {
-            bindRing(context, views, state, compact)
+            bindRing(context, views, state, compact, standardRing)
         }
         open(context, REQUEST_OPEN)?.let { views.setOnClickPendingIntent(R.id.widget_root, it) }
     }
@@ -249,6 +307,29 @@ internal object PlaybackWidget {
             updateRing(context, manager, MusicWidgetWide::class.java, wideLayout(context), compact = false, position, duration)
             return
         }
+        updateRing(
+            context,
+            manager,
+            MusicWidgetCompact::class.java,
+            compactLayout(context),
+            compact = true,
+            position,
+            duration,
+            standardRing = true,
+        )
+        if (WidgetLayout.layout(context) == WidgetLayout.LONG_LYRICS) {
+            updateRing(
+                context,
+                manager,
+                MusicWidgetWide::class.java,
+                wideLayout(context),
+                compact = false,
+                position,
+                duration,
+                standardRing = true,
+            )
+            return
+        }
         val ids = manager.getAppWidgetIds(ComponentName(context, MusicWidgetWide::class.java))
         if (ids.isEmpty()) return
         val views = RemoteViews(context.packageName, wideLayout(context))
@@ -265,11 +346,12 @@ internal object PlaybackWidget {
         compact: Boolean,
         position: Double,
         duration: Double,
+        standardRing: Boolean = false,
     ) {
         val ids = manager.getAppWidgetIds(ComponentName(context, provider))
         if (ids.isEmpty()) return
         val views = RemoteViews(context.packageName, layout)
-        fillRing(context, views, compact, position, duration)
+        fillRing(context, views, compact, position, duration, standardRing)
         runCatching { manager.partiallyUpdateAppWidget(ids, views) }
             .onFailure { android.util.Log.w("BiliWidget", "ring update failed", it) }
     }
@@ -279,8 +361,9 @@ internal object PlaybackWidget {
         views: RemoteViews,
         state: WidgetPlayback?,
         compact: Boolean,
+        standardRing: Boolean,
     ) {
-        fillRing(context, views, compact, state?.position ?: 0.0, state?.duration ?: 0.0)
+        fillRing(context, views, compact, state?.position ?: 0.0, state?.duration ?: 0.0, standardRing)
     }
 
     private fun fillRing(
@@ -289,12 +372,38 @@ internal object PlaybackWidget {
         compact: Boolean,
         position: Double,
         duration: Double,
+        standardRing: Boolean,
     ) {
-        val size =
-            context.resources.getDimensionPixelSize(
-                if (compact) R.dimen.widget_cover_size_2x2_vivo else R.dimen.widget_cover_size_vivo,
-            )
-        val bitmap = WidgetProgressRing.draw(context, size, position, duration)
+        val bitmap =
+            if (standardRing) {
+                val size =
+                    context.resources.getDimensionPixelSize(
+                        when (WidgetDensity.density(context)) {
+                            WidgetDensity.ROOMY -> R.dimen.widget_cover_size_roomy
+                            WidgetDensity.STANDARD -> R.dimen.widget_cover_size_standard
+                            else -> R.dimen.widget_cover_size
+                        },
+                    )
+                val radius =
+                    // The cover uses @drawable/widget_cover at every standard density, so the ring
+                    // must use that drawable's corner radius to stay flush around the corners.
+                    context.resources.getDimension(R.dimen.widget_cover_radius)
+                val stroke =
+                    context.resources.getDimension(
+                        when (WidgetDensity.density(context)) {
+                            WidgetDensity.ROOMY -> R.dimen.widget_cover_ring_stroke_roomy
+                            WidgetDensity.STANDARD -> R.dimen.widget_cover_ring_stroke_standard
+                            else -> R.dimen.widget_cover_ring_stroke
+                        },
+                    )
+                WidgetProgressRing.drawStandard(context, size, radius, stroke, position, duration)
+            } else {
+                val size =
+                    context.resources.getDimensionPixelSize(
+                        if (compact) R.dimen.widget_cover_size_2x2_vivo else R.dimen.widget_cover_size_vivo,
+                    )
+                WidgetProgressRing.draw(context, size, position, duration)
+            }
         if (bitmap == null) {
             views.setViewVisibility(R.id.widget_cover_ring, View.GONE)
             return
@@ -317,10 +426,11 @@ internal object PlaybackWidget {
 
     private fun wideLayout(context: Context): Int {
         if (WidgetHostScale.rendersWidgetsScaled()) return R.layout.widget_music_2x4_vivo
+        val longLyrics = WidgetLayout.layout(context) == WidgetLayout.LONG_LYRICS
         return when (WidgetDensity.density(context)) {
-            WidgetDensity.ROOMY -> R.layout.widget_music_2x4_roomy
-            WidgetDensity.STANDARD -> R.layout.widget_music_2x4_standard
-            else -> R.layout.widget_music_2x4
+            WidgetDensity.ROOMY -> if (longLyrics) R.layout.widget_music_2x4_long_lyrics_roomy else R.layout.widget_music_2x4_roomy
+            WidgetDensity.STANDARD -> if (longLyrics) R.layout.widget_music_2x4_long_lyrics_standard else R.layout.widget_music_2x4_standard
+            else -> if (longLyrics) R.layout.widget_music_2x4_long_lyrics else R.layout.widget_music_2x4
         }
     }
 

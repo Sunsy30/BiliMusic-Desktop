@@ -314,3 +314,15 @@ describe('R39 行主操作与视频入口判定', () => {
     expect(videoEntryRowPrimary(unknownParts, 2)).toBe('detail')
   })
 })
+
+test('查看 UP 主只用于有站内主页入口的 B 站歌单条目，离线或来源失效时禁用', () => {
+  const uploader = (options: Partial<TrackActionInput>) => selectTrackActions(input({callbacks: {openUploader: () => {}}, ...options})).find(action => action.kind === 'open-uploader')
+  const playlist = {playlistId: 'playlist'}
+  expect(uploader(playlist)).toMatchObject({group: 'source', label: '查看 UP 主', disabled: false})
+  expect(uploader({linked: {multipart: true, expired: false}})?.disabled).toBe(false)
+  expect(uploader({...playlist, offline: true})?.disabled).toBe(true)
+  expect(uploader({linked: {multipart: false, expired: true}})?.disabled).toBe(true)
+  expect(uploader({...playlist, track: track({source: {...track().source, provider: 'local'}})})).toBeUndefined()
+  expect(uploader({...playlist, callbacks: {}})).toBeUndefined()
+  expect(uploader({})).toBeUndefined()
+})

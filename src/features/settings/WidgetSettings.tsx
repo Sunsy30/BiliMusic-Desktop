@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react'
 import {PictureInPicture2} from '../../shared/icons'
 import {readWidgetDensity, setWidgetDensity, type WidgetDensity} from '../../services/widgetDensity'
+import {readWidgetLayout, setWidgetLayout, type WidgetLayout} from '../../services/widgetLayout'
 import {readWidgetLyricMode, setWidgetLyricMode, type WidgetLyricMode} from '../../services/widgetLyricMode'
 import {SettingsDisclosure} from './SettingsDisclosure'
 
@@ -29,7 +30,19 @@ const lyricLabels: Record<WidgetLyricMode, string> = {original: '原文', transl
 const lyricNotes: Record<WidgetLyricMode, string> = {
   original: '显示当前歌词原文。',
   translation: '显示当前歌词译文，没有译文时显示原文。',
-  bilingual: '宽组件第一行显示原文，第二行显示译文；没有译文时按原文模式显示歌手和歌词。'
+  bilingual: '宽组件第一行显示原文，第二行显示译文；没有译文时只显示原文歌词。'
+}
+
+const layoutChoices: {layout: WidgetLayout; label: string}[] = [
+  {layout: 'standard', label: '标准'},
+  {layout: 'longLyrics', label: '长歌词'}
+]
+
+const layoutLabels: Record<WidgetLayout, string> = {standard: '标准布局', longLyrics: '长歌词'}
+
+const layoutNotes: Record<WidgetLayout, string> = {
+  standard: '保留当前布局：歌名下方一行歌词，底部显示时间和进度条。',
+  longLyrics: '歌词移到原进度条位置，最多两行；封面内侧显示进度环。vivo 原子组件保持原样。'
 }
 
 function useWidgetPreference<T extends string>(label: string, read: () => Promise<T>, save: (next: T) => Promise<void>) {
@@ -78,11 +91,13 @@ function useWidgetPreference<T extends string>(label: string, read: () => Promis
  * The user picks the density instead. */
 export function WidgetSettings({large = false}: Readonly<{large?: boolean}>) {
   const size = useWidgetPreference('小组件尺寸', readWidgetDensity, setWidgetDensity)
+  const layout = useWidgetPreference('小组件布局', readWidgetLayout, setWidgetLayout)
   const lyrics = useWidgetPreference('歌词内容', readWidgetLyricMode, setWidgetLyricMode)
   const {value: density} = size
+  const {value: widgetLayout} = layout
   const {value: lyricMode} = lyrics
-  const summary = [density && labels[density], lyricMode && lyricLabels[lyricMode]].filter(Boolean).join(' · ')
-  const error = [size.error, lyrics.error].filter(Boolean).join('，')
+  const summary = [density && labels[density], widgetLayout && layoutLabels[widgetLayout], lyricMode && lyricLabels[lyricMode]].filter(Boolean).join(' · ')
+  const error = [size.error, layout.error, lyrics.error].filter(Boolean).join('，')
   return (
     <SettingsDisclosure className="widget-density-setting" icon={<PictureInPicture2 aria-hidden="true" />} title="桌面小组件" description={summary ? `当前 ${summary}` : error || '读取中…'} summaryFocus={large ? 'settings-widget-disclosure' : undefined}>
       <div className="theme-options" role="group" aria-label="小组件尺寸">
@@ -93,6 +108,15 @@ export function WidgetSettings({large = false}: Readonly<{large?: boolean}>) {
         ))}
       </div>
       <p className="settings-disclosure-note">{density ? notes[density] : ''} 桌面把组件画得比格子小时往上调一档。</p>
+      <small className="widget-mode-label">小组件布局</small>
+      <div className="theme-options" role="group" aria-label="小组件布局">
+        {layoutChoices.map(choice => (
+          <button key={choice.layout} type="button" className={widgetLayout === choice.layout ? 'selected' : undefined} aria-pressed={widgetLayout === choice.layout} data-focus={large ? `settings-widget-layout-${choice.layout}` : undefined} disabled={layout.busy} onClick={() => void layout.choose(choice.layout)}>
+            <span>{choice.label}</span>
+          </button>
+        ))}
+      </div>
+      <p className="settings-disclosure-note">{widgetLayout ? `${layoutNotes[widgetLayout]} 仅宽组件（2×4）生效。` : ''}</p>
       <small className="widget-mode-label">歌词内容</small>
       <div className="theme-options" role="group" aria-label="小组件歌词">
         {lyricChoices.map(choice => (

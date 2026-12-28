@@ -836,6 +836,13 @@ pub fn run() {
                         std::process::exit(code);
                     }
                     TESTBED_READY.store(true, std::sync::atomic::Ordering::Release);
+                    if testbed::is_minimal()
+                        && let Err(message) = testbed::mark_ready()
+                    {
+                        eprintln!("BiliMusic testbed: ready record failed: {message}");
+                        testbed::request_exit(4);
+                        app.exit(4);
+                    }
                 }
                 on_run_event(app, event);
             })

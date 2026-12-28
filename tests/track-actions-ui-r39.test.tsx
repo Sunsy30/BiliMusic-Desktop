@@ -162,7 +162,7 @@ vi.mock('../src/large-screen/LargeDialog', async () => {
   }
 })
 
-const {TrackActionsHost} = await import('../src/features/library/TrackActions')
+const {TrackActionsHost, TrackMenuButton} = await import('../src/features/library/TrackActions')
 const {LargeTrackActions} = await import('../src/large-screen/TrackActions')
 const {useTrackActions} = await import('../src/features/library/trackActionStore')
 const {useOfflinePlayback} = await import('../src/features/player/offlinePlayback')
@@ -750,5 +750,114 @@ describe('R39 大屏版菜单消费', () => {
     expect(onClose).not.toHaveBeenCalled()
     view.view.unmount()
     view.client.clear()
+  })
+})
+
+describe('歌单查看 UP 主', () => {
+  const menu = {track, playlistId: 'playlist', x: 12, y: 12}
+  const entry = () => screen.getByRole('menuitem', {name: '查看 UP 主'})
+
+  test('直接打开所选歌曲的投稿人主页，无需播放或查询视频详情', async () => {
+    const open = vi.fn()
+    const selected = makeTrack({artist: '演唱者', source: {...track.source, uploaderId: 42, uploaderName: '投稿人'}})
+    mount(
+      <>
+        <TrackMenuButton track={selected} playlistId="playlist" />
+        <TrackActionsHost onOpenUploader={open} />
+      </>
+    )
+    fireEvent.click(screen.getByTitle('更多操作'))
+    fireEvent.click(entry())
+    await waitFor(() => expect(open).toHaveBeenCalledWith({bvid: 'up:42', title: '投稿人', uploaderName: '投稿人', folderId: '', coverUrl: ''}))
+    expect(useTrackActions.getState().menu).toBeNull()
+    expect(mocks.getVideoParts).not.toHaveBeenCalled()
+    expect(mocks.play).not.toHaveBeenCalled()
+    expect(mocks.playFromList).not.toHaveBeenCalled()
+    expect(mocks.playNext).not.toHaveBeenCalled()
+  })
+
+  test('关联收藏夹多 P 视频只在点击时补查投稿人', async () => {
+    const open = vi.fn()
+    useTrackActions.setState({menu: {track, x: 12, y: 12, linkedVideo: {multipart: true, onRemove: vi.fn()}}})
+    mount(<TrackActionsHost onOpenUploader={open} />)
+    expect(mocks.getVideoParts).not.toHaveBeenCalled()
+    fireEvent.click(entry())
+    await waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({bvid: 'up:1', title: 'UP 主'})))
+    expect(mocks.getVideoParts).toHaveBeenCalledWith(track.source.bvid)
+    expect(mocks.playFromList).not.toHaveBeenCalled()
+  })
+
+  test.each(['重新打开菜单', '切换账号', '切换离线'])('查询期间%s后丢弃旧结果', async change => {
+    const open = vi.fn()
+    useTrackActions.setState({menu})
+    mount(<TrackActionsHost onOpenUploader={open} />)
+    await act(async () => {
+      fireEvent.click(entry())
+      if (change === '切换账号') advanceAccountEpoch()
+      else if (change === '切换离线') useOfflinePlayback.setState({offline: true})
+      else useTrackActions.setState({menu: {...menu, token: 2}})
+    })
+    expect(mocks.getVideoParts).toHaveBeenCalledTimes(1)
+    expect(open).not.toHaveBeenCalled()
+    if (change === '重新打开菜单') expect(useTrackActions.getState().menu?.token).toBe(2)
+  })
+
+  test('离线禁用，恢复联网后无有效 UID 时提示且不跳转', async () => {
+    const open = vi.fn()
+    const detail = await mocks.getVideoParts(track.source.bvid)
+    mocks.getVideoParts.mockClear().mockResolvedValueOnce({...detail, uploaderId: 0})
+    useOfflinePlayback.setState({offline: true})
+    useTrackActions.setState({menu})
+    mount(<TrackActionsHost onOpenUploader={open} />)
+    expect((entry() as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(entry())
+    expect(mocks.getVideoParts).not.toHaveBeenCalled()
+    act(() => useOfflinePlayback.setState({offline: false}))
+    fireEvent.click(entry())
+    await screen.findByText('未找到该视频的 UP 主')
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  test('补查中防止重复点击，关闭后忽略迟到的网络错误', async () => {
+    const open = vi.fn()
+    let reject!: (error: Error) => void
+    mocks.getVideoParts.mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail
+      })
+    )
+    useTrackActions.setState({menu})
+    mount(<TrackActionsHost onOpenUploader={open} />)
+    fireEvent.click(entry())
+    const pending = screen.getByRole('menuitem', {name: '正在读取 UP 主…'})
+    expect((pending as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(pending)
+    expect(mocks.getVideoParts).toHaveBeenCalledTimes(1)
+    act(() => useTrackActions.setState({menu: null}))
+    await act(async () => reject(new Error('查询失败')))
+    expect(screen.queryByText('查询失败')).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  test('大屏关闭菜单后不再打开延迟返回的投稿人主页', async () => {
+    const open = vi.fn()
+    const close = vi.fn()
+    mount(<LargeTrackActions track={track} playlistId="playlist" onFavorite={vi.fn()} onClose={close} onOpenUploader={open} />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: '查看 UP 主'}))
+      fireEvent.click(screen.getByRole('button', {name: '关闭测试歌曲'}))
+    })
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  test('大屏我喜欢菜单打开站内主页并关闭弹窗', async () => {
+    const open = vi.fn()
+    const close = vi.fn()
+    mount(<LargeTrackActions track={track} playlistId="system:favorites" onFavorite={vi.fn()} onClose={close} onOpenUploader={open} />)
+    fireEvent.click(screen.getByRole('button', {name: '查看 UP 主'}))
+    await waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({bvid: 'up:1'})))
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(mocks.playFromList).not.toHaveBeenCalled()
   })
 })

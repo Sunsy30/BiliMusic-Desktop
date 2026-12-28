@@ -385,6 +385,7 @@ export function LargeScreenApp() {
               linked={menu.linked}
               queue={menu.queue}
               rowPrimary={menu.rowPrimary}
+              onOpenUploader={item => navigate({kind: 'creator', item})}
               onOpenDownloads={() => navigate({kind: 'offline'})}
               onNotify={message => setMessage(message)}
               onDeleteHistory={

@@ -9,7 +9,7 @@ import android.graphics.PathMeasure
 import android.graphics.RectF
 
 /**
- * Draws the vivo widget's progress ring: a rounded frame inside the cover edge plus a clockwise
+ * Draws the widget's cover progress ring: a rounded frame inside the cover edge plus a clockwise
  * progress stroke starting at 12 o'clock. RemoteViews cannot run a custom view, so the small square
  * bitmap is generated here and pushed with an ImageView update. The widget only shows it with a
  * known duration.
@@ -31,13 +31,54 @@ internal object WidgetProgressRing {
         position: Double,
         duration: Double,
     ): Bitmap? {
-        val fraction = fraction(position, duration) ?: return null
-        if (sizePx <= 0) return null
         val density = context.resources.displayMetrics.density
-        val stroke = STROKE_DP * density
+        return drawFrame(
+            context,
+            sizePx,
+            position,
+            duration,
+            context.resources.getDimension(R.dimen.widget_cover_radius_vivo),
+            STROKE_DP * density,
+            context.getColor(R.color.widget_progress_ring),
+        )
+    }
+
+    /**
+     * Standard-host variant used by the long-lyrics layout: same rounded frame and clockwise fill,
+     * with the cover radius, ring thickness and bar color supplied by the caller so the ring follows
+     * the selected widget density and the standard progress colors.
+     */
+    fun drawStandard(
+        context: Context,
+        sizePx: Int,
+        radiusPx: Float,
+        strokePx: Float,
+        position: Double,
+        duration: Double,
+    ): Bitmap? =
+        drawFrame(
+            context,
+            sizePx,
+            position,
+            duration,
+            radiusPx,
+            strokePx,
+            context.getColor(R.color.widget_progress),
+        )
+
+    private fun drawFrame(
+        context: Context,
+        sizePx: Int,
+        position: Double,
+        duration: Double,
+        coverRadius: Float,
+        stroke: Float,
+        progressColor: Int,
+    ): Bitmap? {
+        val fraction = fraction(position, duration) ?: return null
+        if (sizePx <= 0 || stroke <= 0f) return null
         val frameInset = stroke / 2f
         if (sizePx - frameInset * 2f <= 0f) return null
-        val coverRadius = context.resources.getDimension(R.dimen.widget_cover_radius_vivo)
         val radius = (coverRadius - frameInset).coerceIn(0f, (sizePx - frameInset * 2f) / 2f)
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -52,7 +93,7 @@ internal object WidgetProgressRing {
         paint.color = context.getColor(R.color.widget_progress_track)
         canvas.drawPath(track, paint)
         if (fraction > 0f) {
-            paint.color = context.getColor(R.color.widget_progress_ring)
+            paint.color = progressColor
             val progressPath = framePath(frame, radius)
             if (fraction < 1f) {
                 paint.strokeCap = Paint.Cap.ROUND
