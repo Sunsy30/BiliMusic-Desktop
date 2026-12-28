@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "为 plugin-testbed 控制会话增加服务端发起的 resolvePackage 传输。",
+  "detail": "会话可按合约请求本地 .bmplugin 字节：校验结果头部、紧邻二进制帧、id/版本范围/大小与 sha256，并处理 30 秒超时、客户端错误码与迟到回复；仅用于 Windows debug 的 plugin-testbed 隔离 profile。"
+}

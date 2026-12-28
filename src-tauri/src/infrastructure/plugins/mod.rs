@@ -898,6 +898,11 @@ fn registry_origin(production: &str, local: Option<&str>) -> Option<Url> {
     Url::parse(production).ok()
 }
 
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+pub(crate) fn testbed_sha256(bytes: &[u8]) -> String {
+    schema::sha256(bytes)
+}
+
 fn time_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

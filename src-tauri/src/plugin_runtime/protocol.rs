@@ -18,10 +18,11 @@ pub(super) struct StandardInvocation {
 }
 pub(super) const API_VERSION: u32 = 2;
 // Shared 8 MiB single-frame limit for the runtime transport and the testbed
-// control plane. It also bounds a single eval result payload: v0 delivers the
-// result as one frame without chunking or streaming. Inbound limits are
-// enforced by the transport; outbound control replies are checked before send
-// so oversized responses fail with an error envelope instead of a closed
+// control plane, including server-initiated resolvePackage headers and binary
+// frames. It also bounds a single eval result payload: v0 delivers the result
+// as one frame without chunking or streaming. Inbound limits are enforced by
+// the transport; outbound control replies are checked before send so
+// oversized responses fail with an error envelope instead of a closed
 // connection. Supporting larger payloads requires extending the transport
 // protocol (chunking, streaming, or batched handle reads), not raising this
 // single-frame cap.
