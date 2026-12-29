@@ -13,19 +13,25 @@ test.after(() => {
   delete globalThis.localStorage
 })
 
-async function startRuntime(t, {ios = false, lines, pauseFirstUpdate = false}) {
+async function startRuntime(t, {ios = false, lines, pauseFirstUpdate = false, floating}) {
   const updates = []
   const player = createStore(() => ({current: track, rate: 1, status: 'playing', progressSeconds: 0}))
   const subtitle = createStore(() => ({scope: 'book-captions', active: true, lines}))
-  const platform = {isMobile: true, isIOS: ios, isAndroid: !ios, isOHOS: false}
+  const platform = {isMobile: !floating, isIOS: ios, isAndroid: !floating && !ios, isOHOS: false}
   const desktop = {inDesktopShell: true, getStoredLyrics: async () => null}
   let release
   const pending = new Promise(resolve => {
     release = resolve
   })
   const {startFloatingLyrics} = await loadComponent('src/features/lyrics/floatingLyricsRuntime.ts', {
+    ...(floating ? {'../../services/floatingLyrics': {useFloatingLyrics: floating}} : {}),
     '@tauri-apps/api/core': {
+      isTauri: () => false,
       async invoke(command, args) {
+        if (command === 'floating_lyrics_update') {
+          updates.push(args.frame)
+          return {}
+        }
         if (command !== `plugin:${ios ? 'ios' : 'android'}-player|lyrics`) return {}
         const message = JSON.parse(args.data)
         if (message.action !== 'update' || !message.lines.length) return {}
@@ -61,6 +67,7 @@ async function startRuntime(t, {ios = false, lines, pauseFirstUpdate = false}) {
   await endOfTurn()
   return {
     updates,
+    player,
     subtitle,
     release,
     async seek(index) {
@@ -141,4 +148,31 @@ test('an in-flight native publish coalesces seeks and sends the latest window', 
   await endOfTurn()
   assert.equal(updates.length, 2)
   assertWindow(updates[1], lines, 4000)
+})
+
+test('desktop suspends periodic messages without a playing subscriber and retains a paused seek', async t => {
+  const timers = new Set()
+  window.setInterval = fn => {
+    timers.add(fn)
+    return fn
+  }
+  window.clearInterval = fn => timers.delete(fn)
+  const floating = createStore(() => ({enabled: false}))
+  const {player, updates, seek} = await startRuntime(t, {lines: captions(3000), floating})
+  assert.equal(timers.size, 0)
+  floating.setState({enabled: true})
+  await endOfTurn()
+  assert.equal(timers.size, 1)
+  for (const tick of timers) tick()
+  await endOfTurn()
+  assert.equal(updates.at(-1).clockOnly, true)
+  player.setState({status: 'paused'})
+  await endOfTurn()
+  assert.equal(timers.size, 0)
+  await seek(5)
+  assert.equal(updates.at(-1).position, 7.5)
+  assert.equal(updates.filter(f => f.lines).length, 1)
+  floating.setState({enabled: false})
+  player.setState({status: 'playing'})
+  assert.equal(timers.size, 0)
 })
