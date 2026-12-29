@@ -50,6 +50,26 @@ fn live(app: &AppHandle, scope: &str) -> bool {
     crate::interface::account::account_session(app.state()).is_ok_and(|s| s == scope)
 }
 impl Service {
+    fn consume_early_setting(&mut self, r: &Value) -> bool {
+        // Gain is bound to the track selected when the async lookup began.
+        // expectedSession alone may describe a newer playback by delivery.
+        if r["action"] == "loudness-gain"
+            && (r["id"] != self.track["id"]
+                || r["session"] != format!("{}:{}", self.engine, self.session))
+        {
+            return true;
+        }
+        if !self.track.is_null()
+            || !matches!(
+                r["action"].as_str(),
+                Some("loudness" | "analysis" | "loudness-gain")
+            )
+        {
+            return false;
+        }
+        self.output.configure(r, true);
+        true
+    }
     fn finish_swap(&mut self, app: &AppHandle, accepted: bool) {
         self.output.cancel();
         if let Some(Exchange { url, done, .. }) = self.swap.take() {
@@ -189,6 +209,9 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     let action = request["action"].as_str().ok_or("无效播放操作")?;
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
+    }
+    if s.consume_early_setting(&request) {
+        return Ok(Value::Null);
     }
     match action {
         "snapshot" => {
