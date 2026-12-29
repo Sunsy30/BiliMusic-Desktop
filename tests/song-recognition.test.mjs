@@ -608,3 +608,64 @@ test('an unreachable recognition server falls back directly to the provider for 
   assert.deepEqual(providerRequest, {...local.queries[0], source: 'netease', verification: true})
   assert.equal(api.matchTitleEntitiesByGraph(input.title).via, undefined)
 })
+
+test('status and invalidation do not index spellings, concurrent matches share each revision', async () => {
+  const isolated = {exports: {}}
+  const lookups = []
+  class ObservedMap extends Map {
+    set(k, v) {
+      if (k === 'offlineartist' && v === 'Offline Artist') lookups.push('seed')
+      if (k === 'aliasfixture' && v === 'Updated Artist') lookups.push('updated')
+      return super.set(k, v)
+    }
+  }
+  new Function('require', 'module', 'exports', 'Map', compiled.outputFiles[0].text)(createRequire(import.meta.url), isolated, isolated.exports, ObservedMap)
+  const lex = isolated.exports
+  assert.equal(lex.getMusicLexiconStatus().source, 'seed')
+  assert.deepEqual(lookups, [])
+  assert.equal(lex.matchLexiconArtist('offlinealias'), 'Offline Artist')
+  assert.deepEqual(lookups, ['seed'])
+  const data = {schemaVersion: 1, artists: ['Updated Artist'], aliases: {aliasfixture: 'Updated Artist'}, hotSongs: {}, artistSongs: {0: ['孤島之歌']}}
+  lex.loadMusicLexiconPayload(JSON.stringify(data), 'cached', 'v1')
+  assert.equal(lex.getMusicLexiconStatus().version, 'v1')
+  lex.registerUserLexiconArtists(['Sample Credit'], true)
+  assert.deepEqual(lookups, ['seed'])
+  const matches = await Promise.all(Array.from({length: 8}, async () => lex.matchTitleEntitiesByGraph('aliasfixture《孤岛之歌》')))
+  assert.ok(matches.every(hit => hit.title === '孤島之歌' && hit.artist === 'Updated Artist'))
+  assert.equal(lex.matchLexiconArtist('sample credit'), 'Sample Credit')
+  assert.deepEqual(lookups, ['seed', 'updated'])
+  lex.registerUserLexiconArtists([], true)
+  assert.equal(lex.matchLexiconArtist('sample credit'), '')
+  assert.deepEqual(lookups, ['seed', 'updated', 'updated'])
+  lex.loadMusicLexiconPayload(JSON.stringify({...data, artistSongs: {}}), 'updated', 'v2')
+  assert.equal(lex.matchTitleEntitiesByGraph('aliasfixture《孤岛之歌》').via, undefined)
+  assert.deepEqual(lookups, ['seed', 'updated', 'updated', 'updated'])
+})
+
+test('late artist replies after account changes cannot restore a previous index', async t => {
+  const previous = globalThis.window
+  const events = Object.assign(new EventTarget(), {setInterval, clearInterval})
+  globalThis.window = events
+  const ipc = globalThis.songIpc
+  const old = Promise.withResolvers()
+  let requests = 0
+  globalThis.songIpc = async command => {
+    if (command === 'plugin:song-recognition|recognition_user_artists') return ++requests === 1 ? old.promise : ['New Profile Artist']
+    return {status: 'up_to_date'}
+  }
+  const stop = api.startMusicLexiconChecks()
+  t.after(() => {
+    stop()
+    globalThis.window = previous
+    globalThis.songIpc = ipc
+    api.registerUserLexiconArtists([], true)
+  })
+  events.dispatchEvent(new Event('bilimusic-account-changing'))
+  events.dispatchEvent(new Event('bilimusic-account-changed'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(api.matchLexiconArtist('New Profile Artist'), 'New Profile Artist')
+  old.resolve(['Expired Artist'])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(api.matchLexiconArtist('Expired Artist'), '')
+  assert.equal(api.matchLexiconArtist('New Profile Artist'), 'New Profile Artist')
+})
