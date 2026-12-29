@@ -1,4 +1,5 @@
-import {Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
+import {StageVisible} from './useListMotion'
+import {useContext, Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer, type Range, type VirtualItem, type Virtualizer} from '@tanstack/react-virtual'
 import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
 import {RowGroup} from './Rows'
@@ -266,7 +267,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     return () => host.removeEventListener('keydown', onKeyDown)
   }, [host, active, rows.length, virtual, spatialNavigation])
   const limit = !enabled || geometry?.scroll === null ? rows.length : 20
-  const content = active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
+  const visible = useContext(StageVisible)
+  const content = !visible ? spacer('paused', total) : active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
   if (rowGroup) {
     return (
       <RowGroup

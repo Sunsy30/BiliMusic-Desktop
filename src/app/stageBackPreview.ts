@@ -1,34 +1,68 @@
-type Preview = {frame: HTMLElement; scroll: Array<[HTMLElement, number, number]>}
-
-// Keep the last visible layout as an inert underlay. React keeps ownership of
-// the actual route and restores its scroll and focus when navigation commits.
-export function captureStagePreview(source: HTMLElement | null): Preview | undefined {
-  if (!source) return
-  const frame = source.cloneNode(false) as HTMLElement
-  const scroll: Preview['scroll'] = []
-  const excluded = '[hidden], [inert], [role="dialog"], [role="menu"], .list-skeleton, .swipe-pane-placeholder'
-  const prepare = (node: HTMLElement, copy: HTMLElement) => {
-    if (node.scrollTop || node.scrollLeft) scroll.push([copy, node.scrollLeft, node.scrollTop])
-    copy.removeAttribute('id')
-    if (node instanceof HTMLImageElement && node.complete && node.naturalWidth && copy instanceof HTMLImageElement) copy.loading = 'eager'
-  }
-  // Hidden stage pages can hold long lists. Leave them out before cloning.
-  for (const child of source.children) {
-    if (child.matches(excluded)) continue
-    const copy = child.cloneNode(true) as HTMLElement
-    const copies = copy.querySelectorAll<HTMLElement>('*')
-    prepare(child as HTMLElement, copy)
-    child.querySelectorAll<HTMLElement>('*').forEach((node, index) => prepare(node, copies[index]))
-    copy.querySelectorAll(excluded).forEach(node => node.remove())
-    frame.append(copy)
-  }
-  return {frame, scroll}
+// History contains inert values only. Never retain a live page, image element,
+// event handler or a second tree for the duration of a navigation stack.
+type Picture = {
+  tag: string
+  namespace: string | null
+  attributes: [string, string][]
+  children: (Picture | string)[]
+  left: number
+  top: number
 }
-
-export function mountStagePreview(host: HTMLElement, preview?: Preview) {
-  host.replaceChildren(...(preview ? [preview.frame] : []))
-  for (const [node, x, y] of preview?.scroll || []) {
+const excluded = '[hidden], [inert], [role="dialog"], [role="menu"], .list-skeleton, .swipe-pane-placeholder, script, iframe, object, embed, style, link, source, video, audio'
+function snapshot(node: Element, viewport: DOMRect): Picture {
+  const attributes: [string, string][] = []
+  for (const attr of node.attributes) {
+    if (attr.name === 'id' || attr.name === 'autofocus' || attr.name.startsWith('on')) continue
+    attributes.push([attr.name, attr.value])
+  }
+  if (node instanceof HTMLImageElement && node.complete && node.naturalWidth) attributes.push(['loading', 'eager'])
+  const children: Picture['children'] = []
+  for (const child of node.childNodes) {
+    if (child.nodeType === 3) {
+      children.push(child.textContent ?? '')
+      continue
+    }
+    if (!(child instanceof Element) || child.matches(excluded)) continue
+    if (child.hasAttribute('data-index') || child.matches('[data-order-row],.result-card,.video-result-card,.library-gallery-item')) {
+      const bounds = child.getBoundingClientRect()
+      if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) {
+        // Keep scroll geometry without walking or copying an offscreen row.
+        children.push({tag: 'div', namespace: node.namespaceURI, attributes: [['style', 'height:' + bounds.height + 'px;transition:none']], children: [], left: 0, top: 0})
+        continue
+      }
+    }
+    children.push(snapshot(child, viewport))
+  }
+  return {tag: node.localName, namespace: node.namespaceURI, attributes, children, left: node.scrollLeft, top: node.scrollTop}
+}
+export function captureStagePreview(source: HTMLElement | null) {
+  if (source) return snapshot(source, source.getBoundingClientRect())
+}
+export function mountStagePreview(host: HTMLElement, preview?: Picture) {
+  const scroll: [Element, number, number][] = []
+  function create(value: Picture | string): Node {
+    if (typeof value === 'string') return document.createTextNode(value)
+    const element = document.createElementNS(value.namespace, value.tag)
+    for (const [key, v] of value.attributes) element.setAttribute(key, v)
+    for (const child of value.children) element.appendChild(create(child))
+    if (value.left || value.top) scroll.push([element, value.left, value.top])
+    return element
+  }
+  host.replaceChildren(...(preview ? [create(preview)] : []))
+  for (const [node, x, y] of scroll) {
     node.scrollLeft = x
     node.scrollTop = y
+  }
+}
+
+export function bindStagePreview(host: HTMLElement, preview?: Picture) {
+  const show = () => mountStagePreview(host, preview)
+  const clear = () => host.replaceChildren()
+  host.addEventListener('bm-preview-start', show)
+  host.addEventListener('bm-preview-end', clear)
+  return () => {
+    host.removeEventListener('bm-preview-start', show)
+    host.removeEventListener('bm-preview-end', clear)
+    clear()
   }
 }
