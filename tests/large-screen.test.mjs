@@ -57,7 +57,10 @@ test('large screen target preserves native Android identity and uses isolated ou
   assert.doesNotMatch(entry, /\.\.\/app\//)
   assert.doesNotMatch(entry, /installMainWindowRuntime|installBackgroundRuntime|installNormalRuntime/)
   const mainEntry = await readFile('src/main.tsx', 'utf8')
-  assert.match(mainEntry, /mode === 'background' \? installBackgroundRuntime\(queryClient\) : installMainWindowRuntime\(queryClient\)/)
+  const background = mainEntry.split("if (mode === 'background') {")[1].split('const [{PageBackdrop}')[0]
+  assert.match(background, /installAccountQueryScope\(queryClient\)/)
+  assert.doesNotMatch(background, /app\/App|bootAssembly|mainWindowRuntime/)
+  assert.match(mainEntry, /installMainWindowRuntime\(queryClient\)/)
   assert.doesNotMatch(mainEntry, /installLargeScreenRuntime|\.\.\/large-screen\//)
   assert.match(await readFile('src/app/mainWindowRuntime.ts', 'utf8'), /installNormalRuntime/)
 })

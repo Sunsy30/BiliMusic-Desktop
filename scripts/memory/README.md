@@ -19,6 +19,10 @@ windows 每轮面板两开、启用歌词、锁定、DOM 解锁、关闭。冷�
 共用 tests/fixtures。native-playback 的引擎、序列及来源版本由 TS 重放，Swift 验证字段。native-occurrences 重复媒体按 slot 前进，Swift 还验证倒退。shuffle 72 步由共享 TS、Swift 和 Android JVM 测试读取，鸿蒙通过 ETS 转译验证队列集成。编译和设备播放分开记录。
 
 移动端在干净模拟器导入相同 quiet.m4a，前台确认进度，退后台 30 秒，恢复、暂停、重开，核对会话及队列推进。Android 用 adb shell dumpsys meminfo 包名 与 dumpsys webviewupdate，单独记录子进程 PSS。大屏使用独立包重复并核对方向键。iOS 用 xcrun simctl 与 Instruments 分开记录宿主、内容和 GPU 足迹。鸿蒙用 hidumper --mem，记录 AVSession 和在途任务。Windows 用进程树私有工作集与提交量，Linux 汇总对应 smaps_rollup 的 Pss。不得在用户数据目录运行导入或回放。
+
+## 辅助入口
+
+构建后运行 `node scripts/memory/roles.mjs dist "$out"`。用 dist-large-screen 单独测大屏。Playwright 拦截为本地产物，按文件去重，不含压缩和磁盘缓存收益。核对辅助页没有 App、playerStore、host 业务块，主题与账号失效监听保留。恢复模式优先于主业务，辅助页不装配主启动服务。主窗继续持有桌面音频。
 窗口销毁过程中，Tauri 可能仍列出已失去 AppKit 句柄的条目。探针在 retiring 标明本次无法取样的窗口，保留已登记的弱引用。不可将缺失读数算作释放。只在 retiring 为空、辅助窗口弱引用和租约都归零后判断回收。若系统已锁屏，单独记录遮挡位，不能将原生 show 返回时间当成可见恢复时间。
 
 有在播快照时用 control.py A B quiet.m4a 新目录交错 30 对，到原生可见且有启用的暂停按钮为止。第 1 对另点暂停与继续，等待状态反映实际指令。mac.subscriptions 读取锁定版本 Tauri 的页面事件表，仅用于隔离构建。原生监听登记须另行核对，不能把消失的文档当作已解绑。
