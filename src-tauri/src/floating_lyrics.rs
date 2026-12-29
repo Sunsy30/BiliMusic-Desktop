@@ -25,6 +25,7 @@ pub struct FloatingLyrics {
     locked: AtomicBool,
     ready: AtomicBool,
     watcher: AtomicU64,
+    button: AtomicU64,
     lifecycle: tokio::sync::Mutex<()>,
 }
 
@@ -201,12 +202,8 @@ fn sync_unlock(
         (cursor.x, cursor.y),
         scale,
     );
-    let Some(layout) = layout else {
-        if button.is_visible()? {
-            button.hide()?;
-        }
-        return Ok(());
-    };
+    let layout = layout
+        .ok_or_else(|| tauri::Error::Io(std::io::Error::other("Invalid unlock placement")))?;
     if !layout.hovered || !floating.is_visible()? || floating.is_minimized()? {
         if button.is_visible()? {
             button.hide()?;
@@ -236,10 +233,168 @@ fn sync_unlock(
     Ok(())
 }
 
+fn validate_button(window: &WebviewWindow) -> Result<(), String> {
+    let active = window
+        .app_handle()
+        .get_webview_window(UNLOCK)
+        .ok_or("解锁窗口已关闭")?;
+    #[cfg(target_os = "macos")]
+    if active.ns_window().map_err(|e| e.to_string())?
+        != window.ns_window().map_err(|e| e.to_string())?
+    {
+        return Err("解锁窗口已过期".into());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = active;
+    Ok(())
+}
+
+fn fail_open(app: &tauri::AppHandle) {
+    let state = app.state::<FloatingLyrics>();
+    state.locked.store(false, Ordering::Release);
+    if let Some(floating) = app.get_webview_window(LYRICS) {
+        let _ = floating.set_ignore_cursor_events(false);
+        let _ = floating.set_resizable(true);
+    }
+    if let Some(button) = app.get_webview_window(UNLOCK) {
+        let _ = button.hide();
+    }
+    let _ = app.emit_to("main", "floating-lyrics-unlock", ());
+}
+
+fn ensure_unlock(app: &tauri::AppHandle, floating: &WebviewWindow) -> Result<(), String> {
+    if app.get_webview_window(UNLOCK).is_some() {
+        return Ok(());
+    }
+    let state = app.state::<FloatingLyrics>();
+    state.ready.store(false, Ordering::Release);
+    #[cfg(target_os = "macos")]
+    let _ = floating;
+    let button = WebviewWindowBuilder::new(
+        app,
+        UNLOCK,
+        WebviewUrl::App("index.html?window=lyrics-unlock".into()),
+    )
+    .title("解锁悬浮歌词")
+    .inner_size(UNLOCK_WIDTH, UNLOCK_HEIGHT)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .focused(false)
+    .focusable(false)
+    .accept_first_mouse(true)
+    .visible(false);
+    // AppKit child windows inherit their parent's ordering/hiding behavior.
+    // Keep the button independent so it can show above a mouse-ignoring window.
+    #[cfg(not(target_os = "macos"))]
+    let button = button.parent(floating).map_err(|e| e.to_string())?;
+
+    let button =
+        crate::interface::drawing_budget::build_auxiliary(button).map_err(|e| e.to_string())?;
+    let handle = app.clone();
+    let serial = state.button.fetch_add(1, Ordering::AcqRel) + 1;
+    button.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            let a = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = a.state::<FloatingLyrics>();
+                let _guard = state.lifecycle.lock().await;
+                if state.button.load(Ordering::Acquire) == serial {
+                    state.ready.store(false, Ordering::Release);
+                    if state.locked.load(Ordering::Acquire)
+                        && a.get_webview_window(LYRICS).is_some()
+                    {
+                        fail_open(&a);
+                    }
+                }
+            });
+        }
+    });
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        let state = a.state::<FloatingLyrics>();
+        let _guard = state.lifecycle.lock().await;
+        if state.button.load(Ordering::Acquire) == serial && !state.ready.load(Ordering::Acquire) {
+            if state.locked.load(Ordering::Acquire) {
+                fail_open(&a);
+            }
+            if let Some(button) = a.get_webview_window(UNLOCK) {
+                let _ = button.destroy();
+            }
+        }
+    });
+    Ok(())
+}
+
+fn can_pass_through(requested: bool, ready: bool, live: bool) -> bool {
+    requested && ready && live
+}
+
+#[test]
+fn never_ignore_pointer_without_a_live_ready_button() {
+    assert!(!can_pass_through(true, false, true));
+    assert!(!can_pass_through(true, true, false));
+    assert!(!can_pass_through(false, true, true));
+    assert!(can_pass_through(true, true, true));
+}
+
+// destroy() only queues a Tao event. Keep the lifecycle mutex until the
+// old label is gone, so a fast reopen cannot show a retiring native window.
+#[cfg(target_os = "macos")]
+async fn retire(window: WebviewWindow) -> Result<(), String> {
+    let app = window.app_handle().clone();
+    let label = window.label().to_owned();
+    window.destroy().map_err(|e| e.to_string())?;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while app.get_webview_window(&label).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .map_err(|_| "窗口仍在关闭".to_owned())
+}
+
+async fn apply_lock(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<FloatingLyrics>();
+    let Some(floating) = app.get_webview_window(LYRICS) else {
+        return Ok(());
+    };
+    let locked = state.locked.load(Ordering::Acquire);
+    if locked {
+        ensure_unlock(app, &floating)?;
+    }
+    let transparent = can_pass_through(
+        locked,
+        state.ready.load(Ordering::Acquire),
+        app.get_webview_window(UNLOCK).is_some(),
+    );
+    floating
+        .set_ignore_cursor_events(transparent)
+        .map_err(|e| e.to_string())?;
+    floating
+        .set_resizable(!transparent)
+        .map_err(|e| e.to_string())?;
+    if !locked && let Some(button) = app.get_webview_window(UNLOCK) {
+        button.hide().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        {
+            state.button.fetch_add(1, Ordering::AcqRel);
+            state.ready.store(false, Ordering::Release);
+            retire(button).await?;
+        }
+    }
+    Ok(())
+}
+
 fn watch_unlock(app: tauri::AppHandle, generation: u64) {
     tauri::async_runtime::spawn(async move {
         let queued = Arc::new(AtomicBool::new(false));
         let placement = Arc::new(Mutex::new(None));
+        let mut last_button = 0;
         let mut timer = tokio::time::interval(std::time::Duration::from_millis(80));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -257,13 +412,19 @@ fn watch_unlock(app: tauri::AppHandle, generation: u64) {
             if queued.swap(true, Ordering::AcqRel) {
                 continue;
             }
+            let button_id = state.button.load(Ordering::Acquire);
+            if last_button != button_id {
+                last_button = button_id;
+                *placement.lock().unwrap() = None;
+            }
             let handle = app.clone();
             let pending = queued.clone();
             let previous = placement.clone();
             if app
                 .run_on_main_thread(move || {
                     let state = handle.state::<FloatingLyrics>();
-                    if state.watcher.load(Ordering::Acquire) == generation
+                    if state.button.load(Ordering::Acquire) == button_id
+                        && state.watcher.load(Ordering::Acquire) == generation
                         && state.locked.load(Ordering::Acquire)
                         && state.ready.load(Ordering::Acquire)
                         && let (Some(floating), Some(button)) = (
@@ -272,7 +433,7 @@ fn watch_unlock(app: tauri::AppHandle, generation: u64) {
                         )
                         && sync_unlock(&floating, &button, &mut previous.lock().unwrap()).is_err()
                     {
-                        let _ = button.hide();
+                        fail_open(&handle);
                     }
                     pending.store(false, Ordering::Release);
                 })
@@ -326,12 +487,29 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
     if !enabled {
         state.watcher.fetch_add(1, Ordering::AcqRel);
         remember_placement(app);
-        // Keep the native window at its current position between toggles.
-        if let Some(button) = app.get_webview_window(UNLOCK) {
-            button.hide().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        {
+            state.button.fetch_add(1, Ordering::AcqRel);
+            state.ready.store(false, Ordering::Release);
+            if let Some(floating) = app.get_webview_window(LYRICS) {
+                floating
+                    .set_ignore_cursor_events(false)
+                    .map_err(|e| e.to_string())?;
+                retire(floating).await?;
+            }
+            if let Some(button) = app.get_webview_window(UNLOCK) {
+                retire(button).await?;
+            }
+            *state.frame.lock().unwrap() = Value::Null;
         }
-        if let Some(floating) = app.get_webview_window(LYRICS) {
-            floating.hide().map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Some(button) = app.get_webview_window(UNLOCK) {
+                button.hide().map_err(|e| e.to_string())?;
+            }
+            if let Some(floating) = app.get_webview_window(LYRICS) {
+                floating.hide().map_err(|e| e.to_string())?;
+            }
         }
         let _ = app.emit_to("main", "floating-lyrics-closed", ());
         return Ok(());
@@ -341,6 +519,9 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
     }
     if let Some(floating) = app.get_webview_window(LYRICS) {
         floating.show().map_err(|e| e.to_string())?;
+        if cfg!(target_os = "macos") {
+            return Ok(());
+        }
         let generation = state.watcher.fetch_add(1, Ordering::AcqRel) + 1;
         watch_unlock(app.clone(), generation);
         return Ok(());
@@ -365,50 +546,27 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
         .visible(false),
     )
     .map_err(|e| e.to_string())?;
-    let button = WebviewWindowBuilder::new(
-        app,
-        UNLOCK,
-        WebviewUrl::App("index.html?window=lyrics-unlock".into()),
-    )
-    .title("解锁悬浮歌词")
-    .inner_size(UNLOCK_WIDTH, UNLOCK_HEIGHT)
-    .decorations(false)
-    .transparent(true)
-    .shadow(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .focused(false)
-    .focusable(false)
-    .accept_first_mouse(true)
-    .visible(false);
-    // AppKit child windows inherit their parent's ordering/hiding behavior.
-    // Keep the button independent so it can show above a mouse-ignoring window.
-    #[cfg(not(target_os = "macos"))]
-    let button = button.parent(&floating).map_err(|e| e.to_string())?;
-    let button = crate::interface::drawing_budget::build_auxiliary(button);
-    if let Err(error) = button {
-        let _ = floating.close();
-        return Err(error.to_string());
-    }
-    let locked = state.locked.load(Ordering::Acquire);
-    if let Err(error) = floating
-        .set_resizable(!locked)
-        .and_then(|_| floating.set_ignore_cursor_events(locked))
+    if (!cfg!(target_os = "macos") || state.locked.load(Ordering::Acquire))
+        && let Err(error) = ensure_unlock(app, &floating)
     {
-        if let Some(button) = app.get_webview_window(UNLOCK) {
-            let _ = button.close();
+        fail_open(app);
+        if !cfg!(target_os = "macos") {
+            let _ = floating.close();
+            return Err(error);
         }
-        let _ = floating.close();
-        return Err(error.to_string());
     }
     let handle = app.clone();
+    let generation = state.watcher.fetch_add(1, Ordering::AcqRel) + 1;
     floating.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
             remember_placement(&handle);
         }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let state = handle.state::<FloatingLyrics>();
+            #[cfg(target_os = "macos")]
+            if state.watcher.load(Ordering::Acquire) != generation {
+                return;
+            }
             let destroyed_generation = state.watcher.fetch_add(1, Ordering::AcqRel) + 1;
             {
                 state.ready.store(false, Ordering::Release);
@@ -416,6 +574,8 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
                 // Window event listeners are called while runtime listener
                 // locks are held. Close the companion outside that callback.
                 tauri::async_runtime::spawn(async move {
+                    let state = app.state::<FloatingLyrics>();
+                    let _guard = state.lifecycle.lock().await;
                     if app
                         .state::<FloatingLyrics>()
                         .watcher
@@ -441,7 +601,6 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
         })
         .map_err(|error| error.to_string())?;
     result.await.map_err(|error| error.to_string())??;
-    let generation = state.watcher.fetch_add(1, Ordering::AcqRel) + 1;
     watch_unlock(app.clone(), generation);
     Ok(())
 }
@@ -460,59 +619,45 @@ pub fn floating_lyrics_control(window: WebviewWindow, action: String) -> Result<
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn floating_lyrics_configure(window: WebviewWindow, locked: bool) -> Result<(), String> {
+pub async fn floating_lyrics_configure(window: WebviewWindow, locked: bool) -> Result<(), String> {
     if window.label() != "main" {
         return Err("请从主窗口调整锁定状态".into());
     }
     let app = window.app_handle();
-    if let Some(floating) = app.get_webview_window(LYRICS) {
-        floating
-            .set_ignore_cursor_events(locked)
-            .map_err(|e| e.to_string())?;
-        floating.set_resizable(!locked).map_err(|e| e.to_string())?;
-    }
-    app.state::<FloatingLyrics>()
-        .locked
-        .store(locked, Ordering::Release);
-    if !locked && let Some(button) = app.get_webview_window(UNLOCK) {
-        button.hide().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let state = app.state::<FloatingLyrics>();
+    let _guard = state.lifecycle.lock().await;
+    state.locked.store(locked, Ordering::Release);
+    apply_lock(app).await.inspect_err(|_| fail_open(app))
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn floating_lyrics_unlock_ready(window: WebviewWindow) -> Result<(), String> {
+pub async fn floating_lyrics_unlock_ready(window: WebviewWindow) -> Result<(), String> {
     if window.label() != UNLOCK {
         return Err("无效的歌词按钮窗口".into());
     }
-    window
-        .app_handle()
-        .state::<FloatingLyrics>()
-        .ready
-        .store(true, Ordering::Release);
-    Ok(())
+    let app = window.app_handle();
+    let state = app.state::<FloatingLyrics>();
+    let _guard = state.lifecycle.lock().await;
+    validate_button(&window)?;
+    state.ready.store(true, Ordering::Release);
+    apply_lock(app).await.inspect_err(|_| fail_open(app))
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn floating_lyrics_unlock(window: WebviewWindow) -> Result<(), String> {
+pub async fn floating_lyrics_unlock(window: WebviewWindow) -> Result<(), String> {
     if window.label() != UNLOCK {
         return Err("请使用悬浮歌词解锁按钮".into());
     }
     let app = window.app_handle();
+    let state = app.state::<FloatingLyrics>();
+    let _guard = state.lifecycle.lock().await;
+    validate_button(&window)?;
+    state.locked.store(false, Ordering::Release);
+    apply_lock(app).await.inspect_err(|_| fail_open(app))?;
     app.emit_to("main", "floating-lyrics-unlock", ())
-        .map_err(|e| e.to_string())?;
-    if let Some(floating) = app.get_webview_window(LYRICS) {
-        floating
-            .set_ignore_cursor_events(false)
-            .map_err(|e| e.to_string())?;
-        floating.set_resizable(true).map_err(|e| e.to_string())?;
-    }
-    app.state::<FloatingLyrics>()
-        .locked
-        .store(false, Ordering::Release);
-    window.hide().map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) const PLUGIN_WINDOW_LABEL_PREFIX: &str = "plugin-lyrics-";

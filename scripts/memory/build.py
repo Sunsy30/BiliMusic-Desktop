@@ -8,12 +8,12 @@ assert not sp.check_output(['git','status','--porcelain','--','src-tauri'])
 env=dict(os.environ,TAURI_CONFIG='{"identifier":"app.bilimusic.m17qa","productName":"M17QA"}',
          BILIMUSIC_BUILD_NUMBER='1', TAURI_ENV_PLATFORM='darwin', CARGO_INCREMENTAL='0', CARGO_BUILD_JOBS='3')
 files={}
-def edit(name,extra,anchor='',insert=''):
+def edit(name,extra,anchor='',insert='',after=''):
     path=source/name
     old=path.read_text()
     if anchor:
         assert old.count(anchor)==1
-    new=(old.replace(anchor,insert+anchor) if anchor else old)+'\n'+extra
+    new=(old.replace(anchor,insert+anchor+after) if anchor else old)+'\n'+extra
     # Change only this test build. The distributed binary has no environment override.
     if name == 'tray_player.rs':
         timer='tokio::time::sleep(std::time::Duration::from_secs(30)).await;'
@@ -41,6 +41,9 @@ try:
             position:tauri::LogicalPosition::new(200.,20.).into(),
             size:tauri::LogicalSize::new(24.,24.).into()})
     }''')
+    edit('floating_lyrics.rs','',
+         'fn floating_lyrics_unlock_ready(window: WebviewWindow) -> Result<(), String> {',
+         after='\n    if std::env::var_os("M17_NO_ACK").is_some() { return Err("injected".into()); }')
     edit('interface/drawing_budget.rs','''pub(crate) fn probe_budget()->(usize,u64) {
         let b=budget_guard(); (b.windows.len(),b.total_bytes)
     }''')
