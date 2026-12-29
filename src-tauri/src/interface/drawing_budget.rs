@@ -295,19 +295,8 @@ pub(crate) fn page_event(
         matches!(event, tauri::webview::PageLoadEvent::Finished),
     );
     if let Some(id) = session {
-        // Document.open can replace the root without a native navigation.
-        let _ = view.eval(format!(r#"(()=>{{
-            const root=document.documentElement;
-            Object.defineProperty(window,'__BM_DOCUMENT__',{{configurable:true,get:()=>document.documentElement===root?'{id}':undefined}});
-            const close=()=>{{
-                observer.disconnect();
-                void window.__TAURI_INTERNALS__?.invoke('drawing_document_closed',{{session:'{id}'}}).catch(()=>{{}});
-            }};
-            const observer=new MutationObserver(()=>{{if(document.documentElement!==root) close()}});
-            observer.observe(document,{{childList:true}});
-            window.addEventListener('pagehide',event=>{{if(!event.persisted)close()}},{{once:true}});
-            window.dispatchEvent(new Event('bm-document-ready'));
-        }})()"#));
+        // IDs contain only the native generation and a UUID.
+        let _ = view.eval(include_str!("drawing_document.js").replace("__BM_SESSION_ID__", &id));
     }
 }
 
