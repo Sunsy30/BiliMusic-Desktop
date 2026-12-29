@@ -1,5 +1,5 @@
 import {createPortal} from 'react-dom'
-import {Children, createContext, useCallback, useContext, useState, type ComponentPropsWithoutRef, type ReactNode} from 'react'
+import {createContext, useCallback, useContext, useState, type ComponentPropsWithoutRef, type ReactNode} from 'react'
 import {ListActivity} from './useListMotion'
 import './floating-list-actions.css'
 
@@ -13,13 +13,12 @@ export function FloatingListActions({label, status, children, themeVariant}: {re
   const anchor = useCallback((node: HTMLSpanElement | null) => {
     if (node) setTarget(node.closest('.mobile-page, .app-shell, .large-shell') ?? document.body)
   }, [])
-  const actions = Children.toArray(children)
   const panel = (
     <StatusTarget.Provider value={statusTarget}>
       <ListToolbarVariant.Provider value={themeVariant}>
         <div className="floating-list-actions">
-          <div className="floating-list-action-group" data-wrap={actions.length >= 6 ? '' : undefined} role="group" aria-label={label}>
-            {actions}
+          <div className="floating-list-action-group" role="group" aria-label={label}>
+            {children}
           </div>
           <aside className="floating-list-action-status" ref={setStatusTarget} />
           {statusTarget && status && createPortal(<span role="status">{status}</span>, statusTarget)}
