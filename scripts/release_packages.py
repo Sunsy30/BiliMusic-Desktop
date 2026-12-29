@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from release_changelog import PLATFORMS, release_note_baseline, validate_note_history
+from ohos import DEFAULT_BUNDLE_NAME
 
 ANDROID_CERTIFICATE = 'fda2fb923f07c11e93f36f1bba1d1fc6036d67b382b1a64e5f22da51ec756bc2'
 ANDROID_LARGE_IDS = ('android-large', 'android-large-armv7')
@@ -253,7 +254,9 @@ def verify_native(path, platform, version, certificate, architecture='arm64', bu
             require(archive.testzip() is None, 'Corrupt HAP')
             app = json.loads(archive.read('module.json'))['app']
             major, minor, patch = map(int, version.split('.'))
-            require(app['bundleName'] == 'app.bilimusic.harmony' and app['versionName'] == version and app['versionCode'] == major * 1000000 + minor * 10000 + patch * 100 + max(build - 1, 0), 'Harmony identity/version mismatch')
+            require(app['bundleName'] == DEFAULT_BUNDLE_NAME,
+                    f"HarmonyOS release bundle name must be {DEFAULT_BUNDLE_NAME}, not {app['bundleName']!r}")
+            require(app['versionName'] == version and app['versionCode'] == major * 1000000 + minor * 10000 + patch * 100 + max(build - 1, 0), 'Harmony version mismatch')
             binary = archive.read('libs/arm64-v8a/libbilimusic_lib.so')
             require(binary[:4] == b'\x7fELF' and int.from_bytes(binary[18:20], 'little') == 183, 'Expected ARM64 Harmony binary')
             require(len(archive.read('ets/modules.abc')) > 1000, 'Harmony bytecode missing')

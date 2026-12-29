@@ -200,7 +200,11 @@ pnpm run ohos:check    # 共享 Rust 后端交叉编译检查
 pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 ```
 
-生成工程位于 `artifacts/ohos/workspace/src-tauri/gen/ohos`，HAP 位于其 `entry/build/default/outputs/default`。首次生成的是未签名包，本机官方模拟器可直接安装；真机需在 DevEco 中打开生成工程配置调试签名，脚本会保留有效的签名配置。维护者修改公共 Rust 依赖时，用 `node scripts/ohos.mjs update-lock` 更新专用锁文件，并检查四端回归与鸿蒙构建。模拟器可验证基本功能，后台调度、锁屏、蓝牙和音频焦点仍需真机验收。
+生成工程位于 `artifacts/ohos/workspace/src-tauri/gen/ohos`，HAP 位于其 `entry/build/default/outputs/default`。首次生成的是未签名包，本机官方模拟器可直接安装；真机需在 DevEco 中打开生成工程配置调试签名，脚本会保留有效的签名配置。
+
+本地源码调试默认使用应用标识 `app.bilimusic.harmony`。如果华为或 DevEco 拒绝该保留词，或需要使用自己的调试签名配置，可以在 `ohos:init`、`ohos:build` 和 `node scripts/ohos.mjs verify` 时指定同一个 `BILIMUSIC_OHOS_BUNDLE_NAME`，例如 `BILIMUSIC_OHOS_BUNDLE_NAME=com.example.bilimusicdebug pnpm run ohos:build`。该值会同步用于生成工程、清单、验证和构建报告；构建与验证必须使用相同的值，不一致时验证会报告实际值、期望值以及该环境变量。自定义值需为 7–128 个 ASCII 字母、数字、下划线和点组成的分段标识，每段以字母开头，不能包含保留词 `harmony`，也不能使用 `app.bilimusic.large` 或 `app.resonance.plugin-dev-` 开头的标识。此变量仅用于本地调试：未设置或为空时保持默认值，正式发布构建与包校验要求默认标识，检测到非默认值时会直接失败。
+
+维护者修改公共 Rust 依赖时，用 `node scripts/ohos.mjs update-lock` 更新专用锁文件，并检查四端回归与鸿蒙构建。模拟器可验证基本功能，后台调度、锁屏、蓝牙和音频焦点仍需真机验收。
 
 ## 平台说明
 

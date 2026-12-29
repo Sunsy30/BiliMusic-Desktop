@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["ohos"],
+  "summary": "鸿蒙本地调试可通过 BILIMUSIC_OHOS_BUNDLE_NAME 覆盖配置的应用标识，并阻止非默认标识进入发布流程。",
+  "detail": "默认应用标识仍为 app.bilimusic.harmony，init、build、清单生成、验证与构建报告读取同一个环境变量；非法、过长、含保留词或保留前缀的值会被拒绝，构建与验证标识不一致时明确报告。正式发布构建和 HarmonyOS 包校验仅接受默认标识，检测到调试标识时提前失败。"
+}
