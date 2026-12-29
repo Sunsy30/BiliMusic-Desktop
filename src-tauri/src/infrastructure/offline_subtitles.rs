@@ -193,7 +193,7 @@ impl SubtitleRequest {
 
     #[cfg(any(
         test,
-        target_os = "macos",
+        bm_output,
         target_os = "android",
         target_os = "ios",
         target_env = "ohos"

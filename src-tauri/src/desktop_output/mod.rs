@@ -3,6 +3,8 @@ mod advance;
 mod controls;
 mod decode;
 mod device;
+#[cfg(bm_portable)]
+mod endpoints;
 pub(crate) use controls::{active, command};
 mod owner;
 mod projection;
@@ -14,16 +16,22 @@ use tokio::sync::Mutex;
 
 pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     if std::env::var("BILIMUSIC_RUST_AUDIO").as_deref() != Ok("1")
-        || !device::available()
+        || (!cfg!(bm_portable) && !device::available())
         || std::env::var_os("BILIMUSIC_HTML_AUDIO").is_some()
     {
         return builder;
     }
-    builder.manage(Mutex::new(Service::default())).plugin(
-        tauri::plugin::Builder::<_, ()>::new("desktop-output")
-            .js_init_script("Object.defineProperty(window,'__BM_DESKTOP_OUTPUT__',{value:true})")
-            .build(),
-    )
+    let plugin = tauri::plugin::Builder::<_, ()>::new("desktop-output");
+    #[cfg(bm_portable)]
+    let plugin = plugin.setup(|app, _| endpoints::init(app));
+    let init = if cfg!(bm_portable) {
+        "Object.defineProperty(window,'__BM_ENDPOINTS__',{value:true});Object.defineProperty(window,'__BM_DESKTOP_OUTPUT__',{value:true})"
+    } else {
+        "Object.defineProperty(window,'__BM_DESKTOP_OUTPUT__',{value:true})"
+    };
+    builder
+        .manage(Mutex::new(Service::default()))
+        .plugin(plugin.js_init_script(init).build())
 }
 
 #[derive(Default)]
@@ -263,10 +271,19 @@ impl Service {
             return Err("播放授权已过期".into());
         }
         self.pause_if_due(owner::now(), false);
+        #[cfg(bm_portable)]
+        if endpoints::lost() {
+            self.paused = true;
+            self.queued_steps = 0;
+        }
         let playing = self.may_output(request["action"].as_str().unwrap_or_default());
         let mut value = self
             .output
             .run(request, playing, self.exchange_id, eligible)?;
+        #[cfg(bm_portable)]
+        if endpoints::lost() {
+            value["error"] = json!("指定输出设备已断开，请在播放设置中切换设备");
+        }
         if let Some(exchange) = value["exchange"].as_str() {
             self.finish_swap(app, exchange == "accepted");
         }
@@ -373,6 +390,16 @@ async fn watch(app: AppHandle, mut session: String) {
             let _ = service.stop(&app).await;
             return;
         }
+        #[cfg(bm_portable)]
+        if service.output.failed_stream() && endpoints::pinned() && !service.paused {
+            endpoints::interrupt();
+        }
+        #[cfg(bm_portable)]
+        if endpoints::lost() && !service.paused {
+            service.paused = true;
+            service.queued_steps = 0;
+            let _ = service.update(&app, &json!({"action":"pause"})).await;
+        }
         if service.pause_if_due(owner::now(), false) {
             let _ = service.update(&app, &json!({"action":"pause"})).await;
             continue;
@@ -477,6 +504,17 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
     }
+    #[cfg(bm_portable)]
+    if action == "endpoints" {
+        return endpoints::command(&app, &request);
+    }
+    #[cfg(bm_portable)]
+    if matches!(action, "resume" | "resume-user" | "play" | "supports")
+        && endpoints::pinned()
+        && !device::available()
+    {
+        return Err("指定输出设备已断开，请在播放设置中切换设备".into());
+    }
     if s.consume_early_setting(&request) {
         return Ok(Value::Null);
     }
@@ -497,6 +535,10 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             let db = app.state::<crate::infrastructure::database::Database>();
             let c = db.0.lock().map_err(|_| "数据库正忙")?;
             let unsupported:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM local_audio WHERE track_id IN (SELECT value FROM json_each(?1)) AND (lower(path) LIKE '%.ogg' OR lower(path) LIKE '%.opus'))",[request["locals"].to_string()],|r|r.get(0)).map_err(|e|e.to_string())?;
+            #[cfg(bm_portable)]
+            if unsupported && endpoints::pinned() {
+                return Err("当前格式需网页音频，请先切换为跟随系统".into());
+            }
             return Ok(json!(!unsupported));
         }
         "queue" => {
@@ -723,6 +765,7 @@ async fn park_requires_current_owner_complete_mirror_and_consumable_audio() {
     assert!(!s.can_park(&r, "w"));
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn installed(app: &AppHandle) -> bool {
     app.try_state::<Mutex<Service>>().is_some()
 }

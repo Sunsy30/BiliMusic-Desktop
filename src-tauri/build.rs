@@ -27,6 +27,17 @@ fn javascript_modules() {
     );
 }
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(bm_output)");
+    println!("cargo:rustc-check-cfg=cfg(bm_portable)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let portable = os == "windows" && std::env::var_os("CARGO_FEATURE_ENDPOINT_LAB").is_some();
+    if portable {
+        println!("cargo:rustc-cfg=bm_portable");
+    }
+    if portable || os == "macos" {
+        println!("cargo:rustc-cfg=bm_output");
+    }
+
     mac_output();
     javascript_modules();
     // The scaled decoder must fit the existing APK size gate. Both Android

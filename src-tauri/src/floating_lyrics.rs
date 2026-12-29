@@ -653,7 +653,7 @@ mod packet_tests {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(bm_output, test))]
 fn merge_driver(stored: &mut Value, frame: &Value) -> Result<Option<Value>, String> {
     if frame["clockOnly"] == true
         || frame["id"] != stored["id"]
@@ -752,7 +752,7 @@ pub fn floating_lyrics_update(
     if frame.to_string().len() > 1_000_000 {
         return Err("歌词内容过长".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     if crate::desktop_output::active() {
         let mut stored = state.frame.lock().unwrap();
         if stored["driver"].is_string() {
@@ -924,7 +924,7 @@ pub fn floating_lyrics_control(window: WebviewWindow, action: String) -> Result<
     if !["toggle", "previous", "next"].contains(&action.as_str()) {
         return Err("不支持的播放操作".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     if crate::desktop_output::command(window.app_handle(), &action, 0.) {
         return Ok(());
     }
@@ -1283,7 +1283,7 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(bm_output)]
 pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&Value>) {
     use serde_json::json;
     let state = app.state::<FloatingLyrics>();

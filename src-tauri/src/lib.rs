@@ -7,7 +7,7 @@ mod android_playback;
 mod bindings;
 #[cfg(desktop)]
 mod desktop_media;
-#[cfg(target_os = "macos")]
+#[cfg(bm_output)]
 mod desktop_output;
 mod domain;
 #[cfg(desktop)]
@@ -25,7 +25,7 @@ mod native_playback;
 mod ohos_playback;
 #[cfg(any(
     target_os = "ios",
-    target_os = "macos",
+    bm_output,
     target_os = "android",
     target_env = "ohos",
     test
@@ -104,7 +104,7 @@ pub fn run() {
     });
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     let builder = builder.on_web_content_process_terminate(interface::drawing_budget::terminated);
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     let builder = desktop_output::install(builder);
     let builder = builder
         .manage(infrastructure::update_install::UpdateState::default())

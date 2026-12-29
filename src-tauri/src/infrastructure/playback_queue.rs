@@ -102,7 +102,7 @@ pub(crate) fn read_range(
 
 // Only a binding may be filled in place by a native resolver. A structural
 // edit invalidates positional hints, even if every song id stayed the same.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(bm_output, test))]
 pub(crate) fn binding_changes(c: &Connection, request: &Value) -> rusqlite::Result<Value> {
     let session = account_session(c)?;
     let known = request["known"]

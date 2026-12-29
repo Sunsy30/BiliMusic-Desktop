@@ -30,7 +30,7 @@ mod occurrence;
     target_os = "android",
     target_os = "ios",
     target_env = "ohos",
-    target_os = "macos"
+    bm_output
 ))]
 pub fn save_position(
     app: &tauri::AppHandle,
@@ -428,13 +428,17 @@ async fn resolve_inner(
         trace.event.bvid = track["source"]["bvid"].as_str().map(str::to_owned);
         trace.event.cid = track["source"]["cid"].as_u64();
     }
-    trace.event.engine = Some(if cfg!(target_os = "android") {
-        Engine::AndroidExoplayer
-    } else if cfg!(any(target_os = "ios", target_os = "macos")) {
-        Engine::AvPlayer
+    trace.event.engine = if cfg!(bm_portable) {
+        None
     } else {
-        Engine::OhosAvplayer
-    });
+        Some(if cfg!(target_os = "android") {
+            Engine::AndroidExoplayer
+        } else if cfg!(any(target_os = "ios", target_os = "macos")) {
+            Engine::AvPlayer
+        } else {
+            Engine::OhosAvplayer
+        })
+    };
     trace.event.initial_code = payload["initialErrorCode"].as_str().map(str::to_owned);
     if track["importedEntry"].is_object() {
         trace.event.origin = Some(Source::Imported);

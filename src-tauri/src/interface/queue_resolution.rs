@@ -421,13 +421,13 @@ async fn resolve_active(job: Lookup<'_>) -> Result<Value, CommandError> {
 }
 // A resolved native candidate can outlive the provider call. Keep both
 // existing revocation generations until handoff, including during a sleep.
-#[cfg(target_os = "macos")]
+#[cfg(bm_output)]
 #[derive(Clone)]
 pub(crate) struct ResolutionFence {
     authority: tokio::sync::watch::Receiver<()>,
     host: tokio::sync::watch::Receiver<u64>,
 }
-#[cfg(target_os = "macos")]
+#[cfg(bm_output)]
 impl ResolutionFence {
     pub(crate) fn capture(app: &AppHandle) -> Self {
         Self {
@@ -439,7 +439,7 @@ impl ResolutionFence {
         self.authority.has_changed().unwrap_or(true) || self.host.has_changed().unwrap_or(true)
     }
 }
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, bm_output))]
 #[test]
 fn prepared_provider_result_expires_on_revocation_or_restart() {
     let (grants, authority) = tokio::sync::watch::channel(());
