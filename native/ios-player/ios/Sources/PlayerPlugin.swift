@@ -1477,6 +1477,7 @@ class PlayerPlugin: Plugin {
         didFinishTrack = false
         let target = max(0, min(seconds, state.duration > 0 ? state.duration : seconds))
         seekRevision += 1
+        listeningActive = false
         seekPending = true
         playbackRecovery.completedSeek(true)
         hasMediaAdvanced = false
@@ -1677,7 +1678,7 @@ class PlayerPlugin: Plugin {
         }
         listeningID = state.id
         listeningAccount = playbackAccount
-        listeningActive = player.timeControlStatus == .playing
+        listeningActive = !seekPending && !initialSeekPending && player.timeControlStatus == .playing
     }
 
     private func savePosition(force: Bool = false, completed: Bool = false, observed: Bool = false) {

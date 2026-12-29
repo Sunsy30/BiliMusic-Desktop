@@ -7,7 +7,7 @@ import {entries, scenarios} from './fixtures/ui-plugin/content.mjs'
 const output = await build({
   stdin: {
     contents:
-      "export * from './src/features/player/playerStore'; export {saveTrackTrim,saveSelectedTrims,setTrackTrimScope} from './src/services/trackTrim'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
+      "export * from './src/features/player/playerStore';export * from './src/features/player/listeningStatistics'; export {saveTrackTrim,saveSelectedTrims,setTrackTrimScope} from './src/services/trackTrim'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
     resolveDir: process.cwd()
   },
   bundle: true,
@@ -27,13 +27,13 @@ const output = await build({
       name: 'desktop-boundary',
       setup(builder) {
         builder.onResolve({filter: /services\/desktopApi$/}, () => ({path: 'desktop-api', namespace: 'test'}))
-        builder.onResolve({filter: /^@tauri-apps\/api\/core$/}, args => (/(?:^|[\\/])playbackPosition\.ts$/.test(args.importer) ? {path: 'position-api', namespace: 'test'} : undefined))
+        builder.onResolve({filter: /^@tauri-apps\/api\/core$/}, args => (/(?:^|[\\/])(?:playbackPosition|listeningStatistics)\.ts$/.test(args.importer) ? {path: 'position-api', namespace: 'test'} : undefined))
         builder.onLoad({filter: /.*/, namespace: 'test'}, ({path}) => ({
           contents:
             path === 'position-api'
               ? `
       export const isTauri = () => true;
-      export const invoke = async (command,args) => command === 'account_session' ? 'scope'
+      export const invoke = async (command,args) => command==='listening_record' ? globalThis.testApi.samples.push(args) : command === 'account_session' ? 'scope'
         : command === 'playback_checkpoint' ? globalThis.testApi.readCheckpoint?.(args) ?? null
         : args.seconds === undefined ? globalThis.testApi.readPosition ? globalThis.testApi.readPosition(args.trackId) : globalThis.testApi.positions.get(args.trackId) || 0 : globalThis.testApi.writes.push(args);
     `
@@ -1952,4 +1952,36 @@ test('local library rows restore, skip offline and keep the original queue witho
   )
   listeners.pagehide()
   assert.deepEqual(globalThis.testApi.writes, [])
+})
+
+test('R76 real player seek only, no output', async () => {
+  const {store, module, audio} = setup()
+  const orig = performance.now.bind(performance)
+  testApi.samples = []
+  await store.getState().play(track('1'))
+  let now = 0,
+    tick
+  window.setInterval = cb => {
+    tick = cb
+    return 1
+  }
+  window.clearInterval = () => {}
+  window.removeEventListener = () => {}
+  performance.now = () => now
+  const stop = module.startListeningStatistics()
+  await new Promise(setImmediate)
+  try {
+    assert.equal(store.getState().status, 'playing')
+    assert.equal(store.getState().rate, 1)
+    assert.equal(audio[0].currentTime, 0)
+    now = 999
+    store.getState().seek(1)
+    now = 1000
+    tick()
+    stop()
+
+    assert.equal(testApi.samples.length, 0)
+  } finally {
+    performance.now = orig
+  }
 })

@@ -1,3 +1,4 @@
+import {beforeListeningSeek} from './listeningSeek'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import {configureQueueIdGenerator, readyTracks, type EntryQueue, type PluginSourceBinding} from '../../domain/playbackQueue'
 import {EntryPlayer, type QueueSourceAdapter} from './entryPlayer'
@@ -1657,6 +1658,7 @@ export const usePlayerStore = create<PlayerState>()(
             if (valid()) nativeError(error)
           })
         else if (audio && loadedTrackId !== null && loadedTrackId === state.current?.id) {
+          beforeListeningSeek(target)
           desktopSeek = {revision: desktopSeekRevision, target}
           audio.currentTime = target
         } else if (state.current && state.status !== 'resolving') unloadedDesktopSeek = {trackId: state.current.id, seconds: target}

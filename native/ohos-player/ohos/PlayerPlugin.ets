@@ -1318,8 +1318,8 @@ export class PlayerPlugin {
       // Ignore seeks and large scheduling gaps; listening time never counts a jump.
       if (elapsed <= 5 && advanced <= elapsed + 0.5) this.listeningSeconds += Math.min(advanced, elapsed);
     } else {
+      // A pause, buffer or seek breaks sampling, not the logical play.
       this.flushListening(this.previousAccount, this.previousId, now);
-      this.sessionId = util.generateRandomUUID(true);
     }
     this.previousAccount = accountSession; this.previousId = this.id; this.previousPosition = position; this.previousAt = now;
     if (flush || this.listeningSeconds >= 15) this.flushListening(accountSession, this.id, now);
