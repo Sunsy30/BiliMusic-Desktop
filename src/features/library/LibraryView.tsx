@@ -195,7 +195,11 @@ export function LibraryView({
   }
   useListReveal(grid, loadingTracks, visibleTracks.length > 0, active)
   const selection = useTrackSelection(visibleTracks)
-  useEffect(() => {
+  const lastScope = useRef(scope)
+  useLayoutEffect(() => {
+    if (lastScope.current === scope) return
+    lastScope.current = scope
+    setReplaceTrack(undefined)
     scrollAnchor.current = undefined
     pendingScroll.current = undefined
     selection.exit()
@@ -219,6 +223,7 @@ export function LibraryView({
   }, [trackRows, client, active])
   const refresh = () => Promise.all([client.invalidateQueries({queryKey: accountQueryKey('library')}), client.invalidateQueries({queryKey: accountQueryKey('playlists')}), client.invalidateQueries({queryKey: accountQueryKey('home-recent')})])
   const organizer = useOrganizer(editable && !filter.trim() ? visibleTracks.map(track => ({id: track.id, name: playlistTrackTitle(track)})) : [], '整理曲目', {
+    scope,
     themeVariant: 'toolbar',
     expected: trackRows?.map(track => track.id),
     saveOrder: async (expected, ordered) => {
@@ -232,10 +237,6 @@ export function LibraryView({
   const playingIndex = playlist ? displayTracks.findIndex(track => track.id === currentId) : -1
   const locateCurrent = useLocateCurrentRow(grid, Boolean(playlist) && active, playingIndex >= 0 ? currentId : undefined)
   const duplicates = usePlaylistDuplicateNotice(editable && active ? playlist!.id : undefined, trackRows ?? [])
-  useEffect(() => {
-    organizer.cancel()
-    setReplaceTrack(undefined)
-  }, [playlist?.id])
   const replaced = (snapshot: ImportedEntriesSnapshot) => {
     const epoch = accountEpoch(),
       entryId = replacement?.entryId

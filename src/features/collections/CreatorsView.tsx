@@ -23,7 +23,7 @@ import {commandErrorMessage, getVideoParts} from '../../services/desktopApi'
 import {creatorVideoRow} from '../../services/mediaSources'
 import {seasonPlaybackQueue} from '../player/playerStore'
 import {toTrack} from '../../services/collectionTrack'
-import {stageVisit, type StageRestore} from '../../shared/stageRestore'
+import {stageVisit, useStageState, type StageRestore} from '../../shared/stageRestore'
 import {VideoPartsList} from '../library/VideoPartsList'
 import {useSeasonCover} from '../../shared/useSeasonCover'
 import {Artwork} from '../../shared/Artwork'
@@ -52,11 +52,18 @@ type CreatorCatalog = {
     items_lists?: {page?: {total?: number}; seasons_list?: {meta: CreatorSeasonMeta}[]}
   }
 }
-function CreatorSeasonRow({collection, count, onOpen}: {readonly collection: Collection; readonly count: number; readonly onOpen?: OpenCollection}) {
+function CreatorSeasonRow({collection, count, onOpen, visit}: {readonly visit?: StageRestore; readonly collection: Collection; readonly count: number; readonly onOpen?: OpenCollection}) {
   const image = useSeasonCover(collection.bvid, collection.coverUrl)
+  const focusId = 'creator-' + collection.bvid
+  const row = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (visit?.focus !== focusId) return
+    visit.save({focus: undefined})
+    if (document.activeElement === document.body) row.current?.querySelector('button')?.focus({preventScroll: true})
+  }, [focusId, visit])
   return (
-    <div className="video-result-card">
-      <VideoResultRow title={collection.title} coverUrl={image.cover} coverRef={image.ref} count={count} countUnit="个视频" onClick={() => onOpen?.(collection)} />
+    <div ref={row} className="video-result-card">
+      <VideoResultRow focusId={focusId} title={collection.title} coverUrl={image.cover} coverRef={image.ref} count={count} countUnit="个视频" onClick={() => onOpen?.(collection)} />
     </div>
   )
 }
@@ -292,7 +299,7 @@ const creatorTabs = [
   {id: 'seasons', label: '合集'}
 ] as const
 
-export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonly item: Collection; readonly onOpen?: OpenCollection; readonly searchQuery?: string; readonly active?: boolean}) {
+export function CreatorPage({item, onOpen, searchQuery, visit, active = true}: {readonly visit?: StageRestore; readonly item: Collection; readonly onOpen?: OpenCollection; readonly searchQuery?: string; readonly active?: boolean}) {
   const mid = Number(item.bvid.slice(3))
   const profile = useQuery({
     queryKey: ['creator-profile', item.bvid],
@@ -315,7 +322,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
     }
   }, [active, item.bvid])
 
-  const [localSearch, setLocalSearch] = useState('')
+  const [localSearch, setLocalSearch] = useStageState(visit, 'creatorSearch', () => '')
   const inputQuery = (searchQuery ?? localSearch).trim()
   const [keyword, setKeyword] = useState(inputQuery)
   const settling = inputQuery !== keyword
@@ -323,9 +330,9 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
     const timer = window.setTimeout(() => setKeyword(inputQuery), inputQuery ? 300 : 0)
     return () => window.clearTimeout(timer)
   }, [inputQuery])
-  const [tab, setTab] = useState<'videos' | 'seasons'>('videos')
+  const [tab, setTab] = useStageState(visit, 'creatorTab', () => 'videos')
   const activeTab = inputQuery ? 'videos' : tab
-  const [order, setOrder] = useState<CreatorVideoOrder>('pubdate')
+  const [order, setOrder] = useStageState(visit, 'creatorOrder', () => 'pubdate')
   const client = useQueryClient()
   const videoKey = (sort: CreatorVideoOrder) => accountQueryKey('creator-catalog', mid, 'videos', keyword, sort)
   const epoch = accountEpoch()
@@ -425,6 +432,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
       <VideoPartsList
         stickyToolbar
         videoCollection
+        visit={visit}
         totalCount={totalVideos}
         locateCurrent
         tracks={settling ? [] : queue}
@@ -438,6 +446,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
             order={order}
             onChange={sort => {
               resetCreatorVideoPages(client, videoKey(sort))
+              visit?.save({videoPosition: undefined})
               setOrder(sort)
             }}
           />
@@ -481,12 +490,12 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
           {commandErrorMessage(seasonResult.error)}
         </p>
       )}
-      <WindowedRows rowGroup rows={seasons} container={seasonList} className="video-result-layout video-result-list" estimate={104} identity={season => String(season.meta.season_id)}>
+      <WindowedRows initialPosition={visit?.seasonPosition} onPositionChange={visit ? seasonPosition => visit.save({seasonPosition}) : undefined} rowGroup rows={seasons} container={seasonList} className="video-result-layout video-result-list" estimate={104} identity={season => String(season.meta.season_id)}>
         {(season, _index, measure) => {
           const collection = {bvid: `season:${mid}:${season.meta.season_id}`, folderId: '', title: season.meta.name, coverUrl: season.meta.cover, uploaderName: item.title}
           return (
             <div {...measure}>
-              <CreatorSeasonRow collection={collection} count={season.meta.total} onOpen={onOpen} key={collection.bvid} />
+              <CreatorSeasonRow visit={visit} collection={collection} count={season.meta.total} onOpen={onOpen} key={collection.bvid} />
             </div>
           )
         }}

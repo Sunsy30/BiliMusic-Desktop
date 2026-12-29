@@ -49,10 +49,11 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
     cancel()
   }, [scope])
   useEffect(() => {
+    // Activity disconnects effects while a covered draft remains mounted.
+    // Keep its token until cancellation, scope change or a completed save.
+    if (operation.current && operation.current.epoch !== accountEpoch()) cancel()
     window.addEventListener('bilimusic-account-changing', cancel)
     return () => {
-      operation.current = undefined
-      saving.current = false
       drag.current?.finish()
       window.removeEventListener('bilimusic-account-changing', cancel)
     }

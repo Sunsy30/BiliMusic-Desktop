@@ -1051,6 +1051,7 @@
       "src/shared/ListBackToTop.tsx": "overlay",
       "src/shared/ListSearch.tsx": "component",
       "src/shared/ListSkeleton.tsx": "component",
+      "src/shared/StageContent.tsx": "component",
       "src/shared/WindowedRows.tsx": "component",
       "src/shared/ListSort.tsx": "component",
       "src/shared/LoadMore.tsx": "component",

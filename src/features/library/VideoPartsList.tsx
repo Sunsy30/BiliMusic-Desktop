@@ -121,7 +121,8 @@ export function VideoPartsList({
     onCurrentPart(true)
     return () => onCurrentPart(false)
   }, [onCurrentPart, hasCurrentPart])
-  useLocateCurrentRow(rows, locateCurrent, activeTrack?.id)
+  const positionVisit = videoCollection && queueSource?.creatorMid ? visit : undefined
+  useLocateCurrentRow(rows, locateCurrent && !positionVisit?.videoPosition, activeTrack?.id)
   const byId = useMemo(() => new Map(playbackTracks.map(track => [track.id, track])), [playbackTracks])
   const include = (part: Track) => !scope || manage || !trackHidden(part, scope, rules)
   const groups = useMemo(() => (videoCollection ? groupVideoParts(playbackTracks) : undefined), [videoCollection, playbackTracks])
@@ -221,7 +222,16 @@ export function VideoPartsList({
       </TrackSelectionToolbar>
       {listHeader}
       {tracks.length > 0 && !visibleTracks.length && <p className="batch-message">{scope && rawVisible.length ? '内容已隐藏，可在管理隐藏中恢复。' : '没有匹配的内容'}</p>}
-      <WindowedRows rows={visibleTracks} identity={track => track.id} container={rows} rowGroup={!videoCollection} className={videoCollection ? 'video-result-list' : 'parts-rows'} estimate={videoCollection ? 100 : 60}>
+      <WindowedRows
+        initialPosition={positionVisit?.videoPosition}
+        onPositionChange={positionVisit ? videoPosition => positionVisit.save({videoPosition}) : undefined}
+        rows={visibleTracks}
+        identity={track => track.id}
+        container={rows}
+        rowGroup={!videoCollection}
+        className={videoCollection ? 'video-result-list' : 'parts-rows'}
+        estimate={videoCollection ? 100 : 60}
+      >
         {(track, _index, measure) => (
           <div {...measure}>
             <VideoPartsRow

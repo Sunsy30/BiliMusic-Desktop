@@ -10,6 +10,11 @@ type Snapshot = {
   choosing?: boolean
   choices?: Map<string, Track[] | null>
   focus?: string
+  creatorTab?: 'videos' | 'seasons'
+  creatorOrder?: import('../domain/bilibili').CreatorVideoOrder
+  creatorSearch?: string
+  seasonPosition?: import('./WindowedRows').WindowedPosition
+  videoPosition?: import('./WindowedRows').WindowedPosition
 }
 export type StageRestore = Snapshot & {save: (change: Partial<Snapshot>) => void}
 export function stageVisit(): StageRestore {

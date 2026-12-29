@@ -4,6 +4,7 @@ import {listPlaceholderDelay, listRevealDelay} from './listLoadingTiming'
 import {accountEpoch} from '../services/accountScope'
 
 export const ListActivity = createContext(true)
+export const StageVisible = createContext(true)
 
 export function useListDataDuringNavigation<T>(data: T | undefined, scope: unknown, paceLoading = true, active = true) {
   const pageActive = useContext(ListActivity) && active

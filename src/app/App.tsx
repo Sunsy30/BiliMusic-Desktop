@@ -24,9 +24,10 @@ import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualL
 import type {VisualHostCallbacks} from '../features/visual/controlRegistry'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
-import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
+import {StageContent} from '../shared/StageContent'
+import {useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
 import {WindowedRows} from '../shared/WindowedRows'
-import {captureStagePreview, mountStagePreview} from './stageBackPreview'
+import {captureStagePreview, bindStagePreview} from './stageBackPreview'
 import {focusSearch} from '../shared/focusSearch'
 import {offlineUnavailable, useOfflinePlayback} from '../features/player/offlinePlayback'
 import {useUpdateStore} from '../services/updates'
@@ -57,6 +58,7 @@ import {FeedbackProvider} from '../features/settings/FeedbackSettings'
 import {hydrateVisibleTracks} from '../features/sync/librarySync'
 import {LyricsBackdrop} from '../features/lyrics/LyricsBackdrop'
 import {setImmersiveWindow} from '../services/immersiveWindow'
+import {stageVisit, type StageRestore} from '../shared/stageRestore'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent} from 'react'
 import {useVisibilityRules} from '../services/contentVisibility'
 import {currentDisplayVersion} from '../shared/version'
@@ -165,7 +167,7 @@ function RetainedStagePage({active, className = '', swipe, children}: {readonly 
   }, [active])
   return (
     <div className={`stage-scroll ${className}`} hidden={!active} data-main-swipe={(active && swipe) || undefined}>
-      {(active || visited.current) && <ListActivity.Provider value={active}>{children}</ListActivity.Provider>}
+      {(active || visited.current) && <StageContent active={active}>{children}</StageContent>}
     </div>
   )
 }
@@ -204,7 +206,8 @@ export function App() {
   const settingsScroll = useRef<HTMLDivElement>(null)
   const pluginScroll = useRef<HTMLDivElement>(null)
   const stagePreview = () => (isMobile ? captureStagePreview(stageFrame.current) : undefined)
-  const collectionHistory = useRef<{item: Collection | null; scroll: number; lyrics: boolean; search: string; preview?: ReturnType<typeof captureStagePreview>}[]>([])
+  const [visit, setVisit] = useState<StageRestore>(stageVisit)
+  const collectionHistory = useRef<{visit?: StageRestore; item: Collection | null; scroll: number; lyrics: boolean; search: string; preview?: ReturnType<typeof captureStagePreview>}[]>([])
   const libraryReturn = useRef<{nav: string; preview?: ReturnType<typeof captureStagePreview>} | null>(null)
   const pendingCollectionScroll = useRef<number | undefined>(undefined)
   const cancelCollectionScroll = useRef<(() => void) | undefined>(undefined)
@@ -245,12 +248,16 @@ export function App() {
   const openCollection = (item: Collection, origin?: 'lyrics' | 'collection', resume?: CollectionResumeRequest) => {
     const scroll = activeStageScroll()?.scrollTop || 0
     if (origin) {
-      collectionHistory.current.push({item: selectedCollection, scroll, lyrics: origin === 'lyrics', search: collectionSearch, preview: stagePreview()})
+      const focused = document.activeElement
+      const focus = focused && contentScroll.current?.contains(focused) ? (focused.getAttribute('data-focus') ?? focused.getAttribute('aria-label') ?? undefined) : undefined
+      visit.save({focus})
+      collectionHistory.current.push({visit, item: selectedCollection, scroll, lyrics: origin === 'lyrics', search: collectionSearch, preview: stagePreview()})
     } else {
       collectionHistory.current = [{item: null, scroll: collectionHistory.current[0]?.scroll ?? scroll, lyrics: false, search: collectionSearch, preview: collectionHistory.current[0]?.preview ?? stagePreview()}]
     }
     navigateStage('push', () => {
       if (origin === 'lyrics') setLyricsOpen(false)
+      setVisit(stageVisit())
       setSelectedCollection(item)
       setCollectionResume(resume)
       setCollectionSearch('')
@@ -260,13 +267,31 @@ export function App() {
   const closeCollection = () => {
     const origin = collectionHistory.current.pop()
     navigateStage('back', () => {
+      setVisit(origin?.visit ?? stageVisit())
       setSelectedCollection(origin?.item ?? null)
       setCollectionResume(undefined)
       setCollectionSearch(origin?.search ?? '')
       if (origin?.lyrics && usePlayerStore.getState().current) setLyricsOpen(true)
-      scrollCollection(origin?.scroll ?? 0)
+      // Do not let the pixel-based resize observer overwrite a restored
+      // virtual row anchor when the creator catalog arrives asynchronously.
+      const returning = origin?.visit
+      const position = returning?.creatorTab === 'seasons' && !(origin?.search || returning.creatorSearch) ? returning.seasonPosition : returning?.videoPosition
+      if (position) cancelCollectionScroll.current?.()
+      else scrollCollection(origin?.scroll ?? 0)
     })
   }
+  useLayoutEffect(() => {
+    const focus = visit.focus
+    if (!focus) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        const key = CSS.escape(focus)
+        contentScroll.current?.querySelector<HTMLElement>(`[data-focus="${key}"],[aria-label="${key}"]`)?.focus({preventScroll: true})
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [visit, selectedCollection])
   useEffect(() => {
     const clear = () => {
       resetCollection()
@@ -277,6 +302,9 @@ export function App() {
       setLyricsOpen(false)
       libraryReturn.current = null
       searchReturn.current = undefined
+      setVisit(stageVisit())
+      extensionsReturn.current = undefined
+      pluginListReturn.current = undefined
     }
     window.addEventListener('bilimusic-account-changing', clear)
     return () => window.removeEventListener('bilimusic-account-changing', clear)
@@ -506,7 +534,7 @@ export function App() {
   const backPreview =
     selectedCollection && !embeddedActive ? collectionHistory.current.at(-1)?.preview : libraryDetail ? libraryReturn.current?.preview : extensionsActive ? (pluginId ? pluginListReturn.current?.preview : extensionsReturn.current?.preview) : searchActive && submittedQuery ? searchReturn.current : undefined
   useLayoutEffect(() => {
-    if (previewHost.current) mountStagePreview(previewHost.current, backPreview)
+    if (previewHost.current) return bindStagePreview(previewHost.current, backPreview)
   }, [backPreview])
   usePageMotion(isMobile ? stageFrame : extensionsActive ? pluginScroll : searchActive ? searchScroll : contentScroll, pageKey, pageDepth, isMobile, undefined, pageDepth > 0 && !embeddedActive)
   useLayoutEffect(() => {
@@ -947,6 +975,17 @@ export function App() {
   }, [lyricsOpen, importOpen, searchFocused, libraryDetail, selectedCollection, submittedQuery, activeNav, settingsActive, extensionsActive, pluginId, miniMode, embeddedActive])
 
   const browseInert = lyricsPresent
+  // Leave the outgoing surface in place throughout the opening animation.
+  const [covered, setCovered] = useState(false)
+  useLayoutEffect(() => {
+    if (!lyricsOpen) {
+      setCovered(false)
+      return
+    }
+    const timer = setTimeout(() => setCovered(true), 320)
+    return () => clearTimeout(timer)
+  }, [lyricsOpen])
+  const stageVisible = !miniMode && !(lyricsOpen && lyricsPresent && covered)
   const wideTabletDock = tabletPlayer && !compactPlayer
   const layoutCallbacks = {
     onBack: () => setLyricsOpen(false),
@@ -1544,29 +1583,21 @@ export function App() {
             <StandardOutlet searchSlot={searchSlot} current={embeddedActive && embeddedView?.standard ? embeddedView.view : undefined} />
             {embeddedActive && embeddedView && !embeddedView.standard && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} sidePanel={!isMobile && queuePresent ? queuePanel : undefined} blocked={miniMode || lyricsPresent || (isMobile && queuePresent)} />}
             <div className="stage-scroll" ref={searchScroll} hidden={!searchActive}>
-              <ListActivity.Provider value={searchActive}>
+              <StageContent active={stageVisible && searchActive}>
                 {!hasExploreSlots ? !submittedQuery && <SimpleSearchLanding onSearch={runSearch} /> : <ExploreLanding active={exploreLandingActive} history={searchHistory} onClearHistory={clearHistory} clearingHistory={clearingHistory} onSearch={runSearch} />}
                 {submittedQuery && <SearchView key={submittedQuery} query={submittedQuery} active={searchActive} onCollectionOpen={openCollection} />}
-              </ListActivity.Provider>
+              </StageContent>
             </div>
             <div className="stage-scroll" ref={contentScroll} hidden={!detailActive}>
-              {[...new Map([...collectionHistory.current.map(entry => entry.item), selectedCollection].filter((item): item is Collection => Boolean(item)).map(item => [item.bvid, item])).values()].map(item => (
-                <div key={item.bvid} className="collection-route" hidden={item.bvid !== selectedCollection?.bvid}>
-                  <ListActivity.Provider value={detailActive && item.bvid === selectedCollection?.bvid}>
-                    <CollectionDetail
-                      item={item}
-                      onBack={closeCollection}
-                      hideBack
-                      active={item.bvid === selectedCollection?.bvid}
-                      resumeRequest={item.bvid === selectedCollection?.bvid ? collectionResume : undefined}
-                      searchQuery={item.bvid === selectedCollection?.bvid ? collectionSearch : collectionHistory.current.find(entry => entry.item?.bvid === item.bvid)?.search}
-                      onOpenCollection={(item, resume) => openCollection(item, 'collection', resume)}
-                    />
-                  </ListActivity.Provider>
+              {selectedCollection && (
+                <div key={selectedCollection.bvid} className="collection-route">
+                  <StageContent active={stageVisible && detailActive}>
+                    <CollectionDetail item={selectedCollection} visit={visit} onBack={closeCollection} hideBack active={stageVisible && detailActive} resumeRequest={collectionResume} searchQuery={collectionSearch} onOpenCollection={(item, resume) => openCollection(item, 'collection', resume)} />
+                  </StageContent>
                 </div>
-              ))}
+              )}
               <div hidden={Boolean(selectedCollection)}>
-                <ListActivity.Provider value={detailActive && !selectedCollection}>
+                <StageContent active={stageVisible && detailActive && !selectedCollection}>
                   {activeCreatorFolder !== undefined ? (
                     <CreatorsView key={activeCreatorFolder} followed folderId={activeCreatorFolder} onOpen={openCollection} onOpenFolder={openCreatorFolder} onFolderRemoved={closeLibraryPage} />
                   ) : activeFolder !== undefined ? (
@@ -1593,10 +1624,10 @@ export function App() {
                   ) : (
                     libraryDetail && <ListSkeleton label="正在读取歌单" />
                   )}
-                </ListActivity.Provider>
+                </StageContent>
               </div>
             </div>
-            <RetainedStagePage key={`home:${pageAccount}`} active={homeActive} swipe>
+            <RetainedStagePage key={`home:${pageAccount}`} active={stageVisible && homeActive} swipe>
               <section className="hero" data-material-role="surface" data-surface="featured" data-theme-part="card" data-theme-variant="featured">
                 {currentCover && (
                   <div className="hero-ambient" aria-hidden="true">
@@ -1761,22 +1792,26 @@ export function App() {
               )}
             </RetainedStagePage>
             {!compact && (
-              <RetainedStagePage key={`hub:${pageAccount}`} active={hubActive} swipe>
+              <RetainedStagePage key={`hub:${pageAccount}`} active={stageVisible && hubActive} swipe>
                 {hub}
               </RetainedStagePage>
             )}
-            <RetainedStagePage key={`music:${pageAccount}`} active={musicActive} className={isMobile ? 'library-stage-pager' : undefined}>
+            <RetainedStagePage key={`music:${pageAccount}`} active={stageVisible && musicActive} className={isMobile ? 'library-stage-pager' : undefined}>
               <MusicLibraryView tab={libraryTab} onTabChange={setLibraryTab} fill={isMobile} active={musicActive} />
             </RetainedStagePage>
-            <RetainedStagePage key={`creators:${pageAccount}`} active={creatorsActive}>
+            <RetainedStagePage key={`creators:${pageAccount}`} active={stageVisible && creatorsActive}>
               <CreatorsView followed onOpen={openCollection} onOpenFolder={openCreatorFolder} />
             </RetainedStagePage>
             <div className="stage-scroll" ref={settingsScroll} hidden={!settingsActive}>
-              {settingsRetained && <MyView loginRequested={feedbackLoginRequested} onOpenExtensions={() => openExtensions()} onOpenPluginSettings={() => openExtensions('插件设置')} />}
+              {settingsRetained && (
+                <StageContent active={settingsActive && stageVisible}>
+                  <MyView loginRequested={feedbackLoginRequested} onOpenExtensions={() => openExtensions()} onOpenPluginSettings={() => openExtensions('插件设置')} />
+                </StageContent>
+              )}
             </div>
             {extensionsSelected && (
               <div className={pluginId ? 'stage-scroll plugin-detail-stage' : 'stage-scroll'} ref={pluginScroll} hidden={!extensionsActive}>
-                {activeNav === '插件设置' ? <PluginSettings compact={isMobile} /> : <ExtensionsSettings visible={extensionsActive} pluginId={pluginId} onOpenPlugin={openPlugin} />}
+                <StageContent active={extensionsActive && stageVisible}>{activeNav === '插件设置' ? <PluginSettings compact={isMobile} /> : <ExtensionsSettings visible={extensionsActive} pluginId={pluginId} onOpenPlugin={openPlugin} />}</StageContent>
               </div>
             )}
           </div>

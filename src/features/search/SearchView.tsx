@@ -80,14 +80,20 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
   const browsing = useRef(0)
   const activeRef = useRef(active)
   activeRef.current = active
-  useEffect(
-    () => () => {
+  const connection = useRef(0)
+  useLayoutEffect(() => {
+    return () => {
+      connection.current++
       selection.current++
       browsing.current++
       downloadIntent.current++
-    },
-    []
-  )
+      setDownloadResolving(undefined)
+      setExpanded(rows => {
+        if (!Object.values(rows).some(row => row.loading)) return rows
+        return Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, row.loading ? {...row, loading: false, request: undefined} : row]))
+      })
+    }
+  }, [active])
   const result = useInfiniteQuery({
     queryKey: accountQueryKey('bilibili-search', query),
     initialPageParam: 1,
@@ -165,6 +171,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
 
   const selectResult = async (item: BiliSearchItem, partCount?: number) => {
     if (partCount === 1) return
+    const session = connection.current
     const request = ++browsing.current
     const epoch = accountEpoch()
     const inline = !isMobile && !twoColumns
@@ -179,7 +186,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     setExpanded(state => ({...state, [item.bvid]: {...state[item.bvid], request, loading: true, error: undefined}}))
     try {
       const detail = existing?.detail || (await getVideoParts(item.bvid))
-      if (epoch !== accountEpoch()) return
+      if (session !== connection.current || epoch !== accountEpoch()) return
       const current = request === browsing.current && activeRef.current
       setExpanded(state => {
         const row = state[item.bvid]
@@ -188,7 +195,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
       })
       if (current && isMobile && !twoColumns && detail.parts.length > 1) setPartsPage(detail)
     } catch (cause) {
-      if (epoch !== accountEpoch()) return
+      if (session !== connection.current || epoch !== accountEpoch()) return
       setExpanded(state => {
         const row = state[item.bvid]
         if (row?.request !== request) return state
@@ -197,18 +204,19 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     }
   }
   const resultAction = async (item: BiliSearchItem, action: 'playlist' | 'queue' | 'play' | 'download', useSeason = true) => {
+    const session = connection.current
     const request = action === 'play' ? ++selection.current : selection.current
     const downloadRequest = action === 'download' ? ++downloadIntent.current : 0
     if (action === 'download') setDownloadResolving(item.bvid)
     const epoch = accountEpoch()
+    const current = () => session === connection.current && epoch === accountEpoch() && (action !== 'download' || downloadRequest === downloadIntent.current) && (action !== 'play' || request === selection.current)
     const before = playbackIntent()
     try {
       const detail = expanded[item.bvid]?.detail || (await getVideoParts(item.bvid))
-      if (epoch !== accountEpoch()) return
+      if (!current()) return
       setExpanded(state => ({...state, [item.bvid]: {...state[item.bvid], detail}}))
       const tracks = detail.parts.map(part => toTrack(detail, part))
       if (action === 'download') {
-        const current = () => epoch === accountEpoch() && downloadRequest === downloadIntent.current
         const result = await prepareDownloadSelection(tracks, undefined, current)
         if (!result || !current()) return
         if (!result.tracks.length) setActionNotice({kind: 'error', text: downloadSelectionMessage(result.failed, 0)})
@@ -239,9 +247,9 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
         }
       }
     } catch (cause) {
-      if (epoch === accountEpoch() && (action !== 'download' || downloadRequest === downloadIntent.current)) setActionNotice({kind: 'error', text: commandErrorMessage(cause)})
+      if (current()) setActionNotice({kind: 'error', text: commandErrorMessage(cause)})
     } finally {
-      if (epoch === accountEpoch() && action === 'download' && downloadRequest === downloadIntent.current) setDownloadResolving(undefined)
+      if (action === 'download' && current()) setDownloadResolving(undefined)
     }
   }
 
