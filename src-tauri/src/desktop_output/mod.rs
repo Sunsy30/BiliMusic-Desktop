@@ -1,4 +1,5 @@
 //! In-process transport. The window never receives samples or owns the device.
+mod decode;
 mod device;
 use crate::infrastructure::media_proxy::MediaProxy;
 use serde_json::{Value, json};
@@ -6,7 +7,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
 pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    if !device::available() || std::env::var_os("BILIMUSIC_HTML_AUDIO").is_some() {
+    if std::env::var("BILIMUSIC_RUST_AUDIO").as_deref() != Ok("1")
+        || !device::available()
+        || std::env::var_os("BILIMUSIC_HTML_AUDIO").is_some()
+    {
         return builder;
     }
     builder.manage(Mutex::new(Service::default())).plugin(
@@ -18,6 +22,8 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
 
 #[derive(Default)]
 struct Service {
+    output: device::Output,
+    paused: bool,
     engine: String,
     session: String,
     account: String,
@@ -29,16 +35,29 @@ struct Service {
     state: Value,
     url: String,
     upgrade: Option<String>,
-    swap: Option<(String, tokio::sync::oneshot::Sender<bool>)>,
+    exchange_id: u64,
+    swap: Option<Exchange>,
+}
+struct Exchange {
+    session: String,
+    operation: u64,
+    revision: u64,
+    id: u64,
+    url: String,
+    done: tokio::sync::oneshot::Sender<bool>,
 }
 fn live(app: &AppHandle, scope: &str) -> bool {
     crate::interface::account::account_session(app.state()).is_ok_and(|s| s == scope)
 }
 impl Service {
     fn finish_swap(&mut self, app: &AppHandle, accepted: bool) {
-        if let Some((url, done)) = self.swap.take() {
-            app.state::<MediaProxy>().decide_playback(&url, accepted);
+        self.output.cancel();
+        if let Some(Exchange { url, done, .. }) = self.swap.take() {
+            if !accepted {
+                app.state::<MediaProxy>().decide_playback(&url, false);
+            }
             if accepted {
+                app.state::<MediaProxy>().adopt_output_route(&url);
                 self.revision += 1;
                 self.url = url;
             }
@@ -56,8 +75,16 @@ impl Service {
         }
         self.upgrade = None;
         self.finish_swap(app, false);
+        self.exchange_id += 1;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.swap = Some((url.clone(), tx));
+        self.swap = Some(Exchange {
+            session: self.session.clone(),
+            operation: self.seek,
+            revision: self.revision,
+            id: self.exchange_id,
+            url: url.clone(),
+            done: tx,
+        });
         self.update(
             app,
             &json!({"action":"upgrade","url":url,"loudnessGainDb":gain}),
@@ -66,7 +93,32 @@ impl Service {
         Ok(rx)
     }
     async fn update(&mut self, app: &AppHandle, request: &Value) -> Result<Value, String> {
-        let mut value = device::call(app, request).await?;
+        let mut plan;
+        let mut request = request;
+        if request["action"] == "play" {
+            plan = request.clone();
+            plan["position"] = device::call(app, &plan).await?["position"].take();
+            request = &plan;
+        }
+        let proxy = app.state::<MediaProxy>();
+        let eligible = if let Some(e) = &self.swap {
+            e.session == self.session
+                && e.operation == self.seek
+                && e.revision == self.revision
+                && e.id == self.exchange_id
+                && proxy.owns_audio_route(&e.url).await
+        } else {
+            true
+        };
+        match request["action"].as_str() {
+            Some("pause") => self.paused = true,
+            Some("resume" | "resume-user") => self.paused = false,
+            Some("play") => self.paused = request["playing"] == false,
+            _ => {}
+        }
+        let mut value = self
+            .output
+            .run(request, !self.paused, self.exchange_id, eligible)?;
         if let Some(exchange) = value["exchange"].as_str() {
             self.finish_swap(app, exchange == "accepted");
         }
@@ -91,7 +143,7 @@ impl Service {
         Ok(value)
     }
     async fn stop(&mut self, app: &AppHandle) -> Result<(), String> {
-        device::call(app, &json!({"action":"stop"})).await?;
+        self.output.stop();
         self.finish_swap(app, false);
         self.upgrade = None;
         self.track = Value::Null;
@@ -104,8 +156,10 @@ impl Service {
 }
 
 async fn watch(app: AppHandle, session: String) {
+    let mut interval = 12;
     loop {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
+        interval = (interval + 15).min(200);
         let service = app.state::<Mutex<Service>>();
         let mut service = service.lock().await;
         if session != service.session {
@@ -188,6 +242,7 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             s.track = request["track"].clone();
             tauri::async_runtime::spawn(watch(app.clone(), s.session.clone()));
         }
+        "rate" => s.finish_swap(&app, false),
         "seek" => {
             s.seek += 1;
             s.finish_swap(&app, false);
