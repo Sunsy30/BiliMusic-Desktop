@@ -14,7 +14,61 @@ use reqwest::Client;
 use std::pin::Pin;
 #[cfg(any(target_os = "ios", test))]
 use std::sync::atomic::AtomicBool;
-type BlockProgress = (Arc<Vec<u8>>, bool, Option<String>);
+// One watch value per cache block, irrespective of the number or speed of
+// readers. Do not pin arbitrary network buffers or queue updates per reader.
+const MAX_SHARED_FRAMES: usize = 256;
+
+#[derive(Default)]
+struct BlockProgress {
+    frames: Vec<axum::body::Bytes>,
+    // Pathologically small packets must not allocate one descriptor per byte.
+    tail: Vec<u8>,
+    finished: Option<Result<(), &'static str>>,
+}
+
+impl BlockProgress {
+    fn append(&mut self, packet: &[u8]) {
+        if packet.is_empty() {
+            return;
+        }
+        if self.frames.len() < MAX_SHARED_FRAMES {
+            self.frames.push(axum::body::Bytes::copy_from_slice(packet));
+        } else {
+            self.tail.extend_from_slice(packet);
+        }
+    }
+
+    fn contiguous(&self, length: usize) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(length);
+        for frame in &self.frames {
+            bytes.extend_from_slice(frame);
+        }
+        bytes.extend_from_slice(&self.tail);
+        bytes
+    }
+}
+
+#[derive(Default)]
+struct BlockCursor {
+    frame: usize,
+    tail: usize,
+}
+
+impl BlockCursor {
+    fn next(&mut self, progress: &BlockProgress) -> Option<axum::body::Bytes> {
+        if let Some(frame) = progress.frames.get(self.frame) {
+            self.frame += 1;
+            return Some(frame.clone());
+        }
+        if self.tail < progress.tail.len() {
+            let delta = axum::body::Bytes::copy_from_slice(&progress.tail[self.tail..]);
+            self.tail = progress.tail.len();
+            return Some(delta);
+        }
+        None
+    }
+}
+
 type BlockReceiver = tokio::sync::watch::Receiver<BlockProgress>;
 type BlockStream =
     Pin<Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send>>;
@@ -1066,8 +1120,7 @@ impl CachedAudio {
         // Fetch at most one cache block ahead. The first packet reaches the
         // decoder immediately, including Safari's tiny format probe; finishing
         // this bounded block also coalesces overlapping probes/seeks.
-        let (sender, receiver) =
-            tokio::sync::watch::channel((Arc::new(Vec::<u8>::new()), false, None::<String>));
+        let (sender, receiver) = tokio::sync::watch::channel(BlockProgress::default());
         self.active.lock().await.insert(index, receiver.clone());
         // Readers join the live block as soon as its headers are validated.
         // In particular, a second AVPlayer request after its 2-byte probe must
@@ -1077,34 +1130,35 @@ impl CachedAudio {
         let app = state.app.clone();
         tokio::spawn(async move {
             futures_util::pin_mut!(stream);
-            let mut bytes = Vec::new();
-            while let Some(chunk) = stream.next().await {
-                match chunk {
-                    Ok(chunk) if bytes.len() + chunk.len() <= CHUNK_SIZE as usize => {
-                        bytes.extend_from_slice(&chunk);
-                        sender.send_replace((Arc::new(bytes.clone()), false, None));
+            let expected = span.1 - span.0 + 1;
+            let mut received = 0;
+            while let Some(packet) = stream.next().await {
+                match packet {
+                    Ok(packet) if packet.len() as u64 <= expected.min(CHUNK_SIZE) - received => {
+                        received += packet.len() as u64;
+                        sender.send_modify(|block| block.append(&packet));
                     }
                     _ => {
-                        sender.send_replace((
-                            Arc::new(bytes),
-                            true,
-                            Some("音频片段下载中断，可重新播放继续".into()),
-                        ));
+                        sender.send_modify(|block| {
+                            block.finished = Some(Err("音频片段下载中断，可重新播放继续"));
+                        });
                         audio.active.lock().await.remove(&index);
                         return;
                     }
                 }
             }
-            if bytes.len() as u64 != span.1 - span.0 + 1 {
-                sender.send_replace((Arc::new(bytes), true, Some("音频片段尚未完整缓存".into())));
+            if received != expected {
+                sender.send_modify(|block| block.finished = Some(Err("音频片段尚未完整缓存")));
                 audio.active.lock().await.remove(&index);
                 return;
             }
-            // Persist only complete blocks and respect clear-cache generations.
+            // Only the persistence path needs contiguous data. Release the
+            // watch guard before disk I/O and preserve clear-cache generations.
+            let bytes = sender.borrow().contiguous(received as usize);
             let saved = audio
                 .cache
                 .write(&audio.variant, span.2, index, &bytes, audio.generation);
-            sender.send_replace((Arc::new(bytes), true, None));
+            sender.send_modify(|block| block.finished = Some(Ok(())));
             audio.active.lock().await.remove(&index);
             if let Ok(saved) = saved {
                 if saved.evicted
@@ -1123,22 +1177,21 @@ impl CachedAudio {
 
 fn block_progress_stream(receiver: BlockReceiver) -> BlockStream {
     Box::pin(futures_util::stream::unfold(
-        (receiver, 0usize),
-        |(mut receiver, cursor)| async move {
+        Some((receiver, BlockCursor::default())),
+        |state| async move {
+            let (mut receiver, mut cursor) = state?;
             loop {
-                if cursor == usize::MAX {
-                    return None;
+                let (next, finished) = {
+                    let block = receiver.borrow_and_update();
+                    (cursor.next(&block), block.finished)
+                };
+                if let Some(chunk) = next {
+                    return Some((Ok(chunk), Some((receiver, cursor))));
                 }
-                let (bytes, done, error) = receiver.borrow_and_update().clone();
-                if cursor < bytes.len() {
-                    let chunk = axum::body::Bytes::copy_from_slice(&bytes[cursor..]);
-                    return Some((Ok(chunk), (receiver, bytes.len())));
-                }
-                if let Some(error) = error {
-                    return Some((Err(std::io::Error::other(error)), (receiver, usize::MAX)));
-                }
-                if done || cursor == usize::MAX || receiver.changed().await.is_err() {
-                    return None;
+                match finished {
+                    Some(Ok(())) => return None,
+                    Some(Err(message)) => return Some((Err(std::io::Error::other(message)), None)),
+                    None => receiver.changed().await.ok()?,
                 }
             }
         },
@@ -2030,6 +2083,40 @@ pub(crate) fn audio_mime(path: &std::path::Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn slow_and_late_readers_share_packets_and_drain_bounded_tail_before_error() {
+        use futures_util::StreamExt;
+        let (tx, rx) = tokio::sync::watch::channel(super::BlockProgress::default());
+        let mut fast = super::block_progress_stream(rx.clone());
+        let mut slow = super::block_progress_stream(rx.clone());
+        let mut expected = Vec::new();
+        for n in 0..super::MAX_SHARED_FRAMES + 17 {
+            let b = n as u8;
+            expected.push(b);
+            tx.send_modify(|block| block.append(&[b]));
+            let frame = fast.next().await.unwrap().unwrap();
+            assert_eq!(frame.as_ref(), &[b]);
+            if n == 0 {
+                let other = slow.next().await.unwrap().unwrap();
+                assert_eq!(frame.as_ptr(), other.as_ptr());
+            }
+        }
+        drop(fast);
+        let late = super::block_progress_stream(rx);
+        assert_eq!(tx.borrow().frames.len(), super::MAX_SHARED_FRAMES);
+        assert_eq!(tx.borrow().tail.len(), 17);
+        assert_eq!(tx.borrow().contiguous(expected.len()), expected);
+        tx.send_modify(|block| block.finished = Some(Err("interrupted")));
+        for (mut reader, offset) in [(slow, 1), (late, 0)] {
+            let mut result = Vec::new();
+            while let Ok(bytes) = reader.next().await.unwrap() {
+                result.extend_from_slice(&bytes);
+            }
+            assert_eq!(result, expected[offset..]);
+            assert!(reader.next().await.is_none());
+        }
+    }
+
     use super::MediaProxy;
 
     // Windows refuses to delete a directory while `index.sqlite3` still has an
