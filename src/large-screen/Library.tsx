@@ -693,6 +693,7 @@ export function LargePlaylist({
         {selection.selecting &&
           (linked ? (
             <LinkedSelectionActions
+              readOnly={playlist.biliReadOnly}
               folderId={linked}
               total={tracks.length}
               selection={selection}
@@ -782,10 +783,12 @@ export function LargePlaylist({
               linked
                 ? {
                     openParts: () => openLinkedVideo(track),
-                    remove: () => {
-                      setOpenerError(undefined)
-                      setRemoving(track)
-                    }
+                    remove: playlist.biliReadOnly
+                      ? undefined
+                      : () => {
+                          setOpenerError(undefined)
+                          setRemoving(track)
+                        }
                   }
                 : undefined,
               rowPrimary

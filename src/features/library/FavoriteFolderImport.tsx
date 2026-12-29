@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowRight, Check, FolderHeart, Link2, ListPlus, LoaderCircle, Square} from '../../shared/icons'
+import {useSubscribedFolders} from './useSubscribedFolders'
+import {LoadMore} from '../../shared/LoadMore'
 import {accountEpoch} from '../../services/accountScope'
 import {importFavoriteFolders, type FolderImportResult} from '../../services/biliFavoriteImport'
 import {commandErrorMessage, getAccountProfile, getFavoriteFolders, getFavoriteVideos, getLinkedFolder, getVideoParts} from '../../services/desktopApi'
@@ -18,6 +20,7 @@ export function FavoriteFolderImport({
   onStop,
   onImported,
   onLogin,
+  manualPagination = false,
   active = true
 }: {
   readonly busy: boolean
@@ -26,18 +29,22 @@ export function FavoriteFolderImport({
   readonly onImported: (id: string, mode: FavoriteFolderImportMode) => void
   readonly onLogin?: () => void
   readonly active?: boolean
+  readonly manualPagination?: boolean
 }) {
   const client = useQueryClient()
   const epoch = accountEpoch()
   const account = useQuery({queryKey: accountKeyAt(epoch, 'account'), queryFn: getAccountProfile, enabled: active})
   const userId = account.data?.userId
-  const folders = useQuery({
+  const [collected, setCollected] = useState(false)
+  const owned = useQuery({
     queryKey: accountKeyAt(epoch, 'bili-favorites', userId),
     queryFn: getFavoriteFolders,
     // Folders can be created on Bilibili while this tab is closed.
     staleTime: 0,
-    enabled: active && Boolean(account.data?.loggedIn)
+    enabled: active && !collected && Boolean(account.data?.loggedIn)
   })
+  const subscriptions = useSubscribedFolders(epoch, active && collected && Boolean(account.data?.loggedIn), 0)
+  const folders = collected ? subscriptions : owned
   const [mode, setMode] = useState<FavoriteFolderImportMode>('link')
   const [selected, setSelected] = useState(new Set<number>())
   const [results, setResults] = useState<FolderImportResult[]>([])
@@ -68,7 +75,7 @@ export function FavoriteFolderImport({
     const resume = () => {
       if (!away || document.hidden || saving.current || epoch !== accountEpoch()) return
       away = false
-      const current = {queryKey: accountKeyAt(epoch, 'bili-favorites', userId), exact: true, type: 'active' as const}
+      const current = {queryKey: collected ? accountKeyAt(epoch, 'bili-subscribed-seasons') : accountKeyAt(epoch, 'bili-favorites', userId), exact: true, type: 'active' as const}
       // Refetch alone can reuse the very first read started before we left.
       const returning = generation
       void client.cancelQueries(current).then(() => (returning === generation && !saving.current && epoch === accountEpoch() ? client.refetchQueries(current) : undefined))
@@ -83,9 +90,9 @@ export function FavoriteFolderImport({
       window.removeEventListener('focus', resume)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [active, busy, account.data?.loggedIn, epoch, userId, client])
+  }, [active, busy, account.data?.loggedIn, epoch, userId, client, collected])
 
-  const rows = folders.data || []
+  const rows = collected ? [...new Map(subscriptions.data?.pages.flatMap(page => (page.folders ?? []).map(folder => [folder.id, folder] as const))).values()] : owned.data || []
   const chosen = rows.filter(folder => selected.has(folder.id))
   const allSelected = rows.length > 0 && chosen.length === rows.length
   const run = async () => {
@@ -173,7 +180,7 @@ export function FavoriteFolderImport({
             <div className="bili-copy-setting">
               <div>
                 <strong id="bili-copy-label">复制为本地歌单</strong>
-                <small>{mode === 'copy' ? '复制到「歌单」，之后独立管理。' : '保存到「歌单」，与 B 站保持同步。'}</small>
+                <small>{mode === 'copy' ? '复制到「歌单」，之后独立管理。' : collected ? '只读关联，跟随对方更新，不会修改原收藏夹。' : '保存到「歌单」，与 B 站保持同步。'}</small>
               </div>
               <button
                 className="bili-copy-switch"
@@ -193,19 +200,41 @@ export function FavoriteFolderImport({
                 <span />
               </button>
             </div>
-            {rows.length > 0 && (
-              <div className="import-folder-toolbar">
-                <span>选择收藏夹</span>
+            <div className="import-folder-toolbar">
+              <div className="import-folder-source" role="group" aria-label="收藏夹来源">
+                {['我创建的', '我收藏的'].map((name, i) => (
+                  <button
+                    type="button"
+                    key={name}
+                    className="ui-btn ui-btn-ghost"
+                    data-focus={`folder-source-${i}`}
+                    disabled={busy}
+                    aria-pressed={Number(collected) === i}
+                    onClick={() => {
+                      if (i === Number(collected)) return
+                      setCollected(i === 1)
+                      setSelected(new Set())
+                      setResults([])
+                      setStatus('')
+                      setError('')
+                      setPartialId('')
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              {rows.length > 0 && (
                 <button type="button" disabled={busy} onClick={() => setSelected(new Set(allSelected ? [] : rows.map(folder => folder.id)))}>
                   {allSelected ? '取消全选' : '全选'}
                 </button>
-              </div>
-            )}
+              )}
+            </div>
             {folders.isPending ? (
               <p className="import-inline-status" role="status">
                 正在读取收藏夹…
               </p>
-            ) : folders.isError ? (
+            ) : folders.isError && !folders.data ? (
               <div>
                 <p className="import-error" role="alert">
                   {commandErrorMessage(folders.error)}
@@ -224,6 +253,7 @@ export function FavoriteFolderImport({
                       type="button"
                       disabled={busy}
                       key={folder.id}
+                      data-focus={`import-folder-${folder.id}`}
                       aria-pressed={checked}
                       onClick={() =>
                         setSelected(previous => {
@@ -248,7 +278,10 @@ export function FavoriteFolderImport({
                     </button>
                   )
                 })}
-                {!rows.length && <p className="import-hint">还没有可导入的收藏夹。</p>}
+                {collected && subscriptions.hasNextPage && (
+                  <LoadMore key={subscriptions.data?.pages.length} busy={busy || subscriptions.isFetchingNextPage} automatic={!manualPagination && !subscriptions.isFetchNextPageError} onLoad={() => void subscriptions.fetchNextPage()} label={subscriptions.isFetchNextPageError ? '重试加载更多' : '加载更多收藏夹'} />
+                )}
+                {!rows.length && (!collected || !subscriptions.hasNextPage) && <p className="import-hint">{collected ? '还没有收藏他人的收藏夹。' : '还没有可导入的收藏夹。'}</p>}
               </div>
             )}
           </>

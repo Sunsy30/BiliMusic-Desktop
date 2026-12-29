@@ -1,15 +1,13 @@
 import {useRef, useState} from 'react'
-import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
+import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowRight, BookmarkPlus, Check, Layers, LoaderCircle} from '../../shared/icons'
 import {accountEpoch} from '../../services/accountScope'
-import {getSubscribedSeasons, importSubscribedSeasons, listCollections} from '../../services/collections'
+import {importSubscribedSeasons, listCollections} from '../../services/collections'
 import {commandErrorMessage, getAccountProfile} from '../../services/desktopApi'
-import {importAccountSession} from '../../services/importedEntries'
+import {useSubscribedFolders} from './useSubscribedFolders'
 import {accountKeyAt} from '../../services/queryKeys'
 import {Artwork} from '../../shared/Artwork'
 import {LoadMore} from '../../shared/LoadMore'
-
-type PageRequest = {page: number; session?: string}
 
 export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, onLogin, manualPagination = false}: {readonly busy: boolean; readonly onBusyChange: (busy: boolean) => void; readonly onViewCollections: () => void; readonly onLogin?: () => void; readonly manualPagination?: boolean}) {
   const client = useQueryClient()
@@ -22,24 +20,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
   const saving = useRef(false)
   const account = useQuery({queryKey: accountKeyAt(epoch, 'account'), queryFn: getAccountProfile})
   const collections = useQuery({queryKey: collectionsKey, queryFn: listCollections, enabled: Boolean(account.data?.loggedIn)})
-  const seasons = useInfiniteQuery({
-    queryKey: accountKeyAt(epoch, 'bili-subscribed-seasons'),
-    enabled: Boolean(account.data?.loggedIn),
-    // The assertion widens the page-param type so `session` exists on it.
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-    initialPageParam: {page: 1} as PageRequest,
-    queryFn: async ({pageParam}) => {
-      const session = pageParam.session ?? (await importAccountSession())
-      if (accountEpoch() !== epoch) throw new Error('ACCOUNT_SESSION_EXPIRED')
-      const page = await getSubscribedSeasons(pageParam.page, session)
-      if (accountEpoch() !== epoch) throw new Error('ACCOUNT_SESSION_EXPIRED')
-      return {...page, session}
-    },
-    getNextPageParam: last => (last.nextPage === null ? undefined : {page: last.nextPage, session: last.session}),
-    retry: false,
-    staleTime: 30_000,
-    refetchOnWindowFocus: false
-  })
+  const seasons = useSubscribedFolders(epoch, Boolean(account.data?.loggedIn), 30_000)
   const rows = [...new Map(seasons.data?.pages.flatMap(page => page.items.map(item => [item.reference, item] as const))).values()]
   const imported = new Set(collections.data?.items.map(item => item.bvid))
   completed.forEach(reference => imported.add(reference))

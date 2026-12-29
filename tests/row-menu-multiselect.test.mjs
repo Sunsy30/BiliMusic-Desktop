@@ -261,3 +261,17 @@ for (const mode of ['playlist', 'standalone parts']) {
     selectFromToolbar(view)
   })
 }
+
+test('a collected folder remains playable but has no remote write controls', () => {
+  const playlist = {id: 'linked:43', biliFolderId: 43, biliReadOnly: true, name: '订阅收藏夹', trackCount: 1}
+  client.setQueryData(linkedFolderKey(43), {folderId: 43, name: playlist.name, refreshedAt: Math.floor(Date.now() / 1000), videos: [target]})
+  rememberVideoPages(target.bvid, partDetail(target).parts)
+  const view = mount(LinkedFolderView, {playlist, onUnlink() {}})
+  assert.ok(!view.queryByRole('button', {name: '添加视频'}))
+  fireEvent.click(view.getByRole('button', {name: `操作 ${target.title}`}))
+  assertRowMenu('播放', '查看分 P')
+  assertMenuItemAbsent(within(menu()), '从 B 站收藏夹移除')
+  dismissRowMenu()
+  fireEvent.click(view.getByRole('button', {name: '多选'}))
+  assert.ok(!view.queryByRole('button', {name: '移除所选'}))
+})

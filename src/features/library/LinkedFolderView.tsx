@@ -120,11 +120,14 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
               {refreshing ? '正在同步…' : paused ? '同步暂停' : refreshError ? '同步失败' : refreshedAt ? '已同步' : '等待同步'}
             </span>
           </div>
-          <p>{folder.data?.videos.length ?? playlist.trackCount} 个视频 · 关联 B 站收藏夹</p>
+          <p>
+            {folder.data?.videos.length ?? playlist.trackCount} 个视频 · {playlist.biliReadOnly ? '他人收藏夹 · 只读' : '关联 B 站收藏夹'}
+          </p>
         </div>
       </header>
       <StickyListToolbar className="linked-folder-tools">
         <LinkedSelectionActions
+          readOnly={playlist.biliReadOnly}
           folderId={folderId}
           themeVariant="toolbar"
           total={visibleTracks.length}
@@ -134,10 +137,12 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             <TrackSelectionToolbar selecting={selection.selecting} actions={actions}>
               <div className="library-list-toolbar">
                 <div className="collection-actions">
-                  <button type="button" className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label="添加视频" title="添加视频" disabled={busy} onClick={() => setAdding(value => !value)}>
-                    <Plus size={16} />
-                    <span>添加视频</span>
-                  </button>
+                  {!playlist.biliReadOnly && (
+                    <button type="button" className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label="添加视频" title="添加视频" disabled={busy} onClick={() => setAdding(value => !value)}>
+                      <Plus size={16} />
+                      <span>添加视频</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="collection-flat-button library-select-action"
@@ -166,7 +171,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             </TrackSelectionToolbar>
           )}
         />
-        {adding && (
+        {adding && !playlist.biliReadOnly && (
           <form
             className="playlist-management"
             onSubmit={event => {
@@ -201,7 +206,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
           </button>
         </div>
       )}
-      {confirm && (
+      {confirm && !playlist.biliReadOnly && (
         <ConfirmRemovalDialog
           title="从 B 站收藏夹移除"
           confirmLabel="移除视频"
@@ -241,10 +246,14 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             expanded={expanded === video.bvid}
             selection={selection}
             onOpen={() => setExpanded(value => (value === video.bvid ? undefined : video.bvid))}
-            onRemove={() => {
-              setError('')
-              setConfirm(video)
-            }}
+            onRemove={
+              playlist.biliReadOnly
+                ? undefined
+                : () => {
+                    setError('')
+                    setConfirm(video)
+                  }
+            }
           />
         ))}
         {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
@@ -278,7 +287,7 @@ function LinkedVideoRow({
   readonly current: boolean
   readonly selection: MultipartSelection
   readonly onOpen: () => void
-  readonly onRemove: () => void
+  readonly onRemove?: () => void
 }) {
   const offline = useOfflinePlayback()
   const active = useContext(ListActivity)

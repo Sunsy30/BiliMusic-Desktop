@@ -354,6 +354,7 @@ pub struct SubscribedSeason {
 #[serde(rename_all = "camelCase")]
 pub struct SubscribedSeasonPage {
     pub items: Vec<SubscribedSeason>,
+    pub folders: Vec<FavoriteFolder>,
     pub next_page: Option<u32>,
 }
 
@@ -371,6 +372,18 @@ impl CollectedFoldersData {
         } else {
             None
         };
+        let folders = rows
+            .iter()
+            .filter(|row| row["type"].as_i64() == Some(11))
+            .filter_map(|row| {
+                Some(FavoriteFolder {
+                    id: row["id"].as_i64().filter(|id| *id > 0)?,
+                    title: row["title"].as_str()?.trim().to_owned(),
+                    media_count: row["media_count"].as_i64().unwrap_or_default().max(0),
+                })
+            })
+            .filter(|folder| !folder.title.is_empty())
+            .collect();
         let items = rows
             .into_iter()
             .filter_map(|row| {
@@ -391,7 +404,11 @@ impl CollectedFoldersData {
                 })
             })
             .collect();
-        SubscribedSeasonPage { items, next_page }
+        SubscribedSeasonPage {
+            items,
+            folders,
+            next_page,
+        }
     }
 }
 
@@ -960,14 +977,23 @@ impl BilibiliProvider {
             .user_id
             .filter(|uid| *uid > 0)
             .ok_or(ProviderError::NotAuthenticated)?;
+        self.collected_page(uid, page, RequestPriority::Foreground)
+            .await
+    }
+
+    pub async fn collected_page(
+        &self,
+        uid: i64,
+        page: u32,
+        priority: RequestPriority,
+    ) -> Result<SubscribedSeasonPage, ProviderError> {
         let mut url = self.api_url("/x/v3/fav/folder/collected/list");
         url.query_pairs_mut()
             .append_pair("up_mid", &uid.to_string())
             .append_pair("pn", &page.to_string())
             .append_pair("ps", "20")
             .append_pair("platform", "web");
-        let data: CollectedFoldersData =
-            self.favorite_data(url, RequestPriority::Foreground).await?;
+        let data: CollectedFoldersData = self.favorite_data(url, priority).await?;
         Ok(data.into_season_page(page))
     }
 
@@ -2738,7 +2764,8 @@ mod tests {
         let page: CollectedFoldersData = from_value(json!({
             "has_more": true,
             "list": [
-                {"type": 11, "id": 555},
+                {"type": 11, "id": 555, "fid": 1, "title":"外部收藏夹", "media_count":3},
+                {"type":11,"id":0,"title":"无效"},
                 {"type": 21, "id": 9465322, "fid": 0, "mid": 3747575452667567_i64,
                  "title": "合集", "cover": "//example.test/cover.jpg", "media_count": 0,
                  "upper": {"mid": 3747575452667567_i64, "name": "UP 主"}},
@@ -2748,6 +2775,9 @@ mod tests {
         }))
         .unwrap();
         let page = page.into_season_page(1);
+        assert_eq!(page.folders.len(), 1);
+        assert_eq!(page.folders[0].id, 555);
+        assert_eq!(page.folders[0].media_count, 3);
         assert_eq!(page.next_page, Some(2));
         assert_eq!(page.items.len(), 1);
         let item = &page.items[0];

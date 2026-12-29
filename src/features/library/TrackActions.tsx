@@ -222,7 +222,7 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
       openUploader,
       openParts: menuValue.openParts ? actionAvailable : undefined,
       replaceVideo: menuValue.replaceVideo ? actionAvailable : undefined,
-      removeLinked: linked ? actionAvailable : undefined,
+      removeLinked: linked?.onRemove ? actionAvailable : undefined,
       deleteHistory: menuValue.recentHistory ? actionAvailable : undefined,
       removePlaylist: menuValue.playlistId && menuValue.playlistId !== FAVORITES_PLAYLIST_ID ? actionAvailable : undefined,
       favorite: menuValue.favorite ? actionAvailable : undefined,
@@ -307,10 +307,10 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
             replace?.()
           }
         : undefined,
-      removeLinked: linked
+      removeLinked: linked?.onRemove
         ? () => {
             closeMenu()
-            linked.onRemove()
+            linked.onRemove?.()
           }
         : undefined,
       deleteHistory: menuValue.recentHistory

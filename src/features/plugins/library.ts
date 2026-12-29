@@ -52,6 +52,7 @@ function playlistKind(playlist: Playlist) {
 function selectedPlaylist(session: PluginSession, input: Data) {
   const playlist = session.read<Playlist>('playlist', input.playlist)
   session.allow('library.write', 'targets', playlistKind(playlist))
+  if (playlist.biliReadOnly) failure('read_only', '此收藏夹为只读，无法修改内容')
   const expected = session.read<PlaylistVersion>('playlistRevision', input.revision)
   if (expected.id !== playlist.id) failure('stale_context', '版本与歌单不一致')
   return {playlist, expected}
@@ -234,6 +235,7 @@ async function planAction(session: PluginSession, action: Data): Promise<Plan> {
         const [playlists, rows] = await Promise.all([library.listPlaylists(), pluginPlaylistTracks(playlist)])
         const current = playlists.find(item => item.id === playlist.id)
         session.check()
+        if (current?.biliReadOnly) failure('read_only', '此收藏夹为只读，无法修改内容')
         if (!current || JSON.stringify(expected) !== JSON.stringify({id: current.id, name: current.name, tracks: rows.map(row => row.id)})) failure('conflict', '歌单已更新，请重新读取')
         const items = await editLinkedVideos(session, folderId, tracks, editKind === 'add', new Set(rows.map(row => row.source.bvid)))
         const after = await pluginPlaylistTracks(playlist)
