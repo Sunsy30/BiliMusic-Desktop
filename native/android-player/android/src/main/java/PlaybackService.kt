@@ -783,7 +783,9 @@ class PlaybackService : MediaSessionService() {
             }
         val previous = listeningPosition
         if (position != null && previous != null) {
-            listeningSeconds += ((position - previous) / playbackRate).coerceIn(0.0, (now - listeningAt) / 1000.0)
+            val elapsed = (now - listeningAt) / 1000.0
+            val advanced = (position - previous) / playbackRate
+            if (advanced in 0.0..(elapsed + 0.5)) listeningSeconds += minOf(advanced, elapsed)
         }
         listeningPosition = position
         listeningAt = now
