@@ -1,5 +1,5 @@
 .queue-tree { display: flex; flex-direction: column; gap: 5px; padding: 0 12px 12px; }
-.queue-tree .queue-window { display: flex; flex: none; flex-direction: column; gap: inherit; }
+.queue-tree .queue-window { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); row-gap: inherit; }
 .queue-tree .queue-video, .queue-tree .queue-entry { flex-shrink: 0; min-width: 0; }
 .queue-tree .queue-entry {
   display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 2px 5px;
