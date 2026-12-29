@@ -1,6 +1,7 @@
 import {playerShortcut, resolveShortcut, type ShortcutAction} from '../domain/shortcuts'
 import {usePlayerStore} from '../features/player/playerStore'
 import {listenGlobalShortcuts, syncGlobalShortcuts, showMainWindow} from '../services/globalShortcuts'
+import {setFloatingLyrics, useFloatingLyrics} from '../services/floatingLyrics'
 import {isMobile} from '../services/platform'
 import {useShortcutStore} from '../services/shortcuts'
 import {installMouseShortcuts} from '../shared/installMouseShortcuts'
@@ -14,7 +15,7 @@ const playbackControl = 'audio, video, [data-playback-toggle]'
 const combobox = '[role="combobox"]'
 const formControl = `input, textarea, select, ${combobox}`
 const stateControl = '[role="switch"], [role="checkbox"], [role="radio"], [role="combobox"], [role="listbox"], [role="option"], [role="slider"], [role="tab"], [role="textbox"], [role="searchbox"]'
-const discreteActions = new Set<ShortcutAction>(['show', 'toggle', 'next', 'previous', 'refreshSync'])
+const discreteActions = new Set<ShortcutAction>(['show', 'toggle', 'next', 'previous', 'refreshSync', 'floatingLyrics'])
 const interactiveControl = `${pointerAction}, ${stateControl}, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]`
 const menu = '[role="menu"], [role="menubar"]'
 const shortcutEditor = '[data-shortcut-editor]'
@@ -87,6 +88,11 @@ export function installWindowShortcuts() {
   const run = (shortcut: ShortcutAction) => {
     if (shortcut === 'show') {
       void showMainWindow()
+      return true
+    }
+    if (shortcut === 'floatingLyrics') {
+      if (isMobile) return false
+      void setFloatingLyrics(!useFloatingLyrics.getState().enabled)
       return true
     }
     if (shortcut === 'refreshSync') {

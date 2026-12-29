@@ -22,6 +22,7 @@ const app = await build({
       name: 'window-shortcut-boundaries',
       setup(builder) {
         const mocks = {
+          floatingLyrics: 'export const useFloatingLyrics={getState:()=>({enabled:globalThis.windowShortcutPlayer.lyrics})};export const setFloatingLyrics=enabled=>{globalThis.windowShortcutPlayer.lyrics=enabled}',
           playerStore: 'export const usePlayerStore={getState:()=>globalThis.windowShortcutPlayer}',
           globalShortcuts: 'export const listenGlobalShortcuts=()=>()=>{};export const syncGlobalShortcuts=()=>{};export const showMainWindow=()=>{}',
           platform: 'export const isMobile=globalThis.windowShortcutMobile',
@@ -32,6 +33,7 @@ const app = await build({
         }
         // eslint-disable-next-line security/detect-non-literal-regexp -- the mock module name comes from the local mocks map
         for (const [name, contents] of Object.entries(mocks)) builder.onLoad({filter: new RegExp(name + '$'), namespace: 'mock'}, () => ({contents}))
+        builder.onResolve({filter: /services\/floatingLyrics$/}, () => ({path: 'floatingLyrics', namespace: 'mock'}))
         builder.onResolve({filter: /player\/playerStore$/}, () => ({path: 'playerStore', namespace: 'mock'}))
         builder.onResolve({filter: /services\/globalShortcuts$/}, () => ({path: 'globalShortcuts', namespace: 'mock'}))
         builder.onResolve({filter: /services\/platform$/}, () => ({path: 'platform', namespace: 'mock'}))
@@ -137,6 +139,21 @@ const activateAction = (actions, label) => event => {
   event.preventDefault()
   actions.push(label)
 }
+
+test('desktop floating lyrics toggle skips repeats and text editing', t => {
+  const {press, focus} = install(t)
+  const extra = {ctrlKey: true, altKey: true}
+  focus(fakeTarget())
+  press('l', {extra})
+  assert.equal(globalThis.windowShortcutPlayer.lyrics, true)
+  press('l', {extra: {...extra, repeat: true}})
+  focus(fakeTarget({native: 'input'}))
+  press('l', {extra})
+  assert.equal(globalThis.windowShortcutPlayer.lyrics, true)
+  focus(fakeTarget())
+  press('l', {extra})
+  assert.equal(globalThis.windowShortcutPlayer.lyrics, false)
+})
 
 test('Space remains a shortcut on the page without taking the key from input or shortcut capture', t => {
   const {actions, focus, press} = install(t)

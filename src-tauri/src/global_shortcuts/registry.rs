@@ -102,6 +102,7 @@ pub fn replace_for(
                 | "seekForward"
                 | "volumeUp"
                 | "volumeDown"
+                | "floatingLyrics"
         ) || binding.code == "Space"
             || (modifiers == 0
                 && !binding
@@ -117,7 +118,7 @@ pub fn replace_for(
             let id = active.len() as i32 + 1;
             let no_repeat = if matches!(
                 binding.action.as_str(),
-                "show" | "toggle" | "previous" | "next"
+                "show" | "toggle" | "previous" | "next" | "floatingLyrics"
             ) {
                 0x4000
             } else {
