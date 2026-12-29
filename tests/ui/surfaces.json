@@ -684,6 +684,7 @@
       "src-tauri/src/infrastructure/feedback.rs": "native",
       "src-tauri/src/infrastructure/repositories/feedback_tracking.rs": "native",
       "src-tauri/src/infrastructure/plugins/executable_package.rs": "native",
+      "src-tauri/src/interface/drawing_budget.rs": "native",
       "src-tauri/src/interface/plugin_pages.rs": "native",
       "src-tauri/src/interface/recommendation.rs": "native",
       "src-tauri/src/ios_playback.rs": "native",
