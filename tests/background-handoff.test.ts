@@ -47,3 +47,18 @@ test.each([30, 120])('recall during the %i second grace or pending receipt inval
     vi.useRealTimers()
   }
 })
+
+test('replacement, stale and missing documents cannot claim cold startup', async () => {
+  const {firstHostDocument} = await import('../src/shared/documentSession')
+  try {
+    vi.stubGlobal('__BM_FIRST_DOCUMENT__', 'initial')
+    vi.stubGlobal('__BM_DOCUMENT__', 'initial')
+    expect(await firstHostDocument()).toBe(true)
+    vi.stubGlobal('__BM_DOCUMENT__', 'reconnected')
+    expect(await firstHostDocument()).toBe(false)
+    vi.stubGlobal('__BM_DOCUMENT__', undefined)
+    expect(await firstHostDocument()).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

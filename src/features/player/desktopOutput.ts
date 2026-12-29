@@ -1,3 +1,4 @@
+import {documentSession} from '../../shared/documentSession'
 import {invoke} from '@tauri-apps/api/core'
 import type {Track} from '../../domain/track'
 import {createNativeClock} from './nativeClock'
@@ -15,7 +16,11 @@ export function selectDesktopOutput(enabled: boolean) {
   levels = []
   window.dispatchEvent(new Event('bilimusic-desktop-owner'))
 }
-export const audioCommand = <T = void>(request: object) => invoke<T>('desktop_audio', {request})
+export const audioCommand = async <T = void>(request: object) => {
+  const sender = await documentSession()
+  if (!sender) throw new Error('播放窗口尚未就绪')
+  return invoke<T>('desktop_audio', {request: {...request, sender}})
+}
 let levels: number[] = []
 let meterRevision = 0
 function meter(enabled: boolean) {
@@ -55,7 +60,7 @@ export function receive(s: NativeAudioState) {
 }
 export function observeDesktopAudio(cb: (state: NativeAudioState) => void) {
   consumer = cb
-  listener ??= import('@tauri-apps/api/event')
+  listener ??= import('../../shared/documentEvents')
     .then(({listen}) => listen<NativeAudioState>('desktop-audio-state', e => receive(e.payload)))
     .catch(error => {
       listener = undefined

@@ -137,6 +137,13 @@ impl DrawingBudget {
         self.retire_window(label)
     }
 
+    #[cfg(target_os = "macos")]
+    fn take_failed_main(&mut self) -> bool {
+        let attached = self.documents.contains_key("main");
+        self.release_window("main");
+        attached
+    }
+
     pub(crate) fn release_all_windows(&mut self) {
         self.documents.clear();
         self.generations.clear();
@@ -308,8 +315,10 @@ pub(crate) fn page_event(
         matches!(event, tauri::webview::PageLoadEvent::Finished),
     );
     if let Some(id) = session {
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         if label == "main" {
+            #[cfg(target_os = "macos")]
+            RETRY_ON_RECALL.store(false, Ordering::Release);
             static FIRST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
             if FIRST.get_or_init(|| id.clone()) == &id {
                 let _ = view.eval(format!("window.__BM_FIRST_DOCUMENT__='{id}'"));
@@ -322,6 +331,20 @@ pub(crate) fn page_event(
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn terminated(view: &tauri::Webview) {
+    #[cfg(target_os = "macos")]
+    if view.label() == "main" && crate::desktop_output::installed(view.app_handle()) {
+        WINDOW_CLEANUP_EPOCH.fetch_add(1, Ordering::AcqRel);
+        let reload = budget_guard().take_failed_main();
+        if reload && let Some(host) = view.try_state::<crate::interface::mcp_host::McpHost>() {
+            host.cancel_prompts();
+        }
+        // A second termination before Finished must not start a parallel
+        // reload. Leave one retry for an explicit recall instead.
+        if !reload || view.reload().is_err() {
+            RETRY_ON_RECALL.store(true, Ordering::Release);
+        }
+        return;
+    }
     release_window(view.label());
     #[cfg(target_os = "ios")]
     if view.label() == "main" {
@@ -709,4 +732,30 @@ mod tests {
             64 * MIB
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+static RETRY_ON_RECALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn retry_on_recall(view: &tauri::WebviewWindow) {
+    let missing = !budget_guard().documents.contains_key("main");
+    if RETRY_ON_RECALL.swap(false, Ordering::AcqRel) && missing && view.reload().is_err() {
+        RETRY_ON_RECALL.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn one_reconnection_per_failed_main_and_no_old_lease() {
+    let mut b = DrawingBudget::new(1024);
+    let old = b.document_event("main", None, true).unwrap();
+    assert!(b.take_failed_main());
+    assert!(!b.take_failed_main());
+    let next = b.document_event("main", None, true).unwrap();
+    assert_ne!(next, old);
+    assert!(!b.document_lease("main", &old, 1, 512).applied);
+    assert!(b.document_lease("main", &next, 1, 512).applied);
+    assert!(b.take_failed_main());
+    assert_eq!(b.total_bytes(), 0);
 }

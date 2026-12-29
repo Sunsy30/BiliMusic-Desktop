@@ -2711,7 +2711,7 @@ export async function startPlaybackOnLaunch() {
   const epoch = accountEpoch(),
     request = playRequest,
     intent = queueIntent
-  if (isIOS && !(await firstHostDocument())) return
+  if ((isIOS || desktopAvailable) && !(await firstHostDocument())) return
   await Promise.all([queueReady(), ensureVisibility(), ensureNativeReady(), waitForOfflineLibrary()])
   if (epoch !== accountEpoch() || request !== playRequest || intent !== queueIntent || accountResetting) return
   const state = usePlayerStore.getState()

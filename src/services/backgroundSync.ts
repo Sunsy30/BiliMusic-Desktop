@@ -1,4 +1,4 @@
-import {firstHostDocument} from '../shared/documentSession'
+import {firstHostDocument, rustDocument} from '../shared/documentSession'
 import {isIOS} from './platform'
 import {accountQueryKey} from './queryKeys'
 import {usePlaylistImport} from './playlistImport'
@@ -71,7 +71,7 @@ export function startBackgroundSync(client: QueryClient, onLibrary: (outcome: Sy
   window.addEventListener('online', online)
   document.addEventListener('visibilitychange', foreground)
   // A new app session retries a prior conflict/auth block once, preserving backoff and rate limits.
-  if (isIOS) {
+  if (isIOS || rustDocument()) {
     const epoch = accountEpoch()
     void firstHostDocument().then(first => {
       if (stopped || switching || epoch !== accountEpoch()) return undefined
