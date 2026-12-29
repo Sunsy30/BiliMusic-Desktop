@@ -7,7 +7,7 @@ import {JSDOM} from 'jsdom'
 
 const require = createRequire(import.meta.url)
 const dom = new JSDOM('<div class="app-shell"></div>', {url: 'http://localhost', pretendToBeVisual: true})
-for (const name of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'document', 'HTMLElement', 'Element', 'getComputedStyle', 'Event', 'CustomEvent', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, {value: name === 'window' ? dom.window : dom.window[name], configurable: true})
 }
 Object.defineProperty(globalThis, 'navigator', {value: dom.window.navigator, configurable: true})

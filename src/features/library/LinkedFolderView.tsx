@@ -1,7 +1,7 @@
 import {TrackNumber} from './TrackNumber'
 import {playbackClick} from '../../shared/playbackClick'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
-import {useListRows} from '../../shared/useListRows'
+import {WindowedRows} from '../../shared/WindowedRows'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {offlineUnavailable, useOfflinePlayback} from '../player/offlinePlayback'
@@ -70,7 +70,6 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
   useListReveal(list, loadingFolder, visibleVideos.length > 0)
   const initialVideo = useRef<string | undefined>(usePlayerStore.getState().current?.source.bvid)
   const playingIndex = visibleVideos.findIndex(video => video.bvid === currentBvid)
-  const rendered = useListRows(visibleVideos, `linked-folder:${folderId}`, {through: playingIndex})
   const locate = playingIndex >= 0 ? currentBvid : undefined
   const locateCurrent = useLocateCurrentRow(list, true, locate)
   useEffect(() => {
@@ -231,33 +230,34 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
         </p>
       )}
       {refreshedAt && visibleFolder?.videos.length === 0 ? <p className="batch-message">这个收藏夹里还没有视频</p> : null}
-      <div className="result-list" ref={list} data-track-selecting={selection.selected.length > 0 || undefined}>
-        {rendered.rows.map((video, index) => (
-          <LinkedVideoRow
-            key={video.bvid}
-            folderId={folderId}
-            video={video}
-            index={index}
-            entry={visibleTracks[index]}
-            partOverrides={matchedCovers.byPart}
-            queue={queue}
-            title={name}
-            current={currentBvid === video.bvid}
-            expanded={expanded === video.bvid}
-            selection={selection}
-            onOpen={() => setExpanded(value => (value === video.bvid ? undefined : video.bvid))}
-            onRemove={
-              playlist.biliReadOnly
-                ? undefined
-                : () => {
-                    setError('')
-                    setConfirm(video)
-                  }
-            }
-          />
-        ))}
-        {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-      </div>
+      <WindowedRows rows={visibleVideos} container={list} identity={video => video.bvid} className="result-list" estimate={76} attributes={{'data-track-selecting': selection.selected.length > 0 || undefined}}>
+        {(video, index, measure) => (
+          <div {...measure}>
+            <LinkedVideoRow
+              key={video.bvid}
+              folderId={folderId}
+              video={video}
+              index={index}
+              entry={visibleTracks[index]}
+              partOverrides={matchedCovers.byPart}
+              queue={queue}
+              title={name}
+              current={currentBvid === video.bvid}
+              expanded={expanded === video.bvid}
+              selection={selection}
+              onOpen={() => setExpanded(value => (value === video.bvid ? undefined : video.bvid))}
+              onRemove={
+                playlist.biliReadOnly
+                  ? undefined
+                  : () => {
+                      setError('')
+                      setConfirm(video)
+                    }
+              }
+            />
+          </div>
+        )}
+      </WindowedRows>
     </section>
   )
 }
