@@ -38,6 +38,8 @@ mod testbed;
 #[cfg(desktop)]
 mod tray_player;
 mod window_lifecycle;
+#[cfg(any(windows, all(desktop, test)))]
+mod windows_memory;
 #[cfg(target_os = "windows")]
 mod windows_taskbar;
 
@@ -89,6 +91,8 @@ fn show_main_window(app: &tauri::AppHandle) {
         interface::drawing_budget::retry_on_recall(&window);
         #[cfg(target_os = "macos")]
         let _ = window.eval("window.dispatchEvent(new Event('bm-main-recall'))");
+        #[cfg(windows)]
+        windows_memory::transition(&window, true);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
