@@ -68,7 +68,7 @@ internal class LocalMusicPicker(
         check(staging.isDirectory)
         val clip = intent.clipData
         if (directory) {
-            val tree = requireNotNull(intent.data)
+            val tree = requireNotNull(intent.data ?: clip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri)
             require(tree.scheme == "content" && DocumentsContract.isTreeUri(tree))
             importFolder(tree)
         } else if (clip != null && clip.itemCount > 0) {

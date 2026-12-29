@@ -235,7 +235,7 @@ pub async fn bili_linked_create(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn bili_linked_folder(
+pub async fn bili_linked_folder(
     database: State<'_, Database>,
     folder_id: i64,
     expected_account_session: String,
@@ -298,7 +298,7 @@ fn matched_covers(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn bili_linked_matched_covers(
+pub async fn bili_linked_matched_covers(
     database: State<'_, Database>,
     bvids: Vec<String>,
     expected_account_session: String,
@@ -341,13 +341,15 @@ where
     for page in 1..=500 {
         let result = request(page).await?;
         let items = result.medias.unwrap_or_default();
-        if items.is_empty() && result.has_more {
-            return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
-        }
+        let before = videos.len();
         for video in items {
             if super::commands::valid_bvid(&video.bvid) && seen.insert(video.bvid.clone()) {
                 videos.push(video);
             }
+        }
+        // A stale provider cursor can keep returning the same page. Never commit a partial list.
+        if result.has_more && videos.len() == before {
+            return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
         }
         progress(videos.len());
         if !result.has_more {
@@ -452,6 +454,9 @@ async fn refresh_folder(
         progress,
     )
     .await?;
+    if videos.is_empty() && folder.media_count > 0 {
+        return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
+    }
     let connection = database.0.lock().map_err(CommandError::database)?;
     ensure_active(&connection, &active, folder_id, uid)?;
     if read_link_order(&connection, folder_id)? != link_order
@@ -480,8 +485,19 @@ fn read_link_order(connection: &Connection, folder_id: i64) -> Result<Option<f64
         .map_err(CommandError::database)
 }
 
-// A newly synced link initially has no Bilibili cache. Hydrate a bounded batch
-// after sync; failed/offline folders remain linked and can be retried on opening.
+// Cloud sync carries folder identities only. Recheck stale local Bilibili snapshots
+// in the existing bounded hydration pass, even when the folder ID did not change.
+fn pending_folders(c: &Connection) -> rusqlite::Result<Vec<i64>> {
+    let mut query = c.prepare(
+        "SELECT folder_id FROM linked_bili_folders
+         WHERE refreshed_at=0 OR refreshed_at<=unixepoch()-?1 OR refreshed_at>unixepoch()
+         ORDER BY refreshed_at,folder_id LIMIT 5",
+    )?;
+    query
+        .query_map([FOLDER_FRESH_SECONDS], |row| row.get(0))?
+        .collect()
+}
+
 pub(crate) async fn hydrate_synced_links(
     database: &Database,
     expected_account_session: &str,
@@ -490,11 +506,7 @@ pub(crate) async fn hydrate_synced_links(
         let c = database.0.lock().map_err(|_| "数据库正忙")?;
         super::account::check_account_session(&c, expected_account_session)
             .map_err(|e| e.message)?;
-        let mut q=c.prepare("SELECT folder_id FROM linked_bili_folders WHERE refreshed_at=0 ORDER BY folder_id LIMIT 5").map_err(|e|e.to_string())?;
-        q.query_map([], |r| r.get::<_, i64>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| e.to_string())?
+        pending_folders(&c).map_err(|e| e.to_string())?
     };
     let mut count = 0;
     for id in folders {
@@ -780,6 +792,27 @@ mod tests {
             "medias": [{ "bvid": bvid }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn hydration_includes_stale_existing_links_and_skips_fresh_ones() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE linked_bili_folders(folder_id INTEGER, refreshed_at INTEGER);
+            INSERT INTO linked_bili_folders VALUES(9,unixepoch()),(5000000001,unixepoch()-301),(1,0);").unwrap();
+        assert_eq!(pending_folders(&c).unwrap(), [1, 5000000001]);
+    }
+
+    #[tokio::test]
+    async fn repeated_non_terminal_page_stops_before_saving() {
+        let result = pull_video_pages(
+            |page| {
+                assert!(page <= 2);
+                std::future::ready(Ok(favorite_page("BV1GJ411x7h7", true)))
+            },
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
     }
 
     #[test]

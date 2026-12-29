@@ -650,9 +650,13 @@ export function App() {
   const queueFeedbackSerial = queueFeedback?.serial
   useEffect(() => {
     if (queueFeedbackSerial === undefined) return
+    if (!lyricsOpen || miniMode) {
+      dismissQueueFeedback(queueFeedbackSerial)
+      return
+    }
     const timer = window.setTimeout(() => dismissQueueFeedback(queueFeedbackSerial), 2400)
     return () => window.clearTimeout(timer)
-  }, [queueFeedbackSerial])
+  }, [queueFeedbackSerial, lyricsOpen, miniMode])
   const queueReversed = usePlayerStore(state => state.queueReversed)
   const reverseQueue = usePlayerStore(state => state.reverseQueue)
   const toggle = usePlayerStore(state => state.toggle)
@@ -1094,7 +1098,7 @@ export function App() {
     const progress = (
       <>
         <PanelTransition>
-          {queueFeedback && (
+          {lyricsOpen && !miniMode && queueFeedback && (
             <div className="queue-switch-notice" role="status">
               <ListMusic size={15} />
               <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
@@ -1265,7 +1269,7 @@ export function App() {
       progress: (
         <>
           <PanelTransition>
-            {queueFeedback && (!compactPlayer || !lyricsOpen) && (
+            {detailDock && !miniMode && queueFeedback && (
               <div className="queue-switch-notice" role="status">
                 <ListMusic size={15} />
                 <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>

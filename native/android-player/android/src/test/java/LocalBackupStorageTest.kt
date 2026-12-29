@@ -54,12 +54,14 @@ class LocalBackupStorageTest {
         assertEquals(args.folderName, storage.export(tree, args))
         val folder = requireNotNull(tree.findFile(args.folderName))
         assertTrue(folder.isDirectory)
+        assertEquals(args.manifestJson to args.backupJson, storage.read(tree))
         assertEquals(listOf("library-backup.json", "manifest.json"), folder.listFiles().map { it.name })
         assertEquals(args.manifestJson to args.backupJson, storage.read(folder))
 
         args.backupJson = """{"name":"第二份备份"}"""
         val second = storage.export(tree, args)
         assertEquals("${args.folderName}-1", second)
+        assertThrows(IllegalStateException::class.java) { storage.read(tree) }
         assertEquals(args.manifestJson to args.backupJson, storage.read(requireNotNull(tree.findFile(second))))
         assertEquals("""{"name":"测试歌单"}""", storage.read(folder).second)
     }

@@ -70,7 +70,18 @@ internal class LocalBackupStorage(
         checkNotNull(resolver.openOutputStream(file.uri, "w")).use { it.write(bytes) }
     }
 
-    fun read(folder: DocumentFile): Pair<String, String> = read(folder, MANIFEST, MAX_MANIFEST) to read(folder, BACKUP, MAX_BACKUP)
+    fun read(folder: DocumentFile): Pair<String, String> {
+        val selected =
+            if (folder.findFile(MANIFEST) != null || folder.findFile(BACKUP) != null) {
+                folder
+            } else {
+                val pattern = Regex("BiliMusic-Backup-[0-9]{8}-[0-9]{4}([0-9]{2})?(-[0-9]+)?")
+                checkNotNull(folder.listFiles().singleOrNull { pattern.matches(it.name.orEmpty()) && it.isDirectory }) {
+                    "请选择需要导入的 BiliMusic-Backup 文件夹，里面应包含 manifest.json 和 library-backup.json"
+                }
+            }
+        return read(selected, MANIFEST, MAX_MANIFEST) to read(selected, BACKUP, MAX_BACKUP)
+    }
 
     private fun read(
         folder: DocumentFile,

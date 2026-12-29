@@ -60,6 +60,8 @@ object FloatingLyricsOverlay {
     private val controlVisibility = FloatingLyricsControls()
     private var data = JSONObject()
     private var translations = JSONArray()
+    private var readings = JSONArray()
+    private val hasLanguages get() = translations.length() > 0 || readings.length() > 0
     private var translatedTimeline: JSONArray? = null
 
     internal fun centeredTranslations(): JSONArray =
@@ -107,21 +109,30 @@ object FloatingLyricsOverlay {
     ) = data.optString("id") == id &&
         data.optString("session") == session && (data.optJSONArray("lines")?.length() ?: 0) > 0
 
+    internal fun readingAt(index: Int): JSONObject? = readings.optJSONObject(index)
+
     internal fun setTimeline(timeline: JSONObject) {
         data = timeline
         translatedTimeline = null
         flowLayout.invalidate()
         translations = JSONArray()
+        readings = JSONArray()
         val lines = timeline.optJSONArray("lines")
         for (index in 0 until (lines?.length() ?: 0)) {
             val line = lines?.optJSONObject(index) ?: continue
+            val reading = (line.opt("romanization") as? String)?.trim()
+            if (!reading.isNullOrEmpty()) {
+                val row = JSONObject().put("timeMs", line.optLong("timeMs")).put("text", reading)
+                if (line.has("endTimeMs")) row.put("endTimeMs", line.get("endTimeMs"))
+                readings.put(index, row)
+            }
             val translation = line.opt("translation") as? String ?: continue
             if (translation.isBlank()) continue
             val translated = JSONObject().put("timeMs", line.optDouble("timeMs")).put("text", translation.trim())
             if (line.has("endTimeMs")) translated.put("endTimeMs", line.optDouble("endTimeMs"))
             translations.put(index, translated)
         }
-        controls?.showLanguage(translations.length() > 0)
+        controls?.showLanguage(hasLanguages)
         SystemTitleLyrics.update(timeline)
         render()
     }
@@ -309,7 +320,13 @@ object FloatingLyricsOverlay {
                 controlVisibility.reveal(android.os.SystemClock.uptimeMillis())
                 when (action) {
                     FloatingLyricsToolbar.Action.LANGUAGE -> {
-                        setLanguage(context, language.next())
+                        var choice = language.next()
+                        while (choice != FloatingLyricsLanguage.ORIGINAL &&
+                            (if (choice == FloatingLyricsLanguage.ROMANIZATION) readings else translations).length() == 0
+                        ) {
+                            choice = choice.next()
+                        }
+                        setLanguage(context, choice)
                         saveStyle(context)
                     }
 
@@ -344,7 +361,7 @@ object FloatingLyricsOverlay {
             }.apply {
                 visibility = View.INVISIBLE
                 displayLanguage(language)
-                showLanguage(translations.length() > 0)
+                showLanguage(hasLanguages)
                 displayFontSize(fontSize)
             }
         controls = tools
@@ -631,10 +648,17 @@ object FloatingLyricsOverlay {
         val activeIndex = nativeLyricIndex(lines, time)
         val subtitles = data.optBoolean("subtitles")
         val current = activeIndex.coerceAtLeast(0)
-        val displayLanguage = if (translations.length() > 0) language else FloatingLyricsLanguage.ORIGINAL
+        val reading = language == FloatingLyricsLanguage.ROMANIZATION && readings.length() > 0
+        val useTranslation = language != FloatingLyricsLanguage.ROMANIZATION && translations.length() > 0
+        val displayLanguage = if (reading || useTranslation) language else FloatingLyricsLanguage.ORIGINAL
         val next = nextText
         if (centerAlignment && lines != null && lines.length() > 0 && next != null) {
             when (displayLanguage) {
+                FloatingLyricsLanguage.ROMANIZATION -> {
+                    renderCenteredBilingual(position.first, lines, time, activeIndex, subtitles, next, output, true)
+                    return
+                }
+
                 FloatingLyricsLanguage.BILINGUAL -> {
                     renderCenteredBilingual(position.first, lines, time, activeIndex, subtitles, output, next)
                     return
@@ -667,7 +691,7 @@ object FloatingLyricsOverlay {
         for (slot in 0..1) {
             val target = if (slot == 0) output else next ?: continue
             target.centerSlot = if (centerAlignment) slot else null
-            val bilingual = displayLanguage == FloatingLyricsLanguage.BILINGUAL
+            val bilingual = reading || displayLanguage == FloatingLyricsLanguage.BILINGUAL
             val index = if (bilingual || current % 2 == slot) current else other
             val original = lines?.optJSONObject(index)
             val inside =
@@ -681,11 +705,12 @@ object FloatingLyricsOverlay {
             val line =
                 when {
                     bilingual && subtitles && !inside -> null
+                    reading -> if (slot == 0) readingAt(index) else original
                     bilingual && slot == 1 -> translated
                     displayLanguage == FloatingLyricsLanguage.TRANSLATION -> translated ?: original
                     else -> original
                 }
-            val active = inside && line != null && (!bilingual || slot == 0)
+            val active = inside && line != null && (!bilingual || slot == (if (reading) 1 else 0))
             target.setTextColor(if (active) activeColor else inactiveColor)
             val key = "${position.first}:${displayLanguage.value}:$slot:$index:${line?.optDouble("timeMs")}"
             if (line == null) {
@@ -814,6 +839,7 @@ object FloatingLyricsOverlay {
         subtitles: Boolean,
         output: ScrollingLyricView,
         next: ScrollingLyricView,
+        reading: Boolean = false,
     ) {
         output.flowCentered = true
         next.flowCentered = true
@@ -821,7 +847,7 @@ object FloatingLyricsOverlay {
         next.centerSlot = null
         val currentIndex = activeIndex.coerceAtLeast(0)
         val original = lines.optJSONObject(currentIndex)
-        val translated = translations.optJSONObject(currentIndex)
+        val translated = if (reading) readingAt(currentIndex) else translations.optJSONObject(currentIndex)
         val inside =
             activeIndex >= 0 && original != null && (
                 !subtitles ||
@@ -829,7 +855,7 @@ object FloatingLyricsOverlay {
                         "endTimeMs",
                     ) || time < original.optDouble("endTimeMs")
             )
-        val keyBase = "$trackId:${FloatingLyricsLanguage.BILINGUAL.value}:$currentIndex"
+        val keyBase = "$trackId:${language.value}:$currentIndex"
         if (subtitles && !inside) {
             output.setTextColor(inactiveColor)
             next.setTextColor(inactiveColor)
