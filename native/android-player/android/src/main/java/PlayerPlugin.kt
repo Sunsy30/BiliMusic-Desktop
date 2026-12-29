@@ -778,6 +778,7 @@ class PlayerPlugin(
                 .putExtra("resumeThreshold", policy.thresholdSeconds)
                 .putExtra("resumeCollection", policy.collection)
                 .putExtra("resumeDuration", policy.durationSeconds)
+                .putExtra("resumeIntroSeconds", policy.introSeconds)
         }
         activity.startForegroundService(intent)
         invoke.resolve()

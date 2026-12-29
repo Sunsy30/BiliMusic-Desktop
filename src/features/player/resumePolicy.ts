@@ -3,7 +3,7 @@ import type {Track} from '../../domain/track'
 // null disables automatic checkpoint resume; explicit starts remain independent.
 // Zero resumes videos of any duration.
 export type ResumeThreshold = number | null
-export type AutomaticResumePolicy = {enabled: boolean; thresholdSeconds: number; collection: boolean; durationSeconds: number}
+export type AutomaticResumePolicy = {enabled: boolean; thresholdSeconds: number; collection: boolean; durationSeconds: number; introSeconds?: number}
 export const MAX_RESUME_MINUTES = 60
 export const RESUME_SLIDER_MAX = MAX_RESUME_MINUTES + 1
 
@@ -38,6 +38,13 @@ export function shouldResumeVideo(threshold: ResumeThreshold, duration: number, 
 
 export function automaticResumePolicy(threshold: ResumeThreshold, durationSeconds: number, collection: boolean): AutomaticResumePolicy {
   return {enabled: threshold !== null, thresholdSeconds: threshold ?? 0, collection, durationSeconds}
+}
+
+// Mobile players decide automatic resume only after the real media duration is
+// known. Keep the per-track intro floor in that policy so rejecting a
+// checkpoint start cannot reset playback to 0 and undo "skip intro".
+export function withIntroBound(policy: AutomaticResumePolicy, introSeconds: number): AutomaticResumePolicy {
+  return Number.isFinite(introSeconds) && introSeconds > 0 ? {...policy, introSeconds} : policy
 }
 
 // Called only once the player's metadata is ready. Its actual media duration

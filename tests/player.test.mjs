@@ -126,6 +126,21 @@ const deferred = () => {
   return {promise, resolve}
 }
 
+test('replaying a loaded list applies the intro again but allows manual seeks', async () => {
+  const {store, module, audio} = setup()
+  module.setTrackTrimScope('local')
+  const song = track('1')
+  module.saveTrackTrim(song.id, 42, 0)
+  const playAll = () => store.getState().playFromList([song], song.id, {kind: 'season', title: '合集'}, 0)
+  await playAll()
+  assert.equal(audio[0].currentTime, 42)
+  store.getState().seek(7)
+  assert.equal(audio[0].currentTime, 7)
+  audio[0].currentTime = 66
+  await playAll()
+  assert.equal(audio[0].currentTime, 42)
+})
+
 test('same-video occurrences have separate playback sessions, pause preserves the queue and clear cancels outstanding resolution', async () => {
   const {store, module, audio} = setup()
   const gate = deferred()

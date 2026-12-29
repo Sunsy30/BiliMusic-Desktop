@@ -72,3 +72,12 @@ test('automatic starting position uses prepared media total duration with the sa
   assert.equal(policy.automaticResumePosition(85, 0, policy.automaticResumePolicy(null, 0, false)), 0)
   assert.throws(() => policy.automaticResumePosition(85, 0, policy.automaticResumePolicy(600, 0, true)), /无法读取视频总时长/)
 })
+
+test('automatic resume policy carries the per-track intro floor to mobile players', () => {
+  const base = policy.automaticResumePolicy(600, 180, false)
+  assert.equal(base.introSeconds, undefined)
+  assert.equal(policy.withIntroBound(base, 42).introSeconds, 42)
+  assert.equal(policy.withIntroBound(policy.automaticResumePolicy(null, 180, false), 42).introSeconds, 42)
+  assert.equal(policy.withIntroBound(base, NaN).introSeconds, undefined)
+  assert.equal(policy.withIntroBound(base, -42).introSeconds, undefined)
+})
