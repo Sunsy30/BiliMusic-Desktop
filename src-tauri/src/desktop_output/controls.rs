@@ -108,4 +108,19 @@ fn commands_bind_to_the_current_playback() {
     );
     assert_eq!(translate("seekBack", 0., &s, 1.).unwrap()["value"], 0.);
     assert!(translate("show", 0., &s, 1.).is_none());
+    let request = translate("play", 0., &s, 1.).unwrap();
+    assert_eq!(request["expectedSession"], "a");
+    let mut service = Service {
+        finished: true,
+        paused: true,
+        ..Default::default()
+    };
+    service.timer.expired = true;
+    assert!(service.resume_request(false).is_none());
+    assert_eq!(
+        service
+            .resume_request(request["action"] == "resume-user")
+            .unwrap()["action"],
+        "seek"
+    );
 }

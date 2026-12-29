@@ -18,6 +18,14 @@ static ROUTE: AtomicU64 = AtomicU64::new(0);
 unsafe extern "C" {
     fn bm_output_dispatch(request: *const c_char) -> *mut c_char;
 }
+#[unsafe(no_mangle)]
+extern "C" fn bm_endpoint(sleeping: bool) {
+    ROUTE
+        .fetch_update(AcqRel, Acquire, |old| {
+            Some((old | 1).wrapping_add(1) | sleeping as u64)
+        })
+        .ok();
+}
 fn endpoint() -> Option<(cpal::Device, cpal::StreamConfig)> {
     let device = cpal::default_host().default_output_device()?;
     let config = device
@@ -136,7 +144,10 @@ impl Render {
     fn fill(&mut self, out: &mut [f32]) -> usize {
         out.fill(0.);
         let c = &self.c;
-        if !c.enabled.load(Acquire) || ROUTE.load(Acquire) != self.generation {
+        if !c.enabled.load(Acquire)
+            || c.device_error.load(Acquire)
+            || ROUTE.load(Acquire) != self.generation
+        {
             return 0;
         }
         let target = f32::from_bits(c.level.load(Relaxed) as u32);
@@ -221,18 +232,35 @@ impl Drop for Pipe {
 }
 impl Pipe {
     fn new(url: String, start: f64, rate: f64) -> Result<Self, String> {
+        let (pipe, tx) = Self::allocate(url, start, rate);
+        pipe.launch(tx)?;
+        Ok(pipe)
+    }
+    fn launch(&self, tx: rtrb::Producer<Frame>) -> Result<(), String> {
+        decode::spawn(
+            self.url.clone(),
+            self.start,
+            self.rate,
+            self.clock.clone(),
+            tx,
+        )
+        .map_err(|e| e.to_string())
+    }
+    fn allocate(url: String, start: f64, rate: f64) -> (Self, rtrb::Producer<Frame>) {
         let (tx, rx) = rtrb::RingBuffer::new(CAPACITY);
         let clock = Arc::new(Clock::new());
-        decode::spawn(url.clone(), start, rate, clock.clone(), tx).map_err(|e| e.to_string())?;
-        Ok(Self {
-            clock,
-            consumer: Some(rx),
-            stream: None,
-            url,
-            start,
-            rate,
-            generation: ROUTE.load(Acquire),
-        })
+        (
+            Self {
+                clock,
+                consumer: Some(rx),
+                stream: None,
+                url,
+                start,
+                rate,
+                generation: ROUTE.load(Acquire),
+            },
+            tx,
+        )
     }
     fn connect(&mut self) -> Result<(), String> {
         let (device, config) = endpoint().ok_or("没有可用输出端点")?;
@@ -259,7 +287,27 @@ impl Pipe {
     }
 }
 #[derive(Default)]
+struct Retry {
+    epoch: u64,
+    failures: u32,
+    next: Option<Instant>,
+}
+impl Retry {
+    fn due(&self, now: Instant, epoch: u64) -> bool {
+        self.epoch != epoch || self.next.is_none_or(|due| now >= due)
+    }
+    fn failed(&mut self, now: Instant, epoch: u64) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.failures = 0;
+        }
+        self.next = Some(now + Duration::from_millis(250 << self.failures));
+        self.failures = (self.failures + 1).min(5);
+    }
+}
+#[derive(Default)]
 pub(super) struct Output {
+    retry: Retry,
     current: Option<Pipe>,
     candidate: Option<(u64, Pipe, f64)>,
     gain: f64,
@@ -271,6 +319,7 @@ pub(super) struct Output {
 }
 impl Output {
     pub fn stop(&mut self) {
+        self.retry = Retry::default();
         self.current = None;
         self.candidate = None
     }
@@ -284,6 +333,43 @@ impl Output {
     }
     fn reconnect(&self, epoch: u64, playing: bool, ready: impl FnOnce() -> bool) -> bool {
         playing && self.disconnected() && epoch & 1 == 0 && ready()
+    }
+    // Keep only the last consumed position while the endpoint is down.
+    // Probe the stream before starting another HTTP request or decoder.
+    fn recover(
+        &mut self,
+        now: Instant,
+        epoch: u64,
+        playing: bool,
+        open: impl FnOnce(&mut Pipe) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !self.disconnected() {
+            return Ok(());
+        }
+        let old = self.current.as_mut().unwrap();
+        old.clock.enabled.store(false, Release);
+        old.stream = None;
+        if !old.clock.cancel.is_cancelled() {
+            decode::cancel(&old.clock)
+        }
+        if !self.reconnect(epoch, playing, || self.retry.due(now, epoch)) {
+            return Ok(());
+        }
+        let old = self.current.as_ref().unwrap();
+        let (mut next, tx) = Pipe::allocate(old.url.clone(), old.position(), old.rate);
+        next.clock.level.store(self.level(), Relaxed);
+        next.clock.analysis.store(self.analysis, Relaxed);
+        if open(&mut next).is_err()
+            || ROUTE.load(Acquire) != epoch
+            || next.clock.device_error.load(Acquire)
+        {
+            self.retry.failed(now, epoch);
+            return Ok(());
+        }
+        next.launch(tx)?;
+        self.current = Some(next);
+        self.retry = Retry::default();
+        Ok(())
     }
     fn level(&self) -> u64 {
         ((self.volume
@@ -418,7 +504,7 @@ impl Output {
                 r["loudnessGainDb"].as_f64().unwrap_or(self.gain),
             ));
         }
-        if matches!(action, "seek" | "rate") || self.reconnect(epoch, playing, available) {
+        if matches!(action, "seek" | "rate") {
             let position = if action == "seek" {
                 value.max(0.)
             } else {
@@ -437,6 +523,13 @@ impl Output {
                 self.cancel();
             }
         }
+        if self.disconnected() {
+            if self.candidate.is_some() {
+                exchange = Some("failed");
+                self.cancel();
+            }
+            self.recover(Instant::now(), epoch, playing, Pipe::connect)?;
+        }
         exchange =
             exchange.or_else(|| self.commit_candidate(serial, eligible, epoch, Pipe::connect));
         let gain = self.level();
@@ -444,14 +537,22 @@ impl Output {
         let c = &p.clock;
         c.level.store(gain, Relaxed);
         c.analysis.store(self.analysis, Relaxed);
-        if p.stream.is_none() && epoch & 1 == 0 && epoch == p.generation && p.connect().is_err() {
-            p.clock.device_error.store(true, Release)
+        if p.stream.is_none()
+            && playing
+            && epoch & 1 == 0
+            && epoch == p.generation
+            && !p.clock.device_error.load(Acquire)
+            && p.connect().is_err()
+        {
+            p.clock.device_error.store(true, Release);
+            decode::cancel(&p.clock);
+            self.retry.failed(Instant::now(), epoch);
         }
         let c = &p.clock;
         let unavailable = epoch & 1 != 0 || epoch != p.generation || c.device_error.load(Acquire);
         let frames = c.consumed.load(Acquire);
-        let ended = c.ended.load(Acquire);
-        let failed = c.failed.load(Acquire);
+        let ended = !unavailable && c.ended.load(Acquire);
+        let failed = !unavailable && c.failed.load(Acquire);
         let on = playing && !unavailable && !ended && !failed;
         c.enabled.store(on, Release);
         let buffered = c.written.load(Acquire).saturating_sub(frames);
@@ -498,6 +599,86 @@ mod tests {
             rate: 1.,
             generation: ROUTE.load(Acquire),
         }
+    }
+    #[test]
+    fn enumerated_endpoint_open_failure_backs_off_before_decode() {
+        let mut output = Output {
+            current: Some(mock("retained")),
+            ..Default::default()
+        };
+        let clock = output.current.as_ref().unwrap().clock.clone();
+        clock.device_error.store(true, Release);
+        clock.consumed.store(48000, Release);
+        let epoch = ROUTE.load(Acquire);
+        let start = Instant::now();
+        let mut times = Vec::new();
+        for ms in (0..=18000).step_by(50) {
+            output
+                .recover(start + Duration::from_millis(ms), epoch, true, |next| {
+                    assert_eq!(next.start, 1.);
+                    assert_eq!(next.clock.request.load(Acquire), 0);
+                    times.push(ms);
+                    Err("open failed".into())
+                })
+                .unwrap();
+        }
+        assert_eq!(times, [0, 250, 750, 1750, 3750, 7750, 15750]);
+        assert!(Arc::ptr_eq(&clock, &output.current.as_ref().unwrap().clock));
+        assert!(clock.cancel.is_cancelled());
+        let now = start + Duration::from_secs(19);
+        output
+            .recover(now, epoch + 2, true, |_| {
+                times.push(19000);
+                Err("new endpoint".into())
+            })
+            .unwrap();
+        assert_eq!(times.len(), 8);
+        println!("retry attempts ms={times:?}");
+        output
+            .recover(
+                now + Duration::from_secs(10),
+                epoch + 2,
+                false,
+                |_| panic!(),
+            )
+            .unwrap();
+        let mut service = super::super::Service {
+            output,
+            ..Default::default()
+        };
+        service.timer.deadline = 5;
+        assert!(service.pause_if_due(5, false));
+        let play = service.may_output("sample");
+        service
+            .output
+            .recover(now + Duration::from_secs(11), epoch + 2, play, |_| panic!())
+            .unwrap();
+        let next = mock("pending");
+        let candidate = next.clock.clone();
+        service.output.candidate = Some((1, next, 0.));
+        service.revoke_output();
+        assert!(candidate.cancel.is_cancelled());
+        assert!(service.output.current.is_none() && service.output.candidate.is_none());
+        assert_eq!(service.state["status"], "error");
+        service
+            .output
+            .recover(now + Duration::from_secs(12), epoch + 2, true, |_| panic!())
+            .unwrap();
+    }
+    #[test]
+    fn reconnect_waits_for_a_live_endpoint_and_resume_intent() {
+        let mut output = Output {
+            current: Some(mock("retained")),
+            ..Default::default()
+        };
+        let pipe = output.current.as_mut().unwrap();
+        pipe.generation = pipe.generation.wrapping_add(2);
+        let epoch = ROUTE.load(Acquire);
+        assert!(!output.reconnect(epoch | 1, true, || panic!()));
+        assert!(!output.reconnect(epoch, false, || panic!()));
+        assert!(!output.reconnect(epoch, true, || false));
+        assert_eq!(output.current.as_ref().unwrap().url, "retained");
+        assert!(output.reconnect(epoch, true, || true));
     }
     #[test]
     fn analysis_is_optional_and_gain_ramps_once_over_300ms() {

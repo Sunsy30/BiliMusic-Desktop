@@ -1,7 +1,38 @@
+import AppKit
+import CoreAudio
 import Foundation
+
+@_silgen_name("bm_endpoint")
+private func endpointChanged(_ sleeping: Bool)
+
+/// No playback intent or resume timer on the platform side.
+private final class EndpointObserver {
+    var sleeping = false
+    private var observers: [NSObjectProtocol] = []
+    init() {
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { [weak self] event in
+                self?.sleeping = event.name == NSWorkspace.willSleepNotification
+                endpointChanged(self?.sleeping ?? true)
+            })
+        }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address,
+                                            .main) { [weak self] _, _ in endpointChanged(self?.sleeping ?? true) }
+    }
+}
+
+private let observer = EndpointObserver()
 
 @_cdecl("bm_output_dispatch")
 public func dispatchOutput(_ raw: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    _ = observer
     return autoreleasepool {
         guard let args = try? JSONSerialization.jsonObject(with: Data(
             bytes: raw, count: strlen(raw)
