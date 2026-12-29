@@ -2,7 +2,6 @@
 //!
 //! Local overrides are resolved over the active control session and added to
 //! the testbed-only overlay before the root catalog version is selected.
-
 use super::{
     host::{CommandError, TestbedHost},
     resolve::{PackageResolver, ResolveSource, ResolvedPackage},
@@ -14,7 +13,6 @@ use semver::{Version, VersionReq};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct InstallParams {

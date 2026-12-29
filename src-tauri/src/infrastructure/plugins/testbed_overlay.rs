@@ -1,12 +1,11 @@
 use super::executable_package::{
-    DesktopCatalog, DesktopRelease, LocalPackageError, PermissionRequest, local_catalog,
-    verify_local_package,
+    DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog, verify_local_package,
 };
 use super::schema::Revocation;
-use super::{Grant, InstallPlan, LocalSource, PlanConsent, PluginError, PluginRegistry};
-use semver::{Version, VersionReq};
+use super::{LocalSource, PluginError, PluginRegistry};
+use semver::Version;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const MAX_PACKAGES: usize = 32;
 const MAX_LOCAL_BYTES: usize = 64 * 1024 * 1024;
@@ -20,6 +19,7 @@ pub(crate) enum TestbedOverlayError {
     Storage,
 }
 
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 #[derive(Debug)]
 pub(crate) enum TestbedSelectionError {
     PackageNotFound,
@@ -166,7 +166,10 @@ impl TestbedOverlay {
     }
 }
 
-pub(crate) fn testbed_declared_grants(plan: &InstallPlan) -> BTreeMap<String, Vec<Grant>> {
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+pub(crate) fn testbed_declared_grants(
+    plan: &super::InstallPlan,
+) -> BTreeMap<String, Vec<super::Grant>> {
     plan.packages
         .iter()
         .filter(|row| !row.already_active && !row.permissions.is_empty())
@@ -175,18 +178,19 @@ pub(crate) fn testbed_declared_grants(plan: &InstallPlan) -> BTreeMap<String, Ve
                 row.id.clone(),
                 row.permissions
                     .iter()
-                    .map(PermissionRequest::grant)
+                    .map(super::executable_package::PermissionRequest::grant)
                     .collect(),
             )
         })
         .collect()
 }
 
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 impl PluginRegistry {
     pub(crate) fn testbed_select_install_version(
         &self,
         id: &str,
-        range: &VersionReq,
+        range: &semver::VersionReq,
     ) -> Result<Version, TestbedSelectionError> {
         let catalog = self
             .cached_desktop_catalog()
@@ -229,15 +233,15 @@ impl PluginRegistry {
         &self,
         target: &str,
         version: &Version,
-        omitted: &BTreeSet<String>,
-    ) -> Result<InstallPlan, PluginError> {
+        omitted: &std::collections::BTreeSet<String>,
+    ) -> Result<super::InstallPlan, PluginError> {
         self.preview_install_plan(target, version, omitted, "testbed", || Ok(()))
             .await
     }
 
     pub(crate) async fn testbed_apply_install(
         &self,
-        consent: PlanConsent,
+        consent: super::PlanConsent,
     ) -> Result<(), PluginError> {
         self.apply_install_plan(
             consent,
@@ -298,6 +302,7 @@ impl PluginRegistry {
         self.testbed_overlay_mut(|overlay| overlay.add(bytes, expected_id, None))
     }
 
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn testbed_add_local_package_version(
         &self,
         bytes: &[u8],
