@@ -203,6 +203,7 @@ pub struct PluginRegistry {
     client: OnceLock<Option<reqwest::Client>>,
     operations: Mutex<()>,
     statistics_operations: Mutex<()>,
+    device_active: OnceLock<std::sync::atomic::AtomicBool>,
     private_collected: OnceLock<()>,
     web_view_version: tokio::sync::OnceCell<String>,
 }
@@ -323,6 +324,7 @@ impl PluginRegistry {
             client: OnceLock::new(),
             operations: Mutex::new(()),
             statistics_operations: Mutex::new(()),
+            device_active: OnceLock::new(),
             private_collected: OnceLock::new(),
             web_view_version: tokio::sync::OnceCell::new(),
         }
@@ -621,7 +623,7 @@ impl PluginRegistry {
             })
             .collect();
         let expires_at = catalog.as_ref().map(|catalog| catalog.expires_at);
-        let desktop_catalog = self.cached_desktop_catalog();
+        let desktop_catalog = self.signed_desktop_catalog();
         let expires_at = expires_at.max(desktop_catalog.as_ref().map(|catalog| catalog.expires_at));
         let status = match expires_at {
             None if self.requires_executable_packages() && self.desktop_recovery_key.is_none() => {
@@ -659,7 +661,7 @@ impl PluginRegistry {
             },
             web_view_version: self.current_web_view_version().map(str::to_owned),
             development: self.development,
-            desktop_installed: self.snapshot_executables(desktop_catalog.as_ref()),
+            desktop_installed: self.device_snapshot(desktop_catalog.as_ref()),
             desktop_catalog,
             selected_icon_theme: self.icon_theme_selection(),
         }

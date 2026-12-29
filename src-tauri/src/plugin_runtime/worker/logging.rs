@@ -181,6 +181,71 @@ struct LogInner {
     window_entries: usize,
 }
 
+// Each QuickJS worker runs on its own thread. A weak reference cannot
+// keep its session alive or carry exceptions to a later worker.
+thread_local! {static ERRORS:RefCell<std::rc::Weak<LogState>>=const {RefCell::new(std::rc::Weak::new())};}
+pub(super) fn observe_exceptions(state: &Rc<LogState>) {
+    ERRORS.with(|slot| *slot.borrow_mut() = Rc::downgrade(state));
+}
+pub(super) fn report_exception(error: &Value<'_>) {
+    let Some(state) = ERRORS
+        .with(|slot| slot.borrow().upgrade())
+        .filter(|s| s.enabled)
+    else {
+        return;
+    };
+    let mut args = vec!["Uncaught".to_owned()];
+    let mut current = error.clone();
+    for _ in 0..6 {
+        if current.is_proxy() {
+            break;
+        }
+        if current.is_string() {
+            let mut text = bounded_js_string(current.ctx(), current.as_raw(), 2048);
+            let available =
+                limits::MAX_ENTRY_BYTES.saturating_sub(args.iter().map(String::len).sum());
+            text.truncate(floor_char_boundary(&text, available));
+            args.push(text);
+            break;
+        }
+        if !current.is_object() {
+            break;
+        }
+        let ctx = current.ctx();
+        let mut parts = Vec::new();
+        for field in [c"code", c"message", c"stack"] {
+            if let Some(s) = own_string_property(ctx, current.as_raw(), field, 2048) {
+                parts.push(s)
+            }
+        }
+        let mut text = parts.join(" ");
+        let available = limits::MAX_ENTRY_BYTES.saturating_sub(args.iter().map(String::len).sum());
+        if available == 0 {
+            break;
+        }
+        text.truncate(floor_char_boundary(&text, available.min(4096)));
+        args.push(text);
+        let raw = ctx.as_raw().as_ptr();
+        // SAFETY: the context is live and the atom is released after the own-data lookup.
+        let atom = unsafe { qjs::JS_NewAtom(raw, c"cause".as_ptr()) };
+        if atom == qjs::JS_ATOM_NULL {
+            break;
+        }
+        let cause = own_property(ctx, current.as_raw(), atom);
+        // SAFETY: release the reference acquired above, in the same context.
+        unsafe { qjs::JS_FreeAtom(raw, atom) };
+        let Some(cause) = cause.filter(|p| !p.is_accessor()) else {
+            break;
+        };
+        current = cause.value;
+    }
+    state.push_entry(LogEntry {
+        level: LogLevel::Error,
+        at: now_ms(),
+        args,
+    })
+}
+
 impl LogState {
     pub(super) fn new(enabled: bool, inspect_hooks: bool, clock: Arc<InspectClock>) -> Rc<Self> {
         let inspect_hooks = enabled && inspect_hooks;

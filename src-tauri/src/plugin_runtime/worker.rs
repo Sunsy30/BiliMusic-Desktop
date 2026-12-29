@@ -441,6 +441,7 @@ impl Budget {
 }
 
 fn failure_from_exception(exception: JsValue<'_>) -> PluginFailure {
+    logging::report_exception(&exception);
     let code = exception
         .as_object()
         .and_then(|object| object.get::<_, String>("code").ok());
@@ -1070,6 +1071,7 @@ fn session<'js>(
     let (ctx, ui) = contexts;
     let codec_mode = Rc::new(Cell::new(startup_mode));
     let log_state = logging::LogState::new(logging, inspect_hooks, budget.inspect_clock());
+    logging::observe_exceptions(&log_state);
     let outbox = Rc::new(RefCell::new(Outbox::default()));
     let mut pages = standard::Pages::new(
         Rc::clone(&codec_mode),
@@ -1150,12 +1152,13 @@ fn session<'js>(
     let (bridge, startup, text_hook, sdk_hook) = match setup {
         Ok(setup) => setup,
         Err(_) => {
+            let failure = budget.failure(&ctx);
             flush_logs(&log_state, log_sender.as_ref());
             return protocol::write(
                 &mut output,
                 &WorkerFrame::Ready {
                     protocol: API_VERSION,
-                    outcome: Err(budget.failure(&ctx)),
+                    outcome: Err(failure),
                 },
             );
         }
@@ -5078,6 +5081,31 @@ mod tests {
         assert!(boxes.args[1].len() <= super::super::logging_generated::MAX_ENTRY_BYTES);
     }
 
+    #[test]
+    fn device_worker_logs_keep_exception_chain_out_of_normal_failures() {
+        let source = r#"export function activate() {
+          const cause=new Error("server exploded")
+          const top=new Error("load failed")
+          top.cause=cause
+          throw top
+        }"#;
+        let (business, logs) = execute_logged(source, &[]);
+        let entries = log_entries(&logs);
+        let text = entries
+            .iter()
+            .flat_map(|e| e.args.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            text.contains("server exploded") && text.contains("load failed"),
+            "{text}"
+        );
+        assert!(
+            !serde_json::to_string(&business)
+                .unwrap()
+                .contains("server exploded")
+        );
+    }
     #[test]
     fn logging_does_not_change_business_results_or_side_effects() {
         let source = r#"

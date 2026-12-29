@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 pub(super) struct HostLogGate {
     enabled: bool,
+    sink: Option<super::DebugSink>,
     window_start: Instant,
     used: usize,
     dropped: u64,
@@ -19,10 +20,16 @@ impl HostLogGate {
     pub(super) fn new(enabled: bool) -> Self {
         Self {
             enabled,
+            sink: None,
             window_start: Instant::now(),
             used: 0,
             dropped: 0,
         }
+    }
+
+    pub(super) fn with_sink(mut self, sink: Option<super::DebugSink>) -> Self {
+        self.sink = sink;
+        self
     }
 
     /// Accept a validated batch and return the cumulative dropped count.
@@ -68,6 +75,11 @@ impl HostLogGate {
             .dropped
             .saturating_add(rejected)
             .saturating_add(worker_dropped);
+        if let Some(sink) = &self.sink {
+            for entry in entries.iter().take(accepted) {
+                sink(serde_json::json!({"kind":"console","entry":entry,"dropped":self.dropped}));
+            }
+        }
         Ok(self.dropped)
     }
 }

@@ -190,6 +190,7 @@ export const commands = {
 	recommendationSources: (options?: InvokeOptions) => __TAURI_INVOKE<RecommendationSourceRecord_Serialize[]>("recommendation_sources", undefined, options),
 	pluginApplyInstallPlan: (consent: PlanConsent_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PluginSnapshot_Serialize>("plugin_apply_install_plan", { consent }, options),
 	pluginExecutableGrant: (id: string, grant: Grant_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PluginSnapshot_Serialize>("plugin_executable_grant", { id, grant }, options),
+	pluginDevice: (action: string, data: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("plugin_device", { action, data }, options),
 	pluginExecutableInstall: (id: string, version: string, grants: Grant_Deserialize[], legacyStorage: { [key in string]: { [key in string]: StorageRow } } | null, options?: InvokeOptions) => __TAURI_INVOKE<PluginSnapshot_Serialize>("plugin_executable_install", { id, version, grants, legacyStorage }, options),
 	pluginExecutableRevoke: (id: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<PluginSnapshot_Serialize>("plugin_executable_revoke", { id, name }, options),
 	pluginExecutableRollback: (id: string, revision: string, options?: InvokeOptions) => __TAURI_INVOKE<PluginSnapshot_Serialize>("plugin_executable_rollback", { id, revision }, options),

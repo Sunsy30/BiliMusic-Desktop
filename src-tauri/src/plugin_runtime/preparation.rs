@@ -13,8 +13,17 @@ const PAGE_SIZE: usize = 50;
 pub async fn prepare_candidate(
     plugin: ExecutablePlugin,
     previous_version: Option<Version>,
+    storage: PrivateStorage,
+    account: Option<String>,
+) -> Result<PrivateStorage, PluginError> {
+    prepare_debug_candidate(plugin, previous_version, storage, account, None).await
+}
+pub(crate) async fn prepare_debug_candidate(
+    plugin: ExecutablePlugin,
+    previous_version: Option<Version>,
     mut storage: PrivateStorage,
     account: Option<String>,
+    debug: Option<super::DebugSink>,
 ) -> Result<PrivateStorage, PluginError> {
     let manifest = &plugin.manifest;
     let source = manifest
@@ -66,7 +75,7 @@ pub async fn prepare_candidate(
             handle(&mut storage, account.as_deref(), &call.method, &call.args)
         })
     });
-    PluginRuntime::probe(source, context, callback)
+    PluginRuntime::probe(source, context, callback, debug)
         .await
         .map_err(|_| PluginError::Preparation)?;
     // The worker returns readiness only after its migration calls are complete. The
@@ -102,6 +111,7 @@ async fn migrate_settings(source: &str, input: Value) -> Result<Value, PluginErr
         source.to_owned(),
         json!({"settingsMigration": input}),
         callback,
+        None,
     )
     .await
     .map_err(|_| PluginError::Preparation)?;

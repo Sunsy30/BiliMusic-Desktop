@@ -179,6 +179,11 @@ pub(super) fn diagnostic_event(
         Some("cancelled" | "user_cancelled" | "stale_context") => Outcome::Cancelled,
         Some(_) => Outcome::Failed,
     };
+    if let Some(sink) = crate::interface::plugin_device::capture(app, id) {
+        sink(
+            serde_json::json!({"kind":"runtime","operation":operation,"stage":timeline_event(step).0,"version":version,"durationMs":elapsed.as_millis(),"error":failure}),
+        );
+    }
     record_plugin_timeline(app, operation, id, step, elapsed, failure);
     let code = failure.map(|error| error_codes::diagnostic(&error.code));
     let cause = failure

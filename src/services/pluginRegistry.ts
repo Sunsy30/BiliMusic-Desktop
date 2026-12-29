@@ -17,6 +17,7 @@ export type PluginPermissionRequest = PluginGrant & {required?: boolean; platfor
 export type PluginPermissionConsent = {
   name: string
   action: 'install' | 'update' | 'grant'
+  device?: {title: string; description: string; confirm: string}
   permissions: readonly PluginPermissionRequest[]
   finish: (accepted: boolean, omitted?: readonly string[]) => void
 }
@@ -33,6 +34,7 @@ function offersStandardPage(requirements?: WebViewRequirements) {
   )
 }
 export type PluginRelease = WebViewRequirements & {
+  sha256?: string
   version: string
   minAppVersion: string
   platforms: PluginPlatform[]
@@ -345,7 +347,7 @@ export function pluginPermissionLabel(permission: PluginPermission | PluginPermi
   return permissionLabels[name] ?? name
 }
 
-function requestPermissionConsent(request: Omit<PluginPermissionConsent, 'finish'>, signal?: AbortSignal, wait?: PermissionConsentWait) {
+export function requestPermissionConsent(request: Omit<PluginPermissionConsent, 'finish'>, signal?: AbortSignal, wait?: PermissionConsentWait) {
   const state = usePluginStore.getState()
   if (state.busy || state.permissionConsent || signal?.aborted) return Promise.resolve(undefined)
 

@@ -28,6 +28,7 @@ pub use page::{
     PageStageCallback, PluginPage,
 };
 pub use preparation::prepare_candidate;
+pub(crate) use preparation::prepare_debug_candidate;
 use schedule::{ExecutionQueue, PagePermit, PageQueue, QueuePushError};
 pub(crate) use standard_state::DIRTY_EVENT;
 use standard_state::{DirtySink, StandardState};
@@ -134,6 +135,7 @@ pub struct PluginCall {
     pub(crate) budget: Option<Arc<CallBudget>>,
 }
 
+pub(crate) type DebugSink = Arc<dyn Fn(Value) + Send + Sync>;
 pub type HostCallback = Arc<
     dyn Fn(PluginCall) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send>>
         + Send
@@ -206,7 +208,7 @@ impl PluginRuntime {
         activation: Value,
         host: HostCallback,
     ) -> Result<Self, PluginFailure> {
-        Self::launch(source, activation, host, false, None, false).await
+        Self::launch(source, activation, host, false, None, false, None).await
     }
 
     #[cfg(desktop)]
@@ -225,6 +227,7 @@ impl PluginRuntime {
             false,
             None,
             false,
+            None,
         )
         .await
     }
@@ -235,6 +238,7 @@ impl PluginRuntime {
         host: HostCallback,
         observer: RuntimeObserver,
         inspect_hooks: bool,
+        debug: Option<DebugSink>,
     ) -> Result<Self, PluginFailure> {
         Self::launch(
             source,
@@ -243,6 +247,7 @@ impl PluginRuntime {
             false,
             Some(observer),
             inspect_hooks,
+            debug,
         )
         .await
     }
@@ -251,10 +256,11 @@ impl PluginRuntime {
         source: String,
         context: Value,
         host: HostCallback,
+        debug: Option<DebugSink>,
     ) -> Result<(), PluginFailure> {
         let runtime = tokio::time::timeout(
             PREPARATION_TIMEOUT,
-            Self::launch(source, context, host, true, None, false),
+            Self::launch(source, context, host, true, None, false, debug),
         )
         .await
         .map_err(|_| PluginFailure::new("timeout", "插件更新准备超时"))??;
@@ -269,6 +275,7 @@ impl PluginRuntime {
         preparing: bool,
         observer: Option<RuntimeObserver>,
         inspect_hooks: bool,
+        debug: Option<DebugSink>,
     ) -> Result<Self, PluginFailure> {
         Self::launch_with_transport(
             WorkerTransport::spawn()?,
@@ -278,6 +285,7 @@ impl PluginRuntime {
             preparing,
             observer,
             inspect_hooks,
+            debug,
         )
         .await
     }
@@ -296,10 +304,12 @@ impl PluginRuntime {
             false,
             None,
             false,
+            None,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn launch_with_transport(
         (mut transport, stdin, mut stdout, mut log_stdout): (
             WorkerTransport,
@@ -313,6 +323,7 @@ impl PluginRuntime {
         preparing: bool,
         observer: Option<RuntimeObserver>,
         inspect_hooks: bool,
+        debug: Option<DebugSink>,
     ) -> Result<Self, PluginFailure> {
         let activated_at = Instant::now();
         if source.is_empty() {
@@ -372,8 +383,7 @@ impl PluginRuntime {
                 .and_then(Value::as_bool)
                 == Some(true);
             let activation_id = uuid::Uuid::new_v4().to_string();
-            // Enhanced logging stays off until the diagnostics session wires its opt-in sink.
-            let logging = false;
+            let logging = debug.is_some();
             let mut connection = Connection {
                 stdin,
                 incoming,
@@ -382,7 +392,7 @@ impl PluginRuntime {
                 host,
                 last_call_id: 0,
                 observer: connection_observer,
-                log_gate: HostLogGate::new(logging),
+                log_gate: HostLogGate::new(logging).with_sink(debug),
             };
             let startup_budget = Arc::new(CallBudget::from_deadline(
                 tokio::time::Instant::now() + OPERATION_TIMEOUT,

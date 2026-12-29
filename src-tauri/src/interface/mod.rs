@@ -22,6 +22,8 @@ pub mod playback_cache;
 pub mod playlist_import;
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub mod plugin_blob;
+#[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+pub mod plugin_device;
 pub mod plugin_io;
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub mod plugin_library;

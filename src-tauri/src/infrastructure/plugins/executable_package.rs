@@ -822,6 +822,16 @@ pub(super) fn verify_executable(
     {
         return None;
     }
+    let (manifest, resources) = read_executable_archive(bytes)?;
+    validate_executable_package(id, release, manifest, resources)
+}
+
+type Archive = (ExecutableManifest, BTreeMap<String, Vec<u8>>);
+
+fn read_executable_archive(bytes: &[u8]) -> Option<Archive> {
+    if bytes.len() > limits_generated::ARCHIVE_BYTES {
+        return None;
+    }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     if archive.is_empty()
         || archive.len() > limits_generated::FILE_COUNT
@@ -880,6 +890,40 @@ pub(super) fn verify_executable(
     }
     let manifest: ExecutableManifest =
         serde_json::from_slice(resources.get("manifest.json")?).ok()?;
+    Some((manifest, resources))
+}
+
+pub(super) fn verify_local_package(bytes: &[u8]) -> Option<(ExecutablePlugin, DesktopRelease)> {
+    let (manifest, resources) = read_executable_archive(bytes)?;
+    let id = manifest.id.clone();
+    let release = DesktopRelease {
+        format: manifest.format.clone(),
+        host_api_version: manifest.host_api_version,
+        version: manifest.version.clone(),
+        min_app_version: manifest.min_app_version.clone(),
+        platforms: manifest.platforms.clone(),
+        min_web_view: manifest.min_web_view.clone(),
+        permissions: serde_json::to_value(&manifest.permissions).ok()?,
+        dependencies: manifest.dependencies.clone(),
+        changelog: vec![],
+        sha256: schema::sha256(bytes),
+        size: bytes.len(),
+    };
+    if !schema::valid_id(&id) || !release.executable() || !release.valid() {
+        return None;
+    }
+    Some((
+        validate_executable_package(&id, &release, manifest, resources)?,
+        release,
+    ))
+}
+
+fn validate_executable_package(
+    id: &str,
+    release: &DesktopRelease,
+    manifest: ExecutableManifest,
+    resources: BTreeMap<String, Vec<u8>>,
+) -> Option<ExecutablePlugin> {
     if !manifest.matches_release(id, release)
         || (manifest.min_web_view.is_some()
             && !manifest

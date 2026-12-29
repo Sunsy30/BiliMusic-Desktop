@@ -9,6 +9,7 @@ import type {Platform, PluginManifest, VisualProperty} from '@bilimusic/plugin-s
 import {authoring, contract} from '../dist/sdk-source.js'
 import {buildPlayerLayoutManifest, createPlayerLayoutDocument, createPlayerPresetDocument, formatComponentCatalog, listComponents, validatePlayerLayoutOptions} from './components-cli.mjs'
 import type {PlayerLayoutSurface} from './components-cli.mjs'
+import {runDevice, deviceHelp} from './device.mjs'
 import {startDevelopment} from './dev.mjs'
 import {buildProject, sdkRoot, testProject} from './project.mjs'
 
@@ -48,7 +49,7 @@ const publishHelp = `publish [project] [--release-url https://…/plugin.bmplugi
   [--author-name name] [--repository https://…] [--support-url https://…]
   [--dry-run] [--registry-dir path/to/local/submission/repo]
 `
-const help = `bilimusic-plugin <init|components|validate|test|build|dev|preview|publish|import-icons|curve|atlas|budget> [project]
+const help = `bilimusic-plugin <init|components|validate|test|build|dev|device|preview|publish|import-icons|curve|atlas|budget> [project]
 
 init [project] --id author.name [--platforms ${PLUGIN_PLATFORMS.join(',')}] [--min-app-version 0.4.8] [--template ${['chapter-editor', 'visual-vite', 'player-layout', 'compact-player-layout'].join('|')}]
 components [text] [--surface surface] [--json]
@@ -61,6 +62,7 @@ preview [project] [--port 0]
 import-icons --from svg-dir|iconify <input> [--map mapping.json] --output theme.json
 curve <input.json> [--easing name | --cubic-bezier x1,y1,x2,y2] [--property opacity] [--target self.content] [--from 0] [--to 1] [--max-keyframes 64] [--output track.json]
 atlas <input.svg|input.json> [--kind svg|json] [--name prefix] [--image texture.png] [--output atlas.json]
+${deviceHelp}
 ${publishHelp}`
 
 export function desktopDevelopmentCommands(env: Record<string, string>): {identifier: string; sh: string; powershell: string} {
@@ -531,6 +533,7 @@ const commandHandlers: Record<string, (context: CliContext) => void | Promise<vo
 }
 
 export async function runCli(args: string[], cwd = process.cwd()): Promise<void> {
+  if (args[0] === 'device' || (args[0] === 'dev' && args.includes('--device'))) return runDevice(args, cwd)
   const {positionals, values} = parseArgs({
     args,
     allowPositionals: true,
@@ -587,7 +590,8 @@ async function isEntryPoint() {
 
 if (await isEntryPoint()) {
   await runCli(process.argv.slice(2)).catch(error => {
-    console.error(error.message)
+    if (process.argv.includes('--json') && (process.argv[2] === 'device' || process.argv.includes('--device'))) console.log(JSON.stringify({ok: false, error: error.message}))
+    else console.error(error.message)
     process.exitCode = 1
   })
 }

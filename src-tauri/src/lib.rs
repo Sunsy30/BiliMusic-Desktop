@@ -215,6 +215,8 @@ pub fn run() {
                 .with_private_blobs((*blobs).clone()),
             );
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            app.manage(interface::plugin_device::Device::default());
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_platform::PluginHost::default());
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::mcp_host::McpHost::new(app.handle())?);
@@ -495,6 +497,8 @@ pub fn run() {
             interface::plugins::plugin_rate,
             interface::plugins::plugin_set_enabled,
             interface::plugins::plugin_uninstall,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_device::plugin_device,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugins::plugin_executable_install,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]

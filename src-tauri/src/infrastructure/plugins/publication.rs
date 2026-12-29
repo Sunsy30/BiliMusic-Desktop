@@ -282,7 +282,7 @@ impl PluginRegistry {
 }
 
 impl PluginRegistry {
-    pub(super) fn cached_desktop_catalog(&self) -> Option<DesktopCatalog> {
+    pub(super) fn signed_desktop_catalog(&self) -> Option<DesktopCatalog> {
         #[cfg(test)]
         if let Some(catalog) = self
             .desktop_test_catalog

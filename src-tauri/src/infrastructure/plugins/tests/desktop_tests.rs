@@ -1172,3 +1172,122 @@ fn install_plan_checks_constraints_optional_choices_and_commits_all_or_none() {
         );
     });
 }
+
+#[tokio::test]
+async fn device_local_same_version_reloads_rollback_and_disable() {
+    let dir = TemporaryRegistry::new();
+    let registry = dir.client_for(Platform::Macos, &SigningKey::new(), vec![]);
+    let package = |script| {
+        let mut files = Files::new();
+        desktop_version("1.0.0", json!([]), script, &mut files);
+        files.into_values().next().unwrap()
+    };
+    let a = package("export function activate() {}");
+    let b = package("export function activate() {return null}");
+    assert!(registry.device_preview(&a).is_err());
+    registry.device_mode(true).await.unwrap();
+    assert!(registry.device_preview(b"broken").is_err());
+    let install = |bytes: Vec<u8>| {
+        let r = &registry;
+        async move {
+            let p = r.device_preview(&bytes).unwrap();
+            r.device_install(
+                bytes,
+                p["sha256"].as_str().unwrap(),
+                vec![],
+                |_, _, data| async { Ok(data) },
+                || Ok(()),
+            )
+            .await
+        }
+    };
+    install(a.clone()).await.unwrap();
+    let status = registry.device_status().await.unwrap();
+    let alias = status["active"]["alias"].as_str().unwrap();
+    assert_ne!(alias, ID);
+    assert!(registry.active_executable(alias).await.is_some());
+    assert!(registry.active_executable(ID).await.is_none());
+    install(b.clone()).await.unwrap();
+    assert!(registry.active_executable(alias).await.is_some());
+    assert_eq!(registry.device_package(alias, true).await.unwrap(), a);
+    assert_eq!(registry.device_package(alias, false).await.unwrap(), b);
+    assert!(
+        registry
+            .device_install(
+                a.clone(),
+                &schema::sha256(&a),
+                vec![],
+                |_, _, _| async { Err(PluginError::InvalidPackage) },
+                || Ok(())
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(registry.device_package(alias, false).await.unwrap(), b);
+    install(a.clone()).await.unwrap();
+    assert_eq!(registry.device_package(alias, false).await.unwrap(), a);
+    registry.device_mode(false).await.unwrap();
+    assert!(registry.active_executable(alias).await.is_none());
+    assert_eq!(
+        registry.device_status().await.unwrap(),
+        json!({"enabled":false,"active":null})
+    );
+}
+
+#[test]
+fn device_install_shadows_signed_package_without_inheriting_its_grants() {
+    run(async {
+        let signing = SigningKey::new();
+        let directory = TemporaryRegistry::new();
+        let mut files = Files::new();
+        let v = desktop_version(
+            "1.0.0",
+            json!([{"name":"chapters.read"}]),
+            "export function activate() {return 1}",
+            &mut files,
+        );
+        let host = Host::start(with_desktop_catalog(&signing, 1, vec![v], vec![], files)).await;
+        let registry = directory.client_for(Platform::Macos, &signing, vec![host.url.clone()]);
+        registry.refresh().await.unwrap();
+        registry
+            .install_executable(
+                ID,
+                Version::new(1, 0, 0),
+                vec![Grant {
+                    name: "chapters.read".into(),
+                    scope: None,
+                }],
+            )
+            .await
+            .unwrap();
+        let mut local = Files::new();
+        desktop_version(
+            "1.0.0",
+            json!([]),
+            "export function activate() {return 2}",
+            &mut local,
+        );
+        let bytes = local.into_values().next().unwrap();
+        registry.device_mode(true).await.unwrap();
+        registry
+            .device_install(
+                bytes.clone(),
+                &schema::sha256(&bytes),
+                vec![],
+                |_, _, storage| async { Ok(storage) },
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        let live = registry.active_executables().await;
+        assert_eq!(live.len(), 1);
+        assert!(live[0].grants.is_empty());
+        assert!(registry.active_executable(ID).await.is_none());
+        registry.device_mode(false).await.unwrap();
+        assert_eq!(registry.active_executables().await.len(), 1);
+        assert_eq!(
+            registry.active_executable(ID).await.unwrap().grants[0].name,
+            "chapters.read"
+        );
+    });
+}

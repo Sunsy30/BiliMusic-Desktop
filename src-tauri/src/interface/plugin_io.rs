@@ -516,6 +516,18 @@ pub async fn extension_service(
         super::account::check_account_session(&connection, expected)
             .map_err(|_| problem("stale_context", "账号会话已变化"))
     };
+    // Preserve the provider's failure before reducing it to the public SDK error.
+    let debug = super::plugin_device::capture(window.app_handle(), &owner.id);
+    let report = |error: super::error::CommandError| {
+        if let Some(sink) = &debug {
+            sink(
+                json!({"kind":"network", "method":"accounts.request", "route":route,
+                "stage":error.stage, "code":error.code, "status":error.http_status,
+                "upstreamCode":error.upstream_code, "retryAt":error.retry_at, "message":error.message}),
+            );
+        }
+        mapped(error)
+    };
     let raw = match (operation.provider.as_str(), operation.kind) {
         ("bilibili", kind @ (ApplicationRouteKind::Public | ApplicationRouteKind::Account)) => {
             let authenticated = kind == ApplicationRouteKind::Account;
@@ -527,7 +539,7 @@ pub async fn extension_service(
                 .application_read(&path, query, authenticated, operation.signed_query)
                 .await
                 .map_err(super::error::CommandError::bilibili)
-                .map_err(mapped)?;
+                .map_err(report)?;
             if authenticated {
                 check_account()?;
             }
@@ -540,7 +552,7 @@ pub async fn extension_service(
             read,
         )
         .await
-        .map_err(mapped)?,
+        .map_err(report)?,
         _ => return Err(denied()),
     };
     host.pending_owner(&request, "accounts.request")?;

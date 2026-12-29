@@ -146,3 +146,33 @@
   padding: 0;
   color: var(--ink);
 }
+
+.plugin-runtime-setting > .device-package,
+.device-error {
+  overflow-wrap: anywhere;
+}
+.plugin-runtime-setting > .device-pair {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 8px;
+  padding-block: 6px;
+}
+.device-pair > input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 12px;
+  color: var(--ink);
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: var(--text-16);
+  user-select: text;
+}
+.device-pair > input:focus-visible {
+  outline: 2px solid var(--cyan);
+}
+.device-error {
+  color: var(--coral);
+  padding: 0 16px 12px;
+}

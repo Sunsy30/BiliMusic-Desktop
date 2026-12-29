@@ -15,7 +15,7 @@ pub(super) async fn detect_plugin_web_view(app: &AppHandle, registry: &PluginReg
         .await;
 }
 
-fn release_plugin_windows(app: &AppHandle, plugin_id: &str) {
+pub(super) fn release_plugin_windows(app: &AppHandle, plugin_id: &str) {
     #[cfg(desktop)]
     super::plugin_window::release_plugin(app, plugin_id);
     #[cfg(not(desktop))]

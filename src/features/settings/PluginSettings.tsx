@@ -1,3 +1,4 @@
+import {PluginDeveloperSettings} from './PluginDeveloperSettings'
 import {WallpaperSetting} from './ThemePersonalization'
 import {useState} from 'react'
 import {ChevronRight, Settings} from '../../shared/icons'
@@ -52,6 +53,7 @@ export function PluginSettings({compact = false}: Readonly<{compact?: boolean}>)
           </div>
         </section>
       )}
+      {hasExtensionHost && <PluginDeveloperSettings />}
       {plugins.length > 0 && (
         <section className="settings-group" aria-labelledby="plugin-settings-enabled">
           <h3 id="plugin-settings-enabled">已启用的插件</h3>

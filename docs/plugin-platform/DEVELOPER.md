@@ -2,7 +2,7 @@
 
 [返回设计目录](README.md) · [SDK 接口契约](SDK.md) · [包格式与分发](PACKAGE.md)
 
-本指南适用于 BiliMusic 0.5.0 起的可执行插件。使用本机开发宿主和测试目录验证安装与运行。另见[插件开发者模式（实机调试方案，尚未上线）](#插件开发者模式)。
+本指南适用于 BiliMusic 0.5.0 起的可执行插件。使用本机开发宿主和测试目录验证安装与运行。另见[插件开发者模式（实机调试）](#插件开发者模式)。
 
 ## 选择插件形态
 
@@ -155,25 +155,50 @@ npx bilimusic-plugin build my-plugin
 
 ## 插件开发者模式
 
-> **尚未上线。** 以下是实机调试的使用设计。当前客户端没有隐藏入口，现有 CLI 也不支持 `--device`。现在开发请使用上面的[桌面开发宿主](#用官方-cli-开发和调试)。
+需要包含此功能的原生客户端和配套 CLI。在仓库根目录运行 `pnpm run build:plugin-tools` 后，可用 `node packages/plugin-tools/dist/cli.mjs` 代替下文的 `bilimusic-plugin`。实机调试使用设备上的真实账号和权限，适合复现系统、网络和原生能力相关的问题。纯逻辑测试、模拟数据和可重复的回归继续使用测试环境。
 
 ### 在设备上试用自己的插件
 
-1. 打开「设置」，找到「应用更新」，连续点击 **「当前版本」文字 7 次**，避开旁边的「检查更新」。键盘或遥控器可聚焦版本文字，逐次按确认键。前 6 次没有提示。中途离开页面或两次间隔超过 2 秒，需重新开始。
-2. 在弹窗中确认开启，进入「设置 → 插件设置 → 插件开发者模式」。此设置仅在本机生效。只想试用插件时，保持「电脑调试」关闭即可。
-3. 点「导入插件包」，选择自己构建的 `.bmplugin`，核对来源和申请的权限，确认后从插件声明的[入口](#插件入口位置)打开。修改后可重新导入同版本的包，无需先发布到市场。
+1. 打开「设置 → 应用更新」，连续点击 **「当前版本」文字 7 次**。前 6 次没有提示。相邻两次间隔不超过 2 秒，键盘或遥控器可聚焦后逐次按确认键。
+2. 阅读风险提示并确认，进入「设置 → 插件设置 → 开发」。如果只想试用，保持「电脑调试」关闭。
+3. 点「导入插件包」，选择由 `bilimusic-plugin build` 构建的可执行插件 `.bmplugin`，核对来源和申请的权限后安装，从插件声明的[入口](#插件入口位置)打开。可以反复导入同一版本，无需上架或递增版本号。
 
-同一插件 ID 同时只运行一份。本地包临时替代市场版，使用独立的插件存储和授权。需要登录时，请在设备上重新授权。**对真实账号的写入不会随退出开发者模式撤销。**
+本机同时保留一个开发插件。有同 ID 的市场版时，开发包临时替代它，单独存储数据和申请权限，需要时重新登录。同 ID 重新导入沿用开发包数据。改为其他 ID 或关闭开发者模式会移除原开发包和它的私有数据，恢复原市场版。**通过插件对真实账号进行的修改不会撤销。** 包格式、权限、依赖、平台和宿主版本要求仍然有效。依赖账号服务的插件需要设备上已有可用的服务目录。
 
-### 需要电脑联调时
+### 连接电脑
 
-1. 在电脑上用拟议命令 `bilimusic-plugin dev ./my-plugin --device` 启动构建监听。若只排查已导入的包，用 `bilimusic-plugin device pair`。
-2. 在设备的「插件开发者模式」下主动打开 **「电脑调试」**。扫码或输入配对码，核对电脑名称和目标插件，在设备上确认。首次推包或新增权限仍需本人确认。
-3. 复现问题，用 `bilimusic-plugin device logs --follow --json` 查看目标插件的阶段、错误码和操作 ID。保存源码后，工具重建并重载该插件。电脑和 Agent 都只能调试本次授权的插件。
+1. 让电脑和设备接入同一可信局域网。运行 `bilimusic-plugin dev ./my-plugin --device` 并保留此终端，CLI 会构建项目并监听改动。只想排查已导入的插件时，改用 `bilimusic-plugin device pair`。也可以用 `device pair --plugin author.name` 指定要推送的插件。
+2. 在「开发」下主动开启 **「电脑调试」**，粘贴终端显示的完整配对码，两分钟内有效。多网卡时可在命令末尾指定 `--host 192.168.1.2`，换成电脑的局域网 IPv4 地址。连接同一台电脑上的客户端可用 `--host 127.0.0.1`。
+3. 在设备上核对电脑名和插件 ID，再允许本次连接。首次推包和新增权限需要确认。保存文件会重新构建并替换本地插件，重新打开插件入口检查效果。
 
-**结束联调**时关闭「电脑调试」，本地插件仍可使用。取消配对、断线、切换账号或重启应用也会关闭调试，旧配对码随即失效。下次联调需重新打开开关并确认配对。
+**调试数据可能包含隐私。** 获准的电脑可以控制目标插件、查看异常和堆栈、SDK 调用参数和结果、网络状态、控制台输出及本地插件存储。常见登录凭据会遮盖，返回内容仍可能包含个人资料。事件只在会话内有限缓存，过大时会截断或丢弃。终端、Agent 和重定向文件可能保存输出，分享前请检查内容。不要分享配对码。
 
-**恢复市场版**时关闭「插件开发者模式」。客户端同时断开电脑，停用本地包，恢复原市场版本及启用状态，并隐藏开发者选项。
+### 命令行与 Agent
+
+在另一个终端操作，以下命令均支持 `--json`。用 `inspect` 查看清单和授权，将示例的命令 ID 换成插件实际声明的 ID。多台设备可分别启动配对进程，配对及后续命令使用同一个 `--session NAME` 指向对应进程。
+
+```sh
+bilimusic-plugin device list --json
+bilimusic-plugin device status --json
+bilimusic-plugin device inspect --json
+bilimusic-plugin device install ./my-plugin.bmplugin --watch
+bilimusic-plugin device open --entry example.open
+bilimusic-plugin device action --id example.refresh
+bilimusic-plugin device wait --event page-presented --timeout 10s --json
+bilimusic-plugin device logs --follow --json
+bilimusic-plugin device trace --operation OPERATION_ID --json
+bilimusic-plugin device network --json
+bilimusic-plugin device network inspect 12 --json
+bilimusic-plugin device storage list --json
+bilimusic-plugin device reload
+bilimusic-plugin device rollback
+bilimusic-plugin device disconnect
+```
+
+- `install` 用于已打包的文件，`--watch` 持续监听它，不必和源码监听一起运行。`reload` 停止当前实例，下次调用重新加载。`rollback` 重新安装上一个本地包，无法恢复写入前的数据。
+- `open` 和 `action` 仅能调用目标插件声明的命令。需要用户手势或额外授权的操作仍在设备上确认。
+- `logs` 和 `wait` 支持 `--after N` 跳过已读的事件游标。用日志的 `operation` 追踪一次调用，用 `network` 输出的 `id` 查看具体记录。网络记录来自插件调用宿主的接口，不覆盖设备上的其他网络流量。
+- 关闭「电脑调试」或结束配对进程会断开连接，本地插件仍可使用。切换账号、重启或连接中断后需重新配对。关闭「插件开发者模式」会同时断开连接并隐藏开发选项。
 
 ## 本机目录回归
 

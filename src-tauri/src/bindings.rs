@@ -167,6 +167,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::recommendation::recommendation_sources,
             crate::interface::plugins::plugin_apply_install_plan,
             crate::interface::plugins::plugin_executable_grant,
+            crate::interface::plugin_device::plugin_device,
             crate::interface::plugins::plugin_executable_install,
             crate::interface::plugins::plugin_executable_revoke,
             crate::interface::plugins::plugin_executable_rollback,
