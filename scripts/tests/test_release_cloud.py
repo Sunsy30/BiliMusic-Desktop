@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ohos
 import publish_release
 import release_build
+import release_packages
 import release_ohos_toolchain
 
 
@@ -88,6 +89,30 @@ class HarmonyCloudTests(unittest.TestCase):
             release_ohos_toolchain.fetch_part('host', 'user', Path('/protected/archive'), target, 2, 5, 6)
             self.assertEqual(target.read_bytes(), b'abcdef')
             second.__enter__.return_value.seek.assert_called_once_with(3)
+
+    def test_release_build_rejects_local_debug_bundle_name(self):
+        with patch.dict(os.environ, {ohos.BUNDLE_NAME_ENV: 'com.example.debug'}, clear=True), \
+                patch.object(release_build, 'run') as run:
+            with self.assertRaisesRegex(ValueError, r'BILIMUSIC_OHOS_BUNDLE_NAME.*local HarmonyOS debugging'):
+                release_build.build_target('ohos', '0.5.1', 2)
+            run.assert_not_called()
+        for value in (None, '', ohos.DEFAULT_BUNDLE_NAME):
+            env = {} if value is None else {ohos.BUNDLE_NAME_ENV: value}
+            with self.subTest(value=value), patch.dict(os.environ, env, clear=True), \
+                    patch.object(release_build, 'run') as run:
+                release_build.build_target('ohos', '0.5.1', 2)
+                run.assert_called_once()
+
+    def test_release_package_rejects_debug_bundle_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hap = Path(folder) / 'debug.hap'
+            with zipfile.ZipFile(hap, 'w') as archive:
+                archive.writestr('module.json', json.dumps({'app': {
+                    'bundleName': 'com.example.bilimusic', 'versionName': '0.5.1', 'versionCode': 50101,
+                }}))
+            with self.assertRaisesRegex(ValueError,
+                                        r'HarmonyOS release bundle name must be app\.bilimusic\.harmony, not .*com\.example\.bilimusic'):
+                release_packages.verify_native(hap, 'HarmonyOS NEXT', '0.5.1', '', 'arm64', 2)
 
     def test_verified_arm64_filename_can_be_packaged_without_rename(self):
         with tempfile.TemporaryDirectory() as folder:
