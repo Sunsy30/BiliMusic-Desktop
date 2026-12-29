@@ -1,3 +1,4 @@
+import {useStageState, type StageRestore} from '../../shared/stageRestore'
 import {resolveSelectedTracks} from './linkedSelection'
 import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
@@ -16,9 +17,9 @@ import type {ResolveSelectedTracks} from './linkedSelection'
 import {playbackIntent, usePlayerStore} from '../player/playerStore'
 import {chooseTrackPlaylist} from './trackActionStore'
 
-export function useTrackSelection(tracks: Track[]) {
-  const [selecting, setSelecting] = useState(false)
-  const [ids, setIds] = useState<Set<string>>(() => new Set())
+export function useTrackSelection(tracks: Track[], visit?: StageRestore) {
+  const [selecting, setSelecting] = useStageState(visit, 'selecting', () => false)
+  const [ids, setIds] = useStageState(visit, 'ids', () => new Set())
   const selected = tracks.filter(track => ids.has(track.id))
   const toggle = (id: string) =>
     setIds(existing => {

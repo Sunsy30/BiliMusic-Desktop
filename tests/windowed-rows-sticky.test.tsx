@@ -2,6 +2,7 @@
 import {act, cleanup, render} from '@testing-library/react'
 import {afterEach, expect, test, vi} from 'vitest'
 
+const jumpTo = vi.hoisted(() => vi.fn())
 let virtualizerOptions: {scrollMargin?: number; count: number} | undefined
 
 vi.mock('@tanstack/react-virtual', () => ({
@@ -19,7 +20,7 @@ vi.mock('@tanstack/react-virtual', () => ({
       getTotalSize: () => margin + options.count * estimate,
       measurementsCache: items.map(item => ({start: item.start})),
       range: {startIndex: 0, endIndex: Math.max(0, items.length - 1)},
-      scrollToIndex: vi.fn(),
+      scrollToIndex: jumpTo,
       measureElement: () => {},
       getVirtualItemForOffset: () => items[0],
       shouldAdjustScrollPositionOnItemSizeChange: undefined
@@ -83,4 +84,25 @@ test('virtual list margin follows the measured sticky toolbar height instead of 
     for (const callback of callbacks) callback()
   })
   expect(virtualizerOptions?.scrollMargin).toBe(96)
+})
+
+test('locating an unmounted track uses the full logical index without rendering its prefix', () => {
+  const rows = Array.from({length: 10000}, (_, i) => 'id-' + i)
+  const {container} = render(
+    <div data-virtual-scroll="">
+      <WindowedRows className="records" rows={rows} identity={id => id}>
+        {(row, _i, measure) => <div {...measure}>{row}</div>}
+      </WindowedRows>
+    </div>
+  )
+  const host = container.querySelector('.records')!
+  expect(virtualizerOptions?.count).toBe(10000)
+  for (const index of [9998, 0]) {
+    jumpTo.mockClear()
+    const event = new CustomEvent('locate-row', {detail: rows[index], cancelable: true})
+    expect(host.dispatchEvent(event)).toBe(false)
+    expect(jumpTo).toHaveBeenCalledWith(index, {align: 'center'})
+    expect(host.querySelectorAll('[data-index]').length).toBeLessThan(64)
+  }
+  expect(host.dispatchEvent(new CustomEvent('locate-row', {detail: 'absent', cancelable: true}))).toBe(true)
 })

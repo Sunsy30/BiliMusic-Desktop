@@ -10,7 +10,7 @@ import {downloadTitle} from '../domain/downloadDirectories'
 import {canRemoveDownload, canRetryDownload, DownloadRemovalDetails, DownloadSelectButton, DownloadSelectionControls, useDownloadRemoval} from '../features/downloads/DownloadRemoval'
 import {formatDuration} from '../shared/time'
 import {Artwork} from '../shared/Artwork'
-import {useListRows} from '../shared/useListRows'
+import {WindowedRows} from '../shared/WindowedRows'
 import {usePlayerStore} from '../features/player/playerStore'
 import {Empty, Failure} from './Library'
 import {DiagnosticsViewer} from '../features/settings/DiagnosticsSettings'
@@ -30,7 +30,6 @@ export function LargeOffline() {
   const [diagnostics, setDiagnostics] = useState(false)
   const records = downloads.data || []
   const removal = useDownloadRemoval(records)
-  const rendered = useListRows(records, 'large-downloads', {manualFallback: true})
   const complete = useMemo(() => [...new Map((downloads.data || []).flatMap(record => (record.status === 'completed' && record.track ? [[record.trackId, record.track] as const] : []))).values()], [downloads.data])
   return (
     <>
@@ -50,98 +49,92 @@ export function LargeOffline() {
         </p>
       )}
       <Failure error={downloads.error} retry={() => void downloads.refetch()} />
-      {rendered.rows.map(record => {
-        const track = record.track
-        const title = downloadTitle(record)
-        const canRemove = canRemoveDownload(record)
-        const retryable = canRetryDownload(record)
-        const selecting = removal.selecting && canRemove
-        const status =
-          record.status === 'completed'
-            ? track
-              ? formatDuration(track.durationSeconds)
-              : '已下载'
-            : retryable
-              ? commandErrorMessage(record.errorMessage, record.status === 'missing' ? '文件已丢失' : '下载失败')
-              : record.status === 'queued'
-                ? '等待下载'
-                : Math.round((record.receivedBytes / Math.max(1, record.totalBytes || record.receivedBytes)) * 100) + '%'
-        const content = (
-          <>
-            <span className="large-track-art">
-              <Artwork adaptAspect src={track?.coverUrl} />
-            </span>
-            <span className="large-track-copy">
-              <strong>{title}</strong>
-              <small>{status}</small>
-            </span>
-          </>
-        )
-        return (
-          <div
-            className="large-offline-row"
-            key={record.id}
-            data-download-selected={(selecting && removal.ids.has(record.id)) || undefined}
-            {...(selecting
-              ? {
-                  role: 'checkbox' as const,
-                  'aria-checked': removal.ids.has(record.id),
-                  tabIndex: -1,
-                  onClick: () => removal.toggle(record.id),
-                  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      removal.toggle(record.id)
+      <WindowedRows spatialNavigation rows={records} identity={item => item.id} estimate={84}>
+        {(record, _index, measure) => {
+          const track = record.track
+          const title = downloadTitle(record)
+          const canRemove = canRemoveDownload(record)
+          const retryable = canRetryDownload(record)
+          const selecting = removal.selecting && canRemove
+          const status =
+            record.status === 'completed'
+              ? track
+                ? formatDuration(track.durationSeconds)
+                : '已下载'
+              : retryable
+                ? commandErrorMessage(record.errorMessage, record.status === 'missing' ? '文件已丢失' : '下载失败')
+                : record.status === 'queued'
+                  ? '等待下载'
+                  : Math.round((record.receivedBytes / Math.max(1, record.totalBytes || record.receivedBytes)) * 100) + '%'
+          const content = (
+            <>
+              <span className="large-track-art">
+                <Artwork adaptAspect src={track?.coverUrl} />
+              </span>
+              <span className="large-track-copy">
+                <strong>{title}</strong>
+                <small>{status}</small>
+              </span>
+            </>
+          )
+          return (
+            <div
+              {...measure}
+              className="large-offline-row"
+              key={record.id}
+              data-download-selected={(selecting && removal.ids.has(record.id)) || undefined}
+              {...(selecting
+                ? {
+                    role: 'checkbox' as const,
+                    'aria-checked': removal.ids.has(record.id),
+                    tabIndex: -1,
+                    onClick: () => removal.toggle(record.id),
+                    onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        removal.toggle(record.id)
+                      }
                     }
                   }
-                }
-              : {})}
-          >
-            {removal.selecting ? (
-              <>
-                <div className="large-track-main">{content}</div>
-                {canRemove && <DownloadSelectButton record={record} removal={removal} />}
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="large-track-main"
-                  disabled={!track || record.status !== 'completed'}
-                  onClick={() => {
-                    if (track) void usePlayerStore.getState().playFromList(complete, track.id)
-                  }}
-                >
-                  {content}
-                </button>
-                {retryable && track && (
-                  <button type="button" aria-label={'重新下载' + title} disabled={busy} onClick={() => chooseDownload([track])}>
-                    <RotateCw />
+                : {})}
+            >
+              {removal.selecting ? (
+                <>
+                  <div className="large-track-main">{content}</div>
+                  {canRemove && <DownloadSelectButton record={record} removal={removal} />}
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="large-track-main"
+                    disabled={!track || record.status !== 'completed'}
+                    onClick={() => {
+                      if (track) void usePlayerStore.getState().playFromList(complete, track.id)
+                    }}
+                  >
+                    {content}
                   </button>
-                )}
-                <button type="button" disabled={!canRemove} className="large-icon" aria-label={'删除' + title} onClick={() => removal.request([record])}>
-                  <Trash2 />
-                </button>
-              </>
-            )}
-          </div>
-        )
-      })}
+                  {retryable && track && (
+                    <button type="button" aria-label={'重新下载' + title} disabled={busy} onClick={() => chooseDownload([track])}>
+                      <RotateCw />
+                    </button>
+                  )}
+                  <button type="button" disabled={!canRemove} className="large-icon" aria-label={'删除' + title} onClick={() => removal.request([record])}>
+                    <Trash2 />
+                  </button>
+                </>
+              )}
+            </div>
+          )
+        }}
+      </WindowedRows>
       {batch && batch.failures.length > 0 && (
         <button className="large-text-button" onClick={() => setDiagnostics(true)}>
           下载诊断
         </button>
       )}
       {diagnostics && <DiagnosticsViewer initialArea="download" onClose={() => setDiagnostics(false)} />}
-      {rendered.manualMore ? (
-        <div ref={rendered.tail}>
-          <button className="large-text-button" onClick={rendered.manualMore}>
-            加载更多
-          </button>
-        </div>
-      ) : (
-        rendered.more && <div ref={rendered.tail} className="large-offline-tail" aria-hidden="true" />
-      )}
       {!downloads.isPending && !records.length && <Empty>歌曲的更多菜单中可以下载音乐</Empty>}
       {removal.pending && (
         <LargeDialog title="删除下载" onClose={removal.cancel} className="download-removal-dialog">

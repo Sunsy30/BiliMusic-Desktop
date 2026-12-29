@@ -25,7 +25,7 @@ import type {VisualHostCallbacks} from '../features/visual/controlRegistry'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
-import {useListRows} from '../shared/useListRows'
+import {WindowedRows} from '../shared/WindowedRows'
 import {captureStagePreview, mountStagePreview} from './stageBackPreview'
 import {focusSearch} from '../shared/focusSearch'
 import {offlineUnavailable, useOfflinePlayback} from '../features/player/offlinePlayback'
@@ -500,7 +500,6 @@ export function App() {
   const recentHomeTracks = useListDataDuringNavigation(homeTracks.data, 'home-recent', true, recentHomeActive)
   const loadingRecentHome = homeTracks.isLoading || Boolean(homeTracks.data && !recentHomeTracks)
   const recentHomeTable = useRef<HTMLDivElement>(null)
-  const recentHomeRows = useListRows(recentHomeTracks || [], 'home-recent', {active: recentHomeActive})
   useListReveal(recentHomeTable, loadingRecentHome, Boolean(recentHomeTracks?.length), recentHomeActive)
   const pageKey = embeddedActive ? `extension-view:${embeddedView?.view}` : selectedCollection ? `collection:${selectedCollection.bvid}` : searchActive ? `search:${submittedQuery}` : activeNav
   const pageDepth = Number(libraryDetail) + Number(Boolean(pluginId)) + Number(extensionsActive || (activeNav === '探索' && Boolean(submittedQuery))) + (selectedCollection ? collectionHistory.current.length : 0) + Number(Boolean(embeddedView))
@@ -1702,56 +1701,58 @@ export function App() {
                           <span>时长</span>
                           <span />
                         </div>
-                        {recentHomeRows.rows.map((track, index) => {
-                          const isCurrent = current?.id === track.id
-                          return (
-                            <div
-                              className="track-row playing-row"
-                              data-theme-part="track-row"
-                              data-visual-role="container"
-                              data-visual-key={`track-row:${track.id}`}
-                              data-offline-unavailable={offlineUnavailable(track, offline) || undefined}
-                              data-current-row={isCurrent ? track.id : undefined}
-                              role="row"
-                              tabIndex={-1}
-                              key={track.id}
-                              onDoubleClick={event => {
-                                if (offlineUnavailable(track, offline) || (event.target as Element).closest('button, a, input')) {
-                                  return
-                                }
-                                void usePlayerStore.getState().playFromList(homeTracks.data || [], track.id)
-                              }}
-                              onContextMenu={event => showTrackMenu(event, track, undefined, homeTracks.data, {recentHistory: true})}
-                            >
-                              <button className="row-play" disabled={offlineUnavailable(track, offline)} onClick={playbackClick(() => void usePlayerStore.getState().playFromList(homeTracks.data || [], track.id), 'button')} aria-current={isCurrent ? 'true' : undefined} aria-label={`播放 ${track.title}`}>
-                                {isCurrent ? (
-                                  <PlayingMark />
-                                ) : (
-                                  <>
-                                    <span>{index + 1}</span>
-                                    <Play className="hover-play" size={15} fill="currentColor" />
-                                  </>
-                                )}
-                              </button>
-                              <span className="track-title">
-                                <button className="home-cover-button" disabled={offlineUnavailable(track, offline)} onClick={playbackClick(() => void usePlayerStore.getState().playFromList(homeTracks.data || [], track.id), 'button')} aria-label={`播放 ${track.title} 封面`}>
-                                  <Artwork variant="thumbnail" src={track.coverUrl} className="mini-cover" adaptAspect visualRole="artwork" visualKey={`track:${track.id}`} />
+                        <WindowedRows rows={recentHomeTracks ?? []} identity={track => track.id}>
+                          {(track, index, measure) => {
+                            const isCurrent = current?.id === track.id
+                            return (
+                              <div
+                                {...measure}
+                                className="track-row playing-row"
+                                data-theme-part="track-row"
+                                data-visual-role="container"
+                                data-visual-key={`track-row:${track.id}`}
+                                data-offline-unavailable={offlineUnavailable(track, offline) || undefined}
+                                data-current-row={isCurrent ? track.id : undefined}
+                                role="row"
+                                tabIndex={-1}
+                                key={track.id}
+                                onDoubleClick={event => {
+                                  if (offlineUnavailable(track, offline) || (event.target as Element).closest('button, a, input')) {
+                                    return
+                                  }
+                                  void usePlayerStore.getState().playFromList(homeTracks.data || [], track.id)
+                                }}
+                                onContextMenu={event => showTrackMenu(event, track, undefined, homeTracks.data, {recentHistory: true})}
+                              >
+                                <button className="row-play" disabled={offlineUnavailable(track, offline)} onClick={playbackClick(() => void usePlayerStore.getState().playFromList(homeTracks.data || [], track.id), 'button')} aria-current={isCurrent ? 'true' : undefined} aria-label={`播放 ${track.title}`}>
+                                  {isCurrent ? (
+                                    <PlayingMark />
+                                  ) : (
+                                    <>
+                                      <span>{index + 1}</span>
+                                      <Play className="hover-play" size={15} fill="currentColor" />
+                                    </>
+                                  )}
                                 </button>
-                                <strong data-visual-role="title" data-visual-key={`track-title:${track.id}`}>
-                                  {track.title}
-                                </strong>
-                              </span>
-                              <span>{track.artist || '歌手未知'}</span>
-                              <span>{track.album || '专辑未知'}</span>
-                              <span>{formatDuration(track.durationSeconds)}</span>
-                              <div className="row-actions">
-                                <PlaylistButton track={track} />
-                                <TrackMenuButton track={track} tracks={homeTracks.data} actions={{recentHistory: true}} />
+                                <span className="track-title">
+                                  <button className="home-cover-button" disabled={offlineUnavailable(track, offline)} onClick={playbackClick(() => void usePlayerStore.getState().playFromList(homeTracks.data || [], track.id), 'button')} aria-label={`播放 ${track.title} 封面`}>
+                                    <Artwork variant="thumbnail" src={track.coverUrl} className="mini-cover" adaptAspect visualRole="artwork" visualKey={`track:${track.id}`} />
+                                  </button>
+                                  <strong data-visual-role="title" data-visual-key={`track-title:${track.id}`}>
+                                    {track.title}
+                                  </strong>
+                                </span>
+                                <span>{track.artist || '歌手未知'}</span>
+                                <span>{track.album || '专辑未知'}</span>
+                                <span>{formatDuration(track.durationSeconds)}</span>
+                                <div className="row-actions">
+                                  <PlaylistButton track={track} />
+                                  <TrackMenuButton track={track} tracks={homeTracks.data} actions={{recentHistory: true}} />
+                                </div>
                               </div>
-                            </div>
-                          )
-                        })}
-                        {recentHomeRows.more && <div ref={recentHomeRows.tail} className="list-render-tail" aria-hidden="true" />}
+                            )
+                          }}
+                        </WindowedRows>
                         {recentHomeTracks?.length === 0 && <div className="home-tracks-empty">播放过的歌曲会出现在这里</div>}
                       </div>
                     )}
