@@ -188,11 +188,7 @@ impl DrawingBudget {
         sequence: u64,
         bytes: u64,
     ) -> DrawingBudgetReply {
-        if !self
-            .documents
-            .get(label)
-            .is_some_and(|current| current == session)
-        {
+        if self.documents.get(label).map(String::as_str) != Some(session) {
             return self.reply(0, 0, false, false, true);
         }
         self.lease(label, session, sequence, bytes)
