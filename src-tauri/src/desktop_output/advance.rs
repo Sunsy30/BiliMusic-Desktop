@@ -9,6 +9,7 @@ pub(super) struct Pending {
     pub warm: bool,
     natural: bool,
     target: Value,
+    policy: Value,
     pub(super) retry: bool,
     authority: Option<crate::interface::queue_resolution::ResolutionFence>,
     pub direction: i32,
@@ -21,12 +22,13 @@ impl Drop for Pending {
 }
 impl Pending {
     fn valid(&self, queue: &queue::Queue) -> bool {
-        queue.row(&self.target).is_some_and(|row| {
-            queue::key(row) == queue::key(&self.target)
-                && ["id", "queueId", "bindingVersion", "source", "bounds"]
-                    .iter()
-                    .all(|k| row[*k] == self.target[*k])
-        })
+        self.policy == queue.resolution_policy()
+            && queue.row(&self.target).is_some_and(|row| {
+                queue::key(row) == queue::key(&self.target)
+                    && ["id", "queueId", "bindingVersion", "source", "bounds"]
+                        .iter()
+                        .all(|k| row[*k] == self.target[*k])
+            })
     }
 }
 impl Service {
@@ -118,6 +120,7 @@ impl Service {
             live: live.clone(),
             natural,
             retry: false,
+            policy: self.queue.resolution_policy(),
             target: proposal["input"]["track"].clone(),
             authority: (proposal["input"]["track"]["bindingStatus"].is_string()
                 && proposal["input"]["track"]["bindingStatus"] != "ready")
@@ -261,9 +264,29 @@ mod tests {
             natural,
             retry: false,
             authority: None,
+            policy: json!({}),
             target: json!({"id":"B"}),
             result: tokio::sync::oneshot::channel().1,
         }
+    }
+    #[test]
+    fn offline_switch_invalidates_a_late_resolution_but_version_only_refresh_does_not() {
+        let mut s = Service::default();
+        let page = |v, offline| json!({"owner":"doc","version":v,"offlineOnly":offline,"tracks":[{"id":"A"},{"id":"B"}]});
+        s.queue.page_for(page(1, false), |_| true).unwrap();
+        let mut work = task(false, false);
+        work.policy = s.queue.resolution_policy();
+        let token = work.live.clone();
+        s.pending = Some(work);
+        s.queue.page_for(page(2, false), |_| true).unwrap();
+        assert_eq!(s.refresh_intent(), None);
+        assert!(token.load(Ordering::Acquire));
+        s.queue.page_for(page(3, true), |_| true).unwrap();
+        assert!(!s.pending.as_ref().unwrap().valid(&s.queue));
+        assert_eq!(s.refresh_intent(), Some((1, false)));
+        assert!(!token.load(Ordering::Acquire));
+        assert!(s.pending.is_none());
+        assert_eq!(s.queue.resolution_policy()["offlineOnly"], true);
     }
     #[test]
     fn mirror_refresh_keeps_real_advances_and_invalidates_only_the_target() {

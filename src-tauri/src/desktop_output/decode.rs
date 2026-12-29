@@ -1,7 +1,9 @@
 //! A single cancellable pull decoder per source. HTTP only ever addresses the
 //! validated loopback proxy. Symphonia can seek without materialising the file.
 use super::device::{Clock, Frame, HZ};
-use reqwest::blocking::{Client, Response};
+use reqwest::{Client, Response};
+use std::collections::VecDeque;
+use std::sync::{Condvar, Mutex};
 use std::{
     io::{self, Read, Seek, SeekFrom},
     sync::{Arc, atomic::Ordering::*},
@@ -14,30 +16,54 @@ use symphonia::core::{
     io::{MediaSource, MediaSourceStream},
     probe::Hint,
 };
+use tokio::runtime::Runtime;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Input {
     url: String,
     client: Client,
+    runtime: Runtime,
+    chunk: bytes::Bytes,
     body: Option<Response>,
     at: u64,
     size: Option<u64>,
     clock: Arc<Clock>,
 }
+// Only a decoder worker enters this runtime. Dropping it before admitting
+// the next job also drops the HTTP connection tasks, including a hung peer.
+fn interruptible<T>(
+    runtime: &Runtime,
+    clock: &Clock,
+    op: impl Future<Output = reqwest::Result<T>>,
+) -> io::Result<T> {
+    runtime.block_on(async {
+        tokio::select! {
+            biased;
+            _ = clock.cancel.cancelled()=>Err(io::ErrorKind::ConnectionAborted.into()),
+            result=op=> result.map_err(io::Error::other)
+        }
+    })
+}
 impl Input {
     fn open(&mut self) -> io::Result<()> {
-        let response = self
-            .client
-            .get(&self.url)
-            .header(
-                "Range",
-                format!(
-                    "bytes={}-{}",
-                    self.at,
-                    self.at.saturating_add(512 * 1024 - 1)
-                ),
-            )
-            .send()
-            .map_err(io::Error::other)?;
+        self.body = None;
+        self.chunk = bytes::Bytes::new();
+        // reqwest creates its timeout when send() constructs the future.
+        let _context = self.runtime.enter();
+        let response = interruptible(
+            &self.runtime,
+            &self.clock,
+            self.client
+                .get(&self.url)
+                .header(
+                    "Range",
+                    format!(
+                        "bytes={}-{}",
+                        self.at,
+                        self.at.saturating_add(512 * 1024 - 1)
+                    ),
+                )
+                .send(),
+        )?;
         if response.status() == 206 {
             let (span, len) = response
                 .headers()
@@ -60,7 +86,7 @@ impl Input {
 }
 impl Read for Input {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        if self.clock.cancel.load(Acquire) {
+        if self.clock.cancel.is_cancelled() {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         if self.size.is_some_and(|len| self.at >= len) {
@@ -69,17 +95,30 @@ impl Read for Input {
         if self.body.is_none() {
             self.open()?
         }
-        let mut n = self.body.as_mut().unwrap().read(b)?;
-        if n == 0 && self.size.is_some_and(|len| self.at < len) && !b.is_empty() {
-            self.open()?;
-            n = self.body.as_mut().unwrap().read(b)?;
+        if b.is_empty() {
+            return Ok(0);
         }
-        if n > 0 {
-            self.clock.mark(&self.clock.byte);
+        let mut restarted = false;
+        while self.chunk.is_empty() {
+            match interruptible(
+                &self.runtime,
+                &self.clock,
+                self.body.as_mut().unwrap().chunk(),
+            )? {
+                Some(chunk) => self.chunk = chunk,
+                None if self.size.is_some_and(|len| self.at < len) => {
+                    if restarted {
+                        return Err(io::ErrorKind::ConnectionReset.into());
+                    }
+                    self.open()?;
+                    restarted = true;
+                }
+                None => return Ok(0),
+            }
         }
-        if n == 0 && self.size.is_some_and(|len| self.at < len) {
-            return Err(io::ErrorKind::ConnectionReset.into());
-        }
+        self.clock.mark(&self.clock.byte);
+        let n = b.len().min(self.chunk.len());
+        b[..n].copy_from_slice(&self.chunk.split_to(n));
         self.at += n as u64;
         Ok(n)
     }
@@ -94,6 +133,7 @@ impl Seek for Input {
         .ok_or(io::ErrorKind::InvalidInput)?;
         if at != self.at {
             self.body = None;
+            self.chunk = bytes::Bytes::new();
             self.at = at;
         }
         Ok(at)
@@ -121,7 +161,7 @@ impl Sink {
                 continue;
             }
             while self.tx.is_full() {
-                if self.clock.cancel.load(Acquire) {
+                if self.clock.cancel.is_cancelled() {
                     return Err("cancelled".into());
                 }
                 std::thread::sleep(Duration::from_millis(3))
@@ -132,22 +172,95 @@ impl Sink {
         Ok(())
     }
 }
+// Two consumers cover the playing source and the sole candidate. A retiring
+// decoder keeps its slot until all network and codec state has been dropped.
+// The mailbox holds at most their two successors. No I/O runs under this lock.
+const LIMIT: usize = 2;
+struct Job {
+    url: String,
+    position: f64,
+    rate: f64,
+    clock: Arc<Clock>,
+    tx: rtrb::Producer<Frame>,
+}
+struct Pool {
+    workers: usize,
+    waiting: VecDeque<Job>,
+}
+static POOL: Mutex<Pool> = Mutex::new(Pool {
+    workers: 0,
+    waiting: VecDeque::new(),
+});
+static READY: Condvar = Condvar::new();
+
+pub(super) fn cancel(c: &Arc<Clock>) {
+    c.cancel.cancel();
+    let mut pool = POOL.lock().unwrap();
+    if let Some(index) = pool
+        .waiting
+        .iter()
+        .position(|job| Arc::ptr_eq(&job.clock, c))
+    {
+        pool.waiting.remove(index);
+        c.eof.store(true, Release);
+    }
+}
+
+fn worker() {
+    loop {
+        let job = {
+            let pool = POOL.lock().unwrap();
+            READY
+                .wait_while(pool, |p| p.waiting.is_empty())
+                .unwrap()
+                .waiting
+                .pop_front()
+                .unwrap()
+        };
+        let Job {
+            url,
+            position,
+            rate,
+            clock,
+            tx,
+        } = job;
+        if !clock.cancel.is_cancelled() {
+            // A malformed stream must not permanently remove a worker.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                decode(url, position, rate, clock.clone(), tx).is_ok()
+            }));
+            if !matches!(result, Ok(true)) || clock.written.load(Acquire) == 0 {
+                clock.failed.store(true, Release)
+            }
+        }
+        clock.eof.store(true, Release);
+    }
+}
 pub(super) fn spawn(
     url: String,
     position: f64,
     rate: f64,
-    c: Arc<Clock>,
+    clock: Arc<Clock>,
     tx: rtrb::Producer<Frame>,
 ) -> io::Result<()> {
-    std::thread::Builder::new()
-        .name("desktop-decode".into())
-        .spawn(move || {
-            let result = decode(url, position, rate, c.clone(), tx);
-            if result.is_err() || c.written.load(Acquire) == 0 {
-                c.failed.store(true, Release)
-            }
-            c.eof.store(true, Release);
-        })?;
+    let mut pool = POOL.lock().unwrap();
+    if pool.waiting.len() >= LIMIT {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    if pool.workers < LIMIT {
+        std::thread::Builder::new()
+            .name("desktop-decode".into())
+            .spawn(worker)?;
+        pool.workers += 1;
+    }
+    pool.waiting.push_back(Job {
+        url,
+        position,
+        rate,
+        clock,
+        tx,
+    });
+    READY.notify_one();
     Ok(())
 }
 fn decode(
@@ -169,6 +282,10 @@ fn decode(
             .unwrap_or("")
             .trim_end_matches("/index.m3u8")
             .into(),
+        runtime: tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?,
+        chunk: bytes::Bytes::new(),
         client,
         at: 0,
         size: None,
@@ -223,6 +340,9 @@ fn decode(
     let mut res = Vec::new();
     let mut previous = None;
     loop {
+        if c.cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
         let packet = match fmt.next_packet() {
             Err(Error::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => break,
             other => other?,
@@ -270,4 +390,10 @@ fn decode(
         sink.send(&res)?
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn counts() -> (usize, usize) {
+    let p = POOL.lock().unwrap();
+    (p.workers, p.waiting.len())
 }

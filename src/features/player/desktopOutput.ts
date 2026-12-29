@@ -17,8 +17,10 @@ export function selectDesktopOutput(enabled: boolean) {
 }
 export const audioCommand = <T = void>(request: object) => invoke<T>('desktop_audio', {request})
 let levels: number[] = []
+let meterRevision = 0
 function meter(enabled: boolean) {
-  void audioCommand({action: 'analysis', value: enabled ? 1 : 0}).catch(() => undefined)
+  meterRevision = Math.max(Date.now(), meterRevision + 1)
+  void audioCommand({action: 'analysis', value: enabled ? 1 : 0, settingsRevision: meterRevision}).catch(() => undefined)
 }
 if (desktopOutput)
   void import('../visual/audio').then(({registerAudioFeatureProvider}) =>

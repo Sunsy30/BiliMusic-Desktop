@@ -364,7 +364,6 @@ export class QueueJournal {
       .then(async () => {
         if (generation !== this.generation || !session) return
         const change = {expected: this.stamp, checkpoint, document: this.written === model ? undefined : documentFor(state, model)}
-        if (desktopOutput && owner && !change.document) return
         if (owner) checkpoint.nativeSession = owner
         const live = () => this.live(generation, this.epoch) && session === this.session
         const reconcile = (latest: Checkpoint) => {
@@ -403,6 +402,10 @@ export class QueueJournal {
           return reconcile(latest.checkpoint)
         }
         if (!live() || this.retiredQueue === model.queueId) return
+        if (desktopOutput && owner && !change.document) {
+          if (owner === this.nativeSession) safePreferences(key, state, version)
+          return
+        }
         if (owner !== this.nativeSession) {
           if (!change.document || !(await refresh()) || !live()) return
         } else if (this.authority && !reconcile(this.authority)) return
