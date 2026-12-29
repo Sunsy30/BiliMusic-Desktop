@@ -316,6 +316,12 @@ pub(crate) fn page_event(
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn terminated(view: &tauri::Webview) {
     release_window(view.label());
+    #[cfg(target_os = "ios")]
+    if view.label() == "main" {
+        crate::ios_playback::retire_document();
+        // Re-enter the ordinary listener + snapshot bootstrap, never issue play.
+        let _ = view.reload();
+    }
 }
 
 // Only the main view mounts the standard-page host and owns resource handles.

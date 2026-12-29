@@ -28,7 +28,20 @@ pub extern "C" fn bilimusic_ios_media_lifecycle(background_idle: bool) {
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn bilimusic_ios_purge_pages() {
+    if let Some(app) = APP.get() {
+        crate::interface::plugin_platform::purge_page_cache(app);
+    }
+}
+
+pub(crate) fn retire_document() {
+    // WKNavigationDelegate calls the termination hook on the main thread.
+    unsafe { bilimusic_ios_retire_document() };
+}
+
 unsafe extern "C" {
+    fn bilimusic_ios_retire_document();
     fn bilimusic_ios_resolved(request: i64, json: *const c_char);
 }
 
