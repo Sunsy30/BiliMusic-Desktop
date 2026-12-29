@@ -85,6 +85,8 @@ fn show_main_window(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.show();
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        let _ = window.eval("window.dispatchEvent(new Event('bm-main-recall'))");
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();

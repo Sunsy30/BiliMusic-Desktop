@@ -1,3 +1,4 @@
+import {useTrayGrace} from './useTrayGrace'
 import {QueueSwitchNotice} from '../features/player/QueueSwitchNotice'
 import {playbackClick} from '../shared/playbackClick'
 import {useModalFocus} from '../shared/useModalFocus'
@@ -160,11 +161,12 @@ function normalizeNormalSurface(resolved: ResolvedVisualSurfaceLayout | undefine
   return {...resolved, surface: targetSurface}
 }
 
-function RetainedStagePage({active, className = '', swipe, children}: {readonly active: boolean; readonly className?: string; readonly swipe?: boolean; readonly children: ReactNode}) {
+function RetainedStagePage({active, parked, className = '', swipe, children}: {readonly active: boolean; readonly parked?: boolean; readonly className?: string; readonly swipe?: boolean; readonly children: ReactNode}) {
   const visited = useRef(false)
   useLayoutEffect(() => {
     if (active) visited.current = true
   }, [active])
+  if (parked) return null
   return (
     <div className={`stage-scroll ${className}`} hidden={!active} data-main-swipe={(active && swipe) || undefined}>
       {(active || visited.current) && <StageContent active={active}>{children}</StageContent>}
@@ -985,7 +987,13 @@ export function App() {
     const timer = setTimeout(() => setCovered(true), 320)
     return () => clearTimeout(timer)
   }, [lyricsOpen])
-  const stageVisible = !miniMode && !(lyricsOpen && lyricsPresent && covered)
+  const parked = useTrayGrace(
+    homeActive && !detailActive && !miniMode && !lyricsOpen && !lyricsPresent && !queueOpen && !queueSorting && !importOpen && !compositionEditorOpen && !sleepTimerOpen && !searchFocused && !!current && isLocalTrack(current) && isBuiltinLayoutSurface(visualSurfaces.bar),
+    activeNav,
+    query,
+    activeStageScroll
+  )
+  const stageVisible = !parked && !miniMode && !(lyricsOpen && lyricsPresent && covered)
   const wideTabletDock = tabletPlayer && !compactPlayer
   const layoutCallbacks = {
     onBack: () => setLyricsOpen(false),
@@ -1627,7 +1635,7 @@ export function App() {
                 </StageContent>
               </div>
             </div>
-            <RetainedStagePage key={`home:${pageAccount}`} active={stageVisible && homeActive} swipe>
+            <RetainedStagePage parked={parked} key={`home:${pageAccount}`} active={stageVisible && homeActive} swipe>
               <section className="hero" data-material-role="surface" data-surface="featured" data-theme-part="card" data-theme-variant="featured">
                 {currentCover && (
                   <div className="hero-ambient" aria-hidden="true">
@@ -1919,7 +1927,7 @@ export function App() {
           </ConfirmRemovalDialog>
         )}
         <McpConfirmDialog />
-        {!(isMobile && immersivePresent && !compactPlayer && isBuiltinLayoutSurface(normalSurfaceLayout)) && renderDock()}
+        {!parked && !(isMobile && immersivePresent && !compactPlayer && isBuiltinLayoutSurface(normalSurfaceLayout)) && renderDock()}
         {desktopLyrics && (
           <div ref={desktopLyricsSurface} className="desktop-lyrics-surface lyrics-immersive" inert={!lyricsOpen}>
             <LyricsBackdrop cover={currentCover} className="immersive-backdrop" />

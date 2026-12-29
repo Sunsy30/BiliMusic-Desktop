@@ -197,6 +197,16 @@ pub async fn desktop_audio(
         return Err("仅限主播放页面".into());
     }
     #[cfg(target_os = "macos")]
+    if request["action"] == "parkView"
+        && (window.is_visible().unwrap_or(true)
+            || !matches!(
+                std::env::var("BILIMUSIC_TRAY_GRACE").as_deref(),
+                Ok("30" | "120")
+            ))
+    {
+        return Ok(serde_json::Value::Bool(false));
+    }
+    #[cfg(target_os = "macos")]
     return crate::desktop_output::dispatch(window.app_handle().clone(), request).await;
     #[cfg(not(target_os = "macos"))]
     {

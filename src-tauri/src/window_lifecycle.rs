@@ -131,7 +131,19 @@ pub fn close_main(window: &tauri::Window) {
     };
     let _ = app.save_window_state(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED);
     if action == WindowCloseBehavior::Tray {
-        let _ = window.hide();
+        let hidden = window.hide();
+        #[cfg(target_os = "macos")]
+        if hidden.is_ok()
+            && let Ok(seconds) = std::env::var("BILIMUSIC_TRAY_GRACE")
+            && matches!(seconds.as_str(), "30" | "120")
+            && let Some(main) = app.get_webview_window("main")
+        {
+            let _ = main.eval(format!(
+                "window.dispatchEvent(new CustomEvent('bm-main-tray',{{detail:{seconds}}}))"
+            ));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = hidden;
     } else {
         app.exit(0);
     }

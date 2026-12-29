@@ -14,3 +14,36 @@ test('background work and page-owned bridges veto destruction even for native au
   for (const work of ['download', 'sync', 'renew', 'grant', 'draft', 'subtitle', 'page']) expect(canDestroy(['localPlayback'], [work])).toBe(false)
   expect(canDestroy(['cloudSync', 'extensionHost'], [])).toBe(false)
 })
+
+import {vi} from 'vitest'
+import {trayGrace} from '../src/runtime/trayGrace'
+test.each([30, 120])('recall during the %i second grace or pending receipt invalidates release', async seconds => {
+  vi.useFakeTimers()
+  try {
+    const saved = saveForeground(owner, home)!
+    let finish!: (v: boolean) => void
+    const wait = new Promise<boolean>(resolve => {
+      finish = resolve
+    })
+    const change = vi.fn(),
+      confirm = vi.fn(() => wait)
+    const grace = trayGrace(() => saved, confirm, change)
+    grace.hide(seconds)
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 1)
+    expect(confirm).not.toHaveBeenCalled()
+    grace.wake()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(confirm).not.toHaveBeenCalled()
+    grace.hide(seconds)
+    await vi.advanceTimersByTimeAsync(seconds * 1000)
+    grace.wake()
+    finish(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(change).not.toHaveBeenCalledWith(saved)
+    grace.hide(seconds)
+    await vi.advanceTimersByTimeAsync(seconds * 1000)
+    expect(change).toHaveBeenLastCalledWith(saved)
+  } finally {
+    vi.useRealTimers()
+  }
+})
