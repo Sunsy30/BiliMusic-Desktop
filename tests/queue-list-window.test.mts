@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
-import {test} from 'node:test'
+import {test, type TestContext} from 'node:test'
 import {build} from 'esbuild'
-import {chromium} from 'playwright'
+import {chromium, type Page} from 'playwright'
 import {findChromium} from './helpers/chromium.mjs'
 
 const browserPath = findChromium()
 
-test('long playlists mount a bounded queue window, locate playback and restore the scroll position', {skip: browserPath ? false : 'Chromium unavailable'}, async t => {
+async function queueFixture(t: TestContext) {
   const entry = await readFile('src/main.tsx', 'utf8')
   const styles = [...entry.matchAll(/^import ['"](.+?\.css)['"]/gm)].map(([, file]) => `import '${file}'`).join('\n')
   const {outputFiles} = await build({
@@ -23,12 +23,14 @@ test('long playlists mount a bounded queue window, locate playback and restore t
         import {QueueList} from './features/player/QueueList'
         import {usePlayerStore} from './features/player/playerStore'
 
-        const queue = Array.from({length: 1000}, (_, i) => {
+        const layout = document.documentElement.dataset.layout
+        const mixed = document.documentElement.hasAttribute('data-mixed')
+        const queue = Array.from({length: mixed ? 240 : 1000}, (_, i) => {
           const id = 'local:music:12345678-0000-0000-0000-' + String(i).padStart(12, '0')
-          return {id, title:'歌曲 '+i, artist:'歌手', durationSeconds:180, source:{provider:'local', bvid:id, cid:1, page:1}}
+          return {id, title:'歌曲 '+i, artist: !mixed || (i >= 100 && i % 2) ? '歌手' : undefined, durationSeconds:180, source:{provider:'local', bvid:id, cid:1, page:1}}
         })
         usePlayerStore.setState({
-          queue, current:queue[800], queueSource:{kind:'playlist',title:'测试歌单'}, status:'paused',
+          queue, current:queue[mixed ? 0 : 800], queueSource:{kind:'playlist',title:'测试歌单'}, status:'paused',
           moveInQueue: (id, direction) => { document.title = id + ':' + direction },
           reorderQueueRows: ([from], [to], side) => { document.title = [from, to, side].join(':') }
         })
@@ -38,7 +40,8 @@ test('long playlists mount a bounded queue window, locate playback and restore t
           return <>
             <button onClick={()=>setOpen(!open)}>切换队列</button>
             <button onClick={()=>setSorting(!sorting)}>排序</button>
-            <main className="queue-drawer queue-sheet" style={{height:520, transform:'none'}}>
+            {!open && <button onClick={()=>usePlayerStore.setState({queue:queue.filter((_,i)=>i===0 || i>10)})}>移除前面的歌曲</button>}
+            <main className={layout === 'mobile' ? 'queue-drawer queue-sheet' : 'queue-drawer'} style={{height:520, transform:'none'}}>
               <div/><div/><QueueList open={open} visible={open} sorting={sorting} locateHost={document.querySelector('header')} />
             </main>
           </>
@@ -62,12 +65,21 @@ test('long playlists mount a bounded queue window, locate playback and restore t
   })
   const browser = await chromium.launch({executablePath: browserPath})
   t.after(() => browser.close())
-  const page = await browser.newPage({viewport: {width: 390, height: 844}, reducedMotion: 'reduce'})
-  page.setDefaultTimeout(5000)
-  await page.route('http://localhost/', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><html data-layout="mobile" data-platform="android"><body><header></header><div id="root"></div></body></html>'}))
-  await page.goto('http://localhost/')
-  for (const file of outputFiles) if (file.path.endsWith('.css')) await page.addStyleTag({content: file.text})
-  for (const file of outputFiles) if (file.path.endsWith('.js')) await page.addScriptTag({content: file.text})
+  return async (layout: 'mobile' | 'desktop', mixed = false) => {
+    const page = await browser.newPage({viewport: {width: layout === 'mobile' ? 390 : 960, height: 844}, reducedMotion: 'reduce'})
+    page.setDefaultTimeout(5000)
+    await page.route('http://localhost/', route => route.fulfill({contentType: 'text/html', body: `<!doctype html><html data-layout="${layout}" data-platform="android" ${mixed ? 'data-mixed' : ''}><body><header></header><div id="root"></div></body></html>`}))
+    await page.goto('http://localhost/')
+    for (const file of outputFiles) if (file.path.endsWith('.css')) await page.addStyleTag({content: file.text})
+    for (const file of outputFiles) if (file.path.endsWith('.js')) await page.addScriptTag({content: file.text})
+    return page
+  }
+}
+
+const options = {skip: browserPath ? false : 'Chromium unavailable'}
+test('long playlists mount a bounded queue window, locate playback and restore the scroll position', options, async t => {
+  const open = await queueFixture(t)
+  const page = await open('mobile')
   const list = page.locator('.queue-list')
   const current = page.getByRole('button', {name: '播放 歌曲 800', exact: true})
   const toggle = page.getByText('切换队列')
@@ -116,4 +128,65 @@ test('long playlists mount a bounded queue window, locate playback and restore t
   await sort.click()
   await page.getByRole('button', {name: '定位当前播放'}).click()
   await visibleCurrent()
+})
+
+async function reopen(page: Page) {
+  const toggle = page.getByText('切换队列')
+  await toggle.click()
+  await page.locator('.queue-list').waitFor({state: 'detached'})
+  await toggle.click()
+}
+
+// Scroll through multiple windows so rows above the viewport have real heights
+// that will be lost on unmount. Jumping straight to a pixel offset masks drift.
+async function advance(page: Page, steps: number) {
+  await page.locator('.queue-list').evaluate(async (list, count) => {
+    for (let i = 0; i < count && list.scrollTop + list.clientHeight < list.scrollHeight; i++) {
+      list.scrollTop += 473
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    }
+  }, steps)
+}
+
+test('reopening preserves the visible track and the end of a variable-height queue', options, async t => {
+  const open = await queueFixture(t)
+  for (const layout of ['mobile', 'desktop'] as const) {
+    await t.test(layout, async () => {
+      const page = await open(layout, true)
+      const list = page.locator('.queue-list')
+      await page.locator('[data-current-row]').waitFor()
+      await advance(page, 16)
+      const anchor = await list.evaluate(el => {
+        const top = el.getBoundingClientRect().top
+        const first = Array.from(el.querySelectorAll<HTMLElement>('[data-queue-block]')).find(row => row.getBoundingClientRect().bottom > top)
+        return first && {id: first.dataset.queueBlock, offset: first.getBoundingClientRect().top - top}
+      })
+      assert.ok(anchor?.id)
+      await reopen(page)
+      const atAnchor = () =>
+        page.waitForFunction(({id, offset}) => {
+          const list = document.querySelector('.queue-list')
+          const row = list?.querySelector(`[data-queue-block="${id}"]`)
+          return list && row && Math.abs(row.getBoundingClientRect().top - list.getBoundingClientRect().top - offset) <= 1
+        }, anchor)
+      await atAnchor()
+      await page.getByText('切换队列').click()
+      await page.getByText('移除前面的歌曲').click()
+      await page.getByText('切换队列').click()
+      await atAnchor()
+
+      const atEnd = () =>
+        page.waitForFunction(() => {
+          const list = document.querySelector('.queue-list')
+          const last = list?.querySelector('[data-queue-block$="000000000239"]')
+          return list && last && last.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1 && list.scrollHeight - list.clientHeight - list.scrollTop <= 1
+        })
+      await advance(page, 20)
+      await atEnd()
+      await reopen(page)
+      await atEnd()
+      assert.ok((await list.locator('.queue-entry').count()) < 60)
+      await page.close()
+    })
+  }
 })

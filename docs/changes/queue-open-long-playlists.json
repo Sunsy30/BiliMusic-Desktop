@@ -1,5 +1,7 @@
 {
   "kind": "fixed",
   "platforms": ["android", "ios", "ohos", "mac", "mac-intel", "windows", "windows-arm64", "linux-x64-appimage", "linux-x64-deb", "linux-arm64-appimage", "linux-arm64-deb"],
-  "summary": "修复普通版打开较长的播放队列时界面卡顿的问题。"
+  "summary": "修复普通版打开较长的播放队列时界面卡顿的问题。",
+  "detail": "重新打开队列时保留上次浏览的歌曲和位置，滚到队尾后重新打开仍停在队尾。",
+  "pr": 390
 }

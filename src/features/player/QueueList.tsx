@@ -7,7 +7,7 @@ import {trackSubtitle, hasSeriesHeading, knownArtist, withoutSeriesPrefix} from 
 import {useQueryClient} from '@tanstack/react-query'
 import {hydrateSourceTitles} from './sourceTitles'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
-import {WindowedRows} from '../../shared/WindowedRows'
+import {WindowedRows, type WindowedPosition} from '../../shared/WindowedRows'
 import {ChevronDown, GripVertical, ListMusic, Play, ArrowDown, ArrowUp, Trash2} from '../../shared/icons'
 import type {Track} from '../../domain/track'
 import {isMobile} from '../../services/platform'
@@ -22,7 +22,7 @@ import {presentQueue} from './queueGroups'
 import {prepareSeasonQueueEntry, usePlayerStore} from './playerStore'
 import {useQueueDrag} from './useQueueDrag'
 
-type QueueViewMemory = {scroll?: number; expanded: Record<string, boolean>}
+type QueueViewMemory = {scroll?: WindowedPosition; expanded: Record<string, boolean>}
 const groupKey = (item: {key: string}) => item.key
 type StartDrag = ReturnType<typeof useQueueDrag>['start']
 type QueueListProps = {readonly open: boolean; readonly visible: boolean; readonly sorting: boolean; readonly locateHost: HTMLElement | null}
@@ -71,16 +71,16 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
   const activeExpanded = activeGroup ? (expanded[activeGroup.key] ?? true) : false
   const rowId = activeFolder && !activeExpanded ? activeGroup.key : activeGroup && currentId
 
-  const restored = useRef(false)
-  const restoreScroll = useCallback(() => {
-    if (restored.current || !root.current || initialScroll === undefined) return
-    root.current.scrollTop = initialScroll
-    restored.current = true
-  }, [initialScroll])
+  const rememberScroll = useCallback(
+    (position: WindowedPosition) => {
+      // eslint-disable-next-line react-hooks/immutability -- the parent owns this memory across drawer mounts.
+      memory.scroll = position
+    },
+    [memory]
+  )
   useLayoutEffect(() => {
-    // A virtual list has its full scroll height only once the first range is mounted.
-    if (!windowed) restoreScroll()
-  }, [windowed, restoreScroll])
+    if (!windowed && root.current && initialScroll) root.current.scrollTop = initialScroll.top
+  }, [windowed, initialScroll])
   const locateCurrent = useLocateCurrentRow(windowed ? windowHost : root, open && initialScroll === undefined, rowId, true)
   const setGroupOpen = (key: string, value: boolean) => {
     // eslint-disable-next-line react-hooks/immutability -- memory is shared state owned by QueueListLifetime's ref; mutating it preserves group expansion after the list unmounts.
@@ -98,15 +98,7 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
   }
 
   return (
-    <div
-      className="queue-list queue-tree"
-      ref={root}
-      {...drag.events}
-      onScroll={event => {
-        // eslint-disable-next-line react-hooks/immutability -- memory is shared state owned by QueueListLifetime's ref; the scroll offset survives list unmounts.
-        memory.scroll = event.currentTarget.scrollTop
-      }}
-    >
+    <div className="queue-list queue-tree" ref={root} {...drag.events} onScroll={windowed ? undefined : event => rememberScroll({top: event.currentTarget.scrollTop})}>
       {locateHost &&
         createPortal(
           <LocateCurrentButton
@@ -121,7 +113,7 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
           locateHost
         )}
       {windowed ? (
-        <WindowedRows rows={groups} identity={groupKey} className="queue-window" container={windowHost} estimate={50} onRange={restoreScroll}>
+        <WindowedRows rows={groups} identity={groupKey} className="queue-window" container={windowHost} estimate={50} initialPosition={initialScroll} onPositionChange={rememberScroll}>
           {(item, index, measure) => <div {...measure}>{renderGroup(item, index)}</div>}
         </WindowedRows>
       ) : (
