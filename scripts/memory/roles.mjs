@@ -1,7 +1,18 @@
 import {chromium} from 'playwright'
-import {join, basename} from 'node:path'
-import {readFile, stat} from 'node:fs/promises'
+import {join, basename, extname} from 'node:path'
+import {readFile} from 'node:fs/promises'
 const [root, output] = process.argv.slice(2)
+const contentTypes = new Map(
+  Object.entries({
+    '.js': 'text/javascript',
+    '.css': 'text/css',
+    '.html': 'text/html; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.woff2': 'font/woff2',
+    '.json': 'application/json'
+  })
+)
 const browser = await chromium.launch()
 try {
   for (const [role, width, height] of [
@@ -24,9 +35,10 @@ try {
       if (u.origin !== 'http://localhost') return route.abort()
       const path = u.pathname === '/' ? 'index.html' : u.pathname.slice(1)
       const file = join(root, path)
-      if (!(await stat(file).catch(() => null))) return route.abort()
-      if (file.endsWith('.js')) files.set(basename(file), (await readFile(file)).length)
-      return route.fulfill({path: file})
+      const body = await readFile(file).catch(() => null)
+      if (!body) return route.abort()
+      if (file.endsWith('.js')) files.set(basename(file), body.length)
+      return route.fulfill({body, contentType: contentTypes.get(extname(file)) ?? 'application/octet-stream'})
     })
     if (role === 'themed-tray') {
       const sample = JSON.parse(await readFile('tests/fixtures/icon-themes.json', 'utf8')).valid[1]
@@ -41,7 +53,8 @@ try {
         }
       }, sample)
     }
-    const query = role === 'recovery' ? 'recovery=1' : 'window=' + (role === 'themed-tray' ? 'tray' : role)
+    const windowRole = role === 'themed-tray' ? 'tray' : role
+    const query = role === 'recovery' ? 'recovery=1' : 'window=' + windowRole
     await page.goto('http://localhost/?' + query)
     await page.waitForLoadState('networkidle')
     if (role === 'themed-tray') await page.locator('.tray-player-toggle:not(:disabled) [data-icon-slot="play"]').waitFor({timeout: 3000})
