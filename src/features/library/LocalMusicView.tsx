@@ -28,16 +28,22 @@ function Library({large, active = true, fill}: ViewProps) {
   const summary = useLocalSummary(active)
   const {revision, importing, notice} = useLocalMusic()
   const [selection, setSelection] = useState<LocalPlaylist | null>(null)
+  const playlistVersion = useRef(0)
   const [dialog, setDialog] = useState<'import' | 'lists'>()
   const playlist = summary.data ? (summary.data.playlists.find(item => item.id === selection?.id) ?? null) : selection
   const reset = (p: LocalPlaylist | null) => {
+    playlistVersion.current++
     setSelection(p)
     setDialog(undefined)
     useLocalMusic.setState({notice: ''})
   }
   const pick = (directory: boolean) => {
-    reset(null)
-    void importMusic(directory)
+    setDialog(undefined)
+    const version = playlistVersion.current
+    void importMusic(directory, () => {
+      // Show the imported tracks unless the user has since chosen another list.
+      if (version === playlistVersion.current) setSelection(null)
+    })
   }
   const total = playlist?.count ?? summary.data?.total
   return (
