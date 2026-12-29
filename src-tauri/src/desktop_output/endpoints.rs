@@ -34,10 +34,33 @@ impl Selection {
 fn id(dev: &cpal::Device) -> Option<String> {
     dev.id().ok().map(|d| d.to_string())
 }
+// The ALSA "default", pulse and pipewire PCMs are routes, not pinned hardware.
+// Numeric card indices can also be reassigned after hotplug.
+#[cfg(target_os = "linux")]
+fn stable_pcm(name: &str) -> bool {
+    let Some((backend, params)) = name.split_once(':') else {
+        return false;
+    };
+    let card = params.split(',').find_map(|p| p.strip_prefix("CARD="));
+    matches!(backend, "hw" | "plughw")
+        && card.is_some_and(|id| !id.is_empty() && id.parse::<u32>().is_err())
+}
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn virtual_default_is_not_a_pinned_card() {
+    for alias in ["default", "pulse", "pipewire", "hw:0", "plughw:CARD=1"] {
+        assert!(!stable_pcm(alias))
+    }
+    assert!(stable_pcm("plughw:CARD=USB,DEV=0"));
+}
 fn resolve(pin: &str) -> Option<cpal::Device> {
     let host = cpal::default_host();
     if pin.is_empty() {
         return host.default_output_device();
+    }
+    #[cfg(target_os = "linux")]
+    if !stable_pcm(&pin.parse::<cpal::DeviceId>().ok()?.1) {
+        return None;
     }
     let dev = host.device_by_id(&pin.parse().ok()?)?;
     (id(&dev).as_deref() == Some(pin)).then_some(dev)
@@ -100,6 +123,10 @@ pub(super) fn command(app: &AppHandle, request: &Value) -> Result<Value, String>
         .output_devices()
         .map_err(|e| e.to_string())?
         .filter_map(|dev| {
+            #[cfg(target_os = "linux")]
+            if !stable_pcm(&dev.id().ok()?.1) {
+                return None;
+            }
             device::config(&dev)?;
             Some(json!({"value":id(&dev)?,"label":dev.description().ok()?.name()}))
         })

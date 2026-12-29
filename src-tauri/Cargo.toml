@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 default = ["external-desktop-plugins"]
 external-desktop-plugins = []
 test-platform-adapter = []
-endpoint-lab = ["dep:symphonia","dep:signalsmith-stretch","dep:rtrb","dep:bytes"]
+endpoint-lab = ["dep:cpal","dep:symphonia","dep:signalsmith-stretch","dep:rtrb","dep:bytes"]
 plugin-testbed = ["axum/ws"]
 
 [build-dependencies]
@@ -88,6 +88,7 @@ libc = "0.2"
 libc = "0.2"
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
+cpal = { version = "0.17.3", optional = true }
 gtk = "0.18"
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -125,13 +126,10 @@ objc2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 cpal = "0.17.3"
-symphonia = { version = "0.5.5", optional = true, default-features = false, features = ["aac","isomp4","flac","mp3","wav","pcm","alac","aiff"] }
-signalsmith-stretch = {version="0.1.3", optional=true}
-rtrb = {version="0.3", optional=true}
-bytes = {version="1", optional=true}
 keyring = { version = "3", features = ["windows-native"] }
 winreg = "0.55"
 webview2-com = "0.39"
+
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
@@ -149,6 +147,12 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
+symphonia = { version = "0.5.5", optional = true, default-features = false, features = ["aac","isomp4","flac","mp3","wav","pcm","alac","aiff"] }
+signalsmith-stretch = {version="0.1.3", optional=true}
+rtrb = {version="0.3", optional=true}
+bytes = {version="1", optional=true}
 
 [profile.dev]
 # Dev/test builds only need symbols for logs and panics; DWARF is the largest

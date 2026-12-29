@@ -30,7 +30,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(bm_output)");
     println!("cargo:rustc-check-cfg=cfg(bm_portable)");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
-    let portable = os == "windows" && std::env::var_os("CARGO_FEATURE_ENDPOINT_LAB").is_some();
+    let portable = (os == "windows"
+        || (os == "linux" && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("ohos")))
+        && std::env::var_os("CARGO_FEATURE_ENDPOINT_LAB").is_some();
     if portable {
         println!("cargo:rustc-cfg=bm_portable");
     }
