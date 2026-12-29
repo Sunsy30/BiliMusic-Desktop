@@ -123,6 +123,7 @@ keyring = { version = "3", features = ["apple-native"] }
 objc2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+cpal = "0.17.3"
 keyring = { version = "3", features = ["windows-native"] }
 winreg = "0.55"
 webview2-com = "0.39"
