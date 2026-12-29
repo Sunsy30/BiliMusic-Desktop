@@ -60,4 +60,4 @@
 
 ### M20 R80 · 接入进程内桌面音频和设备时钟
 
-Mac 检测到可用默认输出后通过 Rust 主进程内的 AVFoundation 驱动播放。复用受限代理、原生快照及插值时钟，隐藏页面不切换输出。启动时可用 BILIMUSIC_HTML_AUDIO 保留原路径。
+Mac 仅在 BILIMUSIC_RUST_AUDIO=1 且默认设备支持 48 kHz 双声道浮点时注册实验驱动。Rust 经受限代理按范围取流，Symphonia 分包解码，CPAL 向 Core Audio 输出。单源 PCM 环固定 24,000 帧，时钟只按实际取走的帧推进，欠载补零不计时。末帧播放时间已过且环为空才允许结束。BILIMUSIC_HTML_AUDIO 可强制保留原路径。

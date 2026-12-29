@@ -84,7 +84,13 @@ fn mac_output() {
         "x86_64"
     };
     let target = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
-    let sources = ["macos/Output.swift"];
+    let sources = [
+        "macos/Output.swift",
+        "macos/Policy.swift",
+        "../native/ios-player/ios/Sources/ShuffleDeck.swift",
+        "../native/ios-player/ios/Sources/QueueOrder.swift",
+        "../native/ios-player/ios/Sources/ResumePolicy.swift",
+    ];
     for file in sources {
         println!("cargo:rerun-if-changed={file}");
     }

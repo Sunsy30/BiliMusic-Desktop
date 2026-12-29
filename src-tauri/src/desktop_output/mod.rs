@@ -1,4 +1,5 @@
 //! In-process transport. The window never receives samples or owns the device.
+mod decode;
 mod device;
 use crate::infrastructure::media_proxy::MediaProxy;
 use serde_json::{Value, json};
@@ -6,7 +7,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
 pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    if !device::available() || std::env::var_os("BILIMUSIC_HTML_AUDIO").is_some() {
+    if std::env::var("BILIMUSIC_RUST_AUDIO").as_deref() != Ok("1")
+        || !device::available()
+        || std::env::var_os("BILIMUSIC_HTML_AUDIO").is_some()
+    {
         return builder;
     }
     builder.manage(Mutex::new(Service::default())).plugin(
@@ -18,6 +22,8 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
 
 #[derive(Default)]
 struct Service {
+    output: device::Output,
+    paused: bool,
     engine: String,
     session: String,
     account: String,
@@ -34,7 +40,20 @@ fn live(app: &AppHandle, scope: &str) -> bool {
 }
 impl Service {
     async fn update(&mut self, app: &AppHandle, request: &Value) -> Result<Value, String> {
-        let mut value = device::call(app, request).await?;
+        let mut plan;
+        let mut request = request;
+        if request["action"] == "play" {
+            plan = request.clone();
+            plan["position"] = device::call(app, &plan).await?["position"].take();
+            request = &plan;
+        }
+        match request["action"].as_str() {
+            Some("pause") => self.paused = true,
+            Some("resume" | "resume-user") => self.paused = false,
+            Some("play") => self.paused = request["playing"] == false,
+            _ => {}
+        }
+        let mut value = self.output.run(request, !self.paused)?;
         self.sequence += 1;
         value["engineInstanceId"] = json!(self.engine);
         value["sessionId"] = json!(self.session);
@@ -55,8 +74,8 @@ impl Service {
             .map_err(|e| e.to_string())?;
         Ok(value)
     }
-    async fn stop(&mut self, app: &AppHandle) -> Result<(), String> {
-        device::call(app, &json!({"action":"stop"})).await?;
+    async fn stop(&mut self, _app: &AppHandle) -> Result<(), String> {
+        self.output.stop();
         self.track = Value::Null;
         self.state = json!({"stopped":true});
         self.account.clear();
@@ -67,8 +86,10 @@ impl Service {
 }
 
 async fn watch(app: AppHandle, session: String) {
+    let mut interval = 12;
     loop {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
+        interval = (interval + 15).min(200);
         let service = app.state::<Mutex<Service>>();
         let mut service = service.lock().await;
         if session != service.session {

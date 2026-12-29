@@ -309,10 +309,12 @@ impl MediaProxy {
         };
         let id = id.split('?').next().unwrap_or_default();
         let id = id.strip_suffix("/index.m3u8").unwrap_or(id);
-        !id.is_empty()
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        self.state
+            .entries
+            .read()
+            .await
+            .get(id)
+            .is_some_and(|entry| entry.expires_at > Instant::now())
     }
     async fn local_url(&self, id: &str) -> String {
         let server = self.server.lock().await;
@@ -3497,7 +3499,11 @@ mod tests {
         tokio::fs::remove_file(path).await.unwrap();
         assert_eq!(res.status(), 206);
         assert_eq!(res.bytes().await.unwrap().as_ref(), b"456");
+        #[cfg(target_os = "macos")]
+        assert!(proxy.owns_audio_route(&url).await);
         proxy.end_account().await;
+        #[cfg(target_os = "macos")]
+        assert!(!proxy.owns_audio_route(&url).await);
         assert_eq!(client.get(&url).send().await.unwrap().status(), 410);
     }
 
