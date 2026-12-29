@@ -689,6 +689,7 @@ class PlaybackService : MediaSessionService() {
                     thresholdSeconds = it.optDouble("thresholdSeconds", 0.0)
                     collection = it.optBoolean("collection")
                     durationSeconds = it.optDouble("durationSeconds", 0.0)
+                    introSeconds = it.optDouble("introSeconds", 0.0)
                 }
             } ?: resumeDuringResolution
         automatic?.takeIf { explicitPosition == null }?.let {
@@ -698,6 +699,7 @@ class PlaybackService : MediaSessionService() {
                 .putExtra("resumeThreshold", it.thresholdSeconds)
                 .putExtra("resumeCollection", it.collection)
                 .putExtra("resumeDuration", it.durationSeconds)
+                .putExtra("resumeIntroSeconds", it.introSeconds)
         }
         load(intent, waitingForFocus = focusResume.pending)
     }
@@ -1317,6 +1319,7 @@ class PlaybackService : MediaSessionService() {
                         thresholdSeconds = intent.getDoubleExtra("resumeThreshold", 0.0)
                         collection = intent.getBooleanExtra("resumeCollection", false)
                         durationSeconds = intent.getDoubleExtra("resumeDuration", 0.0)
+                        introSeconds = intent.getDoubleExtra("resumeIntroSeconds", 0.0)
                     }
                 } else {
                     null
