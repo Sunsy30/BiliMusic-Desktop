@@ -1,4 +1,5 @@
 {
+  "desktop_output/device.rs": "Core Audio endpoint check and main-thread AVFoundation bridge with owned JSON strings, no PCM or retained pointers",
   "global_shortcuts.rs": "Win32 RegisterHotKey/UnregisterHotKey FFI for the desktop global-shortcut bridge",
   "global_shortcuts/carbon.rs": "macOS Carbon hotkey registration FFI",
   "global_shortcuts/macos.rs": "macOS event-tap callback invoked by Carbon",

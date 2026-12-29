@@ -302,6 +302,18 @@ impl MediaProxy {
             .await
             .map_err(|_| "起播缓存预热超时".to_owned())?
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn owns_audio_route(&self, url: &str) -> bool {
+        let Some(id) = url.strip_prefix(&self.local_url("").await) else {
+            return false;
+        };
+        let id = id.split('?').next().unwrap_or_default();
+        let id = id.strip_suffix("/index.m3u8").unwrap_or(id);
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    }
     async fn local_url(&self, id: &str) -> String {
         let server = self.server.lock().await;
         format!("{}/{}/{}", server.base_url, self.state.access_token, id)

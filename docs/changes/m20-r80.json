@@ -1,0 +1,9 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "mac",
+    "mac-intel"
+  ],
+  "summary": "接入进程内桌面音频和设备时钟。",
+  "detail": "Mac 检测到可用默认输出后通过 Rust 主进程内的 AVFoundation 驱动播放。复用受限代理、原生快照及插值时钟，隐藏页面不切换输出。启动时可用 BILIMUSIC_HTML_AUDIO 保留原路径。"
+}

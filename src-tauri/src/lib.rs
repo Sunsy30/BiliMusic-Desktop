@@ -7,6 +7,8 @@ mod android_playback;
 mod bindings;
 #[cfg(desktop)]
 mod desktop_media;
+#[cfg(target_os = "macos")]
+mod desktop_output;
 mod domain;
 #[cfg(desktop)]
 mod floating_lyrics;
@@ -90,6 +92,8 @@ pub fn run() {
     });
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     let builder = builder.on_web_content_process_terminate(interface::drawing_budget::terminated);
+    #[cfg(target_os = "macos")]
+    let builder = desktop_output::install(builder);
     let builder = builder
         .manage(infrastructure::update_install::UpdateState::default())
         .plugin(
@@ -347,6 +351,8 @@ pub fn run() {
             interface::storage::storage_clear_cache,
             #[cfg(desktop)]
             desktop_media::desktop_media_update,
+            #[cfg(desktop)]
+            desktop_media::desktop_audio,
             #[cfg(desktop)]
             tray_player::tray_player_snapshot,
             #[cfg(desktop)]

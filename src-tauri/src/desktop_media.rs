@@ -135,3 +135,21 @@ pub fn desktop_media_update(app: tauri::AppHandle, snapshot: MediaSnapshot) -> R
     })
     .map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn desktop_audio(
+    window: tauri::WebviewWindow,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("仅限主播放页面".into());
+    }
+    #[cfg(target_os = "macos")]
+    return crate::desktop_output::dispatch(window.app_handle().clone(), request).await;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        Err("当前设备使用网页音频".into())
+    }
+}

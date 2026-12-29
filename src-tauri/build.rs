@@ -27,6 +27,7 @@ fn javascript_modules() {
     );
 }
 fn main() {
+    mac_output();
     javascript_modules();
     // The scaled decoder must fit the existing APK size gate. Both Android
     // editions require API 26. Use the API 23 packed relocation format, not
@@ -70,4 +71,61 @@ fn main() {
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().plugin("song-recognition", recognition))
         .expect("failed to build Tauri app");
+}
+
+fn mac_output() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    let out = std::env::var("OUT_DIR").unwrap();
+    let arch = if std::env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64" {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let target = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
+    let sources = ["macos/Output.swift"];
+    for file in sources {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    let status = std::process::Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-swift-version",
+            "5",
+            "-O",
+            "-target",
+            &format!("{arch}-apple-macosx{target}"),
+            "-parse-as-library",
+            "-emit-library",
+            "-static",
+            "-module-name",
+            "DesktopOutput",
+        ])
+        .args(sources)
+        .args(["-o", &format!("{out}/libDesktopOutput.a")])
+        .status()
+        .expect("macOS Swift compiler");
+    assert!(status.success());
+    println!("cargo:rustc-link-search=native={out}");
+    let swift = std::process::Command::new("xcrun")
+        .args(["--find", "swiftc"])
+        .output()
+        .expect("swiftc location");
+    let toolchain = std::path::PathBuf::from(String::from_utf8(swift.stdout).unwrap().trim());
+    println!(
+        "cargo:rustc-link-search=native={}",
+        toolchain
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("lib/swift/macosx")
+            .display()
+    );
+    println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    println!("cargo:rustc-link-lib=static=DesktopOutput");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }

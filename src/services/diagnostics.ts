@@ -74,7 +74,7 @@ export type DiagnosticDetails = {
 export type DiagnosticEvent = DiagnosticDetails & {operation: string; area: DiagnosticArea; step: DiagnosticStep; outcome: DiagnosticOutcome}
 export type DiagnosticRecord = {at: number; build?: string; event: DiagnosticEvent}
 
-export const audioDiagnosticEngine = (): DiagnosticEngine => (isAndroid ? 'android-exoplayer' : isIOS ? 'av-player' : isOHOS ? 'ohos-avplayer' : 'web-audio')
+export const audioDiagnosticEngine = (): DiagnosticEngine => (isAndroid ? 'android-exoplayer' : isIOS || (globalThis as {__BM_DESKTOP_OUTPUT__?: boolean}).__BM_DESKTOP_OUTPUT__ ? 'av-player' : isOHOS ? 'ohos-avplayer' : 'web-audio')
 
 export const diagnosticId = randomUuid
 
