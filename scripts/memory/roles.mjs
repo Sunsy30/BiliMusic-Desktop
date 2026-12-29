@@ -43,6 +43,7 @@ try {
     if (role === 'themed-tray') {
       const sample = JSON.parse(await readFile('tests/fixtures/icon-themes.json', 'utf8')).valid[1]
       await page.addInitScript(theme => {
+        window.__BM_DOCUMENT__ = "fixture"
         window.__TAURI_INTERNALS__ = {
           transformCallback: () => 1,
           invoke: async name => {
