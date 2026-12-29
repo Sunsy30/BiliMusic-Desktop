@@ -13,6 +13,12 @@ pub(super) fn key(t: &Value) -> &str {
         .unwrap_or("")
 }
 impl Queue {
+    pub fn complete_for(&self, account: &str, document: &str) -> bool {
+        self.stage.is_none()
+            && self.header["owner"] == document
+            && self.header["accountSession"] == account
+            && !self.rows.is_empty()
+    }
     pub fn page_for(
         &mut self,
         mut p: Value,
