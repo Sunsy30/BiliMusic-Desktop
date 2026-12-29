@@ -1,6 +1,7 @@
 use crate::infrastructure::database::{Database, account_session};
 use crate::infrastructure::providers::bilibili::{
     BilibiliProvider, FavoriteFolder, FavoritePage, FavoriteVideo, ProviderError, RequestPriority,
+    SubscribedSeasonPage,
 };
 use crate::infrastructure::repositories::{
     auth::AuthRepository,
@@ -90,7 +91,8 @@ pub(super) fn list_as_playlists(
     let mut query = connection
         .prepare(
             "SELECT folder_id,name,json_array_length(videos_json),
-                NULLIF(json_extract(videos_json,'$[0].cover'),''),COALESCE(o.added_at,0)
+                NULLIF(json_extract(videos_json,'$[0].cover'),''),COALESCE(o.added_at,0),
+                EXISTS(SELECT 1 FROM collected_bili_folders c WHERE c.folder_id=f.folder_id) OR f.refreshed_at=0
          FROM linked_bili_folders f LEFT JOIN linked_bili_folder_order o USING(folder_id) ORDER BY o.added_at DESC,f.folder_id DESC",
         )
         .map_err(CommandError::database)?;
@@ -106,6 +108,7 @@ pub(super) fn list_as_playlists(
                 is_system: false,
                 added_at: row.get(4)?,
                 bili_folder_id: Some(folder_id),
+                bili_read_only: row.get::<_, bool>(5)?.then_some(true),
             })
         })
         .map_err(CommandError::database)?
@@ -126,12 +129,35 @@ fn session(connection: &Connection) -> Result<FolderSession, CommandError> {
     Ok(FolderSession { runtime, cookie })
 }
 
-async fn owned_folder(
+enum FolderAccess {
+    Read,
+    Write,
+}
+
+#[derive(Default)]
+struct SubscriptionProgress {
+    folders: std::collections::HashSet<i64>,
+    seasons: std::collections::HashSet<String>,
+}
+
+impl SubscriptionProgress {
+    fn advance(&mut self, page: &SubscribedSeasonPage) -> bool {
+        let before = self.folders.len() + self.seasons.len();
+        self.folders
+            .extend(page.folders.iter().map(|folder| folder.id));
+        self.seasons
+            .extend(page.items.iter().map(|season| season.reference.clone()));
+        self.folders.len() + self.seasons.len() > before
+    }
+}
+
+async fn resolve_folder(
     database: &Database,
     folder_id: i64,
     active: &FolderSession,
     priority: RequestPriority,
-) -> Result<(BilibiliProvider, i64, FavoriteFolder), CommandError> {
+    access: FolderAccess,
+) -> Result<(BilibiliProvider, i64, FavoriteFolder, bool), CommandError> {
     // Use a fixed session for the whole operation, even if another account logs in.
     let provider = BilibiliProvider::new().map_err(CommandError::provider)?;
     provider
@@ -153,9 +179,33 @@ async fn owned_folder(
         .await
         .map_err(CommandError::bilibili)?
         .into_iter()
-        .find(|f| f.id == folder_id)
-        .ok_or_else(|| CommandError::validation("此收藏夹已不可用，或不属于当前账号"))?;
-    Ok((provider, uid, folder))
+        .find(|f| f.id == folder_id);
+    if let Some(folder) = folder {
+        return Ok((provider, uid, folder, false));
+    }
+    if matches!(access, FolderAccess::Read) {
+        // Match the bounded read used for folder contents; skip pages containing only seasons.
+        let mut progress = SubscriptionProgress::default();
+        for number in 1..=500 {
+            check_folder_session(database, active)?;
+            let result = provider
+                .collected_page(uid, number, continued_priority(priority))
+                .await
+                .map_err(CommandError::bilibili)?;
+            if let Some(folder) = result.folders.iter().find(|f| f.id == folder_id) {
+                return Ok((provider, uid, folder.clone(), true));
+            }
+            if result.next_page.is_none() {
+                break;
+            }
+            if !progress.advance(&result) {
+                return Err(CommandError::validation("订阅列表返回不完整，请稍后刷新"));
+            }
+        }
+    }
+    Err(CommandError::validation(
+        "此收藏夹已不可用或当前账号没有操作权限",
+    ))
 }
 
 fn check_folder_session(database: &Database, active: &FolderSession) -> Result<(), CommandError> {
@@ -374,6 +424,16 @@ fn save_folder(
     uid: i64,
     videos: Vec<FavoriteVideo>,
 ) -> Result<LinkedFolder, CommandError> {
+    save_snapshot(connection, folder, uid, videos, false)
+}
+
+fn save_snapshot(
+    connection: &Connection,
+    folder: FavoriteFolder,
+    uid: i64,
+    videos: Vec<FavoriteVideo>,
+    collected: bool,
+) -> Result<LinkedFolder, CommandError> {
     let tx = connection
         .unchecked_transaction()
         .map_err(CommandError::database)?;
@@ -387,6 +447,15 @@ fn save_folder(
         params![folder.id, uid, folder.title, encoded],
     ).map_err(CommandError::database)?;
     tx.execute("INSERT OR IGNORE INTO linked_bili_folder_order(folder_id,added_at) VALUES(?1,(julianday('now')-2440587.5)*86400)", [folder.id]).map_err(CommandError::database)?;
+    tx.execute(
+        if collected {
+            "INSERT OR IGNORE INTO collected_bili_folders(folder_id) VALUES(?1)"
+        } else {
+            "DELETE FROM collected_bili_folders WHERE folder_id=?1"
+        },
+        [folder.id],
+    )
+    .map_err(CommandError::database)?;
     collect_unreferenced(&tx, &candidates).map_err(CommandError::database)?;
     let saved = read(&tx, folder.id)?.ok_or_else(|| CommandError::database("未能保存收藏夹"))?;
     tx.commit().map_err(CommandError::database)?;
@@ -453,7 +522,8 @@ async fn refresh_folder(
     } else {
         RequestPriority::Resume
     };
-    let (provider, uid, folder) = owned_folder(database, folder_id, &active, priority).await?;
+    let (provider, uid, folder, collected) =
+        resolve_folder(database, folder_id, &active, priority, FolderAccess::Read).await?;
     let videos = pull_videos(
         database,
         &active,
@@ -471,7 +541,7 @@ async fn refresh_folder(
     {
         return Err(CommandError::validation("收藏夹关联已变更，请刷新"));
     }
-    let saved = save_folder(&connection, folder, uid, videos)?;
+    let saved = save_snapshot(&connection, folder, uid, videos, collected)?;
     update.completed_refreshes.fetch_add(1, Ordering::Relaxed);
     Ok(saved)
 }
@@ -582,7 +652,8 @@ pub async fn bili_linked_change(
         session(&connection)?
     };
     let priority = RequestPriority::Foreground;
-    let (provider, uid, folder) = owned_folder(&database, folder_id, &active, priority).await?;
+    let (provider, uid, folder, _) =
+        resolve_folder(&database, folder_id, &active, priority, FolderAccess::Write).await?;
     let cached_aid = {
         let connection = database.0.lock().map_err(CommandError::database)?;
         ensure_active(&connection, &active, folder_id, uid)?;
@@ -669,7 +740,8 @@ pub async fn bili_linked_remove_selected(
         session(&connection)?
     };
     let priority = RequestPriority::Foreground;
-    let (provider, uid, folder) = owned_folder(&database, folder_id, &active, priority).await?;
+    let (provider, uid, folder, _) =
+        resolve_folder(&database, folder_id, &active, priority, FolderAccess::Write).await?;
     let cached = {
         let connection = database.0.lock().map_err(CommandError::database)?;
         super::account::check_account_session(&connection, &expected_account_session)?;
@@ -843,6 +915,56 @@ mod tests {
             "medias": [{ "bvid": bvid }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn subscription_progress_counts_both_kinds_and_rejects_replayed_pages() {
+        use crate::infrastructure::providers::bilibili::SubscribedSeason;
+        let mut seen = SubscriptionProgress::default();
+        let mut page = SubscribedSeasonPage {
+            items: vec![SubscribedSeason {
+                reference: "season:1:2".into(),
+                title: "test".into(),
+                cover_url: String::new(),
+                uploader_name: String::new(),
+                video_count: None,
+            }],
+            folders: vec![],
+            next_page: Some(2),
+        };
+        assert!(seen.advance(&page));
+        assert!(!seen.advance(&page));
+        page.folders.push(FavoriteFolder {
+            id: 2,
+            title: "folder".into(),
+            media_count: 0,
+        });
+        assert!(seen.advance(&page));
+        page.items.clear();
+        assert!(!seen.advance(&page));
+    }
+
+    #[test]
+    fn collected_folder_is_read_only_and_local_unlink_clears_marker() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        let folder = FavoriteFolder {
+            id: 7,
+            title: "Test".into(),
+            media_count: 0,
+        };
+        save_snapshot(&c, folder.clone(), 42, vec![], true).unwrap();
+        assert_eq!(list_as_playlists(&c).unwrap()[0].bili_read_only, Some(true));
+        c.execute("DELETE FROM linked_bili_folders WHERE folder_id=7", [])
+            .unwrap();
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM collected_bili_folders", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        save_folder(&c, folder, 42, vec![]).unwrap();
+        assert_eq!(list_as_playlists(&c).unwrap()[0].bili_read_only, None);
     }
 
     #[test]
@@ -1101,8 +1223,7 @@ mod tests {
     #[test]
     fn refreshing_a_linked_playlist_preserves_when_it_was_added() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(include_str!("../../migrations/0001_initial.sql"))
-            .unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
         for id in [1, 2] {
             save_folder(
                 &c,
@@ -1155,9 +1276,7 @@ mod tests {
     #[test]
     fn playlist_cover_tracks_the_first_cached_video() {
         let connection = Connection::open_in_memory().unwrap();
-        connection
-            .execute_batch(include_str!("../../migrations/0001_initial.sql"))
-            .unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
         let save = |videos: &str| {
             connection.execute(
                 "INSERT INTO linked_bili_folders(folder_id,owner_uid,name,videos_json,refreshed_at)

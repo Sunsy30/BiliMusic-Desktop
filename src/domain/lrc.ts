@@ -96,6 +96,10 @@ export const hasTimedLyrics = (source?: string) => Boolean(source && parseLrc(so
 
 export function candidateLines(candidate: LyricCandidate): LyricLine[] {
   const synced = candidate.syncedLyrics ? parseLrc(candidate.syncedLyrics) : []
+  return candidateContent(candidate, synced)
+}
+
+function candidateContent(candidate: LyricCandidate, synced: LyricLine[]): LyricLine[] {
   if (synced.length) return attachSupplementalLyrics(synced, candidate.translatedLyrics, candidate.romanizedLyrics)
   return (candidate.plainLyrics || '')
     .split(/\r?\n/)
@@ -141,24 +145,22 @@ export function nextLyricSupplement(mode: LyricSupplement, modes: LyricSupplemen
 }
 
 export function bestCandidate(candidates: LyricCandidate[], durationSeconds: number): LyricCandidate | undefined {
-  const available = candidates.filter(candidate => candidate.syncedLyrics || candidate.plainLyrics)
-  const timed = available.filter(candidate => candidate.syncedLyrics)
-  const ranked = (timed.length ? timed : available).map(candidate => ({candidate, delta: durationDelta(candidate, durationSeconds)}))
-  if (!ranked.length) return undefined
-  const closest = Math.min(...ranked.map(item => item.delta))
-  // Anchor the comparison to the best match, not each adjacent pair: a fuzzy
-  // sort comparator can otherwise change its answer when results arrive reordered.
-  return ranked.filter(item => item.delta <= closest + 3).sort((left, right) => sourcePriority(left.candidate) - sourcePriority(right.candidate) || score(right.candidate, durationSeconds) - score(left.candidate, durationSeconds))[0].candidate
-}
-
-function sourcePriority(candidate: LyricCandidate) {
-  return candidate.provider === 'qq' ? 0 : candidate.provider === 'netease' ? 1 : 2
-}
-
-function durationDelta(candidate: LyricCandidate, durationSeconds: number) {
-  return durationSeconds > 0 && candidate.duration > 0 ? Math.abs(candidate.duration - durationSeconds) : 0
-}
-
-function score(candidate: LyricCandidate, durationSeconds: number) {
-  return (candidate.syncedLyrics ? 100 : 0) + (candidate.plainLyrics ? 10 : 0) + (candidate.translatedLyrics ? 3 : 0) + (candidate.romanizedLyrics ? 3 : 0) - Math.min(durationDelta(candidate, durationSeconds), 60)
+  const ranked = candidates.flatMap(candidate => {
+    const synced = candidate.syncedLyrics ? parseLrc(candidate.syncedLyrics) : []
+    const lines = candidateContent(candidate, synced)
+    if (!lines.length) return []
+    const timed = synced.length > 0
+    const supplement = lines.some(line => line.translation || line.romanization)
+    const wordTiming = lines.some(line => line.words?.length)
+    const preferred = candidate.provider === 'qq' || candidate.provider === 'netease'
+    const delta = durationSeconds > 0 && candidate.duration > 0 ? Math.abs(candidate.duration - durationSeconds) : 0
+    return [{candidate, timed, supplement, wordTiming, preferred, delta}]
+  })
+  const timed = ranked.filter(item => item.timed)
+  const pool = timed.length ? timed : ranked
+  // Anchor the tolerance to the closest match, independent of provider response order.
+  const closest = Math.min(...pool.map(item => item.delta))
+  return pool
+    .filter(item => item.delta <= closest + 3)
+    .sort((a, b) => Number(b.supplement) - Number(a.supplement) || Number(b.wordTiming) - Number(a.wordTiming) || Number(b.preferred) - Number(a.preferred) || a.delta - b.delta || a.candidate.provider.localeCompare(b.candidate.provider) || a.candidate.id - b.candidate.id)[0]?.candidate
 }

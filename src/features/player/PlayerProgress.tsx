@@ -15,6 +15,7 @@ export type PlaybackProgressBarProps = {
   readonly onSeek: (seconds: number) => void
   readonly chapters?: readonly PlaybackChapter[]
   readonly endControl?: ReactNode
+  readonly statusPrefix?: ReactNode
   readonly className?: string
   readonly ariaLabel?: string
   readonly compact?: boolean
@@ -29,7 +30,7 @@ export type PlaybackProgressBarProps = {
  * progress control. SeekRange owns pointer gestures, chapter preview and
  * cancellation; both entry points only subscribe to their own time fields and
  * bind gestures to the real playback session plus occurrence instead of track id. */
-export function PlaybackProgressBar({position, duration, trackId, sessionKey, getSessionKey, onSeek, chapters, endControl, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false, mountId, controlId}: PlaybackProgressBarProps) {
+export function PlaybackProgressBar({position, duration, trackId, sessionKey, getSessionKey, onSeek, chapters, endControl, statusPrefix, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false, mountId, controlId}: PlaybackProgressBarProps) {
   const progressKey = sessionKey ?? trackId
   const [preview, setPreview] = useState<{key?: string; seconds: number}>()
   const dialRatio = useContext(SeekPreviewRatio)
@@ -38,7 +39,10 @@ export function PlaybackProgressBar({position, duration, trackId, sessionKey, ge
   const classes = compact ? `${className} visual-host-progress-compact` : className
   return (
     <div className={classes} data-chapter-time={chapterTime ? true : undefined} data-visual-mount={mountId} data-visual-control={controlId ?? 'seek'} data-visual-binding="seek">
-      <small>{formatDuration(shown, duration >= 3600)}</small>
+      <small>
+        {statusPrefix}
+        {formatDuration(shown, duration >= 3600)}
+      </small>
       <ChapterSeekRange
         aria-label={ariaLabel}
         data-focus={focus}

@@ -68,4 +68,5 @@ struct PlayerSnapshot: Encodable {
     var sleepDeadline: Double = 0
     var sleepDuration: Double = 0
     var sleepExpired = false
+    var sleepAfterTrack = false
 }

@@ -1,0 +1,15 @@
+{
+  "kind": "added",
+  "platforms": [
+    "mac",
+    "mac-intel",
+    "windows",
+    "windows-arm64",
+    "linux-x64-deb",
+    "linux-x64-appimage",
+    "linux-arm64-deb",
+    "linux-arm64-appimage"
+  ],
+  "summary": "增加开关桌面悬浮歌词的快捷键。",
+  "detail": "默认使用 Ctrl + Alt + L，macOS 使用 Command + Option + L。可在快捷键设置中修改。"
+}

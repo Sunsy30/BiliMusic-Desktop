@@ -1141,7 +1141,7 @@ export function App() {
             ...(lyricSlots.actionStates ? {actionStates: lyricSlots.actionStates} : {})
           }
           // External layouts can request the app label and menu independently of built-in page chrome.
-          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}, callbacks: buttonCallbacks})
+          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu, playbackStatus: lyricSlots.playbackStatus}, callbacks: {...buttonCallbacks, renderActions: undefined}})
           const nodeClasses = {
             ...BUILTIN_PAGE_NODE_CLASSES,
             ...(mode === 'compact' ? {} : {'player.dock_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`}),
@@ -1156,7 +1156,7 @@ export function App() {
           const preserveOptionRegions = presentation?.videoActive ? ['player.cover'] : undefined
           const renderedSurface = preserveOptionRegions ? withOptionRegionsPreserved(surface, preserveOptionRegions) : surface
           return renderVisualLayout(renderedSurface, className, {
-            slots: {...builtinDockSlots(mode), ...lyricSlots},
+            slots: {...builtinDockSlots(mode), ...lyricSlots, playbackStatus: null},
             nodeClasses,
             nodeAttributes,
             nodeRefs: presentation?.nodeRefs ?? {},

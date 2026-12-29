@@ -19,6 +19,7 @@ export {LinkedMatchStatus} from './LinkedMatchControls'
 
 export function LinkedSelectionActions({
   folderId,
+  readOnly,
   selection,
   total,
   onFolderChanged,
@@ -29,6 +30,7 @@ export function LinkedSelectionActions({
 }: {
   readonly themeVariant?: 'toolbar'
   readonly folderId: number
+  readonly readOnly?: boolean
   readonly selection: Pick<ReturnType<typeof useTrackSelection>, 'selected' | 'selecting' | 'all' | 'exit' | 'forget'> | MultipartSelection
   readonly total: number
   readonly onFolderChanged: (folder: LinkedFolder) => void
@@ -149,7 +151,7 @@ export function LinkedSelectionActions({
               void matching.start(selection.selected, false, exact)
             }}
           />
-          <FloatingListAction danger label="移除所选" short="移除" icon={<Trash2 />} data-focus="linked-remove-selected" title="每次最多移除 50 个视频" disabled={busy || videoIds.length > 50} onClick={() => setConfirmed(videoIds)} />
+          {!readOnly && <FloatingListAction danger label="移除所选" short="移除" icon={<Trash2 />} data-focus="linked-remove-selected" title="每次最多移除 50 个视频" disabled={busy || videoIds.length > 50} onClick={() => setConfirmed(videoIds)} />}
         </FloatingListActions>
       )}
       {trimTracks && <TrackTrimDialog tracks={trimTracks} onClose={() => setTrimTracks(undefined)} />}

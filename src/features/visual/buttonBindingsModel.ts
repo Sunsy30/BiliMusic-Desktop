@@ -6,7 +6,7 @@ import {getHostControlSpec, resolveHostControlId} from './controlRegistry'
 
 export type ButtonCoreActionId = 'back' | 'more' | 'favorite' | 'queue' | 'mode' | 'previous' | 'playPause' | 'play' | 'pause' | 'next' | 'lyrics'
 
-export type ButtonExtraActionId = 'comments' | 'playlist' | 'download' | 'share' | 'lyricsEdit' | 'lyricsBias'
+export type ButtonExtraActionId = 'comments' | 'playlist' | 'download' | 'share' | 'lyricsEdit' | 'lyricsBias' | 'sleepTimer'
 
 export type ButtonActionId = ButtonCoreActionId | ButtonExtraActionId
 
@@ -158,6 +158,7 @@ export const BUTTON_ACTION_SPECS: readonly ButtonActionSpec[] = Object.freeze([
     capability: 'lyrics',
     requiresTrack: true
   }),
+  actionSpec('sleepTimer', 'playback', '定时暂停', '定时', '设置倒计时或播完暂停', {requiresTrack: true, extra: true}),
   actionSpec('comments', 'tools', '评论', '评论', '查看当前歌曲评论', {
     aliases: ['comment'],
     requiresTrack: true,

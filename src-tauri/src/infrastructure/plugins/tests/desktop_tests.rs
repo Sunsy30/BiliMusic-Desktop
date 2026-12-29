@@ -1170,6 +1170,57 @@ fn install_plan_checks_constraints_optional_choices_and_commits_all_or_none() {
                 .version,
             version
         );
+        // Downgrades require a new, account-bound plan even for a version we installed before.
+        assert!(matches!(
+            registry
+                .apply_install_plan(consent(), "first", unchanged, || Ok(()))
+                .await,
+            Err(PluginError::StaleContext)
+        ));
+        let rollback = registry
+            .preview_install_plan(ID, &one, &omitted, "first", || Ok(()))
+            .await
+            .unwrap();
+        let approved = crate::infrastructure::plugins::PlanConsent {
+            id: rollback.id,
+            ..consent()
+        };
+        registry
+            .apply_install_plan(approved, "first", unchanged, || Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(
+            registry
+                .active_executable(ID)
+                .await
+                .unwrap()
+                .manifest
+                .version,
+            one
+        );
+        let snapshot = serde_json::to_value(registry.snapshot().await).unwrap();
+        let installed = snapshot["desktopInstalled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == ID)
+            .unwrap();
+        assert_eq!(installed["pinned"], true);
+        assert_eq!(installed["previousVersion"], version.to_string());
+        // A snapshot cannot silently re-grant chapters.read after downgrading.
+        assert!(matches!(
+            registry.rollback_executable(ID).await,
+            Err(PluginError::PermissionRequired)
+        ));
+        assert_eq!(
+            registry
+                .active_executable(ID)
+                .await
+                .unwrap()
+                .manifest
+                .version,
+            one
+        );
     });
 }
 

@@ -2517,6 +2517,7 @@ export type PlaylistRecord_Deserialize = {
 	isSystem: boolean,
 	addedAt: number | null,
 	biliFolderId?: number | null,
+	biliReadOnly?: boolean | null,
 };
 
 export type PlaylistRecord_Serialize = {
@@ -2528,6 +2529,7 @@ export type PlaylistRecord_Serialize = {
 	isSystem: boolean,
 	addedAt: number | null,
 	biliFolderId?: number,
+	biliReadOnly?: boolean,
 };
 
 export type PluginFailure = PluginFailure_Serialize | PluginFailure_Deserialize;
@@ -3340,11 +3342,13 @@ export type SubscribedSeasonPage = SubscribedSeasonPage_Serialize | SubscribedSe
 
 export type SubscribedSeasonPage_Deserialize = {
 	items: SubscribedSeason_Deserialize[],
+	folders: FavoriteFolder[],
 	nextPage?: number | null,
 };
 
 export type SubscribedSeasonPage_Serialize = {
 	items: SubscribedSeason_Serialize[],
+	folders: FavoriteFolder[],
 	nextPage: number | null,
 };
 

@@ -5,7 +5,7 @@ import * as queries from '@tanstack/react-query'
 import {loadComponent} from './helpers/component-bundle.mjs'
 import {installDom, removeDom} from './helpers/jsdom.mjs'
 
-async function importTab(t, getFavoriteFolders) {
+async function importTab(t, getFavoriteFolders, getSubscribedSeasons) {
   const dom = installDom()
   const testing = await import('@testing-library/react')
   const client = new queries.QueryClient({defaultOptions: {queries: {staleTime: 30_000, retry: false, refetchOnWindowFocus: false}}})
@@ -20,6 +20,8 @@ async function importTab(t, getFavoriteFolders) {
     '../../services/accountScope': {accountEpoch: () => epoch},
     '../../services/desktopApi': {getAccountProfile: async () => ({loggedIn: true, userId: 1}), getFavoriteFolders},
     '../../services/linkedFolders': {},
+    '../../services/importedEntries': {importAccountSession: async () => 'session'},
+    '../../services/collections': {getSubscribedSeasons},
     '../../services/mediaSources': {},
     '../../services/playlistImport': {},
     './linkedAutoMatch': {useLinkedAutoMatch: () => null}
@@ -135,4 +137,63 @@ test('creating a local collection folder while the picker is opening ignores the
   await testing.act(async () => pending.resolve({items: [], folders: []}))
   await view.findByRole('button', {name: '新收藏夹'})
   assert.equal(read.mock.callCount(), 2)
+})
+
+test('switching to collected folders loads lazily and never carries over owned selections', async t => {
+  const calls = []
+  const {view, testing} = await importTab(
+    t,
+    async () => [original],
+    async (page, session) => {
+      calls.push([page, session])
+      return {items: [{title: '合集'}], folders: [added], nextPage: null}
+    }
+  )
+  testing.fireEvent.click(await view.findByText('原收藏夹'))
+  assert.equal(calls.length, 0)
+  testing.fireEvent.click(view.getByText('我收藏的'))
+  await view.findByText('新收藏夹')
+  assert.deepEqual(calls, [[1, 'session']])
+  assert.ok(!view.queryByText('合集'))
+  assert.equal(view.getByRole('button', {name: '关联收藏夹'}).disabled, true)
+  testing.fireEvent.click(view.getByText('新收藏夹'))
+  assert.equal(view.getByRole('button', {name: '关联收藏夹'}).disabled, false)
+  testing.fireEvent.click(view.getByText('我创建的'))
+  await view.findByText('原收藏夹')
+  assert.equal(view.getByRole('button', {name: '关联收藏夹'}).disabled, true)
+})
+
+test('mixed subscriptions advance through seasons, stop on a replay and allow a manual next page', async t => {
+  const previous = globalThis.IntersectionObserver
+  globalThis.IntersectionObserver = class {
+    constructor(callback) {
+      this.callback = callback
+    }
+    observe() {
+      this.callback([{isIntersecting: true}])
+    }
+    disconnect() {}
+  }
+  t.after(() => {
+    if (previous) globalThis.IntersectionObserver = previous
+    else delete globalThis.IntersectionObserver
+  })
+  const pages = []
+  const {view, testing} = await importTab(
+    t,
+    async () => [original],
+    async page => {
+      pages.push(page)
+      if (page === 1) return {items: [{reference: 'season:1:2'}], folders: [], nextPage: 2}
+      if (page <= 3) return {items: [], folders: [original], nextPage: page + 1}
+      return {items: [], folders: [added], nextPage: null}
+    }
+  )
+  testing.fireEvent.click(await view.findByText('我收藏的'))
+  await testing.waitFor(() => assert.deepEqual(pages, [1, 2, 3]))
+  await testing.act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+  assert.deepEqual(pages, [1, 2, 3])
+  testing.fireEvent.click(view.getByText('加载更多收藏夹'))
+  await view.findByText('新收藏夹')
+  assert.deepEqual(pages, [1, 2, 3, 4])
 })

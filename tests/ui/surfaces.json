@@ -524,6 +524,7 @@
       "src/features/library/SubscribedSeasonImport.tsx": "component",
       "src/features/library/TrackActions.tsx": "overlay",
       "src/features/library/TrackMenuButton.tsx": "component",
+      "src/features/library/TrackNumber.tsx": "component",
       "src/features/library/TrackSelectionToolbar.tsx": "component",
       "src/features/library/VideoPartsList.tsx": "component",
       "src/features/library/useTrackSelection.tsx": "overlay"
@@ -739,6 +740,7 @@
       "src/features/player/QueueList.tsx": "overlay",
       "src/features/player/QueueSwitchNotice.tsx": "overlay",
       "src/features/player/queue-switch-notice.css": "styles",
+      "src/features/player/SleepStatus.tsx": "component",
       "src/features/player/SleepTimer.tsx": "overlay",
       "src/features/player/TrackTrimDialog.tsx": "overlay",
       "src/features/player/useMobilePlayerSurface.ts": "dynamic"

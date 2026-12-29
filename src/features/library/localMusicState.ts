@@ -15,6 +15,7 @@ export type LocalAction =
   | {kind: 'rename'; playlist: LocalPlaylist}
   | {kind: 'delete'; playlist: LocalPlaylist}
   | {kind: 'remove'; playlist: LocalPlaylist | null; ids: string[]}
+  | {kind: 'trim'; track: Track}
   | {kind: 'lyrics'; track: Track}
 type State = {revision: number; importing: boolean; notice: string; action?: LocalAction}
 export const useLocalMusic = create<State>(() => ({revision: 0, importing: false, notice: ''}))

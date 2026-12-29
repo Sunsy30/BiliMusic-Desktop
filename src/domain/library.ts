@@ -19,6 +19,6 @@ export type StoredTrack = {
   liked: boolean
 }
 export type MetadataPatch = {title: string; artist?: string; album?: string; coverUrl?: string}
-export type Playlist = {id: string; name: string; description: string; coverUrl?: string; trackCount: number; isSystem: boolean; biliFolderId?: number; addedAt?: number}
+export type Playlist = {id: string; name: string; description: string; coverUrl?: string; trackCount: number; isSystem: boolean; biliFolderId?: number; biliReadOnly?: boolean; addedAt?: number}
 export type CatalogSource = 'auto' | 'netease' | 'qq' | 'itunes' | 'musicbrainz'
 export type CatalogCandidate = {trackId: string; trackName: string; artistName: string; collectionName?: string; artworkUrl?: string; source: string; durationSeconds?: number}

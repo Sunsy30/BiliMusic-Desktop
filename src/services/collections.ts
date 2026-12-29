@@ -9,7 +9,7 @@ export const readCollectionProgress = (reference: string) => invoke<CollectionPr
 export type CollectionFolder = {id: string; name: string; scope?: 'collections' | 'creators'}
 export type Collections = {folders: CollectionFolder[]; items: Collection[]}
 export type SubscribedSeason = {reference: string; title: string; coverUrl: string; uploaderName: string; videoCount: number | null}
-export type SubscribedSeasonPage = {items: SubscribedSeason[]; nextPage: number | null}
+export type SubscribedSeasonPage = {items: SubscribedSeason[]; folders?: import('../domain/bilibili').FavoriteFolder[]; nextPage: number | null}
 export type FollowedCreator = {mid: number; uname: string; face: string; sign?: string}
 export const listCollections = (): Promise<Collections> => (inDesktopShell ? invoke('collections_list') : Promise.resolve({folders: [], items: []}))
 export const getFollowedCreators = (page: number, expectedAccountSession: string) => invoke<{page: number; data: {list: FollowedCreator[]; total: number}}>('bili_creator_catalog_v2', {request: {action: 'following', page, expectedAccountSession}})

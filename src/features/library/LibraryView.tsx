@@ -1,3 +1,4 @@
+import {TrackNumber} from './TrackNumber'
 import {LocalMusicView} from './LocalMusicView'
 import {PanelTransition} from '../../shared/PanelTransition'
 import {playbackClick} from '../../shared/playbackClick'
@@ -449,6 +450,7 @@ export function LibraryView({
                     if (!selection.selecting && !organizer.editing) showTrackMenu(event, track, playlist?.id, sortedTracks, rowActions)
                   }}
                 >
+                  <TrackNumber index={index} />
                   <button
                     className="library-art"
                     disabled={unavailable && !selection.selecting}

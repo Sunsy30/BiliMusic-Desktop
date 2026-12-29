@@ -220,6 +220,12 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
             "INSERT OR IGNORE INTO schema_migrations(version) VALUES(22); PRAGMA user_version=22;",
         )?;
     }
+    // Local capability cache. Sync carries the folder identity only.
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS collected_bili_folders (
+        folder_id INTEGER PRIMARY KEY REFERENCES linked_bili_folders(folder_id) ON DELETE CASCADE
+    );",
+    )?;
     c.execute_batch(include_str!("../../migrations/local_music.sql"))?;
     tx.commit()
 }

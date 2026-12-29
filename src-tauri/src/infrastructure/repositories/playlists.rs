@@ -31,6 +31,8 @@ pub struct PlaylistRecord {
     pub added_at: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bili_folder_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bili_read_only: Option<bool>,
 }
 
 pub struct PlaylistRepository;
@@ -76,6 +78,7 @@ impl PlaylistRepository {
                 is_system: true,
                 added_at: 0.0,
                 bili_folder_id: None,
+                bili_read_only: None,
             });
         }
         connection.query_row(&format!("SELECT p.id,p.name,p.description,{PLAYLIST_COVER},COUNT(i.track_id),COALESCE((julianday(p.created_at)-2440587.5)*86400,0),p.cover_url FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id=p.id AND i.track_id IN (SELECT t.id FROM tracks t JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili') WHERE p.id=?1 GROUP BY p.id"), params![id], |row| Self::map_with_ordered_cover(connection, row))
@@ -542,6 +545,7 @@ impl PlaylistRepository {
             is_system: false,
             added_at: row.get(5)?,
             bili_folder_id: None,
+            bili_read_only: None,
         })
     }
 }

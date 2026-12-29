@@ -41,7 +41,7 @@ interface Snapshot {
   capabilities: PlaybackCapabilities;
   engineInstanceId: string; sessionId: string; diagnosticId?: string; sourceRevision: number; autonomousQueue: boolean; queueVersion: number; track?: QueueTrack; expandedEntries?: Record<string, QueueTrack[]>;
   id: string; status: string; position: number; duration: number; rate: number;
-  sleepDeadline: number; sleepDuration: number; sleepExpired: boolean;
+  sleepDeadline: number; sleepDuration: number; sleepExpired: boolean; sleepAfterTrack: boolean;
   stopped: boolean; error?: string; errorCode?: string; action?: string; floatingLyricsEnabled?: boolean; revision?: number; sequence?: number; seekRevision?: number;
 }
 interface LyricsPayload { lines?: NotificationLyricLine[]; biasMs?: number; subtitles?: boolean; action: string; enabled?: boolean; id?: string; lrc?: string; language?: string; fontSize?: number; locked?: boolean }
@@ -123,6 +123,12 @@ export class PlayerPlugin {
   }
   private async advance(direction: number, ended: boolean = false, override?: QueueTrack, remote: boolean = false): Promise<void> {
     if (this.sleepExpired || this.destroyed || (ended && !this.desiredPlaying)) return;
+    if (ended && this.sleepAfterTrack) {
+      this.sleepAfterTrack = false;
+      this.restartAfterSleep = true;
+      await this.control({action:'pause'});
+      return;
+    }
     const track = override ?? this.queue.target(this.id, direction, ended);
     if (remote && (!track || this.queue.key(track) === this.queue.currentKey(this.id))) return;
     if (direction < 0 && (!track || this.queue.key(track) === this.queue.currentKey(this.id))) {
@@ -256,6 +262,8 @@ export class PlayerPlugin {
   private sleepingAt: number = 0;
   private sleepDuration: number = 0;
   private sleepExpired: boolean = false;
+  private sleepAfterTrack: boolean = false;
+  private restartAfterSleep: boolean = false;
   private timer: number = -1;
   private background: boolean = false;
   private destroyed: boolean = false;
@@ -605,7 +613,7 @@ export class PlayerPlugin {
   private snapshot(): Snapshot {
     return { capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expandedEntries:this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
       duration: Math.max(0, (this.player?.duration ?? 0) / 1000), rate: this.rate,
-      sleepDeadline: this.sleepingAt, sleepDuration: this.sleepDuration, sleepExpired: this.sleepExpired,
+      sleepDeadline: this.sleepingAt, sleepDuration: this.sleepDuration, sleepExpired: this.sleepExpired, sleepAfterTrack: this.sleepAfterTrack,
       stopped: this.player === null, error: this.error || undefined, errorCode: this.error ? this.errorCode || undefined : undefined };
   }
 
@@ -878,6 +886,7 @@ export class PlayerPlugin {
   }
 
   private setTrackMetadata(id: string, title?: string, artist?: string, album?: string, durationSeconds?: number): void {
+    this.restartAfterSleep = false;
     this.id = id;
     this.title = title ?? 'BiliMusic';
     this.artist = artist ?? '';
@@ -1152,8 +1161,9 @@ export class PlayerPlugin {
 
   private async resume(userRequested: boolean): Promise<void> {
     const player = this.player;
-    const position = userRequested && player && this.status === 'paused' && this.pendingSeek < 0 &&
+    const position = this.restartAfterSleep ? 0 : userRequested && player && this.status === 'paused' && this.pendingSeek < 0 &&
       this.cancelSourceSwitch === null ? this.newerResumePosition(player) : undefined;
+    this.restartAfterSleep = false;
     this.desiredPlaying = true;
     this.mediaAdvancedAt = Date.now();
     this.watchdogPosition = -1;
@@ -1225,6 +1235,7 @@ export class PlayerPlugin {
         if (this.player?.state === 'playing') await this.player.pause();
         await this.stopBackground(); break;
       case 'stop': {
+        this.sleepAfterTrack = false; this.sleepingAt = 0; this.sleepExpired = false;
         this.pendingUpgradeUrl = '';
         this.desiredPlaying = false;
         this.finishResumeSeek?.();
@@ -1240,6 +1251,7 @@ export class PlayerPlugin {
         break;
       }
       case 'seek':
+        this.restartAfterSleep = false;
         this.seekRevision += 1;
         if (this.finishResumeSeek !== null) this.desiredPlaying = false;
         this.finishResumeSeek?.();
@@ -1274,15 +1286,22 @@ export class PlayerPlugin {
       case 'rate': this.accountListening(true); this.applyRate(value); break;
       case 'collection':
         if (args.id === this.id) { this.accountListening(true); this.collectionRef = args.collectionRef ?? ''; } break;
+      case 'sleepAfterTrack':
+        this.sleepingAt = 0; this.sleepDuration = 0; this.sleepExpired = false; this.sleepAfterTrack = true; break;
+      case 'sleepTrackEnded':
+        if (this.sleepAfterTrack && args.id === this.id && args.session === `${this.engineInstanceId}:${this.sessionId}`) {
+          await this.advance(1, true);
+        }
+        return;
       case 'sleepStart':
         if (value < 1 || value > 10800) throw new Error('无效的定时长度');
-        this.sleepDuration = value; this.sleepingAt = Date.now() + value * 1000; this.sleepExpired = false; break;
+        this.sleepAfterTrack = false; this.sleepDuration = value; this.sleepingAt = Date.now() + value * 1000; this.sleepExpired = false; break;
       case 'sleepRepeat':
         if (!this.sleepExpired || this.sleepDuration <= 0 || !this.id) break;
         this.sleepingAt = Date.now() + this.sleepDuration * 1000; this.sleepExpired = false;
         await this.control({ action: 'resume' }); break;
       case 'sleepDismiss': this.sleepExpired = false; break;
-      case 'sleepCancel': this.sleepingAt = 0; this.sleepExpired = false; break;
+      case 'sleepCancel': this.sleepAfterTrack = false; this.sleepingAt = 0; this.sleepExpired = false; break;
       default: throw new Error(`Unsupported playback action: ${args.action}`);
     }
     this.emit();

@@ -621,3 +621,22 @@
     -webkit-backdrop-filter: none;
   }
 }
+
+.track-number { display: none; }
+@media (min-width: 961px) {
+  :root[data-layout="desktop"] .library-grid .library-track {
+    grid-template-columns: auto 54px 1fr auto auto;
+  }
+  :root[data-layout="desktop"] .track-number {
+    display: block;
+    flex: none;
+    min-width: 3.5ch;
+    color: var(--muted);
+    font-size: var(--text-12);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  :root[data-layout="desktop"] .local-song > .track-number { margin-right: 12px; }
+  :root[data-layout="desktop"] [data-current-row] .track-number { color: var(--cyan); }
+}

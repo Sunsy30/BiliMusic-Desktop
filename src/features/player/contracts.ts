@@ -15,6 +15,7 @@ export type NativeAudioState = {
   sleepDeadline?: number
   sleepDuration?: number
   sleepExpired?: boolean
+  sleepAfterTrack?: boolean
   revision?: number
   sequence?: number
   seekRevision?: number
@@ -58,5 +59,28 @@ export function normalizeNativeAction(state: NativeAudioState): NativeAudioState
   return {...state}
 }
 
-export type NativeControlAction = 'liked' | 'mix-with-others' | 'loudness' | 'loudness-gain' | 'pause' | 'resume' | 'resume-user' | 'stop' | 'next' | 'previous' | 'seek' | 'rate' | 'volume' | 'sleepStart' | 'sleepRepeat' | 'sleepDismiss' | 'sleepCancel' | 'videoFullscreen' | 'keyboard' | 'keepAwake' | 'largeScreen'
+export type NativeControlAction =
+  | 'liked'
+  | 'mix-with-others'
+  | 'loudness'
+  | 'loudness-gain'
+  | 'pause'
+  | 'resume'
+  | 'resume-user'
+  | 'stop'
+  | 'next'
+  | 'previous'
+  | 'seek'
+  | 'rate'
+  | 'volume'
+  | 'sleepAfterTrack'
+  | 'sleepTrackEnded'
+  | 'sleepStart'
+  | 'sleepRepeat'
+  | 'sleepDismiss'
+  | 'sleepCancel'
+  | 'videoFullscreen'
+  | 'keyboard'
+  | 'keepAwake'
+  | 'largeScreen'
 export type ControlCommand = {action: NativeControlAction; value?: number}

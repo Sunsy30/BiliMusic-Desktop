@@ -22,6 +22,7 @@ type HostControlProps = {
   readonly authorized?: boolean
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
+  readonly statusPrefix?: ReactNode
   readonly mountId?: string
   readonly slotControl?: string
   readonly primarySlot?: boolean
@@ -136,11 +137,14 @@ function CoverControl({current, mountId}: Readonly<{current: CurrentTrack; mount
   )
 }
 
-function TitleControl({current, mountId}: Readonly<{current: CurrentTrack; mountId?: string}>) {
+function TitleControl({current, mountId, statusPrefix}: Readonly<{current: CurrentTrack; mountId?: string; statusPrefix?: ReactNode}>) {
   return (
     <span className="visual-host-title" data-visual-mount={mountId} data-visual-control="title" data-visual-binding="title">
       <strong>{current?.title || '尚未播放'}</strong>
-      <small>{current ? current.artist || '歌手未知' : '选择歌曲，开始聆听'}</small>
+      <small>
+        {statusPrefix}
+        {current ? current.artist || '歌手未知' : '选择歌曲，开始聆听'}
+      </small>
     </span>
   )
 }
@@ -163,13 +167,14 @@ export type VisualHostProgressProps = {
   readonly compact?: boolean
   readonly chapters?: readonly PlaybackChapter[]
   readonly endControl?: ReactNode
+  readonly statusPrefix?: ReactNode
   readonly params?: unknown
   readonly guard?: () => boolean
   readonly authorized?: boolean
   readonly mountId?: string
 }
 
-export function VisualHostProgress({compact = false, chapters, endControl, params, guard, authorized, mountId}: VisualHostProgressProps) {
+export function VisualHostProgress({compact = false, chapters, endControl, statusPrefix, params, guard, authorized, mountId}: VisualHostProgressProps) {
   const playback = useVisualPlayback()
   const position = useVisualPlaybackSelector(state => state.progressSeconds)
   const duration = useVisualPlaybackSelector(state => state.durationSeconds)
@@ -205,6 +210,7 @@ export function VisualHostProgress({compact = false, chapters, endControl, param
       // Keep the progress.track styling hook even without live chapters.
       chapters={chapters ?? (playback.preview ? [] : undefined)}
       endControl={endControl}
+      statusPrefix={statusPrefix}
       ariaLabel={label}
       focus={spec?.focus}
       disabled={authorized === false}
@@ -265,6 +271,7 @@ function runIfAvailable(spec: HostControlSpec, playback: VisualPlaybackControlle
 }
 
 type ControlRenderContext = {
+  readonly statusPrefix?: ReactNode
   readonly spec: HostControlSpec
   readonly playback: VisualPlaybackController
   readonly callbacks: VisualHostCallbacks
@@ -447,7 +454,7 @@ function renderCover(context: ControlRenderContext) {
 }
 
 function renderTitle(context: ControlRenderContext) {
-  return <TitleControl current={context.current} mountId={context.mountId} />
+  return <TitleControl statusPrefix={context.statusPrefix} current={context.current} mountId={context.mountId} />
 }
 
 function renderSimpleDisplay(context: ControlRenderContext) {
@@ -475,11 +482,11 @@ const CONTROL_RENDERERS: Readonly<Partial<Record<HostControlId, ControlRenderer>
   speed: renderSimpleDisplay
 })
 
-export function VisualHostControl({control, callbacks = {}, compact = false, params, guard, authorized, chapters, progressEndControl, mountId, slotControl, primarySlot, plainSlot = false, themeVariant, inert = false}: Readonly<HostControlProps>): ReactElement {
+export function VisualHostControl({control, callbacks = {}, compact = false, params, guard, authorized, chapters, progressEndControl, statusPrefix, mountId, slotControl, primarySlot, plainSlot = false, themeVariant, inert = false}: Readonly<HostControlProps>): ReactElement {
   const playback = useVisualPlayback()
   const spec = getHostControlSpec(control)
   if (!spec) return <></>
-  if (spec.id === 'seek') return <VisualHostProgress compact={compact} params={params} guard={guard} authorized={authorized} chapters={chapters} endControl={progressEndControl} mountId={mountId} />
+  if (spec.id === 'seek') return <VisualHostProgress compact={compact} params={params} guard={guard} authorized={authorized} chapters={chapters} endControl={progressEndControl} statusPrefix={statusPrefix} mountId={mountId} />
   if (spec.id === 'volume') return <VisualHostVolume compact={compact} params={params} guard={guard} authorized={authorized} mountId={mountId} />
   const normalized = normalizeHostControlParams(spec.id, params)
   const current = playback.state.current
@@ -502,6 +509,7 @@ export function VisualHostControl({control, callbacks = {}, compact = false, par
   const renderer = CONTROL_RENDERERS[spec.id]
   if (!renderer) return <></>
   return renderer({
+    statusPrefix,
     spec,
     playback,
     callbacks,

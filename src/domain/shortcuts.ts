@@ -7,11 +7,12 @@ export const shortcutActions = [
   {id: 'seekForward', label: '快进 10 秒'},
   {id: 'volumeUp', label: '增大音量'},
   {id: 'volumeDown', label: '减小音量'},
+  {id: 'floatingLyrics', label: '开关桌面悬浮歌词'},
   {id: 'listSearch', label: '查找列表中的音乐'},
   {id: 'refreshSync', label: '刷新并同步'}
 ] as const
 export type ShortcutAction = (typeof shortcutActions)[number]['id']
-export type PlayerShortcut = Exclude<ShortcutAction, 'listSearch' | 'refreshSync' | 'show'>
+export type PlayerShortcut = Exclude<ShortcutAction, 'listSearch' | 'refreshSync' | 'show' | 'floatingLyrics'>
 export type Shortcut = {code: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean}
 export type ShortcutBindings = Record<ShortcutAction, Shortcut | null>
 type KeyEvent = Pick<KeyboardEvent, 'code' | 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'> & Partial<Pick<KeyboardEvent, 'isComposing' | 'getModifierState'>>
@@ -58,6 +59,7 @@ export function defaultShortcuts(mac = false): ShortcutBindings {
     seekForward: key('ArrowRight', false, true),
     volumeUp: key('ArrowUp', true),
     volumeDown: key('ArrowDown', true),
+    floatingLyrics: key('KeyL', true, true),
     listSearch: key('KeyF', true),
     refreshSync: key('F5')
   }
@@ -77,7 +79,7 @@ export function resolveMouseShortcut(event: MouseShortcutEvent, bindings: Shortc
   const key = shortcutFromMouseEvent(event)
   return shortcutActions.find(item => sameShortcut(bindings[item.id], key))?.id
 }
-const globalActions = new Set<ShortcutAction>(['show', 'toggle', 'previous', 'next', 'seekBack', 'seekForward', 'volumeUp', 'volumeDown'])
+const globalActions = new Set<ShortcutAction>(['show', 'toggle', 'previous', 'next', 'seekBack', 'seekForward', 'volumeUp', 'volumeDown', 'floatingLyrics'])
 export function globalShortcutBinding(action: ShortcutAction, key: Shortcut | null) {
   if (!key || !globalActions.has(action) || key.code === 'Space' || key.code.startsWith('Mouse')) return
   if (!key.ctrl && !key.alt && !key.shift && !key.meta && !/^F(?:[1-9]|1[0-2])$/.test(key.code)) return
@@ -179,6 +181,7 @@ export function readShortcuts(raw: string | null, mac = false, desktop = false):
     // Add the new action without stealing a pre-existing user combination.
     if (value.bindings.show === undefined && shortcutActions.some(({id}) => id !== 'show' && sameShortcut(next[id], next.show))) next.show = null
     if (value.bindings.refreshSync === undefined && shortcutActions.some(({id}) => id !== 'refreshSync' && sameShortcut(next[id], next.refreshSync))) next.refreshSync = null
+    if (value.bindings.floatingLyrics === undefined && shortcutActions.some(({id}) => id !== 'floatingLyrics' && sameShortcut(next[id], next.floatingLyrics))) next.floatingLyrics = null
     // Reject corrupt or conflicting saved maps as a whole, so no action is silently shadowed.
     if (shortcutActions.some(({id}) => next[id] && shortcutProblem(next[id], next, id, desktop))) return defaults
     return next
@@ -190,5 +193,5 @@ export function readShortcuts(raw: string | null, mac = false, desktop = false):
 export function playerShortcut(event: KeyEvent): PlayerShortcut | undefined {
   const bindings = defaultShortcuts(event.metaKey)
   const action = resolveShortcut(event, bindings)
-  return action === 'listSearch' || action === 'refreshSync' || action === 'show' ? undefined : action
+  return action === 'listSearch' || action === 'refreshSync' || action === 'show' || action === 'floatingLyrics' ? undefined : action
 }

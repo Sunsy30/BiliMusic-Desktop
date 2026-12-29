@@ -87,6 +87,10 @@
 
   white-space: nowrap;
 }
+.local-music .local-batch > small {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
 .local-music .local-batch {
   flex-wrap: wrap;
 }
@@ -118,7 +122,7 @@
   border-radius: 8px;
   background: var(--panel-raised);
 }
-.local-song span:not(.artwork) {
+.local-song span:not(.artwork):not(.track-number) {
   min-width: 0;
   flex: 1;
 }
@@ -248,7 +252,7 @@
 .local-toolbar .collection-actions button + button {
   margin-left: 6px;
 }
-.local-song > * + *,
+.local-song > :not(.track-number) + *,
 .local-options .ui-btn > svg + span {
   margin-left: 12px;
 }
@@ -292,4 +296,10 @@
   .local-music .local-heading > .ui-btn:nth-last-child(2) {
     margin-left: auto;
   }
+}
+
+@media (max-width: 480px) {
+  .local-music:not([data-large]) .local-batch {width:100%;justify-content:space-between;}
+  .local-music .local-batch .ui-btn > span {display:none;}
+  .local-music .local-batch > button > svg:first-child:not(:only-child) {margin-right:0;}
 }

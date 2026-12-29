@@ -160,6 +160,7 @@ class PlaybackService : MediaSessionService() {
     private var sleepDeadline = 0L
     private var sleepDuration = 0.0
     private var sleepExpired = false
+    private var sleepAfterTrack = false
     private val sleepWork = Runnable { expireSleepIfNeeded() }
     private var id = ""
     private var title = "BiliMusic"
@@ -408,6 +409,11 @@ class PlaybackService : MediaSessionService() {
         ended: Boolean = false,
     ) {
         if (expireSleepIfNeeded()) return
+        if (ended && sleepAfterTrack) {
+            clearSleep()
+            control("pause")
+            return
+        }
         val target = queue.target(id, direction, ended)
         if (direction < 0 && (target == null || target.queueKey() == queue.currentKey(id))) {
             seekToStart()
@@ -1671,6 +1677,7 @@ class PlaybackService : MediaSessionService() {
         sleepEndsAt = 0L
         sleepDeadline = 0L
         sleepDuration = 0.0
+        sleepAfterTrack = false
         sleepExpired = false
     }
 
@@ -1889,7 +1896,7 @@ class PlaybackService : MediaSessionService() {
             return
         }
         if (media != null && prepared && !seeking) {
-            if (media.state == Player.STATE_ENDED) {
+            if (didFinishTrack || media.state == Player.STATE_ENDED) {
                 didFinishTrack = false
                 lastPosition = 0.0
                 seeking = true
@@ -2013,6 +2020,20 @@ class PlaybackService : MediaSessionService() {
 
             "previous" -> {
                 advance(-1)
+            }
+
+            "sleepAfterTrack" -> {
+                clearSleep()
+                sleepAfterTrack = true
+                publish()
+            }
+
+            "sleepTrackEnded" -> {
+                if (sleepAfterTrack && expectedId == id && expectedSession == lyricSession()) {
+                    didFinishTrack = true
+                    clearSleep()
+                    control("pause")
+                }
             }
 
             "sleepStart" -> {
@@ -2212,6 +2233,7 @@ class PlaybackService : MediaSessionService() {
                 .put("sleepDeadline", sleepDeadline)
                 .put("sleepDuration", sleepDuration)
                 .put("sleepExpired", sleepExpired)
+                .put("sleepAfterTrack", sleepAfterTrack)
         if (error != null) {
             snapshot.put("errorCode", errorCode)
             if (recoveryAttempted && initialErrorCode != errorCode) snapshot.put("initialErrorCode", initialErrorCode)

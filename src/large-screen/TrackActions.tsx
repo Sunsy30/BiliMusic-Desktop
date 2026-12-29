@@ -28,7 +28,7 @@ import {executeExtension, hasExtensionHost, useDesktopExtensions} from '../featu
 import {createDownloadRemovalSnapshot, downloadRemovalSnapshotCurrent, selectTrackActions, selectedTrackAction, type DownloadRemovalSnapshot, type TrackAction, type TrackActionCallbacks, type TrackActionInput, type TrackActionRowPrimary} from '../features/library/trackActionModel'
 import {useTrackAutoMatch} from '../features/library/useTrackAutoMatch'
 
-export type LinkedTrackActions = {openParts: () => void; remove: () => void}
+export type LinkedTrackActions = {openParts: () => void; remove?: () => void}
 
 const actionAvailable = () => undefined
 
@@ -304,7 +304,7 @@ export function LargeTrackActions({
     editMetadata: when(canEdit, actionAvailable),
     editLyrics: when(canEdit, actionAvailable),
     hide: when(Boolean(visibilityScope), actionAvailable),
-    removeLinked: when(Boolean(linked), actionAvailable),
+    removeLinked: when(Boolean(linked?.remove), actionAvailable),
     deleteHistory: when(Boolean(onDeleteHistory), actionAvailable),
     removePlaylist: when(Boolean(playlistId && playlistId !== FAVORITES_PLAYLIST_ID), actionAvailable),
     removeQueue: when(queue, actionAvailable),
@@ -375,9 +375,9 @@ export function LargeTrackActions({
           if (current()) setError(commandErrorMessage(cause))
         }
       }),
-      removeLinked: when(Boolean(linked), () => {
+      removeLinked: when(Boolean(linked?.remove), () => {
         close()
-        linked?.remove()
+        linked?.remove?.()
       }),
       deleteHistory: when(Boolean(onDeleteHistory), () => {
         close()
@@ -598,7 +598,7 @@ export function LargeTrackActions({
         ) : (
           <>
             {playlists.data
-              ?.filter(p => (p.biliFolderId ? capabilities.linked : capabilities.local))
+              ?.filter(p => (p.biliFolderId ? capabilities.linked && !p.biliReadOnly : capabilities.local))
               .map(p => (
                 <button
                   key={p.id}

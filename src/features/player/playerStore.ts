@@ -1255,7 +1255,7 @@ export const usePlayerStore = create<PlayerState>()(
             return
           }
           if (isMobile) {
-            const action = get().sleep.deadline ? 'pause' : 'stop'
+            const action = get().sleep.deadline || get().sleep.afterTrack ? 'pause' : 'stop'
             await controlMobileAudio(action).catch(() => undefined)
             if (request !== playRequest) return
           }
@@ -1564,6 +1564,24 @@ export const usePlayerStore = create<PlayerState>()(
       next: async (fromEnded = false) => {
         if (accountResetting) return
         if (!isMobile && (desktopSleep.check() || (fromEnded && get().sleep.expired))) return
+        if (fromEnded && get().sleep.afterTrack) {
+          if (isMobile) {
+            // Native engines own natural completion. A foreground outro trim can arrive first.
+            const id = get().current?.id
+            const session = id && nativeLyricPlaybackSession(id)
+            if (id && session) {
+              await controlMobileAudio('sleepTrackEnded', 0, undefined, {id, session}).catch(error => {
+                if (nativeLyricPlaybackSession(id) === session) set({error: playbackIssue('audio-control', error, '无法暂停播放')})
+              })
+            }
+          } else {
+            flushPosition(false, true)
+            loadedTrackId = null
+            desktopSleep.finishTrack()
+            set({status: 'paused', progressSeconds: 0})
+          }
+          return
+        }
         if (!fromEnded) markPlayIntentNow()
         if (isMobile && nativeAutonomousQueue && !fromEnded && !entryPlayer.resolving) return nativeTransport('next')
         if (get().occurrences) {
@@ -1860,8 +1878,9 @@ if (!isMobile) {
   window.addEventListener('focus', () => desktopSleep.check())
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => desktopSleep.check())
 }
-export async function controlDesktopSleep(action: 'sleepStart' | 'sleepCancel' | 'sleepDismiss' | 'sleepRepeat', seconds = 0) {
+export async function controlDesktopSleep(action: 'sleepAfterTrack' | 'sleepStart' | 'sleepCancel' | 'sleepDismiss' | 'sleepRepeat', seconds = 0) {
   if (action === 'sleepCancel') desktopSleep.cancel()
+  else if (action === 'sleepAfterTrack') desktopSleep.afterTrack()
   else if (action === 'sleepDismiss') desktopSleep.dismiss()
   else if (action === 'sleepStart') desktopSleep.start(seconds)
   else {
@@ -2093,8 +2112,8 @@ function onNativeState(state: IOSAudioState) {
   }
   if (state.sleepDeadline !== undefined) {
     const sleep = usePlayerStore.getState().sleep
-    const next = {deadline: state.sleepDeadline, duration: state.sleepDuration ?? 0, expired: Boolean(state.sleepExpired)}
-    if (sleep.deadline !== next.deadline || sleep.duration !== next.duration || sleep.expired !== next.expired) usePlayerStore.setState({sleep: next})
+    const next = {deadline: state.sleepDeadline, duration: state.sleepDuration ?? 0, expired: Boolean(state.sleepExpired), afterTrack: state.sleepAfterTrack || undefined}
+    if (sleep.deadline !== next.deadline || sleep.duration !== next.duration || sleep.expired !== next.expired || sleep.afterTrack !== next.afterTrack) usePlayerStore.setState({sleep: next})
   }
   if (isMobile && state.expandedEntries) {
     const current = usePlayerStore.getState()
@@ -2454,7 +2473,7 @@ export async function startPlaybackOnLaunch() {
   await Promise.all([queueReady(), ensureVisibility(), ensureNativeReady(), waitForOfflineLibrary()])
   if (epoch !== accountEpoch() || request !== playRequest || intent !== queueIntent || accountResetting) return
   const state = usePlayerStore.getState()
-  if (!state.current || state.status !== 'paused' || state.sleep.expired || state.sleep.deadline) return
+  if (!state.current || state.status !== 'paused' || state.sleep.expired || state.sleep.deadline || state.sleep.afterTrack) return
   const queue = state.queueBase ?? state.queue
   const currentId = state.current.id
   if (state.occurrences) {

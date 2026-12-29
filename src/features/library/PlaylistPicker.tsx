@@ -27,7 +27,7 @@ export function PlaylistPicker({selection, onClose, renderDialog}: {selection: P
   const [newName, setNewName] = useState('')
   const [syncLinked, setSyncLinked] = useState(false)
   const [createdPlaylist, setCreatedPlaylist] = useState<Playlist | null>(null)
-  const eligible = (playlists.data || []).filter(playlist => playlist.id !== createdPlaylist?.id && (playlist.biliFolderId ? capabilities.linked : capabilities.local))
+  const eligible = (playlists.data || []).filter(playlist => playlist.id !== createdPlaylist?.id && (playlist.biliFolderId ? capabilities.linked && !playlist.biliReadOnly : capabilities.local))
   // 整部多 P 视频只能进与 B 站同步的收藏夹，这时勾选框直接锁在勾选状态。
   const linkedOnly = !capabilities.local
   const willSync = linkedOnly || syncLinked

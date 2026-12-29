@@ -275,6 +275,26 @@ test('desktop accepts one end per source and ignores a delayed end after the nex
   listeners.pagehide()
 })
 
+test('desktop sleep after track replaces a deadline, wins over repeat and consumes once', async () => {
+  const {store, audio, listeners, module} = setup()
+  await store.getState().playFromList([track('1'), track('2')], '1')
+  await module.controlDesktopSleep('sleepStart', 60)
+  await module.controlDesktopSleep('sleepAfterTrack')
+  assert.equal(store.getState().sleep.deadline, 0)
+  store.setState({repeatMode: 'one'})
+  audio[0].ended = true
+  audio[0].callbacks.ended()
+  assert.equal(store.getState().current.id, '1')
+  assert.equal(store.getState().status, 'paused')
+  assert.equal(store.getState().progressSeconds, 0)
+  assert.equal(store.getState().sleep.afterTrack, undefined)
+  assert.equal(store.getState().repeatMode, 'one')
+  await module.controlDesktopSleep('sleepAfterTrack')
+  await module.controlDesktopSleep('sleepCancel')
+  assert.equal(store.getState().sleep.afterTrack, undefined)
+  listeners.pagehide()
+})
+
 test('desktop sleep deadline pauses an active track on wake, blocks stale ended, and can repeat', async () => {
   let now = 1_800_000_000_000
   const oldClock = Date.now
@@ -1867,6 +1887,38 @@ test('missing local audio stops with an actionable error without skipping or ret
     assert.match(store.getState().error.message, /重新导入/)
     assert.equal(store.getState().queue[0].id, id)
   }
+})
+
+test('local playback applies batch intro and outro bounds and allows an individual override', async () => {
+  const tracks = [1, 2].map(n => {
+    const id = 'local:music:00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+    return {...track(String(n)), id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+  })
+  const {store, module, audio} = setup()
+  module.setTrackTrimScope('local')
+  assert.equal(
+    module.saveSelectedTrims(
+      tracks.map(t => t.id),
+      12,
+      10,
+      0,
+      'local'
+    ),
+    undefined
+  )
+  module.saveTrackTrim(tracks[1].id, 7, 5)
+  globalThis.testApi.plan = async () => ({url: 'http://127.0.0.1:1234/music', source: 'local-download'})
+  await store.getState().playFromList(tracks, tracks[0].id)
+  assert.equal(audio[0].currentTime, 12)
+  audio[0].currentTime = 109
+  audio[0].callbacks.timeupdate()
+  assert.equal(store.getState().current.id, tracks[0].id)
+  audio[0].currentTime = 110
+  audio[0].callbacks.timeupdate()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.getState().current.id, tracks[1].id)
+  assert.equal(audio[0].currentTime, 7)
+  audio[0].pause()
 })
 
 test('local library rows restore, skip offline and keep the original queue without requesting video quality or syncing positions', async () => {

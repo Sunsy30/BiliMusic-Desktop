@@ -1,8 +1,8 @@
-import {useEffect, useState} from 'react'
+import {useState} from 'react'
 import {createPortal} from 'react-dom'
 import {Clock3, ChevronRight, Minus, Plus} from '../../shared/icons'
 import {commandErrorMessage} from '../../services/desktopApi'
-import {formatDuration} from '../../shared/time'
+import {useSleepLabel} from './useSleepLabel'
 import {isMobile} from '../../services/platform'
 import {CollectionDialog} from '../../shared/CollectionDialog'
 import {controlMobileAudio} from './mobileAudio'
@@ -13,15 +13,9 @@ const durations = [15, 30, 45, 60]
 export function SleepTimer({open, onClose}: {readonly open: boolean; readonly onClose: () => void}) {
   const sleep = usePlayerStore(state => state.sleep)
   const [minutes, setMinutes] = useState(30)
-  const [now, setNow] = useState(Date.now)
+  const label = useSleepLabel(open)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!open || !sleep.deadline) return
-    setNow(Date.now())
-    const tick = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(tick)
-  }, [open, sleep.deadline])
   const action = async (command: Parameters<typeof controlDesktopSleep>[0], value?: number) => {
     setError('')
     setBusy(true)
@@ -56,10 +50,16 @@ export function SleepTimer({open, onClose}: {readonly open: boolean; readonly on
     )
   return (
     <CollectionDialog title="定时暂停" className="sleep-timer-settings" onClose={onClose}>
-      {sleep.deadline > 0 && (
+      {label && (
         <p className="sleep-timer-countdown">
           <Clock3 size={15} />
-          剩余 <strong>{formatDuration(Math.max(0, Math.ceil((sleep.deadline - now) / 1000)))}</strong>
+          {sleep.afterTrack ? (
+            '本曲播完后暂停'
+          ) : (
+            <>
+              剩余 <strong>{label}</strong>
+            </>
+          )}
         </p>
       )}
       <div className="sleep-timer-presets">
@@ -93,8 +93,14 @@ export function SleepTimer({open, onClose}: {readonly open: boolean; readonly on
           {sleep.deadline > 0 ? '重新计时' : '开始计时'}
         </button>
       </form>
+      {!sleep.afterTrack && (
+        <button type="button" className="sleep-timer-track" disabled={busy} onClick={() => void action('sleepAfterTrack')}>
+          <Clock3 size={16} />
+          播完暂停
+        </button>
+      )}
       {error && <small role="alert">{error}</small>}
-      {sleep.deadline > 0 && (
+      {label && (
         <footer>
           <button type="button" className="sleep-timer-cancel" disabled={busy} onClick={() => void action('sleepCancel')}>
             取消定时
@@ -106,20 +112,12 @@ export function SleepTimer({open, onClose}: {readonly open: boolean; readonly on
 }
 
 export function SleepTimerEntry({onOpen}: {readonly onOpen: () => void}) {
-  const deadline = usePlayerStore(state => state.sleep.deadline)
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!deadline) return
-    setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [deadline])
-  const remaining = Math.max(0, Math.ceil((deadline - now) / 1000))
+  const label = useSleepLabel()
   return (
     <button type="button" className="sleep-timer-entry" onClick={onOpen}>
       <Clock3 size={18} />
       <span>定时暂停</span>
-      <small>{deadline > 0 ? formatDuration(remaining) : '未开启'}</small>
+      <small>{label || '未开启'}</small>
       <ChevronRight size={16} />
     </button>
   )
