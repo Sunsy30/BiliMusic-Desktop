@@ -80,17 +80,54 @@ impl Binding {
         track["queueEntryId"] = json!(t.entry_id);
         track["bindingVersion"] = json!(version);
         track["bindingStatus"] = json!("ready");
-        let checkpoint = json!({"current":t.entry_id,"progressSeconds":result["position"],"durationSeconds":result["track"]["durationSeconds"]});
-        tx.execute(
-            "UPDATE local_queue_head SET checkpoint=?1 WHERE singleton=1 AND queue_id=?2",
-            params![checkpoint.to_string(), t.queue_id],
-        )
-        .map_err(CommandError::database)?;
         if !current() {
             return Err(stale());
         }
         tx.commit().map_err(CommandError::database)
     }
+}
+
+// Called only by the owner after the decoder accepts the prepared item.
+// Keep the previous shuffle deck unless the owner supplies a newer one.
+pub(super) fn confirm(
+    tx: &Connection,
+    payload: &Value,
+    session: &str,
+    position: f64,
+) -> Result<(), CommandError> {
+    let binding = Binding::parse(payload)?;
+    let row = binding.read(tx)?;
+    if row["track"]["id"] != payload["track"]["id"] || row["status"] != "ready" {
+        return Err(stale());
+    }
+    let (stamp, raw): (String, String) = tx
+        .query_row(
+            "SELECT stamp,checkpoint FROM local_queue_head WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(CommandError::database)?;
+    let mut checkpoint: Value = serde_json::from_str(&raw).map_err(|_| stale())?;
+    if !checkpoint.is_object() {
+        return Err(stale());
+    }
+    checkpoint.as_object_mut().unwrap().remove("detached");
+    checkpoint["current"] = json!(binding.target.entry_id);
+    checkpoint["progressSeconds"] = json!(position);
+    checkpoint["durationSeconds"] = payload["track"]["durationSeconds"].clone();
+    checkpoint["nativeSession"] = json!(session);
+    if let Some(shuffle) = payload.get("shuffleState") {
+        checkpoint["shuffleState"] = shuffle.clone();
+    }
+    tx.execute(
+        "UPDATE local_queue_head SET stamp=?1,checkpoint=?2 WHERE singleton=1",
+        params![
+            crate::infrastructure::playback_queue::progress_stamp(&stamp),
+            checkpoint.to_string()
+        ],
+    )
+    .map_err(CommandError::database)?;
+    Ok(())
 }
 
 pub(super) async fn transition(
@@ -171,7 +208,33 @@ mod tests {
             assert_eq!(result["track"]["queueEntryId"], *id);
             assert_eq!(result["track"]["bindingVersion"], 1);
             assert!(binding.finish(&mut c, &mut result, || true).is_err());
+            let old = read(&c, false).unwrap();
+            assert_ne!(old["checkpoint"]["current"], *id);
+            let tx = c.transaction().unwrap();
+            confirm(
+                &tx,
+                &json!({"track":result["track"],"accountSession":session}),
+                "native",
+                20.,
+            )
+            .unwrap();
+            tx.commit().unwrap();
             let state = read(&c, false).unwrap();
+            assert_ne!(state["stamp"], old["stamp"]);
+            assert!(
+                commit(
+                    &mut c,
+                    &session,
+                    Commit {
+                        expected: Some(old["stamp"].as_str().unwrap().into()),
+                        document: None,
+                        checkpoint: old["checkpoint"].clone(),
+                        legacy: None
+                    }
+                )
+                .unwrap()
+                .is_none()
+            );
             assert_eq!(state["checkpoint"]["current"], *id);
             assert_eq!(
                 state["document"]["entries"][i]["track"]["coverUrl"],

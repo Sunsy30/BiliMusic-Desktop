@@ -2073,6 +2073,7 @@ function onNativeState(state: IOSAudioState) {
   }
   const session = state.id && state.engineInstanceId && state.sessionId ? `${state.engineInstanceId}:${state.sessionId}` : undefined
   const newSession = session !== undefined && session !== nativeSession
+  if(session) queueJournal?.observeNative(session)
   if (state.track?.queueEntryId) {
     const player = usePlayerStore.getState()
     if (!snapshot?.ready) {
