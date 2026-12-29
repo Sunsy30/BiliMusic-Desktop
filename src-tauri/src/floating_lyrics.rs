@@ -593,7 +593,8 @@ pub(crate) fn lyric_packet(stored: &mut Value, mut packet: Value) -> Result<Valu
         return Err("歌词内容版本已失效".into());
     }
     let same = !full
-        || (stored["id"] == packet["id"]
+        || (stored["driver"] == packet["driver"]
+            && stored["id"] == packet["id"]
             && stored["lines"] == packet["lines"]
             && stored["contentVersion"].is_u64());
     packet["delivery"] = serial.into();
@@ -652,6 +653,92 @@ mod packet_tests {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn merge_driver(stored: &mut Value, frame: &Value) -> Result<Option<Value>, String> {
+    if frame["clockOnly"] == true
+        || frame["id"] != stored["id"]
+        || !frame["driver"].is_string()
+        || frame["driver"] != stored["driver"]
+    {
+        return Ok(None);
+    }
+    let Some(rev) = frame["timelineRevision"].as_u64() else {
+        return Ok(None);
+    };
+    if let Some(last) = stored["timelineRevision"].as_u64()
+        && (last > rev || (last == rev && frame["binding"] != stored["pageBinding"]))
+    {
+        return Ok(None);
+    }
+    if !frame["binding"].is_string() {
+        return Ok(None);
+    }
+    let mut packet = stored.clone();
+    packet["clockOnly"] = false.into();
+    packet["timelineRevision"] = rev.into();
+    packet["pageBinding"] = frame["binding"].clone();
+    for k in [
+        "theme",
+        "fontSize",
+        "locked",
+        "language",
+        "alignment",
+        "activeColor",
+        "inactiveColor",
+        "biasMs",
+        "subtitles",
+    ] {
+        if matches!(k, "biasMs" | "subtitles") && frame["querying"] == true {
+            continue;
+        }
+        if let Some(value) = frame.get(k) {
+            if matches!(k, "biasMs" | "subtitles") {
+                packet[format!("page_{k}")] = true.into();
+            }
+            packet[k] = value.clone()
+        }
+    }
+    if frame["lines"].is_array() && frame["querying"] != true {
+        packet["lines"] = frame["lines"].clone();
+        packet["pageTimeline"] = true.into();
+    }
+    lyric_packet(stored, packet).map(Some)
+}
+#[test]
+fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
+    use serde_json::json;
+    let mut stored = Value::Null;
+    lyric_packet(&mut stored,json!({"driver":"new","binding":"new","id":"same","lines":[{"text":"current"}],"playing":false})).unwrap();
+    let mut page =
+        json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600});
+    assert!(
+        merge_driver(&mut stored, &page)
+            .unwrap()
+            .unwrap()
+            .get("lines")
+            .is_none()
+    );
+    assert_eq!(stored["biasMs"], 600);
+    page["lines"] = json!([]);
+    page["biasMs"] = 0.into();
+    page["querying"] = true.into();
+    merge_driver(&mut stored, &page).unwrap();
+    assert_eq!(stored["biasMs"], 600);
+    assert_eq!(stored["lines"][0]["text"], "current");
+    page["querying"] = false.into();
+    assert_eq!(
+        merge_driver(&mut stored, &page).unwrap().unwrap()["lines"],
+        json!([])
+    );
+    page["lines"] = json!([{"text":"late"}]);
+    page["timelineRevision"] = 1.into();
+    assert!(merge_driver(&mut stored, &page).unwrap().is_none());
+    page["driver"] = "old".into();
+    page["timelineRevision"] = 3.into();
+    assert!(merge_driver(&mut stored, &page).unwrap().is_none());
+    assert_eq!(stored["lines"], json!([]));
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn floating_lyrics_update(
@@ -664,6 +751,30 @@ pub fn floating_lyrics_update(
     }
     if frame.to_string().len() > 1_000_000 {
         return Err("歌词内容过长".into());
+    }
+    #[cfg(target_os = "macos")]
+    if crate::desktop_output::active() {
+        let mut stored = state.frame.lock().unwrap();
+        if stored["driver"].is_string() {
+            if !frame["document"]
+                .as_str()
+                .is_some_and(|id| crate::interface::drawing_budget::document_matches("main", id))
+            {
+                return Ok(());
+            }
+            if frame["document"] != stored["document"] {
+                stored["timelineRevision"] = Value::Null;
+                stored["document"] = frame["document"].clone();
+            }
+            let Some(packet) = merge_driver(&mut stored, &frame)? else {
+                return Ok(());
+            };
+            drop(stored);
+            return window
+                .app_handle()
+                .emit_to(LYRICS, "floating-lyrics-frame", packet)
+                .map_err(|e| e.to_string());
+        }
     }
     let frame = lyric_packet(&mut state.frame.lock().unwrap(), frame)?;
     if frame.get("theme").is_some()
@@ -812,6 +923,10 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
 pub fn floating_lyrics_control(window: WebviewWindow, action: String) -> Result<(), String> {
     if !["toggle", "previous", "next"].contains(&action.as_str()) {
         return Err("不支持的播放操作".into());
+    }
+    #[cfg(target_os = "macos")]
+    if crate::desktop_output::command(window.app_handle(), &action, 0.) {
+        return Ok(());
     }
     window
         .app_handle()
@@ -1165,5 +1280,62 @@ mod tests {
         );
         assert!(unlock_placement((0.0, 0.0), (20.0, 10.0), (1.0, 1.0), 1.0).is_none());
         assert!(unlock_placement((0.0, 0.0), (720.0, 176.0), (1.0, 1.0), f64::NAN).is_none());
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&Value>) {
+    use serde_json::json;
+    let state = app.state::<FloatingLyrics>();
+    let Ok(mut stored) = state.frame.lock() else {
+        return;
+    };
+    let binding = &v["sessionId"];
+    let mut packet = json!({"binding":binding,"clockOnly":true,"position":v["position"],"playing":v["advancing"],"rate":v["rate"],
+ "capturedAt":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64});
+    if stored["driver"] != *binding || timeline.is_some() {
+        if timeline.is_some() && stored["driver"] == *binding && stored["pageTimeline"] == true {
+            return;
+        }
+        if stored["driver"] == *binding {
+            for k in ["pageBinding", "timelineRevision", "document"] {
+                packet[k] = stored[k].clone();
+            }
+        }
+        packet["clockOnly"] = json!(false);
+        packet["driver"] = binding.clone();
+        for k in ["id", "artist", "title"] {
+            packet[k] = v["track"][k].clone()
+        }
+        packet["lines"] = json!([]);
+        packet["biasMs"] = json!(0);
+        packet["locked"] = json!(state.locked.load(Ordering::Acquire));
+        for k in [
+            "theme",
+            "fontSize",
+            "language",
+            "alignment",
+            "activeColor",
+            "inactiveColor",
+        ] {
+            if let Some(t) = stored.get(k) {
+                packet[k] = t.clone()
+            }
+        }
+        if let Some(t) = timeline {
+            for k in ["lines", "biasMs", "subtitles"] {
+                let marker = format!("page_{k}");
+                if stored["driver"] == *binding && stored[&marker] == true {
+                    packet[&marker] = true.into();
+                    packet[k] = stored[k].clone();
+                } else {
+                    packet[k] = t[k].clone()
+                }
+            }
+        }
+    }
+    if let Ok(frame) = lyric_packet(&mut stored, packet) {
+        drop(stored);
+        let _ = app.emit_to(LYRICS, "floating-lyrics-frame", frame);
     }
 }

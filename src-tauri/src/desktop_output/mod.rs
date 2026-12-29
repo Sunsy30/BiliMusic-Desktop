@@ -1,7 +1,9 @@
 //! In-process transport. The window never receives samples or owns the device.
 mod advance;
+mod controls;
 mod decode;
 mod device;
+pub(crate) use controls::{active, command};
 mod owner;
 mod projection;
 mod queue;
@@ -30,6 +32,8 @@ struct Service {
     authority: Option<crate::interface::queue_resolution::ResolutionFence>,
     output: device::Output,
     exchange_id: u64,
+    lyric_started: bool,
+    lyric_task: Option<tauri::async_runtime::JoinHandle<()>>,
     queue: queue::Queue,
     expansions: std::collections::BTreeMap<String, Vec<Value>>,
     structure: u64,
@@ -299,6 +303,7 @@ impl Service {
         if self.confirmed && self.proposal.is_object() && self.state["confirmed"] != true {
             value["shuffleState"] = self.proposal.clone();
         }
+        self.publish(app, &value);
         self.state = value.clone();
         if self.meter.seconds >= 8.
             || request["action"] == "pause"
@@ -311,6 +316,8 @@ impl Service {
     }
     async fn stop(&mut self, app: &AppHandle) -> Result<(), String> {
         self.flush(app);
+        controls::set_active(false);
+        self.release_lyrics();
         self.pending = None;
         self.confirmed = false;
         self.authority = None;

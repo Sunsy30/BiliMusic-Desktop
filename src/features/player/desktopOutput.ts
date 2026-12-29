@@ -44,6 +44,9 @@ const order = createSnapshotOrder()
 const clock = createNativeClock()
 let listener: Promise<() => void> | undefined
 let consumer: ((state: NativeAudioState) => void) | undefined
+export function desktopSession(id: string) {
+  return order.latest?.id === id ? order.latest?.sessionId : undefined
+}
 export function receive(s: NativeAudioState) {
   if (!order.accept(s)) return
   levels = (s as NativeAudioState & {meter?: number[]}).meter ?? []

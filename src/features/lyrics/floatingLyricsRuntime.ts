@@ -1,3 +1,5 @@
+import {documentSession} from '../../shared/documentSession'
+import {desktopOutput, desktopSession} from '../player/desktopOutput'
 import {floatingPublisher} from './floatingTransport'
 import {playingChapter, subscribePlayingChapter} from '../chapters/playingChapter'
 import {invoke} from '@tauri-apps/api/core'
@@ -86,9 +88,11 @@ export function startFloatingLyrics() {
     timelineRevision = 0
   let nativeWindow: NativeWindow | undefined,
     nativeBiasMs = 0
+  let querying = false
   const currentKey = () => {
     const id = getPlayerReadonlyState().current?.id || ''
-    return `${accountEpoch()}:${id}:${isAndroid ? (nativeLyricPlaybackSession(id) ?? '') : ''}`
+    const session = isAndroid ? nativeLyricPlaybackSession(id) : undefined
+    return `${accountEpoch()}:${id}:${(desktopOutput ? desktopSession(id) : session) ?? ''}`
   }
   const publish = async () => {
     if (disposed) return
@@ -171,8 +175,12 @@ export function startFloatingLyrics() {
     } else if (useFloatingLyrics.getState().enabled) {
       pending = true
       try {
-        await invoke('floating_lyrics_update', {frame: desktop.packet(frame, timelineRevision, logicalPlaybackIdentity())})
+        const driver = desktopOutput ? desktopSession(frame.id) : undefined
+        const packet = desktop.packet(frame, timelineRevision, driver ?? logicalPlaybackIdentity())
+        const payload = driver ? {...packet, driver, querying, timelineRevision, document: await documentSession()} : packet
+        await invoke('floating_lyrics_update', {frame: payload})
       } catch {
+        if (desktopOutput) timelineRevision++
         desktop.reset()
       } finally {
         pending = false
@@ -185,7 +193,7 @@ export function startFloatingLyrics() {
   }
   let timer: number | undefined
   function syncClock() {
-    const live = !disposed && useFloatingLyrics.getState().enabled && getPlayerReadonlyState().status === 'playing'
+    const live = !desktopOutput && !disposed && useFloatingLyrics.getState().enabled && getPlayerReadonlyState().status === 'playing'
     if (live && timer === undefined) timer = window.setInterval(() => void publish(), 250)
     if (!live && timer !== undefined) {
       window.clearInterval(timer)
@@ -196,6 +204,7 @@ export function startFloatingLyrics() {
     if (disposed) return
     const key = currentKey(),
       request = ++revision
+    querying = true
     trackKey = key
     stored = null
     lines = []
@@ -205,6 +214,8 @@ export function startFloatingLyrics() {
     try {
       const saved = await getStoredLyrics(id)
       if (request !== revision || key !== currentKey()) return
+      querying = false
+      if (desktopOutput) timelineRevision++
       stored = saved
       lines = saved && parseLrc(saved.rawText).length ? storedLyricLines(saved) : []
       void publish()
@@ -225,6 +236,7 @@ export function startFloatingLyrics() {
     const saved = (event as CustomEvent<StoredLyrics>).detail
     if (saved.trackId !== getPlayerReadonlyState().current?.id) return
     ++revision
+    querying = false
     stored = saved
     lines = parseLrc(saved.rawText).length ? storedLyricLines(saved) : []
     void publish()
@@ -345,6 +357,7 @@ export function startFloatingLyrics() {
     stop.push(
       useFloatingLyrics.subscribe((next, old) => {
         if (next.enabled === old.enabled) return
+        if (desktopOutput) timelineRevision++
         desktop.reset()
         syncClock()
         if (next.enabled) void publish()
