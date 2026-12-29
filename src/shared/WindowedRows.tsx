@@ -4,7 +4,11 @@ import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
 import {RowGroup} from './Rows'
 
 type Measure = {'data-index': number; ref?: (el: HTMLElement | null) => void}
+type RowAnchor = {key: string; offset: number; index: number}
+export type WindowedPosition = {top: number; anchor?: RowAnchor; atEnd?: boolean}
 type Props<T> = {
+  initialPosition?: WindowedPosition
+  onPositionChange?: (position: WindowedPosition) => void
   rows: readonly T[]
   identity: (row: T) => string
   children: (row: T, index: number, measure: Measure) => ReactNode
@@ -96,7 +100,7 @@ function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, m
 }
 
 export function WindowedRows<T>(props: Readonly<Props<T>>) {
-  const {rows, identity, spatialNavigation, enabled = true, container, estimate = 64, onRange, rowGroup = false} = props
+  const {rows, identity, spatialNavigation, enabled = true, container, estimate = 64, onRange, initialPosition, onPositionChange, rowGroup = false} = props
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const attach = useCallback(
     (node: HTMLDivElement | null) => {
@@ -167,7 +171,29 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   }, [virtual])
   const items = virtual.getVirtualItems()
   const total = virtual.getTotalSize()
-  const position = useRef<{key: string; offset: number; index: number} | undefined>(undefined)
+  const position = useRef<RowAnchor | undefined>(undefined)
+  const restored = useRef(false)
+  const ready = active && items.length > 0
+  useLayoutEffect(() => {
+    if (!scroll || !ready || restored.current || !initialPosition) return
+    restored.current = true
+    // Remounting discards measured heights. Restore against the new measurements
+    // and let the virtualizer compensate as the rows above the anchor resize.
+    if (initialPosition.atEnd) {
+      virtual.scrollToEnd()
+      return
+    }
+    const {anchor, top} = initialPosition
+    if (anchor) {
+      const index = keys[anchor.index] === anchor.key ? anchor.index : keys.indexOf(anchor.key)
+      const start = index >= 0 ? virtual.getOffsetForIndex(index, 'start')?.[0] : undefined
+      if (start !== undefined) {
+        scroll.scrollTop = start + anchor.offset
+        return
+      }
+    }
+    scroll.scrollTop = top
+  }, [ready, scroll, virtual, keys, initialPosition])
   const frame = useRef(0)
   useLayoutEffect(() => {
     if (!scroll || !active) return
@@ -179,14 +205,18 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
       const measurement = virtual.measurementsCache[index]
       if (measurement && Math.abs(scroll.scrollTop - measurement.start - previous.offset) > 1) scroll.scrollTop = measurement.start + previous.offset
     }
-    const remember = () => {
-      const item = virtual.getVirtualItemForOffset(scroll.scrollTop)
-      position.current = item && scroll.scrollTop >= margin ? {key: String(item.key), offset: scroll.scrollTop - item.start, index: item.index} : undefined
+    const remember = (event?: Event) => {
+      const top = scroll.scrollTop
+      let item = virtual.getVirtualItemForOffset(top)
+      // A viewport starting in the gap belongs to the next visible row.
+      if (onPositionChange && item && item.end <= top) item = virtual.measurementsCache[item.index + 1] ?? item
+      position.current = item && top >= margin ? {key: String(item.key), offset: top - item.start, index: item.index} : undefined
+      if (event && onPositionChange) onPositionChange({top, anchor: position.current, atEnd: top > 0 && scroll.scrollHeight - scroll.clientHeight - top <= 1})
     }
     remember()
     scroll.addEventListener('scroll', remember, {passive: true})
     return () => scroll.removeEventListener('scroll', remember)
-  }, [active, keys, margin, scroll, virtual])
+  }, [active, keys, margin, scroll, virtual, onPositionChange])
   useLayoutEffect(() => {
     if (!host || !active) return
     const jump = (event: Event) => {

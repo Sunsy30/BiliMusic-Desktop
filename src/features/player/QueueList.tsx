@@ -6,7 +6,8 @@ import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
 import {trackSubtitle, hasSeriesHeading, knownArtist, withoutSeriesPrefix} from '../../domain/sourceTitle'
 import {useQueryClient} from '@tanstack/react-query'
 import {hydrateSourceTitles} from './sourceTitles'
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {WindowedRows, type WindowedPosition} from '../../shared/WindowedRows'
 import {ChevronDown, GripVertical, ListMusic, Play, ArrowDown, ArrowUp, Trash2} from '../../shared/icons'
 import type {Track} from '../../domain/track'
 import {isMobile} from '../../services/platform'
@@ -21,7 +22,8 @@ import {presentQueue} from './queueGroups'
 import {prepareSeasonQueueEntry, usePlayerStore} from './playerStore'
 import {useQueueDrag} from './useQueueDrag'
 
-type QueueViewMemory = {scroll?: number; expanded: Record<string, boolean>}
+type QueueViewMemory = {scroll?: WindowedPosition; expanded: Record<string, boolean>}
+const groupKey = (item: {key: string}) => item.key
 type StartDrag = ReturnType<typeof useQueueDrag>['start']
 type QueueListProps = {readonly open: boolean; readonly visible: boolean; readonly sorting: boolean; readonly locateHost: HTMLElement | null}
 
@@ -57,37 +59,46 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
   const currentId = usePlayerStore(state => state.current?.id)
   const {structured, groups, partsOnly} = useMemo(() => presentQueue(queue, source?.kind), [queue, source?.kind])
   const root = useRef<HTMLDivElement>(null)
+  const windowHost = useRef<HTMLDivElement>(null)
+  const windowed = !structured && groups.length > 60
   const drag = useQueueDrag(root, open && sorting, groups)
   const startDrag = sorting ? drag.start.bind(drag) : undefined
   const [expanded, setExpanded] = useState(memory.expanded)
-  const restore = useRef(memory.scroll)
+  const [initialScroll] = useState(memory.scroll)
   const playingIndex = groups.findIndex(item => item.tracks.some(track => track.id === currentId))
   const activeGroup = groups[playingIndex]
   const activeFolder = activeGroup && activeGroup.tracks.length > 1
   const activeExpanded = activeGroup ? (expanded[activeGroup.key] ?? true) : false
-  const rowId = activeFolder && !activeExpanded ? activeGroup.key : activeGroup ? currentId : undefined
+  const rowId = activeFolder && !activeExpanded ? activeGroup.key : activeGroup && currentId
 
+  const rememberScroll = useCallback(
+    (position: WindowedPosition) => {
+      // eslint-disable-next-line react-hooks/immutability -- the parent owns this memory across drawer mounts.
+      memory.scroll = position
+    },
+    [memory]
+  )
   useLayoutEffect(() => {
-    if (!root.current || restore.current === undefined) return
-    root.current.scrollTop = restore.current
-  }, [])
-  const locateCurrent = useLocateCurrentRow(root, open && restore.current === undefined, rowId, true)
+    if (!windowed && root.current && initialScroll) root.current.scrollTop = initialScroll.top
+  }, [windowed, initialScroll])
+  const locateCurrent = useLocateCurrentRow(windowed ? windowHost : root, open && initialScroll === undefined, rowId, true)
   const setGroupOpen = (key: string, value: boolean) => {
     // eslint-disable-next-line react-hooks/immutability -- memory is shared state owned by QueueListLifetime's ref; mutating it preserves group expansion after the list unmounts.
     memory.expanded = {...memory.expanded, [key]: value}
     setExpanded(memory.expanded)
   }
 
+  const renderGroup = (item: (typeof groups)[number], index: number) => {
+    const active = item === activeGroup
+    return item.tracks.length > 1 ? (
+      <QueueVideo key={item.key} id={item.key} tracks={item.tracks} activeId={active ? currentId : undefined} expanded={expanded[item.key] ?? active} onToggle={() => setGroupOpen(item.key, !(expanded[item.key] ?? active))} index={index} count={groups.length} startDrag={startDrag} />
+    ) : (
+      <QueueTrack key={item.key} track={item.tracks[0]} active={active} observe={open} group={structured} label={partsOnly ? `P${item.tracks[0].source.page}` : String(index + 1)} groupIndex={index} groupCount={groups.length} startDrag={startDrag} />
+    )
+  }
+
   return (
-    <div
-      className="queue-list queue-tree"
-      ref={root}
-      {...drag.events}
-      onScroll={event => {
-        // eslint-disable-next-line react-hooks/immutability -- memory is shared state owned by QueueListLifetime's ref; the scroll offset survives list unmounts.
-        memory.scroll = event.currentTarget.scrollTop
-      }}
-    >
+    <div className="queue-list queue-tree" ref={root} {...drag.events} onScroll={windowed ? undefined : event => rememberScroll({top: event.currentTarget.scrollTop})}>
       {locateHost &&
         createPortal(
           <LocateCurrentButton
@@ -101,14 +112,13 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
           />,
           locateHost
         )}
-      {groups.map((item, index) => {
-        const active = item === activeGroup
-        return item.tracks.length > 1 ? (
-          <QueueVideo key={item.key} id={item.key} tracks={item.tracks} activeId={active ? currentId : undefined} expanded={expanded[item.key] ?? active} onToggle={() => setGroupOpen(item.key, !(expanded[item.key] ?? active))} index={index} count={groups.length} startDrag={startDrag} />
-        ) : (
-          <QueueTrack key={item.key} track={item.tracks[0]} active={active} observe={open} group={structured} label={partsOnly ? `P${item.tracks[0].source.page}` : String(index + 1)} groupIndex={index} groupCount={groups.length} startDrag={startDrag} />
-        )
-      })}
+      {windowed ? (
+        <WindowedRows rows={groups} identity={groupKey} className="queue-window" container={windowHost} estimate={50} initialPosition={initialScroll} onPositionChange={rememberScroll}>
+          {(item, index, measure) => <div {...measure}>{renderGroup(item, index)}</div>}
+        </WindowedRows>
+      ) : (
+        groups.map(renderGroup)
+      )}
       {!queue.length && <p className="queue-empty">队列为空，可以从音乐库或搜索结果添加歌曲。</p>}
     </div>
   )
@@ -234,7 +244,7 @@ function QueueActions({
         aria-label={`调整 ${title} 的顺序`}
         aria-keyshortcuts="ArrowUp ArrowDown"
         onPointerDown={event => startDrag(event, ids, group ? 'group' : flat ? 'track' : 'part')}
-        onKeyDown={event => {
+        onKeyDownCapture={event => {
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
           event.preventDefault()
           const up = event.key === 'ArrowUp'
