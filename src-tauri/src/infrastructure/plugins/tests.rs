@@ -29,6 +29,8 @@ mod publication_tests;
 ))]
 mod r34_freeze_tests;
 mod statistics_tests;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod testbed_overlay_tests;
 
 type Files = HashMap<String, Vec<u8>>;
 

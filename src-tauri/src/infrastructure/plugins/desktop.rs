@@ -744,6 +744,12 @@ impl PluginRegistry {
         id: &str,
         release: &DesktopRelease,
     ) -> Result<(Vec<u8>, ExecutablePlugin), PluginError> {
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        if let Some(bytes) = self.testbed_overlay_bytes(id, release) {
+            let package =
+                verify_executable(&bytes, id, release).ok_or(PluginError::InvalidPackage)?;
+            return Ok((bytes, package));
+        }
         let path = release.path(id);
         for origin in &self.origins {
             if let Some(bytes) = self.fetch(origin, &path, release.size).await

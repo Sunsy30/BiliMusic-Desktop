@@ -811,17 +811,16 @@ impl DesktopCatalog {
     }
 }
 
-pub(super) fn verify_executable(
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LocalPackageError {
+    Invalid,
+    IdMismatch,
+}
+
+fn read_executable_archive(
     bytes: &[u8],
-    id: &str,
-    release: &DesktopRelease,
-) -> Option<ExecutablePlugin> {
-    if !release.executable()
-        || bytes.len() != release.size
-        || schema::sha256(bytes) != release.sha256
-    {
-        return None;
-    }
+) -> Option<(ExecutableManifest, BTreeMap<String, Vec<u8>>)> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     if archive.is_empty()
         || archive.len() > limits_generated::FILE_COUNT
@@ -880,6 +879,15 @@ pub(super) fn verify_executable(
     }
     let manifest: ExecutableManifest =
         serde_json::from_slice(resources.get("manifest.json")?).ok()?;
+    Some((manifest, resources))
+}
+
+fn validate_executable_package(
+    manifest: ExecutableManifest,
+    resources: BTreeMap<String, Vec<u8>>,
+    id: &str,
+    release: &DesktopRelease,
+) -> Option<ExecutablePlugin> {
     if !manifest.matches_release(id, release)
         || (manifest.min_web_view.is_some()
             && !manifest
@@ -962,6 +970,115 @@ pub(super) fn verify_executable(
         grants: Vec::new(),
         resources: Arc::new(resources),
     })
+}
+
+pub(super) fn verify_executable(
+    bytes: &[u8],
+    id: &str,
+    release: &DesktopRelease,
+) -> Option<ExecutablePlugin> {
+    if !release.executable()
+        || bytes.len() != release.size
+        || schema::sha256(bytes) != release.sha256
+    {
+        return None;
+    }
+    let (manifest, resources) = read_executable_archive(bytes)?;
+    validate_executable_package(manifest, resources, id, release)
+}
+
+/// Testbed-only local development package validation. Only the catalog directory
+/// signature/trust chain is bypassed; archive structure, manifest/schema,
+/// permission, compatibility, size and resource path validation stay in force.
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+pub(super) fn verify_local_package(
+    bytes: &[u8],
+    expected_id: Option<&str>,
+) -> Result<(String, DesktopRelease), LocalPackageError> {
+    if bytes.is_empty() || bytes.len() > limits_generated::ARCHIVE_BYTES {
+        return Err(LocalPackageError::Invalid);
+    }
+    let (manifest, resources) = read_executable_archive(bytes).ok_or(LocalPackageError::Invalid)?;
+    if let Some(expected) = expected_id
+        && manifest.id != expected
+    {
+        return Err(LocalPackageError::IdMismatch);
+    }
+    let id = manifest.id.clone();
+    if !schema::valid_id(&id) {
+        return Err(LocalPackageError::Invalid);
+    }
+    let permissions =
+        serde_json::to_value(&manifest.permissions).map_err(|_| LocalPackageError::Invalid)?;
+    let release = DesktopRelease {
+        format: manifest.format.clone(),
+        host_api_version: manifest.host_api_version,
+        version: manifest.version.clone(),
+        min_app_version: manifest.min_app_version.clone(),
+        platforms: manifest.platforms.clone(),
+        min_web_view: manifest.min_web_view.clone(),
+        permissions,
+        dependencies: manifest.dependencies.clone(),
+        changelog: vec!["Local testbed package".into()],
+        sha256: schema::sha256(bytes),
+        size: bytes.len(),
+    };
+    if !release.valid()
+        || local_catalog(&[(&id, &release)], 1, MAX_SAFE_INTEGER, Vec::new()).is_none()
+    {
+        return Err(LocalPackageError::Invalid);
+    }
+    validate_executable_package(manifest, resources, &id, &release)
+        .ok_or(LocalPackageError::Invalid)?;
+    Ok((id, release))
+}
+
+/// Builds the synthetic catalog backing the testbed local package overlay.
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+pub(super) fn local_catalog(
+    packages: &[(&str, &DesktopRelease)],
+    revision: u64,
+    expires_at: u64,
+    revoked: Vec<Revocation>,
+) -> Option<DesktopCatalog> {
+    let mut authors = BTreeSet::new();
+    let mut entries: BTreeMap<&str, Vec<&DesktopRelease>> = BTreeMap::new();
+    for (id, release) in packages {
+        let (author, _) = id.split_once('.')?;
+        authors.insert(author);
+        entries.entry(id).or_default().push(release);
+    }
+    let catalog = serde_json::json!({
+        "schemaVersion": 4,
+        "revision": revision,
+        "expiresAt": expires_at,
+        "authors": authors
+            .into_iter()
+            .map(|author| serde_json::json!({
+                "id": author,
+                "name": author,
+                "description": "Local testbed package",
+            }))
+            .collect::<Vec<_>>(),
+        "plugins": entries
+            .into_iter()
+            .map(|(id, releases)| {
+                let author = id.split_once('.').map_or(id, |(author, _)| author);
+                serde_json::json!({
+                    "id": id,
+                    "name": id,
+                    "description": "Local testbed package",
+                    "author": author,
+                    "category": "local",
+                    "keywords": [],
+                    "releases": releases,
+                })
+            })
+            .collect::<Vec<_>>(),
+        "revoked": revoked,
+    });
+    let catalog: DesktopCatalog = serde_json::from_value(catalog).ok()?;
+    catalog.valid().then_some(catalog)
 }
 
 fn valid_device_layout(layout: &Value) -> bool {
