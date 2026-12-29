@@ -46,7 +46,7 @@
 |M22|R62|[#440](https://github.com/licpp/BiliMusic-Desktop/pull/440) 合入 `70b97efa`|工具|Linux 发行包分层诊断|合成 WAV、AAC、分片输入，未归因 Mint 无声|仅诊断，保留原播放|
 |M22|R91|[#441](https://github.com/licpp/BiliMusic-Desktop/pull/441) 合入 `5efec94a`|默认及实验|Linux 原生托盘、GIO 压力，缓存策略另试|策略检查，X11/Wayland 待验|去缓存实验，无托盘时最小化|
 |M22|R93|[#442](https://github.com/licpp/BiliMusic-Desktop/pull/442) 合入 `f844f244`|实验 B|Linux CPAL 复用，独占流避免自探测|忙碌与拔出回放，ALSA、兼容层和 MPRIS 待验|释放独占端点后明确回 A|
-|M23|R105|[#443](https://github.com/licpp/BiliMusic-Desktop/pull/443) 草稿 `5a364a17`|候选默认|备份服务在安全快照后再展开大文档|4 万首合并覆盖、空间故障，移动端文件桥待验|回单次解析，不改变备份格式|
+|M23|R105|[#443](https://github.com/licpp/BiliMusic-Desktop/pull/443) 草稿 `68510e5b`|候选默认|备份服务在安全快照后再展开大文档|4 万首合并覆盖、空间故障，移动端文件桥待验|回单次解析，不改变备份格式|
 |M23|R70|[#444](https://github.com/licpp/BiliMusic-Desktop/pull/444) 草稿 `1edfcfc7`|候选默认|识别域共享本版索引，按首字符展开|完整词库对照，低端机首匹配待验|恢复预建，不清缓存|
-|M23|R79|[#445](https://github.com/licpp/BiliMusic-Desktop/pull/445) 草稿 `030109d1`|候选默认|媒体代理块内共享不可变片段|CDN 单读与三读、尾区和续传，公网待验|恢复旧复制，保留路由资格|
+|M23|R79|[#445](https://github.com/licpp/BiliMusic-Desktop/pull/445) 草稿 `d7752f6c`|候选默认|媒体代理块内共享不可变片段|CDN 单读与三读、尾区和续传，公网待验|恢复旧复制，保留路由资格|
 |M23|R97|本文档草稿|审计|发布负责人按端放行，汇总 S0–S8|逐项可追溯，候选复验不代替合入后结果|仅文档，无运行时开关|
