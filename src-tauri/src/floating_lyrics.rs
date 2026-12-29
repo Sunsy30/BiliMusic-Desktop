@@ -665,6 +665,42 @@ pub fn floating_lyrics_update(
     if frame.to_string().len() > 1_000_000 {
         return Err("歌词内容过长".into());
     }
+    #[cfg(target_os = "macos")]
+    if crate::desktop_output::active() {
+        let mut stored = state.frame.lock().unwrap();
+        if stored["driver"].is_string() {
+            if frame["clockOnly"] == true || frame["id"] != stored["id"] {
+                return Ok(());
+            }
+            for k in [
+                "theme",
+                "fontSize",
+                "locked",
+                "language",
+                "alignment",
+                "activeColor",
+                "inactiveColor",
+            ] {
+                if let Some(v) = frame.get(k) {
+                    stored[k] = v.clone()
+                }
+            }
+            if frame["lines"].as_array().is_some_and(|l| !l.is_empty()) {
+                for k in ["lines", "biasMs", "subtitles"] {
+                    stored[k] = frame[k].clone()
+                }
+                stored["pageTimeline"] = Value::Bool(true);
+            }
+            stored["contentVersion"] = Value::Null;
+            let copy = stored.clone();
+            let packet = lyric_packet(&mut stored, copy)?;
+            drop(stored);
+            return window
+                .app_handle()
+                .emit_to(LYRICS, "floating-lyrics-frame", packet)
+                .map_err(|e| e.to_string());
+        }
+    }
     let frame = lyric_packet(&mut state.frame.lock().unwrap(), frame)?;
     if frame.get("theme").is_some()
         && let Some(button) = window.app_handle().get_webview_window(UNLOCK)
@@ -812,6 +848,10 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
 pub fn floating_lyrics_control(window: WebviewWindow, action: String) -> Result<(), String> {
     if !["toggle", "previous", "next"].contains(&action.as_str()) {
         return Err("不支持的播放操作".into());
+    }
+    #[cfg(target_os = "macos")]
+    if crate::desktop_output::command(window.app_handle(), &action, 0.) {
+        return Ok(());
     }
     window
         .app_handle()
@@ -1165,5 +1205,51 @@ mod tests {
         );
         assert!(unlock_placement((0.0, 0.0), (20.0, 10.0), (1.0, 1.0), 1.0).is_none());
         assert!(unlock_placement((0.0, 0.0), (720.0, 176.0), (1.0, 1.0), f64::NAN).is_none());
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&Value>) {
+    use serde_json::json;
+    let state = app.state::<FloatingLyrics>();
+    let Ok(mut stored) = state.frame.lock() else {
+        return;
+    };
+    let binding = &v["sessionId"];
+    let mut packet = json!({"binding":binding,"clockOnly":true,"position":v["position"],"playing":v["advancing"],"rate":v["rate"],
+ "capturedAt":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64});
+    if stored["driver"] != *binding || timeline.is_some() {
+        if timeline.is_some() && stored["driver"] == *binding && stored["pageTimeline"] == true {
+            return;
+        }
+        packet["clockOnly"] = json!(false);
+        packet["driver"] = binding.clone();
+        for k in ["id", "artist", "title"] {
+            packet[k] = v["track"][k].clone()
+        }
+        packet["lines"] = json!([]);
+        packet["biasMs"] = json!(0);
+        packet["locked"] = json!(state.locked.load(Ordering::Acquire));
+        for k in [
+            "theme",
+            "fontSize",
+            "language",
+            "alignment",
+            "activeColor",
+            "inactiveColor",
+        ] {
+            if let Some(t) = stored.get(k) {
+                packet[k] = t.clone()
+            }
+        }
+        if let Some(t) = timeline {
+            for k in ["lines", "biasMs", "subtitles"] {
+                packet[k] = t[k].clone()
+            }
+        }
+    }
+    if let Ok(frame) = lyric_packet(&mut stored, packet) {
+        drop(stored);
+        let _ = app.emit_to(LYRICS, "floating-lyrics-frame", frame);
     }
 }

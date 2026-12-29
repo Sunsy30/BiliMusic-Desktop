@@ -1,3 +1,4 @@
+import {desktopOutput} from '../player/desktopOutput'
 import {floatingPublisher} from './floatingTransport'
 import {playingChapter, subscribePlayingChapter} from '../chapters/playingChapter'
 import {invoke} from '@tauri-apps/api/core'
@@ -185,7 +186,7 @@ export function startFloatingLyrics() {
   }
   let timer: number | undefined
   function syncClock() {
-    const live = !disposed && useFloatingLyrics.getState().enabled && getPlayerReadonlyState().status === 'playing'
+    const live = !desktopOutput && !disposed && useFloatingLyrics.getState().enabled && getPlayerReadonlyState().status === 'playing'
     if (live && timer === undefined) timer = window.setInterval(() => void publish(), 250)
     if (!live && timer !== undefined) {
       window.clearInterval(timer)

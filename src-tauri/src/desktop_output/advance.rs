@@ -139,6 +139,8 @@ impl Service {
         }
         self.flush(app);
         self.pending = None;
+        self.release_lyrics();
+        super::controls::set_active(true);
         self.meter = owner::Meter::default();
         self.paused = request["playing"] == false;
         let resumed = request["recovery"] == true

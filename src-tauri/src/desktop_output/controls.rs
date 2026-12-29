@@ -1,0 +1,111 @@
+use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+pub(crate) fn active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+pub(super) fn set_active(value: bool) {
+    ACTIVE.store(value, Ordering::Release)
+}
+
+fn translate(action: &str, value: f64, state: &Value, volume: f64) -> Option<Value> {
+    let pos = state["position"].as_f64().unwrap_or_default();
+    let (name, n) = match action {
+        "toggle" => (
+            if matches!(state["status"].as_str(), Some("playing" | "buffering")) {
+                "pause"
+            } else {
+                "resume-user"
+            },
+            0.,
+        ),
+        "play" => ("resume-user", 0.),
+        "pause" | "previous" | "next" => (action, 0.),
+        "seek" => ("seek", value),
+        "seekBy" => ("seek", pos + value),
+        "seekBack" => ("seek", pos - 10.),
+        "seekForward" => ("seek", pos + 10.),
+        "volumeUp" => ("volume", (volume + 0.05).min(1.)),
+        "volumeDown" => ("volume", volume - 0.05),
+        _ => return None,
+    };
+    Some(json!({"action":name,"value":n.max(0.),"expectedSession":state["sessionId"]}))
+}
+pub(crate) fn command(app: &AppHandle, action: &str, value: f64) -> bool {
+    if !active() || translate(action, value, &Value::Null, 0.).is_none() {
+        return false;
+    }
+    let app = app.clone();
+    let action = action.to_owned();
+    tauri::async_runtime::spawn(async move {
+        let request = {
+            let service = app.state::<Mutex<Service>>();
+            let s = service.lock().await;
+            translate(&action, value, &s.state, s.volume.as_f64().unwrap_or(1.))
+        };
+        if let Some(r) = request {
+            let _ = dispatch(app, r).await;
+        }
+    });
+    true
+}
+impl Service {
+    pub(super) fn publish(&mut self, app: &AppHandle, v: &Value) {
+        if !self.confirmed {
+            return;
+        }
+        let changed = self.state["confirmed"] != true
+            || self.state["status"] != v["status"]
+            || self.state["duration"] != v["duration"];
+        if changed
+            || self.state["rate"] != v["rate"]
+            || self.state["seekRevision"] != v["seekRevision"]
+            || self.sequence.is_multiple_of(20)
+        {
+            crate::desktop_media::publish_driver(app, &self.track, v, changed);
+        }
+        if app.get_webview_window("floating-lyrics").is_none() {
+            self.lyric_started = false;
+            return;
+        }
+        let fresh = !self.lyric_started;
+        self.lyric_started = true;
+        crate::floating_lyrics::driver_frame(app, v, None);
+        if fresh {
+            let lookup = json!({"id":self.track["id"],"accountSession":self.account,"offlineOnly":self.queue.header["offlineOnly"]});
+            let session = self.session.clone();
+            let app = app.clone();
+            self.lyric_task = Some(tauri::async_runtime::spawn(async move {
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(12),
+                    crate::playback_service::lyrics::resolve(&app, &lookup),
+                )
+                .await;
+                if let Ok(Some(timeline)) = result {
+                    let service = app.state::<Mutex<Service>>();
+                    let s = service.lock().await;
+                    if s.session == session && s.confirmed && live(&app, &s.account) {
+                        crate::floating_lyrics::driver_frame(&app, &s.state, Some(&timeline));
+                    }
+                }
+            }));
+        }
+    }
+    pub(super) fn release_lyrics(&mut self) {
+        if let Some(task) = self.lyric_task.take() {
+            task.abort()
+        }
+        self.lyric_started = false;
+    }
+}
+#[test]
+fn commands_bind_to_the_current_playback() {
+    let s = json!({"sessionId":"a","position":3,"status":"playing"});
+    assert_eq!(
+        translate("toggle", 0., &s, 1.).unwrap(),
+        json!({"action":"pause","value":0.0,"expectedSession":"a"})
+    );
+    assert_eq!(translate("seekBack", 0., &s, 1.).unwrap()["value"], 0.);
+    assert!(translate("show", 0., &s, 1.).is_none());
+}
