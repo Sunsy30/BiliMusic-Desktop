@@ -197,6 +197,16 @@ pub async fn desktop_audio(
         return Err("仅限主播放页面".into());
     }
     #[cfg(target_os = "macos")]
+    // Journal queries are read-only. Queue pages carry their own validated
+    // owner. Native media keys bypass this WebView boundary.
+    if !matches!(
+        request["action"].as_str(),
+        Some("queue" | "queuePage" | "bindingChanges")
+    ) && request["sender"].as_str().is_none()
+    {
+        return Err("缺少播放窗口身份".into());
+    }
+    #[cfg(target_os = "macos")]
     if request["action"] == "parkView"
         && (window.is_visible().unwrap_or(true)
             || !matches!(

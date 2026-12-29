@@ -84,6 +84,11 @@ class PlaybackService : MediaSessionService() {
         private const val CHANNEL = "bilimusic-playback"
         private const val NOTIFICATION = 1001
 
+        internal fun trimIdle() {
+            instance?.releaseIdleArtwork()
+            runCatching { resolveListener?.invoke(0, JSONObject().put("kind", "pressure")) }
+        }
+
         internal fun restartPausedFromMediaButton(context: Context) {
             if (pausedPlayback == null || resolveListener == null) return
             try {
@@ -880,10 +885,33 @@ class PlaybackService : MediaSessionService() {
 
     private var artwork: Artwork? = null
     private var artworkUrl: String? = null
-    private val artworkCache = android.util.LruCache<String, Artwork>(8)
+    private val artworkCache =
+        object : android.util.LruCache<String, Artwork>(4 * 1024 * 1024) {
+            override fun sizeOf(
+                key: String,
+                value: Artwork,
+            ): Int = value.bitmap.allocationByteCount + value.encoded.size
+        }
+
+    // The published artwork is held separately by the service and system card.
+    private fun releaseIdleArtwork() {
+        artworkCache.evictAll()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        trimIdle()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimIdle()
+    }
+
     private val artworkExecutor =
         java.util.concurrent.Executors
             .newSingleThreadExecutor()
+    private var artworkGeneration = 0L
     private var artworkTask: java.util.concurrent.Future<*>? = null
     private var stopping = false
     private var systemUpdateScheduled = false
@@ -2434,6 +2462,7 @@ class PlaybackService : MediaSessionService() {
     private fun prepareArtwork(value: String?) {
         if (artworkUrl == value) return
         artworkTask?.cancel(true)
+        val generation = ++artworkGeneration
         artworkUrl = value
         artwork = null
         if (value.isNullOrBlank()) return
@@ -2493,7 +2522,7 @@ class PlaybackService : MediaSessionService() {
                         }
                     }.getOrNull()
                 handler.post {
-                    if (instance !== this || artworkUrl != value || image == null) return@post
+                    if (instance !== this || generation != artworkGeneration || artworkUrl != value || image == null) return@post
                     artworkCache.put(value, image)
                     artwork = image
                     updateMetadata()

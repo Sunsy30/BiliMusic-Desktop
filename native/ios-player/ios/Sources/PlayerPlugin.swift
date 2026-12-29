@@ -82,6 +82,14 @@ private func freeProfile(_ value: UnsafeMutablePointer<CChar>)
 private func recordNativeListening(_ json: UnsafePointer<CChar>)
 @_silgen_name("bilimusic_ios_resume_checkpoint")
 private func readResumeCheckpoint(_ json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("bilimusic_ios_purge_pages")
+private func purgeIdlePages()
+
+@_cdecl("bilimusic_ios_retire_document")
+public func retirePlayerDocument() {
+    activePlayer?.retireDocument()
+}
+
 private weak var activePlayer: PlayerPlugin?
 
 private struct ResumeCheckpointRequest: Encodable {
@@ -228,9 +236,7 @@ class PlayerPlugin: Plugin {
     private let notificationLyrics = NotificationLyrics()
     private weak var webview: WKWebView?
     private var neteaseLogin: NeteaseLoginViewController?
-    private let artworkCache = NSCache<NSString, UIImage>()
-    private var artworkTask: URLSessionDataTask?
-    private var artworkURL: String?
+    private let covers = CoverLoader()
     private var artwork: MPMediaItemArtwork?
     private var nowPlayingScheduled = false
     private var lastNowPlayingAt: TimeInterval = 0
@@ -239,13 +245,25 @@ class PlayerPlugin: Plugin {
     private var lastNowPlayingID: String?
     private var lastNowPlayingLyric: String?
 
+    fileprivate func retireDocument() {
+        listeners.removeAll()
+        covers.purge()
+    }
+
     override func load(webview: WKWebView) {
         if #available(iOS 14.0, *) {
             _ = PlaybackMetricSubscriber.registered
         }
         self.webview = webview
         playerWindow = PlayerWindow(webview: webview)
+        guard activePlayer !== self else { return }
         activePlayer = self
+        notifications.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.covers.purge()
+            purgeIdlePages()
+        })
         player.automaticallyWaitsToMinimizeStalling = true
         observePlayer()
         let center = NotificationCenter.default
@@ -314,6 +332,7 @@ class PlayerPlugin: Plugin {
     }
 
     deinit {
+        covers.cancel()
         outputRamp?.cancel()
         playbackWatchdog?.cancel()
         interruptionTimer?.cancel()
@@ -1540,9 +1559,7 @@ class PlayerPlugin: Plugin {
         tracks = []
         expandedEntries = [:]
         endBackgroundTask()
-        artworkTask?.cancel()
-        artworkTask = nil
-        artworkURL = nil
+        covers.cancel()
         artwork = nil
         systemMedia.info.nowPlayingInfo = nil
         updateRemoteTrackCommands()
@@ -1856,41 +1873,18 @@ class PlayerPlugin: Plugin {
         guard let value, !value.isEmpty, let url = URL(string: value),
               ["http", "https"].contains(url.scheme?.lowercased() ?? "")
         else {
-            artworkTask?.cancel()
-            artworkTask = nil
-            artworkURL = nil
+            covers.cancel()
             artwork = nil
             nowPlaying()
             return
         }
-        guard artworkURL != value else { return }
-        artworkTask?.cancel()
-        artworkTask = nil
-        artworkURL = value
-        artwork = nil
-        if let cached = artworkCache.object(forKey: value as NSString) {
-            installArtwork(cached, url: value)
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 12)
-        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        request.setValue("Mozilla/5.0 BiliMusic/iOS", forHTTPHeaderField: "User-Agent")
-        artworkTask = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
-            guard let self, self.artworkURL == value, let data, let image = UIImage(data: data) else { return }
-            self.artworkCache.setObject(image, forKey: value as NSString)
-            DispatchQueue.main.async {
-                if self.artworkURL == value {
-                    self.installArtwork(image, url: value)
-                }
+        covers.load(url, value: value) { [weak self] image in
+            guard let self, activePlayer === self else { return }
+            self.artwork = image.map { photo in
+                MPMediaItemArtwork(boundsSize: photo.size) { _ in photo }
             }
+            self.nowPlaying()
         }
-        artworkTask?.resume()
-    }
-
-    private func installArtwork(_ image: UIImage, url: String) {
-        guard artworkURL == url else { return }
-        artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-        nowPlaying()
     }
 
     private func shuffleItems() -> [ShuffleItem] {

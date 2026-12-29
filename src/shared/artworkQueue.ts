@@ -1,3 +1,4 @@
+import {resources} from './listResources'
 import {artworkKey, createArtworkCache, type Decoded, type ReleaseArtwork} from './artworkCache'
 // Source handles are created by the host. No URL or credential is accepted
 // from a component. A consumer can detach without cancelling other readers.
@@ -90,10 +91,10 @@ export function createArtworkQueue(decodeImage = decode) {
     scheduled = false
     const candidates = [...jobs.values()].filter(job => !job.running).sort((a, b) => priority(b) - priority(a))
     for (const job of candidates) {
-      if (active >= 8) break
+      if (active >= resources.jobs) break
       const id = job.source.plugin
       const count = counts.get(id) ?? 0
-      if (count >= 4 || !job.subscribers.size) continue
+      if (count >= resources.perPlugin || !job.subscribers.size) continue
       job.running = true
       active++
       counts.set(id, count + 1)
