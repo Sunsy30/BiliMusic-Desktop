@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android", "ios", "ohos", "mac", "mac-intel", "windows", "windows-arm64", "linux-x64-appimage", "linux-x64-deb", "linux-arm64-appimage", "linux-arm64-deb"],
+  "summary": "修复普通版打开较长的播放队列时界面卡顿的问题。"
+}
