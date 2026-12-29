@@ -48,7 +48,7 @@ const output = await build({
     }
   ]
 })
-const {collectionDownloadDirectories, directoryRows, downloadCount, matchesDownloadDirectory, playlistDownloadDirectories, listCollectionSnapshots, loadCollectionCatalog, localCollectionTracks, collectionVideoRows} = await import(
+const {collectionDownloadDirectories, directoryRows, downloadCount, matchesDownloadDirectory, groupedHits, playlistDownloadDirectories, listCollectionSnapshots, loadCollectionCatalog, localCollectionTracks, collectionVideoRows} = await import(
   'data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].contents).toString('base64')
 )
 
@@ -203,4 +203,30 @@ test('playlist catalog mode distinguishes uncached tracks and never duplicates m
     {kind: 'catalog', track: missing}
   ])
   assert.equal(matchesDownloadDirectory(playlist, 'unavailable'), true)
+})
+
+test('batch directory hits preserve multi-part coverage, overlapping folders and exact ordering', () => {
+  const a = download('a', first),
+    b = download('b', chapter),
+    c = download('c', unsaved)
+  const lists = [
+    {id: 'x', name: 'local', trackCount: 2},
+    {id: 'y', name: 'linked', biliFolderId: 4, trackCount: 4}
+  ]
+  const [x, y, z] = groupedHits(
+    [a, b, c],
+    lists,
+    [
+      ['x', chapter.id, false],
+      ['x', first.id, false],
+      ['y', first.source.bvid, true]
+    ],
+    ['y']
+  )
+  assert.deepEqual(x.records, [b, a])
+  assert.ok(y.records.includes(a))
+  assert.equal(matchesDownloadDirectory(y, 'unavailable'), true)
+  assert.equal(y.total, 4)
+  assert.deepEqual(z.records, [c])
+  assert.equal(groupedHits([a], lists, [], [])[0].id, 'no-playlist')
 })

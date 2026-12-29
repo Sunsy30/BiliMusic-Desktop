@@ -13,6 +13,9 @@ export type DownloadDirectory = {
   reference?: string
   folder?: string
   records: DownloadRecord[]
+  total?: number
+  covered?: number
+  searchHit?: boolean
   tracks?: Track[]
 }
 
@@ -27,7 +30,7 @@ function addToIndex<T>(index: Map<string, T[]>, key: string, value: T) {
   else index.set(key, [value])
 }
 
-function recordVideo(record: DownloadRecord) {
+export function recordVideo(record: DownloadRecord) {
   return record.track?.source.bvid || /^bilibili:(BV[a-zA-Z0-9]+):\d+$/.exec(record.trackId)?.[1] || ''
 }
 
@@ -100,6 +103,30 @@ export function collectionDownloadDirectories(records: DownloadRecord[], collect
   return appendOther(groups, records, 'other-tracks', '其他单曲')
 }
 
+export function groupedHits(records: DownloadRecord[], playlists: Playlist[], hits: [string, string, boolean][], found: string[], selected?: string, detail?: Track[]) {
+  const {byVideo, forTracks} = indexDownloads(records)
+  const exact = new Map<string, DownloadRecord[]>()
+  for (const r of records) addToIndex(exact, r.trackId, r)
+  const matches = new Map<string, Map<string, DownloadRecord>>()
+  const covered = new Map<string, number>()
+  for (const [id, key, video] of hits) {
+    const items = (video ? byVideo : exact).get(key)
+    if (!items?.length) continue
+    const group = matches.get(id) ?? new Map<string, DownloadRecord>()
+    for (const record of items) group.set(record.id, record)
+    matches.set(id, group)
+    if (items.some(r => r.status === 'completed')) covered.set(id, (covered.get(id) ?? 0) + 1)
+  }
+  const groups: DownloadDirectory[] = []
+  for (const list of playlists) {
+    const group = matches.get(list.id)
+    if (!group) continue
+    const tracks = selected === list.id ? detail : undefined
+    groups.push({id: list.id, title: list.name, coverUrl: list.coverUrl, type: list.biliFolderId ? '关联收藏夹' : '歌单', records: tracks ? forTracks(tracks) : [...group.values()], total: list.trackCount, covered: covered.get(list.id) ?? 0, searchHit: found.includes(list.id), tracks})
+  }
+  return appendOther(groups, records, 'no-playlist', '未加入歌单')
+}
+
 export function playlistDownloadDirectories(records: DownloadRecord[], playlists: LocalPlaylist[]) {
   const {forTracks} = indexDownloads(records)
   const groups: DownloadDirectory[] = []
@@ -142,6 +169,7 @@ export function directoryRows(group: DownloadDirectory, allTracks: boolean): Dir
 
 export function downloadCount(group: DownloadDirectory) {
   const completed = group.records.filter(record => record.status === 'completed')
+  if (group.total !== undefined) return `已下载 ${group.covered} / ${group.total} 首`
   if (!group.tracks) return `已下载 ${new Set(completed.map(record => record.trackId)).size} 首`
   const {forTracks} = indexDownloads(completed)
   const covered = group.tracks.filter(track => forTracks([track]).length).length
@@ -163,7 +191,7 @@ export function matchesDownload(record: DownloadRecord, query: string) {
 }
 
 export function matchesDownloadDirectory(group: DownloadDirectory, query: string) {
-  return matchesDirectoryName(group, query) || group.records.some(record => matchesDownload(record, query)) || Boolean(group.tracks?.some(track => matchesDownloadTrack(track, query)))
+  return group.searchHit || matchesDirectoryName(group, query) || group.records.some(record => matchesDownload(record, query)) || Boolean(group.tracks?.some(track => matchesDownloadTrack(track, query)))
 }
 
 export function downloadQueueSource(group: DownloadDirectory | undefined) {

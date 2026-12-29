@@ -79,7 +79,7 @@ export async function loadRecognitionUploaderAffinities(): Promise<ReadonlyMap<s
 }
 
 const scopedCommands = new Set(
-  'library_record_play library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track download_pause download_cancel mobile_export_download'.split(
+  'download_directory_page download_membership library_record_play library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track download_pause download_cancel mobile_export_download'.split(
     ' '
   )
 )
@@ -346,6 +346,9 @@ export async function listPlaylists(): Promise<Playlist[]> {
 }
 export const createPlaylist = (name: string) => write<Playlist>('playlist_create', {name})
 export const createLinkedPlaylist = (name: string) => write<Playlist>('bili_linked_create', {name})
+export const downloadMembership = (trackIds: string[], videos: string[], search: string) => scopedInvoke<[[string, string, boolean][], string[]]>('download_membership', {trackIds, videos, search})
+export const downloadDirectoryPage = (playlistId: string, offset: number) => scopedInvoke<[StoredTrack[], import('../domain/bilibili').FavoriteVideo[]]>('download_directory_page', {playlistId, offset})
+
 export async function listPlaylistTracks(playlistId: string): Promise<Track[]> {
   if (!inDesktopShell) return []
   const epoch = accountEpoch()

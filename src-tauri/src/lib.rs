@@ -655,6 +655,8 @@ pub fn run() {
             interface::commands::search_history_clear,
             interface::commands::playlists_list,
             interface::commands::playlist_create,
+            interface::commands::download_membership,
+            interface::commands::download_directory_page,
             interface::commands::playlist_tracks,
             interface::commands::playlist_reorder,
             interface::commands::playlist_replace_video,
