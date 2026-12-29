@@ -31,3 +31,7 @@
 ## 回归测试
 
 `tests/song-recognition.test.mjs` 通过实际服务入口和 mock IPC 验证三个用途的长标题、实体、版本、查询次数、去重、失败与账号 ABA。原有 `lyric-query`、`automatic-lyrics`、`music-match-ranking`、`external-song-match` 和 `playlist-import` 测试保留各功能的接受与拒绝边界。执行 `pnpm test`、`pnpm run build` 和 `pnpm run build:large-screen`。
+
+### 索引生命周期（#394 R70）
+
+状态只读版本和计数。缓存词库在载入时完成拼写规范化，首次匹配同步建立本次载荷和用户歌手集合的索引。歌曲按首个 UTF-16 单元分组，第一次经过该组时展开对应分支，之后复用。每个文档内没有异步建树结果需要回写。成功换库或用户歌手集合变化使现有索引失效。保留服务层缓存和更新串行、账号代次与请求版本检查。若首匹配超出放行线，回退此模块即可，缓存格式和排名规则不变。
