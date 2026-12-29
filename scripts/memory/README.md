@@ -61,3 +61,7 @@ Artwork 通过懒加载 sizes 和 srcSet 选择 160/320（QQ 150/300），使用
 
 
 Android 解码器随 cdylib 一起交付。两版最低 API 26，使用 [API 23 起支持的 Android packed relocations](https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#relative-relocations-relr)，避免引入要求更高版本的 RELR。用 NDK llvm-readelf -d 核对 ANDROID_RELA 或 ANDROID_REL，复查工作流的 APK 库大小断言。需要回退时一并回退解码器依赖与链接参数。
+
+## R69 补充高分屏歌词背景与特效图层的配对实验
+
+在 R60 生产测量构建运行 python3 scripts/memory/surfaces.py "$out/B" "$out/layers.jsonl"。保持窗口可见，逐个比较背景层复用、全屏合成提示、画布像素、过渡面归还与遮挡停绘。每项先 AA 再 AB，各五对，交错顺序。脚本断言帧数、正文 CSS 尺寸、表面数、遮挡绘制及退出。输出物理足迹、实际位图尺寸、透明度、帧间隔与移除后 120 秒数据。合成表面只用于定位，不代表 GPU 实际分配；产品视觉、同步或整组收益尚未确认时保持原策略。
