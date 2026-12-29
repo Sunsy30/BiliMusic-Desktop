@@ -1,3 +1,4 @@
+import {documentSession} from '../../shared/documentSession'
 import {invoke} from '@tauri-apps/api/core'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import type {ShuffleState} from '../../domain/shuffle'
@@ -80,6 +81,7 @@ export async function writeNativeQueue(plugin: 'desktop-output' | 'android-playe
   const epoch = accountEpoch()
   const envelope = await nativeQueueEnvelope(...args)
   if (plugin === 'desktop-output') {
+    envelope.owner = (await documentSession()) ?? envelope.owner
     Object.assign(envelope, {playlistKey: (args[4] as {playlistKey?: string} | undefined)?.playlistKey})
     const extra = new Map(args[0].map(t => [t.id, t as Track & {bounds?: unknown; checkpointBinding?: unknown}]))
     for (const t of envelope.tracks) {
