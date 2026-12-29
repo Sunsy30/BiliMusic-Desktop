@@ -1,9 +1,9 @@
 import type {NativeControlAction} from '../features/player/contracts'
-import {useEffect, useState} from 'react'
+import {useState} from 'react'
 import {usePlayerStore} from '../features/player/playerStore'
 import {controlMobileAudio} from '../features/player/mobileAudio'
 import {commandErrorMessage} from '../services/desktopApi'
-import {formatDuration} from '../shared/time'
+import {useSleepLabel} from '../features/player/SleepStatus'
 import {LargeDialog} from './LargeDialog'
 
 export function LargeSleep({open, onClose}: {readonly open: boolean; readonly onClose: () => void}) {
@@ -11,14 +11,7 @@ export function LargeSleep({open, onClose}: {readonly open: boolean; readonly on
     [minutes, setMinutes] = useState(30),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!open || !sleep.deadline) {
-      return
-    }
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [open, sleep.deadline])
+    label = useSleepLabel(open)
   const action = async (command: NativeControlAction, value = 0) => {
     setBusy(true)
     setError('')
@@ -51,7 +44,7 @@ export function LargeSleep({open, onClose}: {readonly open: boolean; readonly on
         </div>
       ) : (
         <>
-          {sleep.deadline > 0 && <p className="large-muted">剩余 {formatDuration(Math.max(0, (sleep.deadline - now) / 1000))}</p>}
+          {sleep.deadline > 0 && <p className="large-muted">剩余 {label}</p>}
           <div className="large-options">
             {[15, 30, 45, 60, 90].map(m => (
               <button key={m} disabled={busy} aria-pressed={minutes === m} onClick={() => setMinutes(m)}>
@@ -63,9 +56,14 @@ export function LargeSleep({open, onClose}: {readonly open: boolean; readonly on
             <button className="large-primary" disabled={busy} onClick={() => void action('sleepStart', minutes * 60)}>
               {sleep.deadline ? '重新计时' : '开始计时'}
             </button>
-            {sleep.deadline > 0 && (
+            {!sleep.afterTrack && (
+              <button disabled={busy} onClick={() => void action('sleepAfterTrack')}>
+                播完暂停
+              </button>
+            )}
+            {label && (
               <button disabled={busy} onClick={() => void action('sleepCancel')}>
-                取消定时
+                {sleep.afterTrack ? '取消播完暂停' : '取消定时'}
               </button>
             )}
           </div>

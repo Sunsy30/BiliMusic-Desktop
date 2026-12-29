@@ -28,6 +28,7 @@ import {touchDirection, type TouchDirection} from '../../shared/touchDirection'
 import {listen} from '@tauri-apps/api/event'
 import {useCompactLayout, useTabletWidth} from '../../shared/useCompactLayout'
 import {useVisualLyricScale} from '../visual/lyricScale'
+import {SleepStatus} from '../player/SleepStatus'
 import {SleepTimerEntry} from '../player/SleepTimer'
 import {TrackTrimDialog, TrackTrimEntry} from '../player/TrackTrimDialog'
 import {SeasonBrowser} from '../collections/SeasonBrowser'
@@ -92,6 +93,7 @@ export type LyricsLayoutSlots = {
   readonly back: ReactNode
   readonly title: ReactNode
   readonly favorite: ReactNode
+  readonly playbackStatus?: ReactNode
   readonly pageMenu?: ReactNode
   readonly renderPageMenu?: (options?: VisualPageMenuRenderOptions) => ReactNode
   readonly renderActions?: (menuNode: ReactNode) => ReactNode
@@ -231,6 +233,7 @@ export function LyricsView({
     void queryClient.invalidateQueries({queryKey: accountQueryKey('playlists')})
   })
   const status = usePlayerStore(state => state.status)
+  const sleepActive = usePlayerStore(state => Boolean(state.sleep?.afterTrack || state.sleep?.deadline))
   useKeepScreenAwake(lyricsKeepAwakeActive(open, status))
   const playbackSnapshot = useLyricPlaybackSnapshot({trackProgress: open && status !== 'playing'})
   const duration = playbackSnapshot.durationSeconds
@@ -1209,7 +1212,7 @@ export function LyricsView({
       <ChevronDown />
     </button>
   )
-  const topbarStatus = <span className="lyrics-topbar-status">{duplicatePreview ? '查重试听' : '正在播放'}</span>
+  const topbarStatus = duplicatePreview ? <span className="lyrics-topbar-status">查重试听</span> : <SleepStatus onOpen={onOpenSleepTimer} />
   const buildPageMenu = (options?: VisualPageMenuRenderOptions) =>
     !(isMobile && videoFullscreen) && (
       <ActionMenu
@@ -1415,6 +1418,7 @@ export function LyricsView({
     playlist: () => chooseTrackPlaylist([current]),
     ...(current.source.provider === 'bilibili' ? {download: () => chooseDownload([current])} : {}),
     ...(titleLink ? {share: () => void copyText(titleLink)} : {}),
+    sleepTimer: onOpenSleepTimer,
     lyricsEdit: editLyrics,
     lyricsBias: () => {
       setHoveredLine(null)
@@ -1441,6 +1445,7 @@ export function LyricsView({
       disabled: !titleLink,
       ...(titleLink ? {} : {reason: '当前歌曲无分享链接'})
     },
+    sleepTimer: {available: true, active: sleepActive},
     lyricsEdit: {available: true, disabled: false},
     lyricsBias: {
       available: true,
@@ -1947,6 +1952,7 @@ export function LyricsView({
   // built-in page presentation applies; no whole-page slot is ever created.
   const layoutSlots: LyricsLayoutSlots = {
     top: null,
+    playbackStatus: open && sleepActive && !duplicatePreview ? <SleepStatus inline /> : null,
     pageMenu: <div className="lyrics-actions visual-page-menu">{pageMenu}</div>,
     renderPageMenu,
     renderActions,

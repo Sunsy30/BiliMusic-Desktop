@@ -15,7 +15,7 @@ export type VisualPageMenuRenderOptions = {
   readonly triggerFocus?: string
 }
 
-export type VisualButtonExtraActionId = 'comments' | 'playlist' | 'download' | 'share' | 'lyricsEdit' | 'lyricsBias'
+export type VisualButtonExtraActionId = 'comments' | 'playlist' | 'download' | 'share' | 'lyricsEdit' | 'lyricsBias' | 'sleepTimer'
 
 export type VisualButtonActionState = {
   readonly available?: boolean

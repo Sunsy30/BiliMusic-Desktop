@@ -260,6 +260,26 @@ test('desktop accepts one end per source and ignores a delayed end after the nex
   listeners.pagehide()
 })
 
+test('desktop sleep after track replaces a deadline, wins over repeat and consumes once', async () => {
+  const {store, audio, listeners, module} = setup()
+  await store.getState().playFromList([track('1'), track('2')], '1')
+  await module.controlDesktopSleep('sleepStart', 60)
+  await module.controlDesktopSleep('sleepAfterTrack')
+  assert.equal(store.getState().sleep.deadline, 0)
+  store.setState({repeatMode: 'one'})
+  audio[0].ended = true
+  audio[0].callbacks.ended()
+  assert.equal(store.getState().current.id, '1')
+  assert.equal(store.getState().status, 'paused')
+  assert.equal(store.getState().progressSeconds, 0)
+  assert.equal(store.getState().sleep.afterTrack, undefined)
+  assert.equal(store.getState().repeatMode, 'one')
+  await module.controlDesktopSleep('sleepAfterTrack')
+  await module.controlDesktopSleep('sleepCancel')
+  assert.equal(store.getState().sleep.afterTrack, undefined)
+  listeners.pagehide()
+})
+
 test('desktop sleep deadline pauses an active track on wake, blocks stale ended, and can repeat', async () => {
   let now = 1_800_000_000_000
   const oldClock = Date.now

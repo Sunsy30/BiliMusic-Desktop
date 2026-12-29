@@ -85,7 +85,7 @@ async function renderer(mobile) {
     globalThis.mediaLayout.compact = compact
     globalThis.document = {getElementById: () => null}
     globalThis.localStorage = {getItem: key => (key === 'lyrics-media-mode' ? mode : null)}
-    globalThis.mediaLayout.state = {current: {id: 'bilibili:BV1GJ411x7h7:1', source: {provider: 'bilibili', bvid: 'BV1GJ411x7h7', cid: 1, page: 1, aid: 1}, title: '测试歌曲', coverUrl, durationSeconds: 240}, status: 'paused', durationSeconds: 240, progressSeconds: 0}
+    globalThis.mediaLayout.state = {current: {id: 'bilibili:BV1GJ411x7h7:1', source: {provider: 'bilibili', bvid: 'BV1GJ411x7h7', cid: 1, page: 1, aid: 1}, title: '测试歌曲', coverUrl, durationSeconds: 240}, status: 'paused', durationSeconds: 240, sleep: {deadline: 0, afterTrack: false}, progressSeconds: 0}
     const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
     try {
       return renderToStaticMarkup(createElement(QueryClientProvider, {client}, createElement(LyricsView, {chapters, fullscreenRequested, setVideoFullscreen() {}, onOpenSleepTimer() {}, onClose() {}, onFavorite() {}, favoritePending: false, onOpenCollection() {}})))
@@ -329,7 +329,7 @@ async function fullscreenFixture(platform, captions) {
   localStorage.setItem('lyrics-media-mode', 'video')
   const fixture = globalThis.mediaLayout
   fixture.compact = platform === 'phone'
-  fixture.state = {current: playbackTrack(1), status: 'paused', durationSeconds: 240, progressSeconds: 0, repeatMode: 'all'}
+  fixture.state = {current: playbackTrack(1), status: 'paused', durationSeconds: 240, sleep: {deadline: 0, afterTrack: false}, progressSeconds: 0, repeatMode: 'all'}
   fixture.captions = captions
   fixture.state.seek = seconds => {
     fixture.state = {...fixture.state, progressSeconds: seconds}

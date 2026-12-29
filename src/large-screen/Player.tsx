@@ -8,6 +8,7 @@ import type {PlaybackChapter} from '../domain/playbackChapters'
 import {useOverlayDismiss} from '../shared/useOverlayDismiss'
 import {PlayingVideoReplacement} from '../features/library/PlayingVideoReplacement'
 import {useSourceTitleMetadata} from '../features/player/useSourceTitleMetadata'
+import {SleepStatus} from '../features/player/SleepStatus'
 import {trackSubtitle} from '../domain/sourceTitle'
 import {accountKeyAt} from '../services/queryKeys'
 import {createPortal} from 'react-dom'
@@ -465,7 +466,10 @@ export function LargePlayer({
   const headerHeading = (
     <div className="large-player-heading">
       <h1 title={title}>{title}</h1>
-      <p>{chapters.song?.artist ?? trackSubtitle(current)}</p>
+      <p>
+        <SleepStatus />
+        {chapters.song?.artist ?? trackSubtitle(current)}
+      </p>
     </div>
   )
   const replaceVideoButton =
@@ -657,7 +661,7 @@ export function LargePlayer({
           params={activeLargeSurface.params}
           appearance={activeLargeSurface.appearance}
           override={activeLargeSurface.override}
-          slots={builtinPage ? largeSlots : {lyrics: largeSlots.lyrics}}
+          slots={builtinPage ? largeSlots : {lyrics: largeSlots.lyrics, playbackStatus: <SleepStatus inline />}}
           nodeClasses={builtinPage ? largeNodeClasses : undefined}
           preserveOptionRegions={preserveVideoRegions}
           callbacks={layoutCallbacks}

@@ -622,6 +622,7 @@ test('presentation swaps stay isolated from lyric loading, persistence, audio an
   const makeState = (overrides = {}) => ({
     current: track,
     status: 'paused',
+    sleep: {deadline: 0, afterTrack: false},
     progressSeconds: 1.5,
     durationSeconds: 240,
     rate: 1,

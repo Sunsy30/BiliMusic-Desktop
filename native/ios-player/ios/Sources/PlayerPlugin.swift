@@ -169,6 +169,7 @@ class PlayerPlugin: Plugin {
     private var sleepDeadline: Double = 0
     private var sleepDuration: Double = 0
     private var sleepExpired = false
+    private var sleepAfterTrack = false
     private var listeningAt = ProcessInfo.processInfo.systemUptime
     private var listeningActive = false
     private var listeningID: String?
@@ -789,23 +790,8 @@ class PlayerPlugin: Plugin {
                     savePosition(force: true)
                 }
             case "stop": stop()
-            case "sleepStart":
-                guard state.id != nil, let seconds = args.value,
-                      (60 ... 10800).contains(seconds)
-                else { invoke.reject("请先开始播放并选择定时时长")
-                    return
-                }
-                scheduleSleep(seconds)
-            case "sleepCancel": clearSleep()
-                publish()
-            case "sleepDismiss": sleepExpired = false
-                publish()
-            case "sleepRepeat":
-                guard sleepExpired, sleepDuration > 0 else { invoke.resolve()
-                    return
-                }
-                scheduleSleep(sleepDuration)
-                resume()
+            case "sleepAfterTrack", "sleepTrackEnded", "sleepStart", "sleepCancel", "sleepDismiss", "sleepRepeat":
+                return controlSleep(args, invoke)
             case "next": advance(1)
             case "previous": advance(-1)
             case "pause": pause()
@@ -1244,6 +1230,7 @@ class PlayerPlugin: Plugin {
         sleepEndsAt = 0
         sleepDeadline = 0
         sleepDuration = 0
+        sleepAfterTrack = false
         sleepExpired = false
     }
 
@@ -1383,7 +1370,7 @@ class PlayerPlugin: Plugin {
                 try activate()
             }
             let position = player.currentTime().seconds
-            if state.duration > 0, position.isFinite, position >= state.duration - 0.25 {
+            if didFinishTrack || (state.duration > 0 && position.isFinite && position >= state.duration - 0.25) {
                 seek(0)
             }
             desiredPlaying = true
@@ -1802,6 +1789,7 @@ class PlayerPlugin: Plugin {
         state.sleepDeadline = sleepDeadline
         state.sleepDuration = sleepDuration
         state.sleepExpired = sleepExpired
+        state.sleepAfterTrack = sleepAfterTrack
         accountListening()
         // Deliver playback state before scheduling the system media presentation.
         // Transport commands must not await lock-screen / Dynamic Island updates.
@@ -1927,15 +1915,20 @@ class PlayerPlugin: Plugin {
             return
         }
         recoverDuckingIfNeeded()
+        if ended {
+            didFinishTrack = true
+            savePosition(force: true, completed: true)
+            if sleepAfterTrack {
+                clearSleep()
+                pause()
+                return
+            }
+        }
         guard direction < 0 || !tracks.isEmpty else { pause()
             return
         }
         let current = queueKey(state.id)
         let index = tracks.firstIndex { $0.queueKey == current } ?? -1
-        if ended {
-            didFinishTrack = true
-            savePosition(force: true, completed: true)
-        }
         if ended, repeatMode == "one", let track = tracks.first(where: { $0.queueKey == current }) {
             resolve(track, restart: true)
             return
@@ -2408,6 +2401,35 @@ class PlayerPlugin: Plugin {
 }
 
 private extension PlayerPlugin {
+    func controlSleep(_ args: ControlArgs, _ invoke: Invoke) {
+        switch args.action {
+        case "sleepAfterTrack":
+            clearSleep()
+            sleepAfterTrack = true
+            publish()
+        case "sleepTrackEnded":
+            if sleepAfterTrack, args.id == state.id, args.session == "\(engineInstanceId):\(listeningSession)" {
+                advance(1, ended: true)
+            }
+        case "sleepStart":
+            guard state.id != nil, let seconds = args.value, (60 ... 10800).contains(seconds)
+            else { invoke.reject("请先开始播放并选择定时时长")
+                return
+            }
+            scheduleSleep(seconds)
+        case "sleepCancel": clearSleep()
+            publish()
+        case "sleepDismiss": sleepExpired = false
+            publish()
+        default:
+            if sleepExpired, sleepDuration > 0 {
+                scheduleSleep(sleepDuration)
+                resume()
+            }
+        }
+        invoke.resolve()
+    }
+
     func pauseFromSystem() {
         // A one-shot command, never retained by snapshot() or interruption handling.
         publishSequence += 1

@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
-import {AlertCircle, ArrowLeft, BookmarkPlus, Captions, Check, ChevronDown, ChevronRight, Clock3, Download, Heart, Info, ListMusic, MessageCircle, MoreHorizontal, Pause, Pencil, Play, Plus, Repeat2, RotateCcw, Share, SkipBack, SkipForward} from '../../shared/icons'
+import {Timer, AlertCircle, ArrowLeft, BookmarkPlus, Captions, Check, ChevronDown, ChevronRight, Clock3, Download, Heart, Info, ListMusic, MessageCircle, MoreHorizontal, Pause, Pencil, Play, Plus, Repeat2, RotateCcw, Share, SkipBack, SkipForward} from '../../shared/icons'
 import {buttonActionLabel, type AssignButtonActionResult, type ButtonActionGroup, type ButtonActionId, type ButtonCatalogEntry, type ButtonPositionGroup, type ResolvedButtonBindings, type ResolvedButtonPosition, type VisualCompositionState} from '../visual/index'
 
 const ACTION_GROUP_ORDER: readonly ButtonActionGroup[] = ['navigation', 'playback', 'library', 'lyrics', 'tools']
@@ -38,6 +38,8 @@ export function ButtonActionIcon({action, size = 16}: Readonly<{action: ButtonAc
       return <Share size={size} aria-hidden="true" />
     case 'lyricsEdit':
       return <Pencil size={size} aria-hidden="true" />
+    case 'sleepTimer':
+      return <Timer size={size} aria-hidden="true" />
     case 'lyricsBias':
       return <Clock3 size={size} aria-hidden="true" />
     default:

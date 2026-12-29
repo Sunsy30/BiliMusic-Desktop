@@ -326,6 +326,30 @@ describe('R42 real built-in page tree and typed host slots', () => {
     }
   })
 
+  test('timer status follows the visible layout once and restores the brand without changing the seek target', () => {
+    playerFixture.reset()
+    const nodes = [
+      {type: 'region', id: 'player.top', accept: 'title'},
+      {type: 'region', id: 'player.title', accept: 'title'},
+      {type: 'region', id: 'player.progress', accept: 'progress'}
+    ]
+    for (const preview of [true, false]) {
+      for (const [index, node] of nodes.entries()) {
+        const layout = customLayout({type: 'column', children: nodes.slice(index)})
+        const tree = (active: boolean) => <VisualLayoutView layout={layout} layoutRef="builtin/player@1" surface="player" params={{}} slots={{top: <strong>BiliMusic</strong>, playbackStatus: active ? <span data-testid="timer">15:00</span> : null}} preview={preview} previewWidth={390} />
+        const view = render(tree(true))
+        expect(view.getByTestId('timer').closest('[data-region]')?.getAttribute('data-region')).toBe(node.id)
+        const seek = view.container.querySelector('[data-region="player.progress"] input')
+        expect(seek).not.toBeNull()
+        view.rerender(tree(false))
+        expect(view.queryByTestId('timer')).toBeNull()
+        if (index === 0) expect(view.getByText('BiliMusic')).toBeTruthy()
+        expect(view.container.querySelector('[data-region="player.progress"] input')).toBe(seek)
+        view.unmount()
+      }
+    }
+  })
+
   test('explicit host and built-in volume bindings stay available in player, lyrics and compact templates', async () => {
     const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}
     for (const surface of ['player', 'lyrics', 'compact-player'] as const) {
@@ -792,7 +816,7 @@ describe('R42 real built-in page tree and typed host slots', () => {
     expect(app).toContain('isBuiltinLayoutSurface')
     expect(app).toContain('renderPlayerLayout')
     expect(app).not.toContain('hostOverlay')
-    expect(app).toContain('slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}')
+    expect(app).toContain('slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu, playbackStatus: lyricSlots.playbackStatus}')
     expect(app).toContain('chapters={chapters.items}')
     expect(app).not.toContain('fromPlugin')
     expect(app).not.toContain('isBuiltinSurface(')

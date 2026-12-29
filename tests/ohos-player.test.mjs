@@ -1359,6 +1359,41 @@ test('Harmony repeat-one creates a new logical session and account replacement c
   }
 })
 
+test('Harmony pauses once at completion ahead of native repeat and ignores stale trims', async () => {
+  const h = setup()
+  try {
+    await h.command('queue', mirror(nativeTracks, 'one'))
+    await h.command('play', {...nativeTracks[0], url: 'http://127.0.0.1:1234/A'})
+    await h.command('control', {action: 'sleepAfterTrack'})
+    await h.command('control', {action: 'sleepTrackEnded', id: nativeTracks[0].id, session: 'stale'})
+    assert.equal(h.events.at(-1).sleepAfterTrack, true)
+    h.player.emit('completed')
+    await drain()
+    assert.equal(h.events.at(-1).status, 'paused')
+    assert.equal(h.events.at(-1).sleepAfterTrack, false)
+    assert.equal(h.mock.resolveRequests.length, 0)
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('Harmony resumes from the start after sleep at a trimmed ending', async () => {
+  const h = setup()
+  try {
+    await h.command('queue', mirror(nativeTracks, 'one'))
+    await h.command('play', {...nativeTracks[0], url: 'http://127.0.0.1:1234/A'})
+    await h.command('control', {action: 'sleepAfterTrack'})
+    const state = h.events.at(-1)
+    h.player.currentTime = 170_000
+    await h.command('control', {action: 'sleepTrackEnded', id: state.id, session: `${state.engineInstanceId}:${state.sessionId}`})
+    assert.equal(h.events.at(-1).status, 'paused')
+    await h.command('control', {action: 'resume-user'})
+    assert.equal(h.player.currentTime, 0)
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
 test('Harmony sleep expiry and stop fence pending native resolution before late replies', async t => {
   t.mock.timers.enable({apis: ['setInterval', 'setTimeout']})
   const h = setup(),

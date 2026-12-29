@@ -191,6 +191,7 @@ describe('m16 buttonBindingsModel catalog, aliases and validation', () => {
     expect(normalizeButtonActionId('display.toggle')).toBe('lyrics')
     expect(normalizeButtonActionId('player.playPause')).toBe('playPause')
     expect(normalizeButtonActionId('addToPlaylist')).toBe('playlist')
+    expect(normalizeButtonActionId('sleepTimer')).toBe('sleepTimer')
     expect(normalizeButtonActionId('lyricBias')).toBe('lyricsBias')
 
     expect(normalizeButtonActionId('')).toBeUndefined()
@@ -224,6 +225,7 @@ describe('m16 buttonBindingsModel catalog, aliases and validation', () => {
     expect(getButtonActionSpec('pageMenu')?.id).toBe('more')
     expect(buttonActionLabel(null)).toBe('空白')
     expect(buttonActionLabel('favorite')).toBe('喜欢')
+    expect(isButtonExtraAction('sleepTimer')).toBe(true)
     expect(isButtonExtraAction('comments')).toBe(true)
     expect(isButtonExtraAction('favorite')).toBe(false)
     expect(BUTTON_EXTRA_ACTION_IDS).toContain('download')
@@ -587,7 +589,7 @@ describe('m16 real plugin layouts (dream & pocket) and surface support', () => {
       expect(states.comments?.disabled).toBe(true)
       expect(states.playlist?.disabled).toBe(false)
 
-      // Preview/editor capability snapshot exposes all 6 extra actions while keeping temporary failures disabled (not dropped).
+      // Preview/editor capability snapshot exposes all extra actions while keeping temporary failures disabled (not dropped).
       const previewCaps = deriveHostButtonCapabilities(surface, undefined, {hasTrack: true, preview: true})
       for (const action of BUTTON_EXTRA_ACTION_IDS) {
         expect(previewCaps.supported).toContain(action)

@@ -1,5 +1,5 @@
 import type {ReactNode} from 'react'
-import {Download, FolderPlus, MessageCircle, MoreHorizontal, Plus, RefreshCw, Share, SlidersHorizontal} from '../../shared/icons'
+import {Timer, Download, FolderPlus, MessageCircle, MoreHorizontal, Plus, RefreshCw, Share, SlidersHorizontal} from '../../shared/icons'
 import {VisualHostControl} from '../player/VisualHostControl'
 import type {VisualHostCallbacks} from './controlRegistry'
 import {buttonActionHostControlId, buttonActionLabel, isButtonExtraAction, type ButtonActionId, type ButtonExtraActionId} from './buttonBindingsModel'
@@ -47,6 +47,7 @@ function buttonPositionDataAttributes(position: ResolvedButtonPosition, options:
 }
 
 function ExtraActionIcon({action}: Readonly<{action: ButtonExtraActionId}>) {
+  if (action === 'sleepTimer') return <Timer size={18} aria-hidden="true" />
   if (action === 'comments') return <MessageCircle size={18} aria-hidden="true" />
   if (action === 'playlist') return <FolderPlus size={18} aria-hidden="true" />
   if (action === 'download') return <Download size={18} aria-hidden="true" />
