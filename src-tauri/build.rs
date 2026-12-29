@@ -28,6 +28,12 @@ fn javascript_modules() {
 }
 fn main() {
     javascript_modules();
+    // The scaled decoder must fit the existing APK size gate. Both Android
+    // editions require API 26. Use the API 23 packed relocation format, not
+    // RELR (API 28+), and leave all other target/link types untouched.
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--pack-dyn-relocs=android");
+    }
     println!("cargo:rerun-if-env-changed=BILIMUSIC_BUILD_NUMBER");
     println!("cargo:rerun-if-env-changed=TAURI_BILIMUSIC_BUILD_NUMBER");
     let build = std::env::var("TAURI_BILIMUSIC_BUILD_NUMBER")

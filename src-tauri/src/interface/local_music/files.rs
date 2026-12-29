@@ -79,6 +79,24 @@ pub(super) fn lyrics(path: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+// Decode baseline RGB JPEG at the nearest supported DCT scale. Unusual
+// colour spaces, progressive scans and unsupported files keep image's decoder.
+fn scaled_jpeg(bytes: &[u8]) -> Option<image::DynamicImage> {
+    use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
+    let mut decoder = Decoder::new(Cursor::new(bytes));
+    decoder.set_max_decoding_buffer_size(64 * 1024 * 1024);
+    decoder.read_info().ok()?;
+    let info = decoder.info()?;
+    if info.pixel_format != PixelFormat::RGB24
+        || info.coding_process != CodingProcess::DctSequential
+    {
+        return None;
+    }
+    let (w, h) = decoder.scale(512, 512).ok()?;
+    let rgb = image::RgbImage::from_raw(w.into(), h.into(), decoder.decode().ok()?)?;
+    Some(image::DynamicImage::ImageRgb8(rgb))
+}
+
 fn thumbnail(bytes: &[u8]) -> Option<String> {
     if bytes.len() > MAX_COVER {
         return None;
@@ -91,7 +109,48 @@ fn thumbnail(bytes: &[u8]) -> Option<String> {
     limits.max_image_height = Some(6000);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    let decoded = reader.decode().ok()?;
+    use image::ImageDecoder;
+    let jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
+    let mut decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    let raw = decoder.total_bytes();
+    if w == 0 || h == 0 || w > 6000 || h > 6000 || raw > 64 * 1024 * 1024 {
+        return None;
+    }
+    // At most two blocking jobs (local_music_cover). Only serialize two
+    // expensive surfaces. Include source bytes and resize workspace.
+    static LARGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let temporary = raw + bytes.len() as u64 + u64::from(w) * u64::from(h) * 4;
+    let _large = if temporary > 32 * 1024 * 1024 {
+        Some(LARGE.lock().ok()?)
+    } else {
+        None
+    };
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let scaled = if jpeg && w.max(h) >= 1024 {
+        scaled_jpeg(bytes)
+    } else {
+        None
+    };
+    let mut decoded = match scaled {
+        Some(image) => image,
+        None => image::DynamicImage::from_decoder(decoder).ok()?,
+    };
+    decoded.apply_orientation(orientation);
+    if decoded.color().has_alpha() {
+        let mut png = Cursor::new(Vec::new());
+        let size = decoded.width().max(decoded.height()).min(512);
+        decoded
+            .thumbnail(size, size)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .ok()?;
+        return Some(format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(png.into_inner())
+        ));
+    }
     let size = decoded.width().max(decoded.height()).min(512);
     let image = decoded.thumbnail(size, size).to_rgb8();
     let mut jpg = Vec::new();
@@ -310,4 +369,45 @@ pub(super) fn inspect(path: &Path, data: &Path, owned: bool) -> Option<Pending> 
         },
         files,
     })
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+    #[test]
+    fn scale_preserves_aspect_colour_alpha_and_input_limits() {
+        for (w, h) in [(2048, 1024), (512, 2048), (1024, 1024)] {
+            let mut jpg = Vec::new();
+            let rgb = image::RgbImage::from_pixel(w, h, image::Rgb([214_u8, 62, 36]));
+            image::codecs::jpeg::JpegEncoder::new(&mut jpg)
+                .encode_image(&rgb)
+                .unwrap();
+            let small = scaled_jpeg(&jpg).unwrap();
+            assert!(small.width().max(small.height()) <= 512);
+            let data = thumbnail(&jpg).unwrap();
+            let thumb =
+                image::load_from_memory(&STANDARD.decode(data.split_once(',').unwrap().1).unwrap())
+                    .unwrap()
+                    .into_rgb8();
+            assert_eq!(thumb.width() * h, thumb.height() * w);
+            assert!(thumb.get_pixel(1, 1)[0].abs_diff(214) < 4);
+        }
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(64, 32, image::Rgba([9_u8, 21, 37, 118]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let data = thumbnail(png.get_ref()).unwrap();
+        let raw = STANDARD
+            .decode(data.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        assert_eq!(
+            image::load_from_memory(&raw)
+                .unwrap()
+                .into_rgba8()
+                .get_pixel(0, 0)[3],
+            118
+        );
+        assert!(thumbnail(b"bad image").is_none());
+        assert!(thumbnail(&vec![0; MAX_COVER + 1]).is_none());
+    }
 }

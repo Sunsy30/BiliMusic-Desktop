@@ -466,3 +466,37 @@ test('document exit detaches active and pending subscriptions once, preserving t
   second()
   assert.equal(globalThis.__webMemory.stopped, 2)
 })
+
+test('pending decode is reserved once and revoked even if decode ignores cancellation', async () => {
+  const before = used('decoded')
+  const scope = new AbortController()
+  let complete
+  let disposed = 0
+  const queue = module.createArtworkQueue(
+    () =>
+      new Promise(resolve => {
+        complete = resolve
+      })
+  )
+  const item = {visible: true, accept: () => assert.fail('stale decode'), failure: () => assert.fail('revoked consumer')}
+  const source = {...artworkSource(scope, 'pending'), read: async () => new Blob(['test'])}
+  const stop = queue.subscribe(source, item)
+  queue.subscribe(source, {...item})
+  await tick()
+  assert.equal(used('decoded') - before, 512 * 512 * 4 + 4)
+  stop()
+  assert.equal(queue.stats().active, 1)
+  scope.abort()
+  assert.equal(used('decoded'), before)
+  assert.equal(queue.stats().active, 0)
+  complete({
+    url: 'late',
+    cost: 42,
+    dispose() {
+      disposed++
+    }
+  })
+  await tick()
+  assert.equal(disposed, 1)
+  assert.equal(used('decoded'), before)
+})

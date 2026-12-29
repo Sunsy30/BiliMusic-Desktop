@@ -196,7 +196,7 @@ export function FollowingImport({busy, onBusyChange, onDone, onLogin, manualPagi
                       })
                     }
                   >
-                    <Artwork src={up.face} className="import-following-artwork" fallback={<UserRound size={20} />} />
+                    <Artwork variant="thumbnail" src={up.face} className="import-following-artwork" fallback={<UserRound size={20} />} />
                     <span>
                       <strong>{up.uname}</strong>
                       {up.sign && <small className="import-following-sign">{up.sign}</small>}

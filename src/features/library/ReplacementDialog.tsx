@@ -250,7 +250,7 @@ export function ReplacementSearch(props: SearchProps) {
   return (
     <div className="import-match-content">
       <div className="import-match-origin">
-        {selection?.cover ?? <Artwork src={song.coverUrl} fallback={<Music2 />} />}
+        {selection?.cover ?? <Artwork variant="thumbnail" src={song.coverUrl} fallback={<Music2 />} />}
         <div>
           <strong>{song.title}</strong>
           <span>
@@ -321,7 +321,7 @@ export function ReplacementSearch(props: SearchProps) {
                 aria-label={item.durationSeconds > 0 ? `试听 ${item.title}，时长 ${formatDuration(item.durationSeconds)}` : `试听 ${item.title}`}
                 onClick={() => !locked && void resolve(item, true)}
               >
-                <Artwork src={item.coverUrl} adaptAspect />
+                <Artwork variant="thumbnail" src={item.coverUrl} adaptAspect />
                 {item.durationSeconds > 0 && <span className="video-result-duration">{formatDuration(item.durationSeconds)}</span>}
                 <span className="import-match-cover-overlay">
                   <Play size={18} fill="currentColor" />

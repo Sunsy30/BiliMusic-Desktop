@@ -12,7 +12,7 @@ export type ArtworkSource = {
   read: (signal: AbortSignal) => Promise<Blob>
 }
 type Subscriber = {visible: boolean; accept: (url: string, release: ReleaseArtwork) => void; failure: () => void}
-type Job = {key: string; source: ArtworkSource; subscribers: Set<Subscriber>; controller: AbortController; running: boolean}
+type Job = {key: string; source: ArtworkSource; subscribers: Set<Subscriber>; controller: AbortController; running: boolean; revoke: () => void; reservation?: ReturnType<ReturnType<typeof createArtworkCache>['reserve']>}
 async function decode(blob: Blob, signal: AbortSignal): Promise<Decoded> {
   const url = URL.createObjectURL(blob)
   const image = new Image()
@@ -52,6 +52,30 @@ export function createArtworkQueue(decodeImage = decode) {
   const jobs = new Map<string, Job>()
   const counts = new Map<string, number>()
   const cache = createArtworkCache()
+  // A waiter keeps its existing read slot and pays for the Blob. Only a
+  // pending decode can turn a provisional upper bound into a smaller cost.
+  const decoding = new Set<Job>()
+  const waiting = new Set<() => void>()
+  function waitForCorrection(signal: AbortSignal, remaining: number) {
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(expire, remaining)
+      function clear() {
+        clearTimeout(timer)
+        waiting.delete(wake)
+        signal.removeEventListener('abort', expire)
+      }
+      function wake() {
+        clear()
+        resolve()
+      }
+      function expire() {
+        clear()
+        reject(new Error('artwork reservation interrupted'))
+      }
+      waiting.add(wake)
+      signal.addEventListener('abort', expire, {once: true})
+    })
+  }
   let scheduled = false,
     active = 0,
     hits = 0,
@@ -106,9 +130,25 @@ export function createArtworkQueue(decodeImage = decode) {
       check(job)
       const blob = await source.read(controller.signal)
       check(job)
+      // Rust validates the header against these maximum sides before
+      // returning any bytes. Account for the Blob and one decoded surface.
+      const side = source.size === 'preview' ? 640 : 512
+      const bytes = blob.size ?? 0
+      job.reservation = cache.reserve(source, bytes)
+      const deadline = performance.now() + 2000
+      for (;;) {
+        const blocked = job.reservation.adjust(bytes + 4 * side * side)
+        if (!blocked) break
+        const remaining = deadline - performance.now()
+        if (remaining <= 0 || ![...decoding].some(other => blocked === 'host' || other.source.instance === source.instance)) throw new Error('artwork memory limit')
+        await waitForCorrection(controller.signal, remaining)
+        check(job)
+      }
+      decoding.add(job)
       image = await decodeImage(blob, controller.signal)
       check(job)
-      const entry = cache.store(source, image)
+      const entry = cache.store(source, image, job.reservation)
+      job.reservation = undefined
       image = undefined
       for (const subscriber of job.subscribers) subscriber.accept(entry.image.url, cache.borrow(entry))
     } catch {
@@ -123,6 +163,9 @@ export function createArtworkQueue(decodeImage = decode) {
   function finish(job: Job) {
     if (jobs.get(job.key) !== job) return
     jobs.delete(job.key)
+    job.source.signal.removeEventListener('abort', job.revoke)
+    job.reservation?.release()
+    if (decoding.delete(job)) for (const wake of waiting) wake()
     if (!job.running) return
     active--
     const plugin = job.source.plugin
@@ -132,11 +175,29 @@ export function createArtworkQueue(decodeImage = decode) {
     schedule()
   }
   function subscribe(source: ArtworkSource, item: Subscriber) {
+    if (source.signal.aborted) {
+      item.failure()
+      return () => undefined
+    }
     if (reuse(source, item)) return () => undefined
     const key = artworkKey(source)
     let job = jobs.get(key)
     if (!job) {
-      job = {key, source, controller: new AbortController(), subscribers: new Set(), running: false}
+      job = {
+        key,
+        source,
+        controller: new AbortController(),
+        subscribers: new Set(),
+        running: false,
+        revoke() {
+          aborted++
+          finish(this)
+          this.controller.abort()
+          this.subscribers.clear()
+        }
+      }
+      job.revoke = job.revoke.bind(job)
+      source.signal.addEventListener('abort', job.revoke, {once: true})
       jobs.set(key, job)
     } else merged++
     job.subscribers.add(item)
@@ -144,9 +205,7 @@ export function createArtworkQueue(decodeImage = decode) {
     return () => {
       job.subscribers.delete(item)
       if (job.subscribers.size || jobs.get(key) !== job) return
-      aborted++
-      finish(job)
-      job.controller.abort()
+      job.revoke()
     }
   }
   return {subscribe, reuse, trim: cache.trim, has: (source: ArtworkSource) => !!cache.lookup(source), stats: () => ({active, waiting: [...jobs.values()].filter(x => !x.running).length, ...cache.stats(), hits, merged, aborted})}
