@@ -249,6 +249,7 @@ class PlayerPlugin(
     ) {
         activity.runOnUiThread {
             try {
+                if (activity.isFinishing || activity.isDestroyed) throw IllegalStateException("无法打开系统文件夹选择器")
                 localBackupStorage.launchPicker(export) { startActivityForResult(invoke, it, callback) }
             } catch (error: IllegalStateException) {
                 invoke.reject(error.message ?: "无法打开系统文件夹选择器")
@@ -281,21 +282,26 @@ class PlayerPlugin(
         result: ActivityResult,
         operation: (DocumentFile) -> JSObject,
     ) {
-        val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+        if (result.resultCode == Activity.RESULT_CANCELED) {
             invoke.resolve(JSObject().put("cancelled", true))
             return
         }
-        downloadWorker.execute {
-            try {
-                val directory = DocumentFile.fromTreeUri(activity, uri)
-                check(directory != null && directory.isDirectory) { "无法访问选中的文件夹" }
-                invoke.resolve(operation(directory))
-            } catch (error: IllegalStateException) {
-                invoke.reject(error.message ?: "无法使用选中的文件夹")
-            } catch (_: Exception) {
-                invoke.reject("无法读写备份，请检查文件夹权限和文件格式")
+        try {
+            downloadWorker.execute {
+                try {
+                    check(result.resultCode == Activity.RESULT_OK) { "文件夹选择失败，请重新选择" }
+                    val uri = requireNotNull(result.data).selectedDirectoryUri()
+                    val directory = DocumentFile.fromTreeUri(activity, uri)
+                    check(directory != null && directory.isDirectory) { "无法访问选中的文件夹" }
+                    invoke.resolve(operation(directory))
+                } catch (error: IllegalStateException) {
+                    invoke.reject(error.message ?: "无法使用选中的文件夹")
+                } catch (_: Exception) {
+                    invoke.reject("无法读写备份，请检查文件夹权限和文件格式")
+                }
             }
+        } catch (_: Exception) {
+            invoke.reject("无法处理选择结果，请重新选择文件夹")
         }
     }
 

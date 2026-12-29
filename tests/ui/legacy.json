@@ -1459,7 +1459,6 @@
   ["src/styles/playlist-import.css","safe-area-owner","@media (max-width:680px) > .import-footer","padding","12px 16px calc(12px + var(--safe-area-bottom,var(--native-safe-bottom,env(safe-area-inset-bottom,0px))))","存量系统边距，迁入公共视口"],
   ["src/styles/queue.css","layer",".queue-tree [data-queue-drop]::after","z-index","3","存量组件内部和浮层堆叠"],
   ["src/styles/queue.css","layer",".queue-tree .queue-entry[data-queue-dragging]","z-index","2","存量组件内部和浮层堆叠"],
-  ["src/styles/queue.css","layer",".queue-switch-notice","z-index","10","存量组件内部和浮层堆叠"],
   ["src/styles/queue.css","layer",".queue-resize-handle","z-index","2","存量组件内部和浮层堆叠"],
   ["src/styles/recommendations.css","theme-color",".recommendation-primary","color","#10151a","存量配色，改动时迁入语义色"],
   ["src/styles/recommendations.css","theme-color",":root[data-theme=\"light\"] .recommendation-connect .recommendation-primary","color","#fff","存量配色，改动时迁入语义色"],

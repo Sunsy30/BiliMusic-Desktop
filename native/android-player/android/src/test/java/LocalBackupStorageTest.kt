@@ -1,6 +1,7 @@
 package app.bilimusic.player
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -48,6 +49,19 @@ class LocalBackupStorageTest {
         ShadowContentResolver.registerProviderInternal("test.backup", provider)
         tree = requireNotNull(DocumentFile.fromTreeUri(app, Uri.parse("content://test.backup/tree/root")))
         storage = LocalBackupStorage(app.contentResolver)
+    }
+
+    @Test fun acceptsOneGrantedTreeButRejectsAmbiguousOrInvalidBackupSelections() {
+        val uri = Uri.parse("content://test.backup/tree/root")
+        val clip = ClipData.newRawUri("backup", uri)
+        val intent = Intent().apply { clipData = clip }
+        assertEquals(uri, intent.selectedDirectoryUri())
+        clip.addItem(ClipData.Item(uri))
+        assertThrows(IllegalArgumentException::class.java) { intent.selectedDirectoryUri() }
+        assertThrows(IllegalArgumentException::class.java) { Intent().selectedDirectoryUri() }
+        assertThrows(IllegalArgumentException::class.java) { Intent().setData(Uri.parse("file:///tree/root")).selectedDirectoryUri() }
+        val file = Intent().setData(Uri.parse("content://test.backup/document/file"))
+        assertThrows(IllegalArgumentException::class.java) { file.selectedDirectoryUri() }
     }
 
     @Test fun exportsAndReadsBackupThroughSelectedDocumentTree() {

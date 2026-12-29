@@ -1,4 +1,4 @@
-import {PanelTransition} from '../shared/PanelTransition'
+import {QueueSwitchNotice} from '../features/player/QueueSwitchNotice'
 import {playbackClick} from '../shared/playbackClick'
 import {useModalFocus} from '../shared/useModalFocus'
 import {OverlayRoot} from '../shared/Frames'
@@ -63,7 +63,7 @@ import {currentDisplayVersion} from '../shared/version'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {UserRound, X, ArrowLeft, ArrowDownUp, Check, ChevronDown, ChevronRight, Heart, Home, Library, ListFilter, ListMusic, ListPlus, LoaderCircle, Trash2, Pause, Play, Plus, Search, SkipBack, SkipForward, Sparkles, Waves, Sun, Moon} from '../shared/icons'
 import {startPlaybackOnLaunch, updatePlaybackFavorites, usePlayerStore} from '../features/player/playerStore'
-import {clearPlaybackError, closeQueuePanel, dismissQueueFeedback, getPlayerReadonlyState, openQueuePanel} from '../features/player/playerShell'
+import {clearPlaybackError, closeQueuePanel, getPlayerReadonlyState, openQueuePanel} from '../features/player/playerShell'
 import {installWindowShortcuts} from './windowShortcuts'
 import {connectMediaSession} from '../features/player/mediaSession'
 import {SearchView} from '../features/search/SearchView'
@@ -646,17 +646,6 @@ export function App() {
     if (!queueOpen || queue.length < 2) setQueueSorting(false)
   }, [queueOpen, queue.length])
   const queueSource = usePlayerStore(state => state.queueSource)
-  const queueFeedback = usePlayerStore(state => state.queueFeedback)
-  const queueFeedbackSerial = queueFeedback?.serial
-  useEffect(() => {
-    if (queueFeedbackSerial === undefined) return
-    if (!lyricsOpen || miniMode) {
-      dismissQueueFeedback(queueFeedbackSerial)
-      return
-    }
-    const timer = window.setTimeout(() => dismissQueueFeedback(queueFeedbackSerial), 2400)
-    return () => window.clearTimeout(timer)
-  }, [queueFeedbackSerial, lyricsOpen, miniMode])
   const queueReversed = usePlayerStore(state => state.queueReversed)
   const reverseQueue = usePlayerStore(state => state.reverseQueue)
   const toggle = usePlayerStore(state => state.toggle)
@@ -1095,19 +1084,7 @@ export function App() {
 
   const builtinDockSlots = (mode: BuiltinDockMode): VisualHostSlots => {
     const phoneChapters = isMobile && !tabletPlayer && chapters.items.length > 0
-    const progress = (
-      <>
-        <PanelTransition>
-          {lyricsOpen && !miniMode && queueFeedback && (
-            <div className="queue-switch-notice" role="status">
-              <ListMusic size={15} />
-              <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
-            </div>
-          )}
-        </PanelTransition>
-        <PlayerProgress chapters={chapters.items} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
-      </>
-    )
+    const progress = <PlayerProgress chapters={chapters.items} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
     const common: VisualHostSlots = {
       mode: <PlaybackModeButton />,
       queue: dockQueueButton(true),
@@ -1173,7 +1150,7 @@ export function App() {
           const dockAttributes = buildLyricsDockAttributes(mode, tabletPlayer)
           const nodeAttributes = {
             ...(presentation?.nodeAttributes ?? {}),
-            'player.dock': {...dockAttributes, inert: queueSheet && queueOpen ? true : undefined},
+            'player.dock': {...dockAttributes, 'data-queue-notice-dock': lyricsOpen || undefined, inert: queueSheet && queueOpen ? true : undefined},
             ...(mode === 'compact' ? {} : {'player.dock_track_group': {'data-dock-track': 'lyrics'}})
           }
           const preserveOptionRegions = presentation?.videoActive ? ['player.cover'] : undefined
@@ -1266,19 +1243,7 @@ export function App() {
       ),
       lyrics_toggle: null,
       queue: dockQueueButton(attachQueueRef),
-      progress: (
-        <>
-          <PanelTransition>
-            {detailDock && !miniMode && queueFeedback && (
-              <div className="queue-switch-notice" role="status">
-                <ListMusic size={15} />
-                <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
-              </div>
-            )}
-          </PanelTransition>
-          <PlayerProgress chapters={detailDock ? chapters.items : undefined} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
-        </>
-      ),
+      progress: <PlayerProgress chapters={detailDock ? chapters.items : undefined} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />,
       toolbar: isMobile ? <div id="lyrics-dock-actions" className="lyrics-dock-actions" inert={wideTabletDock && !lyricsOpen} /> : undefined,
       volume: <DockVolume />,
       commands: !isMobile && current ? <ExtensionCommands placement="player.toolbar" getSelection={() => ({tracks: [current]})} /> : undefined
@@ -1355,6 +1320,7 @@ export function App() {
       {desktopChrome && !miniMode && <DesktopTitleBar />}
       <ExtensionTools />
       <PluginPermissionDialog />
+      <QueueSwitchNotice playerOpen={lyricsOpen} hidden={miniMode} />
       <div hidden={miniMode} className={`app-shell ${queueOpen ? 'queue-visible' : ''} ${desktopLyrics ? 'desktop-lyrics-present' : immersivePresent && !compactPlayer ? 'lyrics-immersive frame-browser' : ''}`}>
         <ThemeBackdrop cover={currentCover} />
         {isMobile && <DockGlass />}
