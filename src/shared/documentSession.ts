@@ -14,3 +14,10 @@ export async function documentSession(): Promise<string | undefined> {
     window.addEventListener('bm-document-ready', finish)
   })
 }
+
+// A replacement document may subscribe to the current projection. Startup-only
+// side effects must fail closed if the native generation is unavailable.
+export async function firstHostDocument() {
+  const id = await documentSession().catch(() => undefined)
+  return !!id && id === (globalThis as HostWindow & {__BM_FIRST_DOCUMENT__?: string}).__BM_FIRST_DOCUMENT__
+}

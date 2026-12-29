@@ -1,3 +1,5 @@
+import {firstHostDocument} from '../shared/documentSession'
+import {isIOS} from './platform'
 import {accountQueryKey} from './queryKeys'
 import {usePlaylistImport} from './playlistImport'
 import {invoke} from '@tauri-apps/api/core'
@@ -69,7 +71,13 @@ export function startBackgroundSync(client: QueryClient, onLibrary: (outcome: Sy
   window.addEventListener('online', online)
   document.addEventListener('visibilitychange', foreground)
   // A new app session retries a prior conflict/auth block once, preserving backoff and rate limits.
-  void run('configured')
+  if (isIOS) {
+    const epoch = accountEpoch()
+    void firstHostDocument().then(first => {
+      if (stopped || switching || epoch !== accountEpoch()) return undefined
+      return run(first ? 'configured' : 'foreground')
+    })
+  } else void run('configured')
   return () => {
     stopped = true
     window.clearInterval(interval)

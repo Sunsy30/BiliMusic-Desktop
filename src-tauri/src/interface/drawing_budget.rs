@@ -308,6 +308,13 @@ pub(crate) fn page_event(
         matches!(event, tauri::webview::PageLoadEvent::Finished),
     );
     if let Some(id) = session {
+        #[cfg(target_os = "ios")]
+        if label == "main" {
+            static FIRST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            if FIRST.get_or_init(|| id.clone()) == &id {
+                let _ = view.eval(format!("window.__BM_FIRST_DOCUMENT__='{id}'"));
+            }
+        }
         // IDs contain only the native generation and a UUID.
         let _ = view.eval(include_str!("drawing_document.js").replace("__BM_SESSION_ID__", &id));
     }

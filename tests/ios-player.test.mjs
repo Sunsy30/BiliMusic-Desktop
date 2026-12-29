@@ -371,3 +371,21 @@ for (const phase of ['hydrate', 'resolve']) {
     assert.equal(engine.queue.entries[0].status, 'pending')
   })
 }
+
+test('iOS content recovery does not auto-resume a paused track with play on launch enabled', async t => {
+  const {usePlayerStore: store, startPlaybackOnLaunch, launchPlaybackPreference} = setup()
+  t.after(() => {
+    delete globalThis.__BM_DOCUMENT__
+    delete globalThis.__BM_FIRST_DOCUMENT__
+  })
+  globalThis.__BM_DOCUMENT__ = 'replacement'
+  globalThis.__BM_FIRST_DOCUMENT__ = 'first'
+  localStorage.getItem = key => (key === launchPlaybackPreference ? 'true' : null)
+  await store.getState().playFromList([track('1')], '1')
+  iosTest.event({id: '1', status: 'paused', position: 12, duration: 120, stopped: false})
+  const before = iosTest.controls.length
+  await startPlaybackOnLaunch()
+  assert.equal(iosTest.plays.length, 1)
+  assert.deepEqual(iosTest.controls.slice(before), [])
+  assert.equal(store.getState().status, 'paused')
+})
