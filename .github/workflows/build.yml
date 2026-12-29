@@ -41,6 +41,7 @@ jobs:
       bundles: ${{ steps.plan.outputs.bundles }}
       windowsTests: ${{ steps.plan.outputs.windowsTests }}
       android: ${{ steps.plan.outputs.android }}
+      armv7: ${{ steps.plan.outputs.armv7 }}
       ios: ${{ steps.plan.outputs.ios }}
       base: ${{ steps.base.outputs.sha }}
     steps:
@@ -77,6 +78,38 @@ jobs:
     needs: scope
     if: needs.scope.outputs.android == 'true'
     uses: ./.github/workflows/android.yml
+  armv7:
+    needs: scope
+    if: needs.scope.outputs.armv7 == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android-armv7-check
+      - name: Select the car build NDK
+        run: |
+          ndk=27.2.12479018
+          if [[ ! -d "$ANDROID_HOME/ndk/$ndk" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk"
+          fi
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      # build.rs embeds Preact and builds the queue matcher with esbuild.
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/android-check-armv7.sh
   ios:
     needs: scope
     if: needs.scope.outputs.ios == 'true'
