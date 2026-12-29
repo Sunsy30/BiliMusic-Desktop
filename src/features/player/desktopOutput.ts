@@ -82,3 +82,10 @@ export const desktopTransport = {
   playMobileAudio: (track: Track, url: string, position: number, volume: number, playing = true, collectionRef?: string, rate = 1, seamless = false, upgradeUrl?: string, automaticResume?: AutomaticResumePolicy, loudnessGainDb = 0, diagnosticId?: string, accountSession?: string, source?: string) =>
     audioCommand({action: 'play', expectedSession: order.latest?.sessionId, track, url, position, volume, playing, collectionRef, rate, seamless, upgradeUrl, automaticResume, loudnessGainDb, diagnosticId, accountSession, source})
 }
+
+export function backgroundScope() {
+  const s = order.latest
+  const document = (window as Window & {__BM_DOCUMENT__?: string}).__BM_DOCUMENT__
+  if (!desktopOutput || !document || s?.awaitingHandoff !== false || !s.id || !s.sessionId || !s.engineInstanceId || s.sourceRevision == null) return
+  return {epoch: accountEpoch(), document, session: s.sessionId, revision: s.sourceRevision, engine: s.engineInstanceId, track: s.id}
+}

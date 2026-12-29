@@ -208,6 +208,25 @@ impl Service {
         }
         Some(json!({"action":if explicit{"resume-user"}else{"resume"}}))
     }
+    fn can_park(&self, request: &Value, document: &str) -> bool {
+        self.confirmed
+            && !self.account.is_empty()
+            && !self.session.is_empty()
+            && self.state["status"] == "playing"
+            && self.may_output("sample")
+            && self.swap.is_none()
+            && self.pending.is_none()
+            && self.upgrade.is_none()
+            && self.authority.as_ref().is_none_or(|a| !a.revoked())
+            && self.queue.complete_for(&self.account, document)
+            && self.queue.row(&self.track).is_some()
+            && self.track["source"]["provider"] == "local"
+            && request["engine"] == self.engine
+            && request["session"] == self.session
+            && request["track"] == self.track["id"]
+            && request["revision"] == self.revision
+    }
+
     fn may_output(&self, action: &str) -> bool {
         !self.paused
             && action != "pause"
@@ -567,6 +586,15 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             }
             return Ok(page);
         }
+        "parkView" => {
+            let document = request["document"].as_str().ok_or("缺少窗口身份")?;
+            return Ok(json!(
+                s.can_park(&request, document)
+                    && app.state::<MediaProxy>().owns_audio_route(&s.url).await
+                    && live(&app, &s.account)
+                    && crate::interface::drawing_budget::document_matches("main", document)
+            ));
+        }
         "snapshot" => {
             return Ok(if s.track.is_null() {
                 json!({"stopped":true})
@@ -661,4 +689,31 @@ fn replay_after_tail_rebuilds_clock_without_another_handoff() {
         assert_eq!(s.resume_request(true).unwrap()["action"], "resume-user");
         assert_eq!(s.seek, 1);
     }
+}
+
+#[tokio::test]
+async fn park_requires_current_owner_complete_mirror_and_consumable_audio() {
+    let mut s = Service {
+        confirmed: true,
+        account: "a".into(),
+        engine: "e".into(),
+        session: "s".into(),
+        state: json!({"status":"playing"}),
+        track: json!({"id":"t","source":{"provider":"local"}}),
+        ..Default::default()
+    };
+    let r = json!({"session":"s","track":"t","engine":"e","revision":0});
+    assert!(!s.can_park(&r, "w"));
+    s.queue.header = json!({"owner":"w","accountSession":"a"});
+    s.queue.rows.push(s.track.clone());
+    assert!(s.can_park(&r, "w"));
+    assert!(!s.can_park(&r, "old"));
+    s.paused = true;
+    assert!(!s.can_park(&r, "w"));
+    s.paused = false;
+    s.timer.expired = true;
+    assert!(!s.can_park(&r, "w"));
+    s.timer.expired = false;
+    s.revision += 1;
+    assert!(!s.can_park(&r, "w"));
 }
