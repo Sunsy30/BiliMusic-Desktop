@@ -1204,7 +1204,7 @@ export const usePlayerStore = create<PlayerState>()(
             const supported = await audioCommand<boolean>({action: 'supports', locals})
             if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
             if (supported !== desktopOutput && !previous.sleep.deadline && !previous.sleep.afterTrack) {
-              if (!supported) await audioCommand({action: 'stop'})
+              if (!supported) await audioCommand({action: 'stop', handoffToWeb: true})
               if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
               nativeOutput = supported
               nativeAutonomousQueue = false
