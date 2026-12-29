@@ -300,7 +300,17 @@ fn write_private_token(path: &Path, token: &str) -> Result<(), TestbedError> {
 }
 
 async fn guard(request: axum::extract::Request, next: Next) -> Response {
-    let headers = request.headers();
+    if let Some(response) = guard_rejection(request.headers()) {
+        return response;
+    }
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn guard_rejection(headers: &HeaderMap) -> Option<Response> {
     for name in [
         "origin",
         "sec-fetch-site",
@@ -308,25 +318,21 @@ async fn guard(request: axum::extract::Request, next: Next) -> Response {
         "sec-fetch-dest",
     ] {
         if headers.contains_key(name) {
-            return error_response(
+            return Some(error_response(
                 StatusCode::FORBIDDEN,
                 "forbidden_origin",
                 "browser-originated requests are not allowed",
-            );
+            ));
         }
     }
     if !host_allowed(headers) {
-        return error_response(
+        return Some(error_response(
             StatusCode::FORBIDDEN,
             "forbidden_request",
             "host is not allowed",
-        );
+        ));
     }
-    let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    None
 }
 
 fn host_allowed(headers: &HeaderMap) -> bool {
@@ -384,55 +390,61 @@ async fn health(State(state): State<Arc<Inner>>) -> Response {
     Json(json!({"ok": true, "contract": CONTRACT})).into_response()
 }
 
+fn authorize_session(state: &Inner, headers: &HeaderMap) -> Result<String, Box<Response>> {
+    let Some(token) = bearer_token(headers) else {
+        return Err(Box::new(error_response(
+            StatusCode::UNAUTHORIZED,
+            "auth_required",
+            "bearer token is required",
+        )));
+    };
+    let token = token.to_owned();
+    let mut auth = lock_auth(state);
+    if auth.stopped || auth.shutting_down {
+        return Err(Box::new(error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "stopped",
+            "control plane is stopped",
+        )));
+    }
+    if auth.active {
+        return Err(Box::new(error_response(
+            StatusCode::CONFLICT,
+            "busy",
+            "a control session is already active",
+        )));
+    }
+    if auth.failed >= MAX_FAILED_AUTH {
+        return Err(Box::new(error_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            "invalid_token",
+            "too many invalid authentication attempts",
+        )));
+    }
+    if !auth
+        .token
+        .as_deref()
+        .is_some_and(|expected| constant_time_eq(expected, &token))
+    {
+        auth.failed = auth.failed.saturating_add(1);
+        return Err(Box::new(error_response(
+            StatusCode::FORBIDDEN,
+            "invalid_token",
+            "invalid control token",
+        )));
+    }
+    Ok(token)
+}
+
 async fn session(
     State(state): State<Arc<Inner>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let Some(token) = bearer_token(&headers) else {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "auth_required",
-            "bearer token is required",
-        );
+    let token = match authorize_session(&state, &headers) {
+        Ok(token) => token,
+        Err(response) => return *response,
     };
-    let token = token.to_owned();
-    {
-        let mut auth = lock_auth(&state);
-        if auth.stopped || auth.shutting_down {
-            return error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "stopped",
-                "control plane is stopped",
-            );
-        }
-        if auth.active {
-            return error_response(
-                StatusCode::CONFLICT,
-                "busy",
-                "a control session is already active",
-            );
-        }
-        if auth.failed >= MAX_FAILED_AUTH {
-            return error_response(
-                StatusCode::TOO_MANY_REQUESTS,
-                "invalid_token",
-                "too many invalid authentication attempts",
-            );
-        }
-        if !auth
-            .token
-            .as_deref()
-            .is_some_and(|expected| constant_time_eq(expected, &token))
-        {
-            auth.failed = auth.failed.saturating_add(1);
-            return error_response(
-                StatusCode::FORBIDDEN,
-                "invalid_token",
-                "invalid control token",
-            );
-        }
-    }
     // One eval result is delivered as a single WebSocket message bounded by
     // the shared runtime frame limit (`FRAME_LIMIT`, 8 MiB) so the control
     // plane never accepts more than the runtime channel can transfer. Larger
@@ -470,9 +482,14 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     difference == 0
 }
 
+fn error_envelope(id: Value, code: &str, message: &str) -> String {
+    json!({"v": 1, "id": id, "error": {"code": code, "message": message}}).to_string()
+}
+
 async fn send_error(socket: &mut WebSocket, id: Value, code: &str, message: &str) {
-    let body = json!({"v": 1, "id": id, "error": {"code": code, "message": message}});
-    let _ = socket.send(Message::Text(body.to_string().into())).await;
+    let _ = socket
+        .send(Message::Text(error_envelope(id, code, message).into()))
+        .await;
 }
 
 fn stop_plane(state: &Inner) {
@@ -526,6 +543,16 @@ fn admit(state: &Inner, presented: &str) -> Admission {
     Admission::Accepted
 }
 
+fn admission_error(admission: Admission) -> Option<(&'static str, &'static str)> {
+    match admission {
+        Admission::Accepted | Admission::Stopped => None,
+        Admission::Busy => Some(("busy", "a control session is already active")),
+        Admission::TooMany => Some(("invalid_token", "too many invalid authentication attempts")),
+        Admission::Invalid => Some(("invalid_token", "invalid control token")),
+        Admission::TokenError => Some(("internal_error", "unable to consume control token")),
+    }
+}
+
 async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String) {
     let denied = match admit(&state, &presented) {
         Admission::Accepted => None,
@@ -533,10 +560,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
             let _ = socket.send(Message::Close(None)).await;
             return;
         }
-        Admission::Busy => Some(("busy", "a control session is already active")),
-        Admission::TooMany => Some(("invalid_token", "too many invalid authentication attempts")),
-        Admission::Invalid => Some(("invalid_token", "invalid control token")),
-        Admission::TokenError => Some(("internal_error", "unable to consume control token")),
+        admission => admission_error(admission),
     };
     if let Some((code, message)) = denied {
         send_error(&mut socket, Value::Null, code, message).await;
@@ -637,7 +661,7 @@ struct Outcome {
 
 fn reply_error(id: Value, code: &str, message: &str) -> Outcome {
     Outcome {
-        reply: json!({"v": 1, "id": id, "error": {"code": code, "message": message}}).to_string(),
+        reply: error_envelope(id, code, message),
         shutdown: None,
     }
 }
@@ -1172,6 +1196,27 @@ mod tests {
         handle.stop();
     }
 
+    fn fixture_state(token_file: PathBuf) -> Arc<Inner> {
+        state_with_token(
+            token_file,
+            Some("fixture-token"),
+            Arc::new(AtomicBool::new(false)),
+        )
+    }
+
+    fn response_error(response: Response) -> (StatusCode, Value) {
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let status = response.status();
+        let body = tauri::async_runtime::block_on(axum::body::to_bytes(response.into_body(), 1024))
+            .expect("body");
+        let body = serde_json::from_slice(&body).expect("body json");
+        (status, body)
+    }
+
+    fn rejected(result: Result<String, Box<Response>>) -> Response {
+        *result.expect_err("session rejected")
+    }
+
     #[test]
     fn control_envelopes_and_error_catalog_match_contract_fixtures() {
         let fixture = contract_fixture();
@@ -1186,53 +1231,107 @@ mod tests {
         expected["error"]["message"] = actual["error"]["message"].clone();
         assert_eq!(actual, expected);
 
+        let root = tempfile::tempdir().expect("temp dir");
+        let token_file = root.path().join(CONTROL_TOKEN_FILE);
         for entry in fixture["errors"].as_array().expect("errors") {
             let code = entry["code"].as_str().expect("code");
             match entry["scope"].as_str().expect("scope") {
                 "http" => {
-                    let status =
-                        StatusCode::from_u16(entry["status"].as_u64().expect("status") as u16)
-                            .expect("valid status");
-                    let response = error_response(status, code, "fixture");
-                    assert_eq!(response.status(), status);
-                    assert_eq!(response.headers()["cache-control"], "no-store");
-                    let body = tauri::async_runtime::block_on(axum::body::to_bytes(
-                        response.into_body(),
-                        1024,
-                    ))
-                    .expect("body");
-                    let body: Value = serde_json::from_slice(&body).expect("body json");
+                    let state = fixture_state(token_file.clone());
+                    let response = match (entry["status"].as_u64(), code) {
+                        (Some(401), "auth_required") => {
+                            rejected(authorize_session(&state, &HeaderMap::new()))
+                        }
+                        (Some(403), "invalid_token") => {
+                            lock_auth(&state).failed = 0;
+                            let response = rejected(authorize_session(
+                                &state,
+                                &headers(&[("authorization", "Bearer wrong-token")]),
+                            ));
+                            assert_eq!(lock_auth(&state).failed, 1);
+                            response
+                        }
+                        (Some(403), "forbidden_origin") => guard_rejection(&headers(&[
+                            ("host", "127.0.0.1:43123"),
+                            ("origin", "https://example.invalid"),
+                        ]))
+                        .expect("browser origin"),
+                        (Some(403), "forbidden_request") => {
+                            guard_rejection(&headers(&[("host", "example.invalid")]))
+                                .expect("disallowed host")
+                        }
+                        (Some(409), "busy") => {
+                            lock_auth(&state).active = true;
+                            let response = rejected(authorize_session(
+                                &state,
+                                &headers(&[("authorization", "Bearer fixture-token")]),
+                            ));
+                            lock_auth(&state).active = false;
+                            response
+                        }
+                        (Some(429), "invalid_token") => {
+                            lock_auth(&state).failed = MAX_FAILED_AUTH;
+                            rejected(authorize_session(
+                                &state,
+                                &headers(&[("authorization", "Bearer fixture-token")]),
+                            ))
+                        }
+                        (Some(503), "stopped") => {
+                            lock_auth(&state).stopped = true;
+                            rejected(authorize_session(
+                                &state,
+                                &headers(&[("authorization", "Bearer fixture-token")]),
+                            ))
+                        }
+                        pair => panic!("fixture HTTP error is not exercised: {pair:?}"),
+                    };
+                    let (status, body) = response_error(response);
                     assert_eq!(
-                        body,
-                        json!({"v": 1, "error": {"code": code, "message": "fixture"}})
+                        u64::from(status.as_u16()),
+                        entry["status"].as_u64().expect("status")
                     );
+                    assert_eq!(body["v"], 1);
+                    assert_eq!(body["error"]["code"], code);
+                    assert_eq!(body["error"].as_object().expect("error").len(), 2);
+                    assert!(
+                        body["error"]["message"]
+                            .as_str()
+                            .is_some_and(|message| !message.is_empty())
+                    );
+                    assert!(body.get("id").is_none());
                 }
                 "ws" => {
-                    let Outcome { reply, shutdown } = reply_error(json!("s1"), code, "fixture");
-                    let reply: Value = serde_json::from_str(&reply).expect("ws error json");
-                    assert_eq!(
-                        reply,
-                        json!({"v": 1, "id": "s1", "error": {"code": code, "message": "fixture"}})
+                    let (outcome, id) = match code {
+                        "contract_mismatch" => (
+                            handle_request(r#"{"v":2,"id":"s1","method":"shutdown"}"#),
+                            json!("s1"),
+                        ),
+                        "invalid_request" => (handle_request(r#"{"v":1,"id":"s1"}"#), json!("s1")),
+                        "unsupported_capability" => (
+                            handle_request(r#"{"v":1,"id":"s1","method":"eval"}"#),
+                            json!("s1"),
+                        ),
+                        "internal_error" => {
+                            let (mapped, message) =
+                                admission_error(Admission::TokenError).expect("token error");
+                            (reply_error(Value::Null, mapped, message), Value::Null)
+                        }
+                        other => panic!("fixture WS error is not exercised: {other}"),
+                    };
+                    let reply: Value = serde_json::from_str(&outcome.reply).expect("ws error json");
+                    assert_eq!(reply["v"], 1);
+                    assert_eq!(reply["id"], id);
+                    assert_eq!(reply["error"]["code"], code);
+                    assert_eq!(reply["error"].as_object().expect("error").len(), 2);
+                    assert!(
+                        reply["error"]["message"]
+                            .as_str()
+                            .is_some_and(|message| !message.is_empty())
                     );
-                    assert_eq!(shutdown, None);
+                    assert_eq!(outcome.shutdown, None);
                 }
                 scope => panic!("unexpected error scope {scope}"),
             }
-        }
-        for (request, code) in [
-            (
-                r#"{"v":2,"id":"s1","method":"shutdown"}"#,
-                "contract_mismatch",
-            ),
-            (r#"{"v":1,"id":"s1"}"#, "invalid_request"),
-            (
-                r#"{"v":1,"id":"s1","method":"eval"}"#,
-                "unsupported_capability",
-            ),
-        ] {
-            let reply: Value =
-                serde_json::from_str(&handle_request(request).reply).expect("mapped error");
-            assert_eq!(reply["error"]["code"], code);
         }
     }
 
