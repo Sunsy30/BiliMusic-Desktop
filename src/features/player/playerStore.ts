@@ -2701,7 +2701,7 @@ export async function reloadCurrentAudioSource() {
     } else {
       await switchDesktopSource(plan.url, valid, gain, options)
     }
-    decideRoute(plan.url, valid())
+    if (!desktopOutput) decideRoute(plan.url, valid())
     trace.emit('quality-switch', valid() ? 'succeeded' : 'cancelled')
   } catch (error) {
     decideRoute(candidateUrl, false)

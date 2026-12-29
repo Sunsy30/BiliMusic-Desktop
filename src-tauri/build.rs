@@ -84,7 +84,33 @@ fn mac_output() {
         "x86_64"
     };
     let target = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
-    let sources = ["macos/Output.swift"];
+    let sources = [
+        "macos/Output.swift",
+        "../native/ios-player/ios/Sources/OutputGain.swift",
+    ];
+    println!("cargo:rerun-if-changed=macos/Meter.h");
+    println!("cargo:rerun-if-changed=macos/Meter.m");
+    let obj = format!("{out}/Meter.o");
+    assert!(
+        std::process::Command::new("xcrun")
+            .args([
+                "--sdk",
+                "macosx",
+                "clang",
+                "-O2",
+                "-fobjc-arc",
+                "-target",
+                &format!("{arch}-apple-macosx{target}"),
+                "-c",
+                "macos/Meter.m",
+                "-o",
+                &obj
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    println!("cargo:rustc-link-lib=framework=MediaToolbox");
     for file in sources {
         println!("cargo:rerun-if-changed={file}");
     }
@@ -99,12 +125,15 @@ fn mac_output() {
             "-target",
             &format!("{arch}-apple-macosx{target}"),
             "-parse-as-library",
+            "-import-objc-header",
+            "macos/Meter.h",
             "-emit-library",
             "-static",
             "-module-name",
             "DesktopOutput",
         ])
         .args(sources)
+        .arg(obj)
         .args(["-o", &format!("{out}/libDesktopOutput.a")])
         .status()
         .expect("macOS Swift compiler");

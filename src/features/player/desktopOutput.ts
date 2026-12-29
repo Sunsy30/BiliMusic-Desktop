@@ -9,12 +9,34 @@ import {accountEpoch} from '../../services/accountScope'
 // Installed by the trusted driver only after probing the endpoint.
 export const desktopOutput = (globalThis as {__BM_DESKTOP_OUTPUT__?: boolean}).__BM_DESKTOP_OUTPUT__ === true
 export const audioCommand = <T = void>(request: object) => invoke<T>('desktop_audio', {request})
+let levels: number[] = []
+function meter(enabled: boolean) {
+  void audioCommand({action: 'analysis', value: enabled ? 1 : 0}).catch(() => undefined)
+}
+if (desktopOutput)
+  void import('../visual/audio').then(({registerAudioFeatureProvider}) =>
+    registerAudioFeatureProvider({
+      id: 'core-audio',
+      open: (_el, count) => {
+        levels = []
+        meter(true)
+        return {
+          sample: () => (levels.length !== 18 ? null : {energy: levels[16] ?? 0, peak: levels[17] ?? 0, bands: Array.from({length: count}, (_, i) => levels[Math.floor((i * 16) / count)] ?? 0)}),
+          close() {
+            levels = []
+            meter(false)
+          }
+        }
+      }
+    })
+  )
 const order = createSnapshotOrder()
 const clock = createNativeClock()
 let listener: Promise<() => void> | undefined
 let consumer: ((state: NativeAudioState) => void) | undefined
 function receive(s: NativeAudioState) {
   if (!order.accept(s)) return
+  levels = (s as NativeAudioState & {meter?: number[]}).meter ?? []
   if (!s.action) clock.update(s, performance.now())
   consumer?.(s)
 }
@@ -45,5 +67,5 @@ export const desktopTransport = {
   setMobileCollection: (id: string, collectionRef?: string) => audioCommand({action: 'collection', id, collectionRef}),
   prepareMobileAudio: (track: Track, position = 0) => audioCommand({action: 'prepare', id: track.id, value: position}),
   playMobileAudio: (track: Track, url: string, position: number, volume: number, playing = true, collectionRef?: string, rate = 1, seamless = false, upgradeUrl?: string, automaticResume?: AutomaticResumePolicy, loudnessGainDb = 0, diagnosticId?: string, accountSession?: string, source?: string) =>
-    audioCommand({action: 'play', track, url, position, volume, playing, collectionRef, rate, seamless, upgradeUrl, automaticResume, loudnessGainDb, diagnosticId, accountSession, source})
+    audioCommand({action: 'play', expectedSession: order.latest?.sessionId, track, url, position, volume, playing, collectionRef, rate, seamless, upgradeUrl, automaticResume, loudnessGainDb, diagnosticId, accountSession, source})
 }
