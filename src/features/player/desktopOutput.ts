@@ -7,7 +7,14 @@ import type {AutomaticResumePolicy} from './resumePolicy'
 import {accountEpoch} from '../../services/accountScope'
 
 // Installed by the trusted driver only after probing the endpoint.
-export const desktopOutput = (globalThis as {__BM_DESKTOP_OUTPUT__?: boolean}).__BM_DESKTOP_OUTPUT__ === true
+export const desktopAvailable = (globalThis as {__BM_DESKTOP_OUTPUT__?: boolean}).__BM_DESKTOP_OUTPUT__ === true
+export let desktopOutput = desktopAvailable
+export function selectDesktopOutput(enabled: boolean) {
+  if (!desktopAvailable || desktopOutput === enabled) return
+  desktopOutput = enabled
+  levels = []
+  window.dispatchEvent(new Event('bilimusic-desktop-owner'))
+}
 export const audioCommand = <T = void>(request: object) => invoke<T>('desktop_audio', {request})
 let levels: number[] = []
 function meter(enabled: boolean) {
@@ -18,6 +25,7 @@ if (desktopOutput)
     registerAudioFeatureProvider({
       id: 'core-audio',
       open: (_el, count) => {
+        if (!desktopOutput) return null
         levels = []
         meter(true)
         return {
@@ -63,9 +71,9 @@ export const desktopTransport = {
   observeMobileAudio: observeDesktopAudio,
   snapshotMobileAudio: snapshot,
   mobilePlaybackClock: () => clock.position(performance.now()),
-  controlMobileAudio: (action: NativeControlAction, value = 0, settingsRevision?: number, playback?: {id: string; session?: string}) => audioCommand({action, value, settingsRevision, ...playback}),
+  controlMobileAudio: (action: NativeControlAction, value = 0, settingsRevision?: number, playback?: {id: string; session?: string}) => audioCommand({action, expectedSession: order.latest?.sessionId, value, settingsRevision, ...playback}),
   setMobileCollection: (id: string, collectionRef?: string) => audioCommand({action: 'collection', id, collectionRef}),
-  prepareMobileAudio: (track: Track, position = 0) => audioCommand({action: 'prepare', id: track.id, value: position}),
+  prepareMobileAudio: (track: Track, position = 0, renew = false, diagnosticId?: string) => audioCommand({diagnosticId, renew, action: 'prepare', id: track.id, value: position}),
   playMobileAudio: (track: Track, url: string, position: number, volume: number, playing = true, collectionRef?: string, rate = 1, seamless = false, upgradeUrl?: string, automaticResume?: AutomaticResumePolicy, loudnessGainDb = 0, diagnosticId?: string, accountSession?: string, source?: string) =>
     audioCommand({action: 'play', expectedSession: order.latest?.sessionId, track, url, position, volume, playing, collectionRef, rate, seamless, upgradeUrl, automaticResume, loudnessGainDb, diagnosticId, accountSession, source})
 }

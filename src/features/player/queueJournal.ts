@@ -1,3 +1,4 @@
+import {desktopOutput} from './desktopOutput'
 import type {Resolved} from './queueSchedule'
 import type {Occurrence} from '../../domain/playbackQueue'
 import {requireRandomUuid} from '../../shared/randomUuid'
@@ -283,12 +284,13 @@ export class QueueJournal {
       .then(async () => {
         if (generation !== this.generation || !session) return
         const change = {expected: this.stamp, checkpoint, document: this.written === model ? undefined : documentFor(state, model)}
+        if (desktopOutput && owner && !change.document) return
         if (owner) checkpoint.nativeSession = owner
         const live = () => this.live(generation, this.epoch) && session === this.session
         const reconcile = (latest: Checkpoint) => {
           // A page may edit the order without owning the new playback clock.
           // Even the same owner can renew or seek while this edit waits.
-          if (revision === this.clockRevision && owner && owner === this.nativeSession && checkpoint.current === latest.current && owner === latest.nativeSession) {
+          if (!desktopOutput && revision === this.clockRevision && owner && owner === this.nativeSession && checkpoint.current === latest.current && owner === latest.nativeSession) {
             this.authority = undefined
             return true
           }

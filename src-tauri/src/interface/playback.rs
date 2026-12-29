@@ -461,7 +461,13 @@ pub async fn track_playback_plan(
 }
 
 // Native autoplay resolves against the same session as frontend playback.
-#[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
+#[cfg(any(
+    test,
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos",
+    target_os = "macos"
+))]
 pub(crate) async fn native_playback_plan(
     app: &tauri::AppHandle,
     track_id: String,

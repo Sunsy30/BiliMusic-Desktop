@@ -1,5 +1,8 @@
 //! In-process transport. The window never receives samples or owns the device.
+mod advance;
 mod device;
+mod owner;
+mod queue;
 use crate::infrastructure::media_proxy::MediaProxy;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
@@ -18,6 +21,23 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
 
 #[derive(Default)]
 struct Service {
+    queue: queue::Queue,
+    pending: Option<advance::Pending>,
+    timer: owner::Timer,
+    meter: owner::Meter,
+    volume: Value,
+    collection: Value,
+    proposal: Value,
+    end: Option<f64>,
+    confirmed: bool,
+    renew: bool,
+    paused: bool,
+    finished: bool,
+    warmed: bool,
+    request_id: Value,
+    // Fast wake-up while waiting for the first sample, then low-rate snapshots.
+    last_end: Option<String>,
+
     engine: String,
     session: String,
     account: String,
@@ -82,18 +102,47 @@ impl Service {
         if value["status"] == "error" {
             value["error"] = json!("原生音频加载失败");
         }
-        if value["ended"] == true && self.state["ended"] != true {
-            value["action"] = json!("ended");
+        let p = value["position"].as_f64().unwrap_or_default();
+        self.meter.sample(&value, request["action"] == "seek");
+        if !self.confirmed && value["advancing"] == true && p > 0. && !self.commit(app, p) {
+            device::call(app, &json!({"action":"pause"})).await?;
+            value["status"] = json!("error");
+            value["error"] = json!("播放队列或账号已更新");
+        }
+        if value["status"] == "error" && !self.confirmed {
+            app.state::<MediaProxy>().decide_playback(&self.url, false);
+        }
+        value["sleepDeadline"] = json!(self.timer.deadline);
+        value["sleepDuration"] = json!(self.timer.duration);
+        value["sleepExpired"] = json!(self.timer.expired);
+        value["sleepAfterTrack"] = json!(self.timer.after);
+        value["autonomousQueue"] = json!(true);
+        value["awaitingHandoff"] = json!(!self.confirmed);
+        value["confirmed"] = json!(self.confirmed);
+        if self.confirmed && self.proposal.is_object() && self.state["confirmed"] != true {
+            value["shuffleState"] = self.proposal.clone();
         }
         self.state = value.clone();
-        app.emit_to("main", "desktop-audio-state", &value)
-            .map_err(|e| e.to_string())?;
+        if self.meter.seconds >= 8.
+            || request["action"] == "pause"
+            || value["ended"] == true && !self.finished
+        {
+            self.flush(app)
+        }
+        let _ = app.emit_to("main", "desktop-audio-state", &value);
         Ok(value)
     }
     async fn stop(&mut self, app: &AppHandle) -> Result<(), String> {
+        self.flush(app);
+        self.pending = None;
+        self.confirmed = false;
+        self.timer = owner::Timer::default();
+        self.queue = queue::Queue::default();
         device::call(app, &json!({"action":"stop"})).await?;
         self.finish_swap(app, false);
         self.upgrade = None;
+        self.request_id = Value::Null;
+        self.last_end = None;
         self.track = Value::Null;
         self.state = json!({"stopped":true});
         self.account.clear();
@@ -103,9 +152,10 @@ impl Service {
     }
 }
 
-async fn watch(app: AppHandle, session: String) {
+async fn watch(app: AppHandle, mut session: String) {
+    let mut interval = 30;
     loop {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
         let service = app.state::<Mutex<Service>>();
         let mut service = service.lock().await;
         if session != service.session {
@@ -114,6 +164,54 @@ async fn watch(app: AppHandle, session: String) {
         if !live(&app, &service.account) {
             let _ = service.stop(&app).await;
             return;
+        }
+        if service.complete(&app).await.is_err() {
+            service.state["status"] = json!("error");
+            service.state["error"] = json!("未能取得下一首音源");
+            service.sequence += 1;
+            service.state["sequence"] = json!(service.sequence);
+            let _ = app.emit_to("main", "desktop-audio-state", &service.state);
+        }
+        session = service.session.clone();
+        interval = if service.confirmed
+            || service.paused
+            || service.state["status"] == "error"
+            || service.pending.is_some()
+        {
+            200
+        } else {
+            (interval + 15).min(200)
+        };
+        let pos = service.state["position"].as_f64().unwrap_or(0.);
+        let duration = service.state["duration"].as_f64().unwrap_or(0.);
+        let ended = service.state["ended"] == true
+            || service
+                .end
+                .is_some_and(|e| pos >= e && service.state["advancing"] == true);
+        if service.timer.due(owner::now(), ended) {
+            service.paused = true;
+            service.finished = ended;
+            service.pending = None;
+            let _ = service.update(&app, &json!({"action":"pause"})).await;
+            continue;
+        }
+        if ended && !service.finished && !service.paused {
+            service.last_end = Some(service.session.clone());
+            service.finished = true;
+            let _ = service.advance(&app, 1, true, false).await;
+            continue;
+        }
+        if service.confirmed
+            && !service.warmed
+            && duration > 0.
+            && duration - pos < 4.
+            && !service.timer.after
+            && service.state["advancing"] == true
+            && service.swap.is_none()
+            && service.upgrade.is_none()
+        {
+            service.warmed = true;
+            let _ = service.advance(&app, 1, true, true).await;
         }
         if service.state["status"] == "playing"
             && service.state["position"].as_f64().unwrap_or_default() > 0.75
@@ -136,7 +234,67 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
     }
+    if let Some(id) = request["expectedSession"].as_str()
+        && id != s.session
+        && !matches!(action, "stop" | "play")
+    {
+        return Err("播放已切换".into());
+    }
     match action {
+        "supports" => {
+            if !device::available() {
+                return Ok(json!(false));
+            }
+            let Some(ids) = request["locals"].as_array() else {
+                return Ok(json!(false));
+            };
+            if ids.is_empty() {
+                return Ok(json!(true));
+            }
+            let db = app.state::<crate::infrastructure::database::Database>();
+            let c = db.0.lock().map_err(|_| "数据库正忙")?;
+            let unsupported:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM local_audio WHERE track_id IN (SELECT value FROM json_each(?1)) AND (lower(path) LIKE '%.ogg' OR lower(path) LIKE '%.opus'))",[request["locals"].to_string()],|r|r.get(0)).map_err(|e|e.to_string())?;
+            return Ok(json!(!unsupported));
+        }
+        "queue" => {
+            let page = &request["page"];
+            let account = page["accountSession"].as_str().ok_or("缺少账号会话")?;
+            if !live(&app, account) {
+                return Err("账号已更新".into());
+            }
+            if s.queue.header["accountSession"].is_string()
+                && s.queue.header["accountSession"] != account
+            {
+                s.queue = queue::Queue::default()
+            }
+            if s.queue.page(page.clone())? && s.pending.as_ref().is_some_and(|p| p.warm) {
+                s.pending = None;
+                s.warmed = false;
+            }
+            return Ok(Value::Null);
+        }
+        "next" | "previous" => {
+            if action == "next" && s.last_end.as_ref() == Some(&s.session) && s.pending.is_some() {
+                return Ok(Value::Null);
+            }
+            if !s.track.is_null() {
+                s.advance(&app, if action == "next" { 1 } else { -1 }, false, false)
+                    .await?
+            }
+            return Ok(Value::Null);
+        }
+        "pause" => s.paused = true,
+        "resume" | "resume-user" => {
+            s.paused = false;
+            if s.pending.as_ref().is_some_and(|p| !p.warm) {
+                return Ok(Value::Null);
+            }
+        }
+        "volume" => s.volume = request["value"].clone(),
+        "collection" => s.collection = request["collectionRef"].clone(),
+        a if a.starts_with("sleep") => s
+            .timer
+            .set(a, request["value"].as_f64().unwrap_or_default()),
         "snapshot" => {
             return Ok(if s.track.is_null() {
                 json!({"stopped":true})
@@ -144,7 +302,17 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
                 s.state.clone()
             });
         }
-        "prepare" | "stop" => {
+        "prepare" => {
+            let timer = std::mem::take(&mut s.timer);
+            let old = s.track["id"].clone();
+            let confirmed = s.confirmed;
+            s.stop(&app).await?;
+            s.timer = timer;
+            s.request_id = request["diagnosticId"].clone();
+            s.renew = confirmed && request["renew"] == true && old == request["id"];
+            return Ok(Value::Null);
+        }
+        "stop" => {
             s.stop(&app).await?;
             return Ok(Value::Null);
         }
@@ -167,33 +335,27 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             };
         }
         "play" => {
-            let account = request["accountSession"].as_str().ok_or("缺少账号会话")?;
-            let url = request["url"].as_str().ok_or("缺少媒体路由")?;
-            if !app.state::<MediaProxy>().owns_audio_route(url).await
-                || !live(&app, account)
-                || !request["track"]["id"].is_string()
-            {
-                return Err("媒体路由或会话已失效".into());
+            if !s.request_id.is_string() || s.request_id != request["diagnosticId"] {
+                return Err("起播操作已更新".into());
             }
-            if s.engine.is_empty() {
-                s.engine = uuid::Uuid::new_v4().to_string();
-            }
-            s.finish_swap(&app, false);
-            s.upgrade = request["upgradeUrl"].as_str().map(str::to_owned);
-            s.account = account.into();
-            s.session = uuid::Uuid::new_v4().to_string();
-            s.revision += 1;
-            s.url = url.to_owned();
-            s.diagnostic = request["diagnosticId"].clone();
-            s.track = request["track"].clone();
+            s.request_id = Value::Null;
+            s.start(&app, &request).await?;
             tauri::async_runtime::spawn(watch(app.clone(), s.session.clone()));
         }
         "seek" => {
+            s.pending = None;
+            s.finished = false;
+            s.warmed = false;
+            if s.end
+                .is_some_and(|e| request["value"].as_f64().unwrap_or(0.) >= e)
+            {
+                s.end = None
+            }
             s.seek += 1;
             s.finish_swap(&app, false);
             s.upgrade = None;
         }
-        "upgrade" => return Err("无效音频操作".into()),
+        "upgrade" | "target" => return Err("无效音频操作".into()),
         _ => {}
     }
     if s.track.is_null() {

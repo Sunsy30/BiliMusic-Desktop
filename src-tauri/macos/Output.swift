@@ -215,8 +215,13 @@ private final class Output {
         player.replaceCurrentItem(with: item)
         meter()
         let position = args["position"] as? Double ?? 0
-        desired = true
-        if position > 0 { seek(position) } else { positioned = true
+        desired = args["playing"] as? Bool ?? true
+        var policy: AutomaticResumePolicy?
+        if let raw = args["automaticResume"] as? [String: Any], let bytes = try? JSONSerialization.data(withJSONObject: raw) {
+            policy = try? JSONDecoder().decode(AutomaticResumePolicy.self, from: bytes)
+        }
+        guard let start = try? playbackStartPosition(position, duration: item.duration.seconds, policy: policy) else { failure = true; return }
+        if start > 0 { seek(start) } else { positioned = true
             update()
         }
     }
@@ -224,6 +229,7 @@ private final class Output {
     func handle(_ args: [String: Any]) -> [String: Any] {
         let value = args["value"] as? Double ?? 0
         switch args["action"] as? String {
+        case "target": return queueTarget(args)
         case "play": start(args)
         case "pause": desired = false
             update()

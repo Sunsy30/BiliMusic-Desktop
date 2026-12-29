@@ -86,6 +86,10 @@ fn mac_output() {
     let target = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
     let sources = [
         "macos/Output.swift",
+        "macos/Policy.swift",
+        "../native/ios-player/ios/Sources/ShuffleDeck.swift",
+        "../native/ios-player/ios/Sources/QueueOrder.swift",
+        "../native/ios-player/ios/Sources/ResumePolicy.swift",
         "../native/ios-player/ios/Sources/OutputGain.swift",
     ];
     println!("cargo:rerun-if-changed=macos/Meter.h");

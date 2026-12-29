@@ -1,0 +1,171 @@
+//! Only the service consumes an end edge. No JS callback is needed to advance.
+use super::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+pub(super) struct Pending {
+    live: Arc<AtomicBool>,
+    pub warm: bool,
+    pub direction: i32,
+    result: tokio::sync::oneshot::Receiver<Result<Value, String>>,
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.live.store(false, Ordering::Release)
+    }
+}
+impl Service {
+    pub(super) async fn advance(
+        &mut self,
+        app: &AppHandle,
+        direction: i32,
+        natural: bool,
+        warm: bool,
+    ) -> Result<(), String> {
+        if !warm
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|task| !task.warm && task.direction != direction)
+        {
+            self.pending = None
+        }
+        if let Some(task) = self.pending.as_mut() {
+            if warm || !task.warm {
+                return Ok(());
+            }
+            if direction == task.direction && (natural || self.queue.header["repeatMode"] != "one")
+            {
+                task.warm = false;
+                self.paused = false;
+                self.update(app, &json!({"action":"pause"})).await?;
+                return Ok(());
+            }
+        }
+        self.pending = None;
+        let proposal = self
+            .queue
+            .choose(app, &self.track, direction, natural)
+            .await?;
+        if !warm {
+            self.paused = false;
+            self.update(app, &json!({"action":"pause"})).await?;
+        }
+        if proposal["input"].is_null() {
+            return Ok(());
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let live = Arc::new(AtomicBool::new(true));
+        self.pending = Some(Pending {
+            live: live.clone(),
+            warm,
+            direction,
+            result: rx,
+        });
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = crate::playback_service::resolve_with_guard(
+                &app,
+                proposal["input"].clone(),
+                || live.load(Ordering::Acquire),
+            )
+            .await;
+            let result = result.map_err(|e| e.code.to_owned()).and_then(|mut r| {
+                if !r["url"].is_string() {
+                    return Err("不可用的队列项".into());
+                }
+                r["deck"] = proposal["deck"].clone();
+                r["bounds"] = proposal["input"]["track"]["bounds"].clone();
+                Ok(r)
+            });
+            if let Err(Ok(r)) = tx.send(result)
+                && let Some(url) = r["url"].as_str()
+            {
+                app.state::<MediaProxy>().decide_playback(url, false)
+            }
+        });
+        Ok(())
+    }
+    pub(super) async fn complete(&mut self, app: &AppHandle) -> Result<(), String> {
+        let Some(task) = self.pending.as_mut() else {
+            return Ok(());
+        };
+        if task.warm {
+            return Ok(());
+        }
+        let result = match task.result.try_recv() {
+            Ok(r) => r,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return Ok(()),
+            Err(_) => Err("队列解析已取消".into()),
+        };
+        self.pending = None;
+        let mut plan = result?;
+        if !live(app, &self.account) {
+            return Err("会话失效".into());
+        }
+        plan["accountSession"] = json!(self.account);
+        plan["volume"] = self.volume.clone();
+        plan["rate"] = self.state["rate"].clone();
+        plan["playing"] = json!(!self.paused);
+        plan["action"] = json!("play");
+        plan["collectionRef"] = self.queue.header["collectionRef"].clone();
+        if let Some(start) = plan["bounds"]["introSeconds"].as_f64() {
+            if plan["automaticResume"].is_object() {
+                plan["automaticResume"]["introSeconds"] = json!(start)
+            } else {
+                plan["position"] = json!(start.max(plan["position"].as_f64().unwrap_or(0.)))
+            }
+        }
+        self.start(app, &plan).await?;
+        self.update(app, &plan).await?;
+        Ok(())
+    }
+    pub(super) async fn start(&mut self, app: &AppHandle, request: &Value) -> Result<(), String> {
+        let account = request["accountSession"].as_str().ok_or("缺少账号会话")?;
+        let url = request["url"].as_str().ok_or("缺少音源")?;
+        if !app.state::<MediaProxy>().owns_audio_route(url).await
+            || !live(app, account)
+            || !request["track"]["id"].is_string()
+        {
+            return Err("媒体路由或会话已失效".into());
+        }
+        self.flush(app);
+        self.pending = None;
+        self.meter = owner::Meter::default();
+        self.paused = request["playing"] == false;
+        self.confirmed = false;
+        self.finished = false;
+        self.warmed = false;
+        self.collection = request["collectionRef"].clone();
+        self.volume = request["volume"].clone();
+        self.proposal = request["deck"].clone();
+        self.renew = self.track.is_null() && self.renew;
+        self.track = request["track"].clone();
+        self.queue.adopt_binding(&self.track);
+        if let Some(row) = self.queue.row(&self.track).cloned() {
+            if row["queueEntryId"].is_string() && self.track["queueEntryId"].is_null() {
+                self.track = row.clone()
+            }
+            self.end = row["bounds"]["endSeconds"].as_f64();
+            if !self.proposal.is_object() && self.queue.header["shuffled"] == true {
+                self.proposal =
+                    self.queue.choose(app, &self.track, 0, false).await?["deck"].clone();
+            }
+        } else {
+            self.end = None
+        }
+        if self.engine.is_empty() {
+            self.engine = uuid::Uuid::new_v4().to_string();
+        }
+        self.finish_swap(app, false);
+        self.upgrade = request["upgradeUrl"].as_str().map(str::to_owned);
+        self.account = account.into();
+        self.session = uuid::Uuid::new_v4().to_string();
+        self.revision += 1;
+        self.url = url.to_owned();
+        self.diagnostic = request["diagnosticId"].clone();
+        self.state = Value::Null;
+        Ok(())
+    }
+}
