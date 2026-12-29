@@ -393,11 +393,11 @@ async fn watch(app: AppHandle, mut session: String) {
             return;
         }
         #[cfg(bm_portable)]
-        if service.output.failed_stream() && endpoints::pinned() && !service.paused {
+        if service.output.failed_stream() && endpoints::pinned() {
             endpoints::interrupt();
         }
         #[cfg(bm_portable)]
-        if endpoints::lost() && !service.paused {
+        if endpoints::lost() && (!service.paused || service.output.has_stream()) {
             service.paused = true;
             service.queued_steps = 0;
             let _ = service.update(&app, &json!({"action":"pause"})).await;
@@ -568,7 +568,7 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     #[cfg(bm_portable)]
     if action == "endpoints" {
         allow_pin(s.web_owner.as_deref(), &request)?;
-        return endpoints::command(&app, &request);
+        return endpoints::command(&app, &request, &s.output);
     }
     if matches!(action, "resume" | "resume-user" | "play" | "supports")
         && (pinned || action == "supports")
@@ -576,7 +576,7 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         let result = check_route(pinned, || {
             #[cfg(bm_portable)]
             {
-                endpoints::sample(&app)
+                endpoints::sample(&app, Some(&s.output))
             }
             #[cfg(not(bm_portable))]
             {

@@ -232,10 +232,20 @@ impl Render {
         }
     }
 }
+// A stream is an exclusive lease until the handle is dropped.
+enum StreamLease {
+    Native {
+        _handle: cpal::Stream,
+    },
+    #[cfg(test)]
+    Injected {
+        _handle: std::sync::Arc<()>,
+    },
+}
 struct Pipe {
     clock: Arc<Clock>,
     consumer: Option<rtrb::Consumer<Frame>>,
-    stream: Option<cpal::Stream>,
+    stream: Option<StreamLease>,
     url: String,
     start: f64,
     rate: f64,
@@ -296,7 +306,7 @@ impl Pipe {
             )
             .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        self.stream = Some(stream);
+        self.stream = Some(StreamLease::Native { _handle: stream });
         Ok(())
     }
     fn position(&self) -> f64 {
@@ -344,6 +354,10 @@ impl Output {
         self.candidate = None
     }
     #[cfg(bm_portable)]
+    pub fn has_stream(&self) -> bool {
+        self.current.as_ref().is_some_and(|p| p.stream.is_some())
+    }
+    #[cfg(bm_portable)]
     pub fn failed_stream(&self) -> bool {
         self.current.as_ref().is_some_and(|p| {
             p.generation == ROUTE.load(Acquire) && p.clock.device_error.load(Acquire)
@@ -351,7 +365,9 @@ impl Output {
     }
     pub fn disconnected(&self) -> bool {
         self.current.as_ref().is_some_and(|p| {
-            p.generation != ROUTE.load(Acquire) || p.clock.device_error.load(Acquire)
+            p.generation != ROUTE.load(Acquire)
+                || p.clock.device_error.load(Acquire)
+                || (p.stream.is_none() && p.consumer.is_none())
         })
     }
     fn reconnect(&self, epoch: u64, playing: bool, ready: impl FnOnce() -> bool) -> bool {
@@ -386,6 +402,12 @@ impl Output {
             || ROUTE.load(Acquire) != epoch
             || next.clock.device_error.load(Acquire)
         {
+            #[cfg(bm_portable)]
+            if ROUTE.load(Acquire) == epoch && super::endpoints::pinned() {
+                let old = self.current.as_mut().unwrap();
+                old.clock.device_error.store(true, Release);
+                old.generation = epoch;
+            }
             self.retry.failed(now, epoch);
             return Ok(());
         }
@@ -409,6 +431,7 @@ impl Output {
         serial: u64,
         eligible: bool,
         epoch: u64,
+        exclusive: bool,
         connect: impl FnOnce(&mut Pipe) -> Result<(), String>,
     ) -> Option<&'static str> {
         let mut exchange = None;
@@ -424,7 +447,7 @@ impl Output {
             } else if next.clock.written.load(Acquire) > 0 {
                 // Catch up without rewinding an advancing source. No device callback
                 // can switch sources. Only this call, under the service lock, commits.
-                let current = self.current.as_ref().unwrap();
+                let current = self.current.as_mut().unwrap();
                 let n =
                     ((current.position() - next.start).max(0.) * HZ as f64 / next.rate) as usize;
                 let rx = next.consumer.as_mut().unwrap();
@@ -438,7 +461,17 @@ impl Output {
                     next.clock
                         .level
                         .store(current.clock.level.load(Relaxed), Relaxed);
-                    if connect(next).is_ok() && epoch == ROUTE.load(Acquire) {
+                    // Close only once the replacement has decoded and caught up.
+                    // The old pipe retains its consumed clock and URL. On failure
+                    // its missing consumer forces recover, never a second bind.
+                    if exclusive && current.stream.is_some() {
+                        current.clock.enabled.store(false, Release);
+                        current.stream = None;
+                    }
+                    if connect(next).is_ok()
+                        && epoch == ROUTE.load(Acquire)
+                        && !next.clock.device_error.load(Acquire)
+                    {
                         self.gain = *gain;
                         self.current = self.candidate.take().map(|(_, p, _)| p);
                         exchange = Some("accepted");
@@ -553,14 +586,22 @@ impl Output {
             }
             self.recover(Instant::now(), epoch, playing, Pipe::connect)?;
         }
-        exchange =
-            exchange.or_else(|| self.commit_candidate(serial, eligible, epoch, Pipe::connect));
+        exchange = exchange.or_else(|| {
+            self.commit_candidate(
+                serial,
+                eligible,
+                epoch,
+                cfg!(target_os = "linux"),
+                Pipe::connect,
+            )
+        });
         let gain = self.level();
         let p = self.current.as_mut().unwrap();
         let c = &p.clock;
         c.level.store(gain, Relaxed);
         c.analysis.store(self.analysis, Relaxed);
         if p.stream.is_none()
+            && p.consumer.is_some()
             && playing
             && epoch & 1 == 0
             && epoch == p.generation
@@ -572,7 +613,10 @@ impl Output {
             self.retry.failed(Instant::now(), epoch);
         }
         let c = &p.clock;
-        let unavailable = epoch & 1 != 0 || epoch != p.generation || c.device_error.load(Acquire);
+        let unavailable = epoch & 1 != 0
+            || epoch != p.generation
+            || c.device_error.load(Acquire)
+            || (p.stream.is_none() && p.consumer.is_none());
         let frames = c.consumed.load(Acquire);
         let ended = !unavailable && c.ended.load(Acquire);
         let failed = !unavailable && c.failed.load(Acquire);
@@ -766,6 +810,71 @@ mod tests {
         assert_eq!(o.settings, 9.);
     }
     #[test]
+    fn exclusive_stream_survives_pause_and_releases_before_swap_and_recovery() {
+        let epoch = ROUTE.load(Acquire);
+        let mut pipe = mock("old");
+        let exclusive = Arc::new(());
+        pipe.consumer.take();
+        pipe.stream = Some(StreamLease::Injected {
+            _handle: exclusive.clone(),
+        });
+        pipe.clock.consumed.store(HZ as u64, Release);
+        let mut out = Output {
+            current: Some(pipe),
+            ..Default::default()
+        };
+        for play in [true, false, true] {
+            let state = out.run(&json!({"action":"sample"}), play, 0, true).unwrap();
+            assert_eq!(state["position"], 1.);
+            assert_eq!(state["deviceUnavailable"], false);
+            assert_eq!(Arc::strong_count(&exclusive), 2);
+            assert_eq!(
+                out.current.as_ref().unwrap().clock.enabled.load(Acquire),
+                play
+            );
+        }
+        let mut candidate = mock("new");
+        candidate.start = 1.;
+        out.candidate = Some((1, candidate, 0.));
+        assert_eq!(
+            out.commit_candidate(1, true, epoch, true, |_| {
+                assert_eq!(Arc::strong_count(&exclusive), 1, "PCM still busy");
+                Err("injected open failure".into())
+            }),
+            Some("failed")
+        );
+        assert!(out.candidate.is_none());
+        assert!(out.disconnected());
+        assert_eq!(out.current.as_ref().unwrap().url, "old");
+        out.recover(Instant::now(), epoch, false, |_| panic!("paused"))
+            .unwrap();
+        let mut opened = false;
+        out.recover(Instant::now(), epoch, true, |p| {
+            opened = true;
+            assert_eq!(Arc::strong_count(&exclusive), 1);
+            assert_eq!(p.url, "old");
+            assert_eq!(p.start, 1.);
+            p.consumer.take();
+            p.stream = Some(StreamLease::Injected {
+                _handle: exclusive.clone(),
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert!(opened && !out.disconnected());
+        assert_eq!(Arc::strong_count(&exclusive), 2);
+        let restored = out.current.as_ref().unwrap();
+        restored.clock.device_error.store(true, Release);
+        assert!(out.disconnected());
+        out.recover(Instant::now(), epoch, false, |_| {
+            panic!("unplug must not fall back")
+        })
+        .unwrap();
+        assert_eq!(Arc::strong_count(&exclusive), 1);
+        assert_eq!(out.current.as_ref().unwrap().position(), 1.);
+    }
+
+    #[test]
     fn only_owner_can_commit_a_swap() {
         let mut o = Output {
             current: Some(mock("old")),
@@ -775,23 +884,29 @@ mod tests {
         for invalid in [(1, true), (2, false)] {
             o.candidate = Some((2, mock("new"), 0.));
             assert_eq!(
-                o.commit_candidate(invalid.0, invalid.1, epoch, |_| panic!()),
+                o.commit_candidate(invalid.0, invalid.1, epoch, false, |_| panic!()),
                 Some("failed")
             );
             assert_eq!(o.current.as_ref().unwrap().url, "old");
         }
         o.candidate = Some((3, mock("new"), 0.));
         o.cancel();
-        assert_eq!(o.commit_candidate(3, true, epoch, |_| panic!()), None);
+        assert_eq!(
+            o.commit_candidate(3, true, epoch, false, |_| panic!()),
+            None
+        );
         assert_eq!(o.current.as_ref().unwrap().url, "old");
         o.candidate = Some((4, mock("new"), 0.));
         assert_eq!(
-            o.commit_candidate(4, true, epoch, |_| Ok(())),
+            o.commit_candidate(4, true, epoch, false, |_| Ok(())),
             Some("accepted")
         );
         o.cancel();
         assert_eq!(o.current.as_ref().unwrap().url, "new");
-        assert_eq!(o.commit_candidate(4, true, epoch, |_| panic!()), None);
+        assert_eq!(
+            o.commit_candidate(4, true, epoch, false, |_| panic!()),
+            None
+        );
     }
     #[test]
     fn silence_is_not_consumption_and_eof_waits_for_hardware() {
