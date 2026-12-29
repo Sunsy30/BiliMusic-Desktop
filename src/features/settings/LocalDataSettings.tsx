@@ -50,7 +50,7 @@ export function LocalDataSettings({large = false}: {readonly large?: boolean}) {
     const id = ++operation.current
     const epoch = accountEpoch()
     const current = () => operation.current === id && accountEpoch() === epoch
-    setMessage(undefined)
+    setMessage({text: '正在处理，请稍候…'})
     setBusy(true)
     try {
       await action(current)
@@ -77,7 +77,7 @@ export function LocalDataSettings({large = false}: {readonly large?: boolean}) {
   }
 
   return (
-    <SettingsDisclosure icon={<FolderSync />} title="本机资料" description="选择文件夹导出或导入歌单、收藏与设置">
+    <SettingsDisclosure icon={<FolderSync />} title="本机资料" description="导出会新建备份文件夹，导入时请选择该 BiliMusic-Backup 子文件夹">
       <div className="local-data-actions">
         <button
           type="button"
@@ -86,7 +86,7 @@ export function LocalDataSettings({large = false}: {readonly large?: boolean}) {
           onClick={() =>
             void run(async current => {
               const path = await exportLocalBackup()
-              if (path && current()) setMessage({text: `备份已保存到 ${path}`})
+              if (current()) setMessage(path ? {text: `备份已保存到 ${path}`} : undefined)
             })
           }
         >
@@ -99,7 +99,10 @@ export function LocalDataSettings({large = false}: {readonly large?: boolean}) {
           onClick={() =>
             void run(async current => {
               const selected = await selectLocalBackup()
-              if (selected && current()) setSelection(selected)
+              if (current()) {
+                setMessage(undefined)
+                if (selected) setSelection(selected)
+              }
             })
           }
         >

@@ -204,7 +204,39 @@ fn read_file(dir: &Path, name: &str, max: usize) -> Result<String, String> {
 }
 
 pub fn read_directory(path: &Path) -> Result<(String, String), String> {
-    let dir = selected_directory(path)?;
+    let mut dir = selected_directory(path)?;
+    if !dir.join(MANIFEST).try_exists().unwrap_or(true)
+        && !dir.join(BACKUP).try_exists().unwrap_or(true)
+    {
+        let hint = "请选择需要导入的 BiliMusic-Backup 文件夹，里面应包含 manifest.json 和 library-backup.json";
+        let mut candidate = None;
+        for entry in fs::read_dir(&dir).map_err(|_| hint)? {
+            let entry = entry.map_err(|_| hint)?;
+            let name = entry.file_name();
+            let Some(stamp) = name
+                .to_str()
+                .and_then(|s| s.strip_prefix("BiliMusic-Backup-"))
+            else {
+                continue;
+            };
+            let mut parts = stamp.split('-');
+            let digits = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+            if parts.next().is_some_and(|s| s.len() == 8 && digits(s))
+                && parts
+                    .next()
+                    .is_some_and(|s| matches!(s.len(), 4 | 6) && digits(s))
+                && parts.next().is_none_or(digits)
+                && parts.next().is_none()
+                && entry.file_type().map_err(|_| hint)?.is_dir()
+            {
+                if candidate.is_some() {
+                    return Err(hint.into());
+                }
+                candidate = Some(entry.path());
+            }
+        }
+        dir = candidate.ok_or(hint)?;
+    }
     Ok((
         read_file(&dir, MANIFEST, MAX_MANIFEST)?,
         read_file(&dir, BACKUP, MAX_BACKUP)?,

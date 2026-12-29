@@ -13,6 +13,7 @@ final class LocalBackupPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
     private let export: LocalBackupArgs?
     private let finished: () -> Void
     private var completed = false
+    private var readingSelection = false
 
     init(invoke: Invoke, export: LocalBackupArgs?, finished: @escaping () -> Void) {
         self.invoke = invoke
@@ -28,17 +29,21 @@ final class LocalBackupPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
     }
 
     func documentPickerWasCancelled(_: UIDocumentPickerViewController) {
+        guard !readingSelection else { return }
         complete(["cancelled": true])
     }
 
     func presentationControllerDidDismiss(_: UIPresentationController) {
+        guard !readingSelection else { return }
         complete(["cancelled": true])
     }
 
     func documentPicker(_: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard !completed, !readingSelection else { return }
         guard let url = urls.first else { complete(["cancelled": true])
             return
         }
+        readingSelection = true
         // Access and coordinate file-provider URLs off the main thread.
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let accessed = url.startAccessingSecurityScopedResource()
@@ -77,6 +82,7 @@ final class LocalBackupPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
                 if let export = self.export {
                     return try ["folderName": self.write(export, in: directory)]
                 }
+                let directory = try self.backupDirectory(in: directory)
                 return try [
                     "manifestJson": self.read("manifest.json", max: 64 * 1024, in: directory),
                     "backupJson": self.read("library-backup.json", max: 32 * 1024 * 1024, in: directory)
@@ -90,6 +96,32 @@ final class LocalBackupPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         }
         guard let result, coordinationError == nil else { throw BackupError(message: "无法访问选中的文件夹") }
         return try result.get()
+    }
+
+    /// Accept the export destination only when it identifies one unambiguous backup.
+    private func backupDirectory(in root: URL) throws -> URL {
+        let files = FileManager.default
+        if ["manifest.json", "library-backup.json"]
+            .contains(where: { files.fileExists(atPath: root.appendingPathComponent($0).path) }) {
+            return root
+        }
+        let children = try files.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        )
+        let candidates = children.filter { child in
+            guard child.lastPathComponent.range(
+                      of: #"^BiliMusic-Backup-[0-9]{8}-[0-9]{4}([0-9]{2})?(-[0-9]+)?$"#,
+                      options: .regularExpression
+                  ) != nil,
+                  let info = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            else { return false }
+            return info.isDirectory == true && info.isSymbolicLink == false
+        }
+        guard candidates.count == 1, let folder = candidates.first else {
+            throw BackupError(message: "请选择需要导入的 BiliMusic-Backup 文件夹，里面应包含 manifest.json 和 library-backup.json")
+        }
+        return folder
     }
 
     private func read(_ name: String, max: Int, in directory: URL) throws -> String {

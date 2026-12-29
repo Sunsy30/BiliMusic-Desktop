@@ -39,7 +39,7 @@
  .import-match-dialog.collection-dialog-mobile-sheet>header{padding:0 3px;margin-bottom:13px}
  .import-match-dialog>header h3{font-size:var(--text-18)}.import-match-origin{padding:10px;gap:10px;margin-bottom:12px}.import-match-origin>.artwork{flex-basis:38px;width:38px;height:38px}
  .import-match-search input{font-size:var(--text-16)}.import-match-search input::placeholder{font-size:var(--text-13)}.import-match-search{gap:7px;padding-left:10px}
- .import-match-video{gap:10px;align-items:flex-start}.import-match-cover{flex-basis:86px;width:86px;height:62px}.import-match-cover>.import-match-cover-overlay{opacity:1;inset:auto 4px 4px auto;width:23px;height:23px;border-radius:50%;background:#07101972}.import-match-cover>.import-match-cover-overlay>svg{width:12px;height:12px}
+ .import-match-video{gap:10px;align-items:flex-start}.import-match-cover{flex-basis:86px;width:86px;height:62px}.import-match-cover>.import-match-cover-overlay{opacity:1;inset:4px auto auto 4px;width:23px;height:23px;border-radius:50%;background:#07101972}.import-match-cover>.import-match-cover-overlay>svg{width:12px;height:12px}
  .import-match-copy>strong{font-size:var(--text-12);line-height:1.55}.import-match-copy{gap:4px}.import-match-facts{font-size:var(--text-10);gap:8px;flex-wrap:wrap;row-gap:3px}.import-match-uploader{font-size:var(--text-10)}
  .import-match-video>.import-match-use{min-width:30px;min-height:34px;width:30px;padding:7px 0}.import-match-video>.import-match-use>span{display:none}.import-match-parts{margin-left:0;padding:9px 10px}
  .import-match-footer{padding-top:12px;margin-top:5px}.import-completion-row{gap:8px}.import-completion-row>.artwork{flex-basis:36px;width:36px;height:36px}.import-completion-position{flex-basis:16px;font-size:var(--text-10)}.import-completion-copy strong{font-size:var(--text-12)}.import-completion-copy>span{font-size:var(--text-10)}.import-completion-actions{gap:1px}.import-completion-actions>button:not(.import-match-use){width:28px}.import-completion-actions>.import-match-use{padding-inline:7px;gap:4px;font-size:var(--text-11)}.import-completion-summary{gap:10px}
@@ -89,4 +89,12 @@
   .replacement-dialog.import-match-dialog > header { margin-bottom:6px; }
   .replacement-dialog .import-match-search { margin-bottom:4px; }
   :root[data-layout="mobile"] .replacement-dialog .import-match-content .import-match-results { min-height:76px; }
+}
+
+.import-match-use[data-selected]:disabled {
+  background: var(--line);
+  color: var(--muted);
+  filter: grayscale(1);
+  cursor: default;
+  opacity: 1;
 }
