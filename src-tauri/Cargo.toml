@@ -54,6 +54,7 @@ rquickjs-core = { version = "0.15.0", features = ["multi-ctx"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 # Downloads write embedded tags on every platform, including the Android export copy.
 lofty = "0.25.5"
+jpeg-decoder = { version="0.3.1", default-features=false }
 
 # The binding exporter (`src/bindings.rs`) only compiles for tests, so the
 # binding toolchain and Tauri's specta argument impls stay out of normal builds

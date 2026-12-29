@@ -54,3 +54,10 @@ Mac 生产前端构建后，在 src-tauri 执行 `cargo build --locked --release
 
 整理只改变逻辑顺序，草稿仍持有完整 expected，拖动借用原行和指针捕获，额外固定一个键，结束即释放。键盘移动由手柄处理。卡片按容器分行，行内仍可折行。回归需同时看首帧、移动到边缘、取消和保存后实际顺序。未提供手工排序的来源沿用选择与播放。
 
+
+## R68 按需选择列表封面并限制大图解码峰值
+
+Artwork 通过懒加载 sizes 和 srcSet 选择 160/320（QQ 150/300），使用已知格式且没有签名参数的地址。失败重试原图，编辑器持久化、通知和在播来源保持原值。标准插件图片按 Rust 的 512 / 640 上界先占 R100 解码额度，成功按 Blob 与实际 RGBA 调整，同键共用，闲置至多五秒。辅助文档不另开私有图片额度。Rust 本地图片沿用两路阻塞工作位，大图按源像素、原图和工作区估算，仅超过 32 MiB 的任务之间互斥。顺序 RGB JPEG 用缩放 IDCT，其余格式沿用 image 解码；先执行原有尺寸及字节限制。检查 local_music、artwork-queue、web-memory-budget 和 artwork-thumbnail。
+
+
+Android 解码器随 cdylib 一起交付。两版最低 API 26，使用 [API 23 起支持的 Android packed relocations](https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#relative-relocations-relr)，避免引入要求更高版本的 RELR。用 NDK llvm-readelf -d 核对 ANDROID_RELA 或 ANDROID_REL，复查工作流的 APK 库大小断言。需要回退时一并回退解码器依赖与链接参数。

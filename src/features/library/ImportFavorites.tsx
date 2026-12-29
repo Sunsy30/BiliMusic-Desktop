@@ -529,7 +529,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
                         <div className="import-result" key={row.entry?.entryId || row.song.sourceId + index}>
                           <div className="import-result-line">
                             <span className="import-result-index">{index + 1}</span>
-                            <Artwork src={row.song.coverUrl || row.chosen?.track.coverUrl} fallback={<Music2 size={18} />} className="import-result-art" />
+                            <Artwork variant="thumbnail" src={row.song.coverUrl || row.chosen?.track.coverUrl} fallback={<Music2 size={18} />} className="import-result-art" />
                             <div className="import-result-copy">
                               <strong>{row.song.title}</strong>
                               <small>

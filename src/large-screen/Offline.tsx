@@ -69,7 +69,7 @@ export function LargeOffline() {
           const content = (
             <>
               <span className="large-track-art">
-                <Artwork adaptAspect src={track?.coverUrl} />
+                <Artwork variant="thumbnail" adaptAspect src={track?.coverUrl} />
               </span>
               <span className="large-track-copy">
                 <strong>{title}</strong>

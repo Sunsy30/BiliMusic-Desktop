@@ -344,6 +344,7 @@ dependencies = [
  "httpdate",
  "icu_normalizer",
  "image",
+ "jpeg-decoder",
  "keyring",
  "libc",
  "lofty",
@@ -2545,6 +2546,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5d4a7da358eff58addd2877a45865158f0d78c911d43a5784ceb7bbf52833b0"
 
 [[package]]
 name = "js-sys"
