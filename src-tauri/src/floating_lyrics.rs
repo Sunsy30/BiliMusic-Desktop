@@ -593,7 +593,8 @@ pub(crate) fn lyric_packet(stored: &mut Value, mut packet: Value) -> Result<Valu
         return Err("歌词内容版本已失效".into());
     }
     let same = !full
-        || (stored["id"] == packet["id"]
+        || (stored["driver"] == packet["driver"]
+            && stored["id"] == packet["id"]
             && stored["lines"] == packet["lines"]
             && stored["contentVersion"].is_u64());
     packet["delivery"] = serial.into();
@@ -652,6 +653,92 @@ mod packet_tests {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn merge_driver(stored: &mut Value, frame: &Value) -> Result<Option<Value>, String> {
+    if frame["clockOnly"] == true
+        || frame["id"] != stored["id"]
+        || !frame["driver"].is_string()
+        || frame["driver"] != stored["driver"]
+    {
+        return Ok(None);
+    }
+    let Some(rev) = frame["timelineRevision"].as_u64() else {
+        return Ok(None);
+    };
+    if let Some(last) = stored["timelineRevision"].as_u64()
+        && (last > rev || (last == rev && frame["binding"] != stored["pageBinding"]))
+    {
+        return Ok(None);
+    }
+    if !frame["binding"].is_string() {
+        return Ok(None);
+    }
+    let mut packet = stored.clone();
+    packet["clockOnly"] = false.into();
+    packet["timelineRevision"] = rev.into();
+    packet["pageBinding"] = frame["binding"].clone();
+    for k in [
+        "theme",
+        "fontSize",
+        "locked",
+        "language",
+        "alignment",
+        "activeColor",
+        "inactiveColor",
+        "biasMs",
+        "subtitles",
+    ] {
+        if matches!(k, "biasMs" | "subtitles") && frame["querying"] == true {
+            continue;
+        }
+        if let Some(value) = frame.get(k) {
+            if matches!(k, "biasMs" | "subtitles") {
+                packet[format!("page_{k}")] = true.into();
+            }
+            packet[k] = value.clone()
+        }
+    }
+    if frame["lines"].is_array() && frame["querying"] != true {
+        packet["lines"] = frame["lines"].clone();
+        packet["pageTimeline"] = true.into();
+    }
+    lyric_packet(stored, packet).map(Some)
+}
+#[test]
+fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
+    use serde_json::json;
+    let mut stored = Value::Null;
+    lyric_packet(&mut stored,json!({"driver":"new","binding":"new","id":"same","lines":[{"text":"current"}],"playing":false})).unwrap();
+    let mut page =
+        json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600});
+    assert!(
+        merge_driver(&mut stored, &page)
+            .unwrap()
+            .unwrap()
+            .get("lines")
+            .is_none()
+    );
+    assert_eq!(stored["biasMs"], 600);
+    page["lines"] = json!([]);
+    page["biasMs"] = 0.into();
+    page["querying"] = true.into();
+    merge_driver(&mut stored, &page).unwrap();
+    assert_eq!(stored["biasMs"], 600);
+    assert_eq!(stored["lines"][0]["text"], "current");
+    page["querying"] = false.into();
+    assert_eq!(
+        merge_driver(&mut stored, &page).unwrap().unwrap()["lines"],
+        json!([])
+    );
+    page["lines"] = json!([{"text":"late"}]);
+    page["timelineRevision"] = 1.into();
+    assert!(merge_driver(&mut stored, &page).unwrap().is_none());
+    page["driver"] = "old".into();
+    page["timelineRevision"] = 3.into();
+    assert!(merge_driver(&mut stored, &page).unwrap().is_none());
+    assert_eq!(stored["lines"], json!([]));
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn floating_lyrics_update(
@@ -669,31 +756,19 @@ pub fn floating_lyrics_update(
     if crate::desktop_output::active() {
         let mut stored = state.frame.lock().unwrap();
         if stored["driver"].is_string() {
-            if frame["clockOnly"] == true || frame["id"] != stored["id"] {
+            if !frame["document"]
+                .as_str()
+                .is_some_and(|id| crate::interface::drawing_budget::document_matches("main", id))
+            {
                 return Ok(());
             }
-            for k in [
-                "theme",
-                "fontSize",
-                "locked",
-                "language",
-                "alignment",
-                "activeColor",
-                "inactiveColor",
-            ] {
-                if let Some(v) = frame.get(k) {
-                    stored[k] = v.clone()
-                }
+            if frame["document"] != stored["document"] {
+                stored["timelineRevision"] = Value::Null;
+                stored["document"] = frame["document"].clone();
             }
-            if frame["lines"].as_array().is_some_and(|l| !l.is_empty()) {
-                for k in ["lines", "biasMs", "subtitles"] {
-                    stored[k] = frame[k].clone()
-                }
-                stored["pageTimeline"] = Value::Bool(true);
-            }
-            stored["contentVersion"] = Value::Null;
-            let copy = stored.clone();
-            let packet = lyric_packet(&mut stored, copy)?;
+            let Some(packet) = merge_driver(&mut stored, &frame)? else {
+                return Ok(());
+            };
             drop(stored);
             return window
                 .app_handle()
@@ -1222,6 +1297,11 @@ pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&
         if timeline.is_some() && stored["driver"] == *binding && stored["pageTimeline"] == true {
             return;
         }
+        if stored["driver"] == *binding {
+            for k in ["pageBinding", "timelineRevision", "document"] {
+                packet[k] = stored[k].clone();
+            }
+        }
         packet["clockOnly"] = json!(false);
         packet["driver"] = binding.clone();
         for k in ["id", "artist", "title"] {
@@ -1244,7 +1324,13 @@ pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&
         }
         if let Some(t) = timeline {
             for k in ["lines", "biasMs", "subtitles"] {
-                packet[k] = t[k].clone()
+                let marker = format!("page_{k}");
+                if stored["driver"] == *binding && stored[&marker] == true {
+                    packet[&marker] = true.into();
+                    packet[k] = stored[k].clone();
+                } else {
+                    packet[k] = t[k].clone()
+                }
             }
         }
     }

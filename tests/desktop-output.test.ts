@@ -68,3 +68,57 @@ test('binding replay requests unresolved occurrences only and discards a torn de
     )
   ).rejects.toThrow()
 })
+
+test('managed and ordinary views publish a sequenced first screen before the blocked tail', async () => {
+  const {readQueuePages} = await import('../src/features/player/queueJournal')
+  for (const managed of [false, true]) {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const offsets: number[] = []
+    const preview = vi.fn(),
+      project = vi.fn()
+    const page = (offset: number, engine = 'mac') =>
+      ({
+        session: 'A',
+        structure: 's',
+        length: 65,
+        offset,
+        playback: {engineInstanceId: engine, id: offset ? 'B' : 'A', sequence: offset ? 5 : 3},
+        document: {managed, entries: Array.from({length: offset ? 1 : 64}, (_, i) => ({queueEntryId: String(offset + i), ...(managed ? {content: {title: 'pending'}} : {track: {id: String(i)}})}))}
+      }) as unknown as Awaited<ReturnType<typeof readQueuePages>>
+    const result = readQueuePages(
+      async offset => {
+        offsets.push(offset)
+        if (offset) await gate
+        return page(offset)
+      },
+      () => true,
+      preview,
+      project
+    )
+    await Promise.resolve()
+    expect(offsets).toEqual([0, 64])
+    const screen = preview.mock.calls[0]?.[0]
+    expect(managed ? screen.entries : screen).toHaveLength(64)
+    expect(project.mock.calls.map(([s]) => s.sequence)).toEqual([3])
+    release()
+    expect((await result).document?.entries).toHaveLength(65)
+    expect(project.mock.calls.map(([s]) => s.id)).toEqual(['A', 'B'])
+    await expect(
+      readQueuePages(
+        async offset => (offset ? {...page(offset), playback: {engineInstanceId: 'mac', sequence: 2}} : page(offset)),
+        () => true,
+        preview
+      )
+    ).rejects.toThrow('播放快照已失效')
+    await expect(
+      readQueuePages(
+        async offset => page(offset, offset ? 'restarted' : 'mac'),
+        () => true,
+        preview
+      )
+    ).rejects.toThrow()
+  }
+})

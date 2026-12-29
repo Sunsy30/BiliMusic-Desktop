@@ -13,7 +13,7 @@ test.after(() => {
   delete globalThis.localStorage
 })
 
-async function startRuntime(t, {ios = false, lines, pauseFirstUpdate = false, floating}) {
+async function startRuntime(t, {ios = false, lines, pauseFirstUpdate = false, floating, driver}) {
   const updates = []
   const player = createStore(() => ({current: track, rate: 1, status: 'playing', progressSeconds: 0}))
   const subtitle = createStore(() => ({scope: 'book-captions', active: true, lines}))
@@ -24,6 +24,7 @@ async function startRuntime(t, {ios = false, lines, pauseFirstUpdate = false, fl
     release = resolve
   })
   const {startFloatingLyrics} = await loadComponent('src/features/lyrics/floatingLyricsRuntime.ts', {
+    ...(driver ? {'../player/desktopOutput': {desktopOutput: true, desktopSession: driver}, '../../shared/documentSession': {documentSession: async () => 'window'}} : {}),
     ...(floating ? {'../../services/floatingLyrics': {useFloatingLyrics: floating}} : {}),
     '@tauri-apps/api/core': {
       isTauri: () => false,
@@ -175,4 +176,27 @@ test('desktop suspends periodic messages without a playing subscriber and retain
   floating.setState({enabled: false})
   player.setState({status: 'playing'})
   assert.equal(timers.size, 0)
+})
+
+test('desktop restart of the same song and reopening the overlay issue new timeline bindings', async t => {
+  const floating = createStore(() => ({enabled: true}))
+  let session = 'first'
+  const {player, updates} = await startRuntime(t, {lines: captions(2), floating, driver: () => session})
+  const initial = updates.at(-1)
+  assert.equal(initial.driver, 'first')
+  assert.equal(initial.document, 'window')
+  session = 'second'
+  player.setState({status: 'paused'})
+  await endOfTurn()
+  const second = updates.at(-1)
+  assert.equal(second.driver, 'second')
+  assert.equal(second.querying, false)
+  assert.notEqual(second.binding, initial.binding)
+  floating.setState({enabled: false})
+  floating.setState({enabled: true})
+  await endOfTurn()
+  const reopened = updates.at(-1)
+  assert.equal(reopened.driver, 'second')
+  assert.ok(reopened.timelineRevision > second.timelineRevision)
+  assert.notEqual(reopened.binding, second.binding)
 })

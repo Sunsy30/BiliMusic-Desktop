@@ -162,3 +162,17 @@ fn sleep_and_seek_are_consumed_once() {
     meter.sample(&json!({"advancing":true,"position":1.03}), true);
     assert_eq!(meter.seconds, 0.);
 }
+
+#[test]
+fn wake_cannot_revive_a_paused_or_expired_session() {
+    let mut s = Service::default();
+    assert!(s.may_output("sample"));
+    s.paused = true;
+    assert!(!s.may_output("sample"));
+    s.paused = false;
+    s.timer.deadline = 100;
+    assert!(s.timer.due(101, false));
+    assert!(!s.may_output("sample"));
+    assert!(!s.timer.due(110, false));
+    assert!(!s.may_output("sample"));
+}
