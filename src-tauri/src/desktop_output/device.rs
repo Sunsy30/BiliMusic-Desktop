@@ -1,9 +1,10 @@
 //! Only the consumer owns the ring read index. No UI or service calls in render.
 use super::decode;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(bm_portable))]
+use cpal::traits::HostTrait;
+use cpal::traits::{DeviceTrait, StreamTrait};
 use serde_json::{Value, json};
 use std::{
-    ffi::{CStr, CString, c_char},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering::*},
@@ -15,11 +16,14 @@ pub const HZ: u32 = 48000;
 pub type Frame = [f32; 2];
 const CAPACITY: usize = HZ as usize / 2;
 static ROUTE: AtomicU64 = AtomicU64::new(0);
+#[cfg(not(bm_portable))]
+use std::ffi::{CStr, CString, c_char};
+#[cfg(not(bm_portable))]
 unsafe extern "C" {
     fn bm_output_dispatch(request: *const c_char) -> *mut c_char;
 }
 #[unsafe(no_mangle)]
-extern "C" fn bm_endpoint(sleeping: bool) {
+pub(super) extern "C" fn bm_endpoint(sleeping: bool) {
     ROUTE
         .fetch_update(AcqRel, Acquire, |old| {
             Some((old | 1).wrapping_add(1) | sleeping as u64)
@@ -27,7 +31,14 @@ extern "C" fn bm_endpoint(sleeping: bool) {
         .ok();
 }
 fn endpoint() -> Option<(cpal::Device, cpal::StreamConfig)> {
+    #[cfg(not(bm_portable))]
     let device = cpal::default_host().default_output_device()?;
+    #[cfg(bm_portable)]
+    let device = super::endpoints::selected()?;
+    let config = config(&device)?;
+    Some((device, config))
+}
+pub(super) fn config(device: &cpal::Device) -> Option<cpal::StreamConfig> {
     let config = device
         .supported_output_configs()
         .ok()?
@@ -39,11 +50,12 @@ fn endpoint() -> Option<(cpal::Device, cpal::StreamConfig)> {
         })?
         .with_sample_rate(HZ)
         .config();
-    Some((device, config))
+    Some(config)
 }
 pub fn available() -> bool {
     endpoint().is_some()
 }
+#[cfg(not(bm_portable))]
 fn dispatch(request: CString) -> Result<Value, String> {
     // SAFETY: Swift copies the request synchronously. The non-null response is
     // a NUL-terminated strdup allocation with a single owner on this thread.
@@ -57,6 +69,11 @@ fn dispatch(request: CString) -> Result<Value, String> {
         value.map_err(|e| e.to_string())
     }
 }
+#[cfg(bm_portable)]
+pub(super) async fn call(_: &tauri::AppHandle, args: &Value) -> Result<Value, String> {
+    crate::interface::queue_ranker::transport(args.clone()).await
+}
+#[cfg(not(bm_portable))]
 pub(super) async fn call(app: &tauri::AppHandle, args: &Value) -> Result<Value, String> {
     let request = CString::new(args.to_string()).map_err(|e| e.to_string())?;
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -325,6 +342,12 @@ impl Output {
     }
     pub fn cancel(&mut self) {
         self.candidate = None
+    }
+    #[cfg(bm_portable)]
+    pub fn failed_stream(&self) -> bool {
+        self.current.as_ref().is_some_and(|p| {
+            p.generation == ROUTE.load(Acquire) && p.clock.device_error.load(Acquire)
+        })
     }
     pub fn disconnected(&self) -> bool {
         self.current.as_ref().is_some_and(|p| {

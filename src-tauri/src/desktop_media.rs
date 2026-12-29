@@ -27,7 +27,7 @@ pub fn emit_action(
     action: &'static str,
     seconds: f64,
 ) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     if crate::desktop_output::command(app, action, seconds) {
         return Ok(());
     }
@@ -99,7 +99,7 @@ pub fn desktop_media_update(app: tauri::AppHandle, snapshot: MediaSnapshot) -> R
         let _ = (&app, &snapshot);
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     {
         if let Ok(mut theme) = THEME.lock() {
             *theme = snapshot.track.theme.clone()
@@ -110,9 +110,9 @@ pub fn desktop_media_update(app: tauri::AppHandle, snapshot: MediaSnapshot) -> R
     }
     publish(app, snapshot)
 }
-#[cfg(target_os = "macos")]
+#[cfg(bm_output)]
 static THEME: Mutex<String> = Mutex::new(String::new());
-#[cfg(target_os = "macos")]
+#[cfg(bm_output)]
 pub(crate) fn publish_driver(
     app: &tauri::AppHandle,
     t: &serde_json::Value,
@@ -196,7 +196,7 @@ pub async fn desktop_audio(
     if window.label() != "main" {
         return Err("仅限主播放页面".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     // Journal queries are read-only. Queue pages carry their own validated
     // owner. Native media keys bypass this WebView boundary.
     if !matches!(
@@ -206,7 +206,7 @@ pub async fn desktop_audio(
     {
         return Err("缺少播放窗口身份".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     if request["action"] == "parkView"
         && (window.is_visible().unwrap_or(true)
             || !matches!(
@@ -216,9 +216,9 @@ pub async fn desktop_audio(
     {
         return Ok(serde_json::Value::Bool(false));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     return crate::desktop_output::dispatch(window.app_handle().clone(), request).await;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(bm_output))]
     {
         let _ = request;
         Err("当前设备使用网页音频".into())

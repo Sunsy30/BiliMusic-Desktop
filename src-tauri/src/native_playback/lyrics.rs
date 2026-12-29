@@ -95,7 +95,7 @@ fn read_selection(
     target_os = "android",
     target_os = "ios",
     target_env = "ohos",
-    target_os = "macos"
+    bm_output
 ))]
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn resolve(app: &tauri::AppHandle, payload: &Value) -> Option<Value> {

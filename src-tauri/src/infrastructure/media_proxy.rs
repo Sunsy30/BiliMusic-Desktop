@@ -302,7 +302,7 @@ impl MediaProxy {
             .await
             .map_err(|_| "起播缓存预热超时".to_owned())?
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     pub(crate) async fn owns_audio_route(&self, url: &str) -> bool {
         let Some(id) = url.strip_prefix(&self.local_url("").await) else {
             return false;
@@ -318,7 +318,7 @@ impl MediaProxy {
     }
     // A successful native exchange may follow another preparation. Promote
     // its actual live route, never a different plan's pending reservation.
-    #[cfg(target_os = "macos")]
+    #[cfg(bm_output)]
     pub(crate) fn adopt_output_route(&self, url: &str) {
         let Some(raw) = url.split('?').next() else {
             return;
