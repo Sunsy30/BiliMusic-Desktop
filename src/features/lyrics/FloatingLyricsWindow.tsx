@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode} from 'react'
 import {invoke} from '@tauri-apps/api/core'
-import {listen, emitTo} from '@tauri-apps/api/event'
+import {emitTo} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {LockKeyhole, LockKeyholeOpen, Move, Languages, Palette, Pause, Play, SkipBack, SkipForward, X, Minus, Plus} from '../../shared/icons'
 import type {FloatingFrame} from '../../services/floatingLyrics'
