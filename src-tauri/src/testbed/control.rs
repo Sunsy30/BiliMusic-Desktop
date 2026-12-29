@@ -1126,4 +1126,143 @@ mod tests {
     fn websocket_limit_uses_shared_frame_limit() {
         assert_eq!(FRAME_LIMIT, 8 * 1024 * 1024);
     }
+
+    const CONTRACT_FIXTURE: &str =
+        include_str!("../../tests/fixtures/plugin-testbed/v1/contract.json");
+    const SCENARIO_FIXTURE: &str =
+        include_str!("../../tests/fixtures/plugin-testbed/v1/scenarios.json");
+
+    fn contract_fixture() -> Value {
+        serde_json::from_str(CONTRACT_FIXTURE).expect("contract fixture json")
+    }
+
+    #[test]
+    fn ready_and_hello_match_contract_fixtures() {
+        let fixture = contract_fixture();
+        let root = tempfile::tempdir().expect("temp dir");
+        let context = profile::SecurityContext::for_tests(root.path().to_owned(), vec![]);
+        let session = profile::open_testbed_profile(&root.path().join("profile"), &context)
+            .expect("open profile");
+        let ready_file = root.path().join("ready.json");
+        let handle = start(
+            &session.paths,
+            "0.0.0-fixture",
+            "fixture.identifier",
+            Some(ready_file),
+            || {},
+            |_| {},
+        )
+        .expect("start");
+        handle.mark_ready().expect("ready");
+        let mut ready: Value = serde_json::from_str(&handle.ready_json).expect("ready json");
+        ready["instanceId"] = json!("0123456789abcdef0123456789abcdef");
+        ready["pid"] = json!(12345);
+        ready["port"] = json!(43123);
+        ready["url"] = json!("http://127.0.0.1:43123");
+        ready["ws"] = json!("ws://127.0.0.1:43123/session");
+        ready["tokenFile"] = json!("<tokenFile>");
+        ready["dataDir"] = json!("<dataDir>");
+        ready["environment"]["cacheDir"] = json!("<cacheDir>");
+        assert_eq!(ready, fixture["ready"]);
+
+        let mut hello = handle.state.hello.clone();
+        hello["sessionId"] = json!("fedcba9876543210fedcba9876543210");
+        hello["environment"]["cacheDir"] = json!("<cacheDir>");
+        assert_eq!(hello, fixture["hello"]);
+        handle.stop();
+    }
+
+    #[test]
+    fn control_envelopes_and_error_catalog_match_contract_fixtures() {
+        let fixture = contract_fixture();
+        let outcome = handle_request(&fixture["control"]["request"].to_string());
+        let reply: Value = serde_json::from_str(&outcome.reply).expect("reply json");
+        assert_eq!(reply, fixture["control"]["result"]);
+        assert_eq!(outcome.shutdown, Some(0));
+
+        let actual: Value = serde_json::from_str(&handle_request(r#"{"v":1,"id":"s1"}"#).reply)
+            .expect("error json");
+        let mut expected = fixture["control"]["error"].clone();
+        expected["error"]["message"] = actual["error"]["message"].clone();
+        assert_eq!(actual, expected);
+
+        for entry in fixture["errors"].as_array().expect("errors") {
+            let code = entry["code"].as_str().expect("code");
+            match entry["scope"].as_str().expect("scope") {
+                "http" => {
+                    let status =
+                        StatusCode::from_u16(entry["status"].as_u64().expect("status") as u16)
+                            .expect("valid status");
+                    let response = error_response(status, code, "fixture");
+                    assert_eq!(response.status(), status);
+                    assert_eq!(response.headers()["cache-control"], "no-store");
+                    let body = tauri::async_runtime::block_on(axum::body::to_bytes(
+                        response.into_body(),
+                        1024,
+                    ))
+                    .expect("body");
+                    let body: Value = serde_json::from_slice(&body).expect("body json");
+                    assert_eq!(
+                        body,
+                        json!({"v": 1, "error": {"code": code, "message": "fixture"}})
+                    );
+                }
+                "ws" => {
+                    let Outcome { reply, shutdown } = reply_error(json!("s1"), code, "fixture");
+                    let reply: Value = serde_json::from_str(&reply).expect("ws error json");
+                    assert_eq!(
+                        reply,
+                        json!({"v": 1, "id": "s1", "error": {"code": code, "message": "fixture"}})
+                    );
+                    assert_eq!(shutdown, None);
+                }
+                scope => panic!("unexpected error scope {scope}"),
+            }
+        }
+        for (request, code) in [
+            (
+                r#"{"v":2,"id":"s1","method":"shutdown"}"#,
+                "contract_mismatch",
+            ),
+            (r#"{"v":1,"id":"s1"}"#, "invalid_request"),
+            (
+                r#"{"v":1,"id":"s1","method":"eval"}"#,
+                "unsupported_capability",
+            ),
+        ] {
+            let reply: Value =
+                serde_json::from_str(&handle_request(request).reply).expect("mapped error");
+            assert_eq!(reply["error"]["code"], code);
+        }
+    }
+
+    #[test]
+    fn scenario_manifest_lists_shared_behavior_ids() {
+        let manifest: Value = serde_json::from_str(SCENARIO_FIXTURE).expect("scenarios json");
+        assert_eq!(manifest["version"], 1);
+        assert_eq!(manifest["contract"], CONTRACT);
+        let expected = [
+            "auth-token-rotation",
+            "busy-single-session",
+            "resolve-package-adjacent-binary",
+            "resolve-timeout-late-frame",
+            "install-idempotent-changed-false",
+            "state-after-revoke",
+            "eval-hide-deep-oracle",
+            "eval-result-too-large",
+            "spawn-ready-timeout-cleanup",
+            "shutdown-exit-code",
+        ];
+        let scenarios = manifest["scenarios"].as_array().expect("scenarios");
+        let ids: Vec<_> = scenarios
+            .iter()
+            .map(|item| item["id"].as_str().expect("scenario id"))
+            .collect();
+        assert_eq!(ids, expected);
+        assert!(
+            scenarios
+                .iter()
+                .all(|item| matches!(item["status"].as_str(), Some("covered") | Some("gap")))
+        );
+    }
 }

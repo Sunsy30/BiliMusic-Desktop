@@ -1,0 +1,148 @@
+{
+  "contract": "bilimusic.plugin-testbed/1",
+  "controlVersion": 1,
+  "ready": {
+    "contract": "bilimusic.plugin-testbed/1",
+    "instanceId": "0123456789abcdef0123456789abcdef",
+    "pid": 12345,
+    "port": 43123,
+    "url": "http://127.0.0.1:43123",
+    "ws": "ws://127.0.0.1:43123/session",
+    "tokenFile": "<tokenFile>",
+    "identifier": "fixture.identifier",
+    "dataDir": "<dataDir>",
+    "hostVersion": "0.0.0-fixture",
+    "hostApiVersion": 2,
+    "platform": "windows",
+    "frontend": {
+      "kind": "none",
+      "capabilities": []
+    },
+    "capabilities": {
+      "executablePlugins": false,
+      "blob": false,
+      "mcp": false,
+      "eval": false,
+      "audit": false,
+      "frontendCdp": false
+    },
+    "environment": {
+      "offline": true,
+      "capabilities": [],
+      "cacheDir": "<cacheDir>",
+      "cacheMaxBytes": 536870912
+    }
+  },
+  "hello": {
+    "type": "hello",
+    "contract": "bilimusic.plugin-testbed/1",
+    "hostVersion": "0.0.0-fixture",
+    "sessionId": "fedcba9876543210fedcba9876543210",
+    "capabilities": {
+      "executablePlugins": false,
+      "blob": false,
+      "mcp": false,
+      "eval": false,
+      "audit": false,
+      "frontendCdp": false
+    },
+    "frontend": {
+      "kind": "none",
+      "capabilities": []
+    },
+    "environment": {
+      "offline": true,
+      "capabilities": [],
+      "cacheDir": "<cacheDir>",
+      "cacheMaxBytes": 536870912
+    }
+  },
+  "profileMarker": {
+    "schema": "bilimusic.debug-profile",
+    "version": 1,
+    "kind": "testbed",
+    "owner": "host-testbed",
+    "createdAt": "2026-01-01T00:00:00Z",
+    "testbed": {
+      "profileId": "0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  },
+  "control": {
+    "request": {
+      "v": 1,
+      "id": "s1",
+      "method": "shutdown",
+      "params": {
+        "code": 0
+      }
+    },
+    "result": {
+      "v": 1,
+      "id": "s1",
+      "result": {
+        "ok": true
+      }
+    },
+    "error": {
+      "v": 1,
+      "id": "s1",
+      "error": {
+        "code": "invalid_request",
+        "message": "<message>"
+      }
+    }
+  },
+  "errors": [
+    {
+      "scope": "http",
+      "status": 401,
+      "code": "auth_required"
+    },
+    {
+      "scope": "http",
+      "status": 403,
+      "code": "invalid_token"
+    },
+    {
+      "scope": "http",
+      "status": 403,
+      "code": "forbidden_origin"
+    },
+    {
+      "scope": "http",
+      "status": 403,
+      "code": "forbidden_request"
+    },
+    {
+      "scope": "http",
+      "status": 409,
+      "code": "busy"
+    },
+    {
+      "scope": "http",
+      "status": 429,
+      "code": "invalid_token"
+    },
+    {
+      "scope": "http",
+      "status": 503,
+      "code": "stopped"
+    },
+    {
+      "scope": "ws",
+      "code": "contract_mismatch"
+    },
+    {
+      "scope": "ws",
+      "code": "invalid_request"
+    },
+    {
+      "scope": "ws",
+      "code": "unsupported_capability"
+    },
+    {
+      "scope": "ws",
+      "code": "internal_error"
+    }
+  ]
+}

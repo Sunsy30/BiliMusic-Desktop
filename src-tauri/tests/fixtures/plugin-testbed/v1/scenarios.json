@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "contract": "bilimusic.plugin-testbed/1",
+  "scenarios": [
+    {
+      "id": "auth-token-rotation",
+      "status": "covered"
+    },
+    {
+      "id": "busy-single-session",
+      "status": "gap"
+    },
+    {
+      "id": "resolve-package-adjacent-binary",
+      "status": "gap"
+    },
+    {
+      "id": "resolve-timeout-late-frame",
+      "status": "gap"
+    },
+    {
+      "id": "install-idempotent-changed-false",
+      "status": "gap"
+    },
+    {
+      "id": "state-after-revoke",
+      "status": "gap"
+    },
+    {
+      "id": "eval-hide-deep-oracle",
+      "status": "gap"
+    },
+    {
+      "id": "eval-result-too-large",
+      "status": "gap"
+    },
+    {
+      "id": "spawn-ready-timeout-cleanup",
+      "status": "gap"
+    },
+    {
+      "id": "shutdown-exit-code",
+      "status": "covered"
+    }
+  ]
+}
