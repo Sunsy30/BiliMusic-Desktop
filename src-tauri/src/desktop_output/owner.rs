@@ -88,7 +88,18 @@ impl Service {
                 .unwrap_or(false)
         });
         if ok && !self.confirmed {
-            self.queue.confirmed(&track, &self.proposal);
+            let header = &self.queue.header;
+            let inserted = header["playNextEntries"]
+                .as_array()
+                .is_some_and(|q| q.iter().any(|e| e["id"] == queue::key(&self.track)));
+            if header["playlistKey"].is_string()
+                && !inserted
+                && !self.renew
+                && track["source"]["provider"] == "bilibili"
+            {
+                self.playlist = json!({"key":header["playlistKey"],"id":id,"bvid":track["source"]["bvid"],"session":self.session});
+            }
+            self.queue.confirmed(&self.track, &self.proposal);
             app.state::<MediaProxy>().decide_playback(&self.url, true);
             self.confirmed = true;
         }

@@ -2,6 +2,9 @@ import type {FloatingLanguage} from '../../domain/lyricTimeline'
 import type {Track} from '../../domain/track'
 export type NativeCapabilities = {autonomousQueue: boolean; seamlessSourceSwitch: boolean; nativeSleepTimer: boolean; snapshotRebind: boolean}
 export type NativeAudioState = {
+  playlistProgress?: {key: string; id: string; bvid?: string; session: string}
+  queueLength?: number
+  shuffleState?: import('../../domain/shuffle').ShuffleState
   capabilities?: NativeCapabilities
   engineInstanceId?: string
   sessionId?: string

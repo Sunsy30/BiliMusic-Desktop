@@ -44,7 +44,7 @@ impl Service {
             }
         }
         self.pending = None;
-        let proposal = self
+        let mut proposal = self
             .queue
             .choose(app, &self.track, direction, natural)
             .await?;
@@ -54,6 +54,11 @@ impl Service {
         }
         if proposal["input"].is_null() {
             return Ok(());
+        }
+        if direction == 0 {
+            proposal["input"]["refresh"] = json!(true);
+            proposal["input"]["firstStart"] = json!(!self.confirmed);
+            proposal["input"]["position"] = self.state["position"].clone();
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let live = Arc::new(AtomicBool::new(true));
@@ -75,6 +80,7 @@ impl Service {
                 if !r["url"].is_string() {
                     return Err("不可用的队列项".into());
                 }
+                r["recovery"] = json!(direction == 0);
                 r["deck"] = proposal["deck"].clone();
                 r["bounds"] = proposal["input"]["track"]["bounds"].clone();
                 Ok(r)
@@ -117,6 +123,7 @@ impl Service {
                 plan["position"] = json!(start.max(plan["position"].as_f64().unwrap_or(0.)))
             }
         }
+        self.expand(&plan);
         self.start(app, &plan).await?;
         self.update(app, &plan).await?;
         Ok(())
@@ -134,13 +141,17 @@ impl Service {
         self.pending = None;
         self.meter = owner::Meter::default();
         self.paused = request["playing"] == false;
+        let resumed = request["recovery"] == true
+            && self.confirmed
+            && self.track["id"] == request["track"]["id"];
+        self.retried = request["recovery"] == true;
         self.confirmed = false;
         self.finished = false;
         self.warmed = false;
         self.collection = request["collectionRef"].clone();
         self.volume = request["volume"].clone();
         self.proposal = request["deck"].clone();
-        self.renew = self.track.is_null() && self.renew;
+        self.renew = resumed || self.track.is_null() && self.renew;
         self.track = request["track"].clone();
         self.queue.adopt_binding(&self.track);
         if let Some(row) = self.queue.row(&self.track).cloned() {
@@ -161,7 +172,9 @@ impl Service {
         self.finish_swap(app, false);
         self.upgrade = request["upgradeUrl"].as_str().map(str::to_owned);
         self.account = account.into();
-        self.session = uuid::Uuid::new_v4().to_string();
+        if !resumed {
+            self.session = uuid::Uuid::new_v4().to_string();
+        }
         self.revision += 1;
         self.url = url.to_owned();
         self.diagnostic = request["diagnosticId"].clone();

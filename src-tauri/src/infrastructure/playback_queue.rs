@@ -30,6 +30,16 @@ fn key<'a>(value: &'a Value, field: &str) -> rusqlite::Result<&'a str> {
 }
 
 pub fn read(c: &Connection, backup: bool) -> rusqlite::Result<Value> {
+    read_range(c, backup, None)
+}
+
+// A page and its head are read under the same database lock. A progress-only
+// stamp can advance without invalidating row identities.
+pub(crate) fn read_range(
+    c: &Connection,
+    backup: bool,
+    range: Option<(usize, usize)>,
+) -> rusqlite::Result<Value> {
     c.execute_batch(SCHEMA)?;
     let session = account_session(c)?;
     if backup {
@@ -58,23 +68,81 @@ pub fn read(c: &Connection, backup: bool) -> rusqlite::Result<Value> {
     else {
         return Ok(json!({"session":session}));
     };
-    let mut document = parse(head)?;
-    let mut sources = serde_json::Map::new();
-    let mut stmt = c.prepare("SELECT source_id,snapshot FROM local_queue_sources")?;
-    for pair in stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })? {
-        let (id, body) = pair?;
-        sources.insert(id, parse(body)?);
+    let (offset, count) = range.map_or((0, -1), |(o, n)| (o as i64, n.clamp(1, 512) as i64));
+    let mut document = if offset == 0 { parse(head)? } else { json!({}) };
+    if offset == 0 {
+        let mut sources = serde_json::Map::new();
+        let mut stmt = c.prepare("SELECT source_id,snapshot FROM local_queue_sources")?;
+        for pair in stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (id, body) = pair?;
+            sources.insert(id, parse(body)?);
+        }
+        document["sources"] = Value::Object(sources);
     }
-    let mut stmt = c.prepare("SELECT row_json FROM local_queue_entries ORDER BY position")?;
+    let mut stmt = c.prepare(
+        "SELECT row_json FROM local_queue_entries WHERE position>=?1 ORDER BY position LIMIT ?2",
+    )?;
     let rows = stmt
-        .query_map([], |row| row.get(0))?
+        .query_map(params![offset, count], |row| row.get(0))?
         .map(|row| parse(row?))
         .collect::<rusqlite::Result<Vec<_>>>()?;
     document["entries"] = Value::Array(rows);
-    document["sources"] = Value::Object(sources);
-    Ok(json!({"session":session,"stamp":stamp,"document":document,"checkpoint":parse(checkpoint)?}))
+    let mut out = json!({"session":session,"stamp":stamp,"checkpoint":parse(checkpoint)?});
+    out["document"] = document;
+    if range.is_some() {
+        let len: i64 = c.query_row("SELECT count(*) FROM local_queue_entries", [], |r| r.get(0))?;
+        out["length"] = json!(len);
+        out["offset"] = json!(offset);
+        out["structure"] = json!(stamp.split(':').next());
+    }
+    Ok(out)
+}
+
+// Only a binding may be filled in place by a native resolver. A structural
+// edit invalidates positional hints, even if every song id stayed the same.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn binding_changes(c: &Connection, request: &Value) -> rusqlite::Result<Value> {
+    let session = account_session(c)?;
+    let known = request["known"]
+        .as_array()
+        .filter(|v| v.len() <= 512)
+        .ok_or_else(invalid)?;
+    if request["session"] != session {
+        return Err(invalid());
+    }
+    let header = c.query_row("SELECT queue_id,stamp,(SELECT count(*) FROM local_queue_entries) FROM local_queue_head WHERE singleton=1", [], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,u64>(2)?))).optional()?;
+    let Some((id, stamp, len)) = header else {
+        return Ok(Value::Null);
+    };
+    if request["queueId"] != id
+        || request["length"] != len
+        || request["structure"] != stamp.split(':').next().unwrap_or_default()
+    {
+        return Ok(Value::Null);
+    }
+    let mut changes = vec![];
+    let mut stmt = c.prepare(
+        "SELECT entry_id,binding_version,row_json FROM local_queue_entries WHERE position=?1",
+    )?;
+    for hint in known {
+        let pos = hint[0].as_u64().ok_or_else(invalid)?;
+        if pos >= len {
+            return Ok(Value::Null);
+        }
+        let mut rows = stmt.query([pos])?;
+        let Some(row) = rows.next()? else {
+            return Ok(Value::Null);
+        };
+        if hint[1] != row.get::<_, String>(0)? {
+            return Ok(Value::Null);
+        }
+        if row.get::<_, u64>(1)? > hint[2].as_u64().ok_or_else(invalid)? {
+            changes.push(json!([pos, parse(row.get(2)?)?]));
+        }
+    }
+    Ok(Value::Array(changes))
 }
 
 // A stale queue document can miss intermediate native transitions. Keep
@@ -249,6 +317,55 @@ mod tests {
             ),
             legacy: Some(json!({"currentIndex":36,"progressSeconds":13.5})),
         }
+    }
+    #[test]
+    fn detached_pages_are_bounded_and_preserve_repeated_occurrences() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let session = account_session(&c).unwrap();
+        let mut initial = migration();
+        let entries = initial.document.as_mut().unwrap()["entries"]
+            .as_array_mut()
+            .unwrap();
+        for i in 3000..10000 {
+            let mut r = entries[0].clone();
+            r["queueEntryId"] = json!(format!("q-{i}"));
+            r["sourceEntryId"] = json!(format!("s-{i}"));
+            entries.push(r)
+        }
+        commit(&mut c, &session, initial).unwrap().unwrap();
+        let page = read_range(&c, false, Some((0, 64))).unwrap();
+        assert_eq!(page["length"], 10000);
+        assert_eq!(page["document"]["entries"].as_array().unwrap().len(), 64);
+        let last = read_range(&c, false, Some((9999, 512))).unwrap();
+        assert_eq!(last["structure"], page["structure"]);
+        assert_eq!(last["document"]["entries"][0]["queueEntryId"], "q-9999");
+        assert!(
+            read_range(&c, false, Some((10000, 64))).unwrap()["document"]["entries"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+    #[test]
+    fn binding_diff_rejects_reorder_tail_delete_and_account_change() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let session = account_session(&c).unwrap();
+        let stamp = commit(&mut c, &session, migration()).unwrap().unwrap();
+        let mut q = json!({"queueId":"q","session":session,"structure":stamp.split(':').next(),"length":3000,"known":[[1,"q-1",0],[2999,"q-2999",0]]});
+        assert_eq!(binding_changes(&c, &q).unwrap(), json!([]));
+        c.execute("UPDATE local_queue_entries SET binding_version=1,row_json=json_set(row_json,'$.bindingVersion',1) WHERE position=2999",[]).unwrap();
+        let delta = binding_changes(&c, &q).unwrap();
+        assert_eq!(delta.as_array().unwrap().len(), 1);
+        assert_eq!(delta[0][0], 2999);
+        assert_eq!(delta[0][1]["queueEntryId"], "q-2999");
+        q["known"][0][1] = json!("q-2999");
+        assert!(binding_changes(&c, &q).unwrap().is_null());
+        q["known"] = json!([[1, "q-1", 0]]);
+        c.execute("DELETE FROM local_queue_entries WHERE position=2999", [])
+            .unwrap();
+        assert!(binding_changes(&c, &q).unwrap().is_null());
+        q["session"] = json!("other");
+        assert!(binding_changes(&c, &q).is_err());
     }
     #[test]
     fn source_envelopes_round_trip_and_preserve_legacy_reads() {

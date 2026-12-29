@@ -2,6 +2,7 @@
 mod advance;
 mod device;
 mod owner;
+mod projection;
 mod queue;
 use crate::infrastructure::media_proxy::MediaProxy;
 use serde_json::{Value, json};
@@ -22,6 +23,8 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
 #[derive(Default)]
 struct Service {
     queue: queue::Queue,
+    expansions: std::collections::BTreeMap<String, Vec<Value>>,
+    structure: u64,
     pending: Option<advance::Pending>,
     timer: owner::Timer,
     meter: owner::Meter,
@@ -34,6 +37,8 @@ struct Service {
     paused: bool,
     finished: bool,
     warmed: bool,
+    retried: bool,
+    playlist: Value,
     request_id: Value,
     // Fast wake-up while waiting for the first sample, then low-rate snapshots.
     last_end: Option<String>,
@@ -99,6 +104,17 @@ impl Service {
         value["diagnosticId"] = self.diagnostic.clone();
         value["id"] = self.track["id"].clone();
         value["track"] = self.track.clone();
+        value["recoveryAttempted"] = json!(self.retried);
+        if value["status"] == "error"
+            && self.confirmed
+            && !self.retried
+            && self.queue.header["offlineOnly"] != true
+            && self.track["source"]["provider"] == "bilibili"
+        {
+            value["status"] = json!("buffering");
+            value["renew"] = json!(true);
+            value["position"] = self.state["position"].clone();
+        }
         if value["status"] == "error" {
             value["error"] = json!("原生音频加载失败");
         }
@@ -112,10 +128,18 @@ impl Service {
         if value["status"] == "error" && !self.confirmed {
             app.state::<MediaProxy>().decide_playback(&self.url, false);
         }
+        if self.playlist.is_object() {
+            value["playlistProgress"] = self.playlist.clone()
+        }
         value["sleepDeadline"] = json!(self.timer.deadline);
         value["sleepDuration"] = json!(self.timer.duration);
         value["sleepExpired"] = json!(self.timer.expired);
         value["sleepAfterTrack"] = json!(self.timer.after);
+        value["expansionVersion"] = json!(self.structure);
+        value["hasExpansions"] = json!(!self.expansions.is_empty());
+        value["queueVersion"] = self.queue.header["version"].clone();
+        value["queueLength"] = json!(self.queue.rows.len());
+        value["capabilities"] = json!({"autonomousQueue":true,"seamlessSourceSwitch":true,"nativeSleepTimer":true,"snapshotRebind":true});
         value["autonomousQueue"] = json!(true);
         value["awaitingHandoff"] = json!(!self.confirmed);
         value["confirmed"] = json!(self.confirmed);
@@ -138,6 +162,8 @@ impl Service {
         self.confirmed = false;
         self.timer = owner::Timer::default();
         self.queue = queue::Queue::default();
+        self.expansions.clear();
+        self.structure += 1;
         device::call(app, &json!({"action":"stop"})).await?;
         self.finish_swap(app, false);
         self.upgrade = None;
@@ -145,6 +171,7 @@ impl Service {
         self.last_end = None;
         self.track = Value::Null;
         self.state = json!({"stopped":true});
+        self.playlist = Value::Null;
         self.account.clear();
         self.url.clear();
         self.session.clear();
@@ -164,6 +191,13 @@ async fn watch(app: AppHandle, mut session: String) {
         if !live(&app, &service.account) {
             let _ = service.stop(&app).await;
             return;
+        }
+        if service.state["renew"] == true && !service.retried {
+            service.retried = true;
+            service.pending = None;
+            let paused = service.paused;
+            let _ = service.advance(&app, 0, false, false).await;
+            service.paused = paused;
         }
         if service.complete(&app).await.is_err() {
             service.state["status"] = json!("error");
@@ -267,9 +301,17 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             {
                 s.queue = queue::Queue::default()
             }
-            if s.queue.page(page.clone())? && s.pending.as_ref().is_some_and(|p| p.warm) {
+            if s.queue.page(page.clone())? {
+                // Any in-flight proposal was computed against the previous ordering.
                 s.pending = None;
                 s.warmed = false;
+                s.structure += 1;
+                s.expansions.clear();
+                let current = s.track.clone();
+                s.end = s
+                    .queue
+                    .row(&current)
+                    .and_then(|r| r["bounds"]["endSeconds"].as_f64());
             }
             return Ok(Value::Null);
         }
@@ -295,6 +337,32 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         a if a.starts_with("sleep") => s
             .timer
             .set(a, request["value"].as_f64().unwrap_or_default()),
+        "expansions" => {
+            return Ok(
+                s.expansion_page(request["expansionOffset"].as_u64().unwrap_or_default() as usize)
+            );
+        }
+        "bindingChanges" => {
+            let db = app.state::<crate::infrastructure::database::Database>();
+            let c = db.0.lock().map_err(|_| "数据库正忙")?;
+            return crate::infrastructure::playback_queue::binding_changes(&c, &request)
+                .map_err(|e| e.to_string());
+        }
+        "queuePage" => {
+            let db = app.state::<crate::infrastructure::database::Database>();
+            let c = db.0.lock().map_err(|_| "数据库正忙")?;
+            let offset = request["offset"].as_u64().unwrap_or(0) as usize;
+            let mut page = crate::infrastructure::playback_queue::read_range(
+                &c,
+                false,
+                Some((offset, if offset == 0 { 64 } else { 512 })),
+            )
+            .map_err(|e| e.to_string())?;
+            if page["session"] == s.account && !s.track.is_null() {
+                page["playback"] = s.state.clone();
+            }
+            return Ok(page);
+        }
         "snapshot" => {
             return Ok(if s.track.is_null() {
                 json!({"stopped":true})

@@ -19,7 +19,7 @@ import {useLocateCurrentRow} from '../../shared/useLocateCurrentRow'
 import {formatTrackDuration} from '../../shared/time'
 import {chooseTrackPlaylist} from '../library/trackActionStore'
 import {presentQueue} from './queueGroups'
-import {prepareSeasonQueueEntry, usePlayerStore} from './playerStore'
+import {prepareSeasonQueueEntry, usePlayerStore, useRestoringRows} from './playerStore'
 import {useQueueDrag} from './useQueueDrag'
 
 type QueueViewMemory = {scroll?: WindowedPosition; expanded: Record<string, boolean>}
@@ -46,7 +46,9 @@ function QueueListLifetime({open, visible, sorting, locateHost}: QueueListProps)
 }
 
 function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps, 'visible'> & {readonly memory: QueueViewMemory}) {
-  const queue = usePlayerStore(state => state.queue)
+  const restored = useRestoringRows()
+  const committed = usePlayerStore(state => state.queue)
+  const queue = committed.length || sorting ? committed : restored
   const client = useQueryClient()
   useEffect(() => {
     if (open && queue.length)
@@ -98,7 +100,7 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
   }
 
   return (
-    <div className="queue-list queue-tree" ref={root} {...drag.events} onScroll={windowed ? undefined : event => rememberScroll({top: event.currentTarget.scrollTop})}>
+    <div inert={queue === restored} className="queue-list queue-tree" ref={root} {...drag.events} onScroll={windowed ? undefined : event => rememberScroll({top: event.currentTarget.scrollTop})}>
       {locateHost &&
         createPortal(
           <LocateCurrentButton
