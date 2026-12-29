@@ -32,6 +32,7 @@ export function dropPlacement(point: DragPoint, rect: Bounds, sameLine: boolean,
 function directChild(list: HTMLElement, element: Element | null): HTMLElement | undefined {
   if (!element || element === list || !list.contains(element)) return
   for (let child = element; child.parentElement; child = child.parentElement) {
+    if (child.parentElement.hasAttribute?.('data-gallery-line') && child.parentElement.parentElement === list) return child as HTMLElement
     if (child.parentElement === list) return child instanceof HTMLElement ? child : undefined
   }
 }
@@ -42,7 +43,7 @@ export function organizerDrop(list: HTMLElement, source: HTMLElement, point: Dra
   let row = directChild(list, hit)
   if (!row) {
     // Never probe through a sticky control, overlay, or the dragged row's original slot.
-    if (!hit?.contains(list) || (point.x >= origin.left && point.x < origin.right && point.y >= origin.top && point.y < origin.bottom)) return
+    if ((!hit?.contains(list) && !hit?.hasAttribute?.('data-gallery-line')) || (point.x >= origin.left && point.x < origin.right && point.y >= origin.top && point.y < origin.bottom)) return
     const offsets = grid
       ? [
           [-12, 0],

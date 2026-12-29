@@ -1,6 +1,5 @@
 import {PanelTransition} from '../../shared/PanelTransition'
-import {useListRows} from '../../shared/useListRows'
-import {RowGroup} from '../../shared/Rows'
+import {GalleryRows} from '../../shared/WindowedRows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {focusSearch} from '../../shared/focusSearch'
@@ -150,11 +149,6 @@ export function CollectionsView({
     ...matchedLinked.map(playlist => ({id: `linked:${playlist.id}`, kind: 'linked' as const, playlist})),
     ...visibleItems.map(item => ({id: collectionItemEntity(item.bvid), kind: 'item' as const, item}))
   ]
-  const rendered = useListRows(
-    organizer.order(entriesInOrder, entry => entry.id),
-    `collections:${folderId ?? ''}`,
-    {active: !sidebar || expanded, all: organizer.editing}
-  )
   useListReveal(entriesRef, loadingCollections, entriesInOrder.length > 0)
   const folder = folders.find(item => item.id === folderId)
   const toggle = () =>
@@ -163,8 +157,8 @@ export function CollectionsView({
       return !previous
     })
   const entries = (
-    <RowGroup divided={false} ref={entriesRef} className={`collection-entries${sidebar ? '' : ' library-gallery'}`} {...organizer.listProps}>
-      {rendered.rows.map(entry => {
+    <GalleryRows rows={organizer.order(entriesInOrder, entry => entry.id)} identity={entry => entry.id} container={entriesRef} className={`collection-entries${sidebar ? '' : ' library-gallery'}`} attributes={organizer.listProps} pinnedKey={organizer.pinnedKey}>
+      {entry => {
         if (entry.kind === 'folder') {
           const {folder} = entry
           const contents = rawItems.filter(item => item.folderId === folder.id)
@@ -210,9 +204,8 @@ export function CollectionsView({
             menu={position => <CollectionMenu item={item} contextPosition={position} onOpen={onOpen} />}
           />
         )
-      })}
-      {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-    </RowGroup>
+      }}
+    </GalleryRows>
   )
   if (sidebar)
     return (

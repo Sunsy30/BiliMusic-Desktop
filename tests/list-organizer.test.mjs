@@ -321,6 +321,7 @@ test('organizer commits one draft on pointer-up, saves once, and retains focus f
   let organizer = render()
   const gripHandler = organizer.handle('0').props
   gripHandler.onPointerDown(grip(fixture, {pointerId: 1, isPrimary: true, button: 0, clientX: 200, clientY: 15}))
+  assert.equal(render().pinnedKey, '0')
   const initial = model.updates()
   for (let i = 0; i < 125; i++) organizer.listProps.onPointerMove({pointerId: 1, clientX: 200, clientY: 102})
   fixture.tick()
@@ -328,10 +329,12 @@ test('organizer commits one draft on pointer-up, saves once, and retains focus f
   assert.ok(fixture.rows[2].attributes.has('data-order-drop'))
   organizer.listProps.onPointerUp({pointerId: 1, clientX: 200, clientY: 102})
   organizer.listProps.onLostPointerCapture({pointerId: 1})
-  assert.equal(model.updates(), initial + 1)
+  assert.equal(model.updates(), initial + 2) // release the pin and commit one draft
+  assert.equal(render().pinnedKey, undefined)
   organizer = render()
   assert.deepEqual(ids(organizer.order(items, row => row.id)).slice(0, 4), ['1', '2', '0', '3'])
   const button = {
+    closest: () => fixture.list,
     isConnected: true,
     focus: () => {
       fixture.document.activeElement = button

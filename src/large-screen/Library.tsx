@@ -439,7 +439,8 @@ export function TrackRows({
       rows={tracks}
       identity={trackIdentity}
       estimate={89}
-      enabled={tracks.length > (source?.origin === 'linked-favorite' ? linkedWindowThreshold : 60) && !organizer?.editing}
+      enabled={tracks.length > (source?.origin === 'linked-favorite' ? linkedWindowThreshold : 60)}
+      pinnedKey={organizer?.pinnedKey}
       className="large-tracks"
       container={listRef}
       attributes={{...organizer?.listProps, ...(selection && selection.ids.size > 0 ? {'data-track-selecting': true} : {})}}

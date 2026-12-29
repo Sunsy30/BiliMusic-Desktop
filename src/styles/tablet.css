@@ -123,8 +123,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--layout-card-gap);
   }
-  :root[data-layout="mobile"] .playlist-grid > .library-entry,
-  :root[data-layout="mobile"] .collection-entries > .library-entry {
+  :root[data-layout="mobile"] .playlist-grid > [data-gallery-line] > .library-entry,
+  :root[data-layout="mobile"] .collection-entries > [data-gallery-line] > .library-entry {
     padding: 4px var(--layout-row-inline);
     border: 1px solid var(--line);
     border-radius: var(--radius-card);

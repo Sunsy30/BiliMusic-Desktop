@@ -26,7 +26,7 @@ import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {StageContent} from '../shared/StageContent'
 import {useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
-import {WindowedRows} from '../shared/WindowedRows'
+import {GalleryRows, WindowedRows} from '../shared/WindowedRows'
 import {captureStagePreview, bindStagePreview} from './stageBackPreview'
 import {focusSearch} from '../shared/focusSearch'
 import {offlineUnavailable, useOfflinePlayback} from '../features/player/offlinePlayback'
@@ -1473,11 +1473,11 @@ export function App() {
                 {sidebarOrganizer.error}
               </p>
             )}
-            <div className="collection-list" hidden={!playlistsExpanded} {...sidebarOrganizer.listProps}>
-              {sidebarOrganizer.order(allPlaylists, playlistEntity).map(playlist => (
-                <PlaylistEntry key={playlist.id} playlist={playlist} sidebar order={{organizer: sidebarOrganizer, id: playlistEntity(playlist)}} active={activeNav === `playlist:${playlist.id}`} onOpen={() => openPlaylist(playlist.id)} onRemoved={() => playlistRemoved(playlist.id)} />
-              ))}
-            </div>
+            {playlistsExpanded && (
+              <GalleryRows rows={sidebarOrganizer.order(allPlaylists, playlistEntity)} identity={playlistEntity} pinnedKey={sidebarOrganizer.pinnedKey} attributes={sidebarOrganizer.listProps} className="collection-list" estimate={48}>
+                {playlist => <PlaylistEntry key={playlist.id} playlist={playlist} sidebar order={{organizer: sidebarOrganizer, id: playlistEntity(playlist)}} active={activeNav === `playlist:${playlist.id}`} onOpen={() => openPlaylist(playlist.id)} onRemoved={() => playlistRemoved(playlist.id)} />}
+              </GalleryRows>
+            )}
           </section>
           <CollectionsView sidebar onOpenFolder={openFolder} onOpenLinked={openPlaylist} onLinkedRemoved={playlistRemoved} onSelect={openCollection} onFolderRemoved={folderRemoved} />
           <CreatorsView
