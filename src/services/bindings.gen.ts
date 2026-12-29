@@ -125,6 +125,7 @@ export const commands = {
 	collectionProgress: (reference: string, options?: InvokeOptions) => __TAURI_INVOKE<CollectionProgress_Serialize | null>("collection_progress", { reference }, options),
 	playbackCheckpoint: (trackId: string, scope: string, options?: InvokeOptions) => __TAURI_INVOKE<PlaybackCheckpoint | null>("playback_checkpoint", { trackId, scope }, options),
 	playbackPosition: (trackId: string, seconds: number | null, observedAt: number | null, scope: string | null, collectionRef: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("playback_position", { trackId, seconds, observedAt, scope, collectionRef }, options),
+	playbackRouteDecision: (url: string, accepted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("playback_route_decision", { url, accepted }, options),
 	trackPlaybackPlan: (trackId: string, refresh: boolean | null, preferOnline: boolean | null, offlineOnly: boolean | null, loudness: PlaybackLoudnessOptions | null, options?: InvokeOptions) => __TAURI_INVOKE<PlaybackPlan_Serialize>("track_playback_plan", { trackId, refresh, preferOnline, offlineOnly, loudness }, options),
 	trackPlaybackUrl: (trackId: string, refresh: boolean | null, preferOnline: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("track_playback_url", { trackId, refresh, preferOnline }, options),
 	offlinePlayableTracks: (options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("offline_playable_tracks", undefined, options),

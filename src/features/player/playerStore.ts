@@ -1,3 +1,4 @@
+import {decideRoute} from './routeDecision'
 import {beforeListeningSeek} from './listeningSeek'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import {configureQueueIdGenerator, readyTracks, type EntryQueue, type PluginSourceBinding} from '../../domain/playbackQueue'
@@ -144,6 +145,7 @@ export type PlayerState = {
   updateTrack: (track: Track, expectedVersion?: number) => void
 }
 
+let pendingRoute: {url: string; id: string; request: number} | undefined
 let shuffleDeck = new ShuffleDeck()
 const shuffleItems = (tracks: Track[]) => tracks.map(track => ({id: track.id, artist: track.artist ?? '', bvid: track.source.bvid}))
 let nativeAutonomousQueue = false
@@ -1042,6 +1044,8 @@ export const usePlayerStore = create<PlayerState>()(
           previousRequest = request - 1,
           qualityIntent = sourceSwitchRequest,
           seekRevision = desktopSeekRevision
+        decideRoute(pendingRoute?.url, false)
+        pendingRoute = undefined
         markPlayIntentNow()
         const openingPosition = previous.current?.id === track.id && startAt !== undefined && Number.isFinite(startAt) ? Math.max(0, startAt) : 0
         requestedStartAt = startAt
@@ -1162,6 +1166,7 @@ export const usePlayerStore = create<PlayerState>()(
             position = get().progressSeconds
             resumePolicy = undefined
           }
+          pendingRoute = {url: plan.url, id: storedTrack.id, request}
           loadedCollectionRef = get().queueSource?.collectionRef
           stage = 'audio-start'
           trace.update({source: plan.source, codec: plan.codec, requestedQuality: plan.requestedQuality, actualQuality: plan.actualQuality})
@@ -1204,12 +1209,14 @@ export const usePlayerStore = create<PlayerState>()(
           commitDesktopSeek(element)
           if (plan.upgradeUrl) pendingDesktopUpgrade = {url: plan.upgradeUrl, startAt: position + 0.75, request, qualityIntent}
           await element.play()
+          if (request === playRequest) decideRoute(plan.url, true)
           if (session) {
             recordPlayerEvent(session, 'state', 'succeeded', playStarted)
             session.succeeded = true
           }
         } catch (error) {
           if (request !== playRequest) return
+          decideRoute(pendingRoute?.url, false)
           // The media error event may already have reported the specific failure before play() rejected.
           if (!isMobile && stage === 'audio-start' && get().status === 'error') return
           if (session) {
@@ -2167,6 +2174,10 @@ function onNativeState(state: IOSAudioState) {
   if (state.diagnosticId && playbackTrace?.trace.operation !== state.diagnosticId && (!state.stopped || state.status === 'error')) {
     playbackTrace = {id: current.id, trace: startPlaybackDiagnosticTrace(trackDiagnosticDetails(current, usePlayerStore.getState().queueSource), state.diagnosticId), firstData: false}
   }
+  if (pendingRoute?.id === current.id && pendingRoute.request === playRequest && (state.status === 'playing' || state.status === 'error')) {
+    decideRoute(pendingRoute.url, state.status === 'playing')
+    pendingRoute = undefined
+  }
   if (state.status === 'playing') initialPositionPending = false
   if (state.status === 'paused' && usePlayerStore.getState().status === 'resolving') ++playRequest
   loadedTrackId = state.stopped ? null : state.id
@@ -2518,6 +2529,7 @@ export async function reloadCurrentAudioSource() {
     } else {
       await switchDesktopSource(plan.url, valid, gain, options)
     }
+    decideRoute(plan.url, valid())
     trace.emit('quality-switch', valid() ? 'succeeded' : 'cancelled')
   } catch (error) {
     const issue = playbackIssue('audio-source', error, '')
