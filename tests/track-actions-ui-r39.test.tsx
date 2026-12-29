@@ -559,7 +559,7 @@ describe('R39 大屏版菜单消费', () => {
     const onClose = vi.fn()
     const onFavorite = vi.fn(async () => {})
     const largeTrack = makeTrack({partCount: undefined})
-    const view = mount(<LargeTrackActions track={largeTrack} playlistId="custom" rowPrimary="detail" onClose={onClose} onFavorite={onFavorite} onOpenDownloads={() => {}} visibilityScope="season:1:2" linked={{openParts: vi.fn(), remove: vi.fn()}} />)
+    const view = mount(<LargeTrackActions track={largeTrack} playlistId="custom" rowPrimary="detail" onClose={onClose} onFavorite={onFavorite} onOpenDownloads={() => {}} visibilityScope="season:1:2" linked={{folderId: 42, openParts: vi.fn(), remove: vi.fn()}} />)
     const dialog = await screen.findByRole('dialog')
     await waitFor(() => expect(within(dialog).getByRole('button', {name: '删除文件'})).toBeTruthy())
     await waitFor(() => expect(within(dialog).getByRole('button', {name: '查看分 P'})).toBeTruthy())
@@ -601,7 +601,7 @@ describe('R39 大屏版菜单消费', () => {
     view.view.unmount()
     view.client.clear()
 
-    const multipart = mount(<LargeTrackActions track={makeTrack({partCount: 2, resolveParts: true})} onClose={vi.fn()} onFavorite={onFavorite} linked={{openParts: vi.fn(), remove: vi.fn()}} />)
+    const multipart = mount(<LargeTrackActions track={makeTrack({partCount: 2, resolveParts: true})} onClose={vi.fn()} onFavorite={onFavorite} linked={{folderId: 42, openParts: vi.fn(), remove: vi.fn()}} />)
     const multipartDialog = await screen.findByRole('dialog')
     expect(within(multipartDialog).queryByRole('button', {name: '编辑歌曲信息'})).toBeNull()
     expect(within(multipartDialog).queryByRole('button', {name: '匹配或更换歌词'})).toBeNull()
@@ -610,7 +610,7 @@ describe('R39 大屏版菜单消费', () => {
   })
 
   test('大屏关联视频按实际分 P 决定行主操作，单 P 不重复播放，多 P 保留详情入口', async () => {
-    const linked = {openParts: vi.fn(), remove: vi.fn()}
+    const linked = {folderId: 42, openParts: vi.fn(), remove: vi.fn()}
     const single = makeTrack({id: 'bilibili:BV1single:0', source: {provider: 'bilibili', bvid: 'BV1single', cid: 0, page: 1}, partCount: undefined, resolveParts: true})
     mocks.getVideoParts.mockResolvedValueOnce({
       bvid: 'BV1single',

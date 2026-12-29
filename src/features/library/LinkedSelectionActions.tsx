@@ -43,6 +43,7 @@ export function LinkedSelectionActions({
   const [busy, setBusy] = useState(false)
   const matching = useLinkedMatchControls(folderId)
   const [confirmed, setConfirmed] = useState<string[]>()
+  if (readOnly && confirmed) setConfirmed(undefined)
   const alive = useRef(false)
   useEffect(() => {
     alive.current = true
@@ -161,7 +162,7 @@ export function LinkedSelectionActions({
         </p>
       )}
       {matching.dialog}
-      {confirmed && (
+      {confirmed && !readOnly && (
         <ConfirmRemovalDialog title="从 B 站收藏夹移除" confirmLabel="移除视频" onClose={() => setConfirmed(undefined)} onConfirm={current => remove(confirmed, current)}>
           从 B 站收藏夹移除 {confirmed.length} 个完整视频及其全部分 P？即使只勾选了其中几个分 P，也会移除整个视频。
         </ConfirmRemovalDialog>
