@@ -61,24 +61,24 @@ export async function importMusic(directory: boolean, onImported?: () => void) {
     if (epoch === accountEpoch()) useLocalMusic.setState({notice})
   }
   useLocalMusic.setState({importing: true, notice: '正在选择和读取音乐…'})
-  let cancelled = false
+  // An interrupted import may have committed earlier batches before throwing.
+  let shouldRefresh = true
   try {
     const result = await pickLocalMusic(directory, c => report('正在导入 · 已处理 ' + (c.imported + c.duplicates + c.failed) + ' 首'))
-    cancelled = result.cancelled
-    if (cancelled) {
+    if (epoch !== accountEpoch()) return
+    shouldRefresh = !result.cancelled && result.imported > 0
+    if (result.cancelled) {
       report('')
       return
     }
-    if (epoch !== accountEpoch()) return
-    onImported?.()
+    if (shouldRefresh) onImported?.()
     report(['已导入 ' + result.imported + ' 首', result.duplicates && '跳过重复 ' + result.duplicates + ' 首', result.failed && '失败 ' + result.failed + ' 首'].filter(Boolean).join(' · '))
   } catch (error) {
     report(commandErrorMessage(error))
   } finally {
     if (epoch === accountEpoch()) {
       useLocalMusic.setState({importing: false})
-      // Failed imports may have committed earlier batches. Only cancellation is a no-op.
-      if (!cancelled) refreshLocalMusic()
+      if (shouldRefresh) refreshLocalMusic()
     }
   }
 }
