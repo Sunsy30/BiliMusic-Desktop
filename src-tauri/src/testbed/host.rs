@@ -201,16 +201,9 @@ impl TestbedHost {
         version: &Version,
         bytes: &[u8],
     ) -> Result<(), CommandError> {
-        let result =
-            registry_call!(self, registry => registry.testbed_add_local_package(bytes, Some(id)));
-        let info = result.map_err(install_overlay_error)?;
-        if info.version != *version {
-            return Err(CommandError::new(
-                "local_package_invalid",
-                "local package version does not match resolvePackage header",
-            ));
-        }
-        Ok(())
+        let result = registry_call!(self, registry =>
+            registry.testbed_add_local_package_version(bytes, id, version));
+        result.map(|_| ()).map_err(install_overlay_error)
     }
 
     pub(crate) async fn preview_install(

@@ -65,12 +65,16 @@ impl TestbedOverlay {
         &mut self,
         bytes: &[u8],
         expected_id: Option<&str>,
+        expected_version: Option<&Version>,
     ) -> Result<LocalPackageInfo, TestbedOverlayError> {
         let (package, release) =
             verify_local_package(bytes, expected_id).map_err(|error| match error {
                 LocalPackageError::Invalid => TestbedOverlayError::Invalid,
                 LocalPackageError::IdMismatch => TestbedOverlayError::IdMismatch,
             })?;
+        if expected_version.is_some_and(|version| release.version != *version) {
+            return Err(TestbedOverlayError::Invalid);
+        }
         let id = package.manifest.id;
         let version = release.version.clone();
         let key = (id.clone(), version.clone());
@@ -285,12 +289,22 @@ impl PluginRegistry {
         update(&mut overlay)
     }
 
+    #[cfg(test)]
     pub(crate) fn testbed_add_local_package(
         &self,
         bytes: &[u8],
         expected_id: Option<&str>,
     ) -> Result<LocalPackageInfo, TestbedOverlayError> {
-        self.testbed_overlay_mut(|overlay| overlay.add(bytes, expected_id))
+        self.testbed_overlay_mut(|overlay| overlay.add(bytes, expected_id, None))
+    }
+
+    pub(crate) fn testbed_add_local_package_version(
+        &self,
+        bytes: &[u8],
+        id: &str,
+        version: &Version,
+    ) -> Result<LocalPackageInfo, TestbedOverlayError> {
+        self.testbed_overlay_mut(|overlay| overlay.add(bytes, Some(id), Some(version)))
     }
 
     pub(crate) fn testbed_expire_catalog(&self) -> Result<(), TestbedOverlayError> {

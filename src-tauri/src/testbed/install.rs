@@ -52,9 +52,7 @@ fn parse_request(value: &Value) -> Result<Request, CommandError> {
     let params = value.get("params").cloned().unwrap_or(Value::Null);
     let params: InstallParams =
         serde_json::from_value(params).map_err(|_| invalid("invalid install params"))?;
-    if let Some(InstallGrants::Declared(value)) = &params.grants
-        && value != "declared"
-    {
+    if matches!(&params.grants, Some(InstallGrants::Declared(v)) if v != "declared") {
         return Err(invalid("grants must be \"declared\" or an object"));
     }
     if params.omit.iter().any(|id| !valid_plugin_id(id)) {
@@ -122,9 +120,8 @@ async fn ingest_overrides(
 }
 
 fn installed_versions(state: &Value) -> BTreeMap<String, Version> {
-    state
-        .get("installed")
-        .and_then(Value::as_array)
+    let items = state.get("installed").and_then(Value::as_array);
+    items
         .into_iter()
         .flatten()
         .filter_map(|item| {
@@ -251,17 +248,11 @@ mod tests {
     use crate::infrastructure::plugins::{PluginRegistry, testbed_sha256};
     use axum::extract::ws::Message;
     use std::{sync::Arc, time::Duration};
-
     fn package(id: &str, version: &str, permissions: Value, deps: Value) -> Vec<u8> {
         use std::io::{Cursor, Write};
-        let mut manifest = json!({
-            "format": "bmplugin/1", "id": id, "version": version, "hostApiVersion": 2,
-            "minAppVersion": "0.4.7", "platforms": ["windows"],
-            "permissions": permissions, "entry": "code/main.js",
-        });
+        let mut manifest = json!({"format": "bmplugin/1", "id": id, "version": version, "hostApiVersion": 2, "minAppVersion": "0.4.7", "platforms": ["windows"], "permissions": permissions, "entry": "code/main.js"});
         if deps != json!([]) { manifest["dependencies"] = deps; }
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new())); let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file("manifest.json", options).unwrap();
         zip.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
         zip.start_file("code/main.js", options).unwrap();
@@ -269,8 +260,7 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
     fn host() -> (tempfile::TempDir, Arc<PluginRegistry>, TestbedHost) {
-        let root = tempfile::tempdir().unwrap();
-        let registry = Arc::new(PluginRegistry::new(root.path().to_path_buf(), Version::new(0, 6, 5), "app.bilimusic").with_testbed_overlay());
+        let root = tempfile::tempdir().unwrap(); let registry = Arc::new(PluginRegistry::new(root.path().to_path_buf(), Version::new(0, 6, 5), "app.bilimusic").with_testbed_overlay());
         (root, registry.clone(), TestbedHost::registry(registry))
     }
     async fn call(host: &TestbedHost, params: Value, frames: Vec<Message>) -> (Result<Value, CommandError>, Vec<String>) {
@@ -280,9 +270,7 @@ mod tests {
         let result = install(&value, host, Some(&mut resolver)).await;
         (result, resolver.sent_frames().to_vec())
     }
-    fn block_on<F: std::future::Future>(future: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(future)
-    }
+    fn block_on<F: std::future::Future>(future: F) -> F::Output { tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(future) }
     #[test]
     fn install_previews_applies_grants_and_repeats_idempotently() {
         block_on(async {
@@ -314,10 +302,7 @@ mod tests {
         block_on(async {
             let (_root, _registry, host) = host();
             let bytes = package("demo.override", "1.0.0", json!([]), json!([]));
-            let header = json!({
-                "v": 1, "id": "resolve-1",
-                "result": {"id": "demo.override", "version": "1.0.0", "sha256": testbed_sha256(&bytes), "size": bytes.len()},
-            }).to_string();
+            let header = json!({"v": 1, "id": "resolve-1", "result": {"id": "demo.override", "version": "1.0.0", "sha256": testbed_sha256(&bytes), "size": bytes.len()}}).to_string();
             let frames = vec![Message::Text(header.into()), Message::Binary(bytes.into())];
             let params = json!({"dependencies": {"demo.override": "^1.0"}, "localOverrides": ["demo.override"], "preview": true});
             let (result, sent) = call(&host, params, frames).await;
@@ -328,6 +313,13 @@ mod tests {
             assert_eq!(request["params"]["source"], "override");
             assert_eq!(request["params"]["range"], "^1.0");
             assert_eq!(request["params"]["platform"], "windows");
+            let bad = package("demo.bad", "2.0.0", json!([]), json!([]));
+            let header = json!({"v": 1, "id": "resolve-1", "result": {"id": "demo.bad", "version": "1.0.0", "sha256": testbed_sha256(&bad), "size": bad.len()}}).to_string();
+            let frames = vec![Message::Text(header.into()), Message::Binary(bad.into())];
+            let params = json!({"dependencies": {"demo.bad": "^1.0"}, "localOverrides": ["demo.bad"], "preview": true});
+            let error = call(&host, params, frames).await.0.unwrap_err();
+            assert_eq!(error.code, "local_package_invalid");
+            assert_eq!(host.select_install_version("demo.bad", &VersionReq::STAR).unwrap_err().code, "package_not_found");
         });
     }
     #[test]
@@ -339,10 +331,8 @@ mod tests {
             registry.testbed_add_local_package(&base, Some("demo.base")).unwrap();
             registry.testbed_add_local_package(&target, Some("demo.target")).unwrap();
             for params in [
-                json!({}),
-                json!({"dependencies": {"demo.base": "^1", "demo.target": "^2"}}),
-                json!({"dependencies": {"demo.target": "^2"}, "omit": ["bad id"]}),
-                json!({"dependencies": {"demo.target": "^2"}, "grants": "all"}),
+                json!({}), json!({"dependencies": {"demo.base": "^1", "demo.target": "^2"}}),
+                json!({"dependencies": {"demo.target": "^2"}, "omit": ["bad id"]}), json!({"dependencies": {"demo.target": "^2"}, "grants": "all"}),
                 json!({"dependencies": {"demo.target": "^2"}, "grants": {"demo.target": ["chapters.read"]}}),
             ] {
                 assert_eq!(call(&host, params, vec![]).await.0.unwrap_err().code, "invalid_request");
