@@ -323,6 +323,7 @@ export const commands = {
 	trayPlayerAction: (action: Action, document: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tray_player_action", { action, document }, options),
 	trayPlayerSnapshot: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<TraySnapshot_Serialize>("tray_player_snapshot", { document }, options),
 	desktopMediaUpdate: (snapshot: MediaSnapshot_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("desktop_media_update", { snapshot }, options),
+	desktopAudio: (request: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("desktop_audio", { request }, options),
 	windowCloseBehavior: (behavior: WindowCloseBehavior | null, options?: InvokeOptions) => __TAURI_INVOKE<WindowCloseBehavior>("window_close_behavior", { behavior }, options),
 	globalShortcutsApply: (bindings: GlobalBinding[], enabled: boolean, suspended: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Registration>("global_shortcuts_apply", { bindings, enabled, suspended }, options),
 	globalShortcutsShow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("global_shortcuts_show", undefined, options),

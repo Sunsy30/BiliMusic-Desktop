@@ -302,6 +302,20 @@ impl MediaProxy {
             .await
             .map_err(|_| "起播缓存预热超时".to_owned())?
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn owns_audio_route(&self, url: &str) -> bool {
+        let Some(id) = url.strip_prefix(&self.local_url("").await) else {
+            return false;
+        };
+        let id = id.split('?').next().unwrap_or_default();
+        let id = id.strip_suffix("/index.m3u8").unwrap_or(id);
+        self.state
+            .entries
+            .read()
+            .await
+            .get(id)
+            .is_some_and(|entry| entry.expires_at > Instant::now())
+    }
     async fn local_url(&self, id: &str) -> String {
         let server = self.server.lock().await;
         format!("{}/{}/{}", server.base_url, self.state.access_token, id)
@@ -3485,7 +3499,11 @@ mod tests {
         tokio::fs::remove_file(path).await.unwrap();
         assert_eq!(res.status(), 206);
         assert_eq!(res.bytes().await.unwrap().as_ref(), b"456");
+        #[cfg(target_os = "macos")]
+        assert!(proxy.owns_audio_route(&url).await);
         proxy.end_account().await;
+        #[cfg(target_os = "macos")]
+        assert!(!proxy.owns_audio_route(&url).await);
         assert_eq!(client.get(&url).send().await.unwrap().status(), 410);
     }
 
