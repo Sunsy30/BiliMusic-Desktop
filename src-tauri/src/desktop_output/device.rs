@@ -66,7 +66,7 @@ pub(super) struct Clock {
     pub duration: AtomicU64,
     pub written: AtomicU64,
     pub eof: AtomicBool,
-    pub cancel: AtomicBool,
+    pub cancel: tokio_util::sync::CancellationToken,
     pub failed: AtomicBool,
     consumed: AtomicU64,
     first: AtomicU64,
@@ -88,7 +88,7 @@ impl Clock {
             duration: 0.into(),
             written: 0.into(),
             eof: false.into(),
-            cancel: false.into(),
+            cancel: tokio_util::sync::CancellationToken::new(),
             failed: false.into(),
             consumed: 0.into(),
             first: 0.into(),
@@ -216,7 +216,7 @@ struct Pipe {
 impl Drop for Pipe {
     fn drop(&mut self) {
         self.clock.enabled.store(false, Release);
-        self.clock.cancel.store(true, Release);
+        decode::cancel(&self.clock);
     }
 }
 impl Pipe {
@@ -333,7 +333,9 @@ impl Output {
             } else {
                 p.rate
             };
-            self.current = Some(Pipe::new(p.url.clone(), position, rate)?);
+            let url = p.url.clone();
+            self.current = None;
+            self.current = Some(Pipe::new(url, position, rate)?);
         }
         let gain = self.level();
         let p = self.current.as_mut().unwrap();
@@ -409,5 +411,125 @@ mod tests {
         tx.push([0.5; 2]).unwrap();
         assert_eq!(render.fill(&mut out), 0);
         assert_eq!(render.rx.slots(), 1);
+    }
+}
+
+#[cfg(test)]
+mod cancellation {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+        time::{sleep, timeout},
+    };
+
+    async fn get(server: &TcpListener) -> (TcpStream, usize) {
+        let (mut peer, _) = server.accept().await.unwrap();
+        let mut headers = Vec::new();
+        while !headers.ends_with(b"\r\n\r\n") {
+            headers.push(peer.read_u8().await.unwrap());
+            assert!(headers.len() < 4096);
+        }
+        let text = String::from_utf8(headers).unwrap().to_lowercase();
+        let start = text
+            .split_once("range: bytes=")
+            .unwrap()
+            .1
+            .split_once('-')
+            .unwrap()
+            .0
+            .parse()
+            .unwrap();
+        (peer, start)
+    }
+    async fn request(server: &TcpListener) -> TcpStream {
+        let (peer, start) = get(server).await;
+        assert_eq!(start, 0);
+        peer
+    }
+    #[tokio::test]
+    async fn retiring_decoders_interrupt_headers_body_and_keep_last_seek() {
+        let scenario = async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/voice", listener.local_addr().unwrap());
+            let mut retired = Vec::new();
+            let mut output = Output::default();
+            for i in 0..6 {
+                output.current = Some(Pipe::new(url.clone(), 0., 1.).unwrap());
+                let mut socket = request(&listener).await;
+                let c = output.current.as_ref().unwrap().clock.clone();
+                if i % 2 == 1 {
+                    socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\nRIFF")
+                        .await
+                        .unwrap();
+                    while c.byte.load(Acquire) == 0 {
+                        sleep(Duration::from_millis(1)).await
+                    }
+                }
+                output.stop();
+                retired.push((socket, c));
+            }
+            sleep(Duration::from_millis(200)).await;
+            let alive = retired.iter().filter(|(_, c)| !c.eof.load(Acquire)).count();
+            println!("retired={} live_at_200ms={alive}", retired.len());
+            assert_eq!(alive, 0);
+            for (mut socket, _) in retired {
+                assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+            }
+            // Keep both workers in HTTP. Superseded seeks in the mailbox
+            // must not reach the network even before either worker retires.
+            let active = Pipe::new(url.clone(), 0., 1.).unwrap();
+            let mut header = request(&listener).await;
+            let candidate = Pipe::new(url.clone(), 0., 1.).unwrap();
+            let mut body = request(&listener).await;
+            body.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\nRIFF")
+                .await
+                .unwrap();
+            for i in (1..=32).rev() {
+                output.stop();
+                output.current = Some(Pipe::new(url.clone(), i as f64 / 20., 1.).unwrap());
+                assert_eq!(decode::counts(), (2, 1));
+            }
+            drop(active);
+            assert_eq!(header.read(&mut [0]).await.unwrap(), 0);
+            println!("cancelled active header, serving final seek");
+            // 250 ms mono PCM, 8 kHz. The final 50 ms seek must decode.
+            let mut wav=b"RIFF\xc4\x0f\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\xa0\x0f\0\0".to_vec();
+            wav.resize(4044, 4);
+            let pipe = output.current.as_mut().unwrap();
+            let serve = async {
+                loop {
+                    let (mut last, offset) = get(&listener).await;
+                    println!("fixture requested offset={offset}");
+                    let header = format!(
+                        "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Length: {}\r\nContent-Range: bytes {offset}-4043/4044\r\n\r\n",
+                        wav.len() - offset
+                    );
+                    last.write_all(header.as_bytes()).await.unwrap();
+                    last.write_all(&wav[offset..]).await.unwrap();
+                }
+            };
+            tokio::select! {
+                _=serve=>unreachable!(),
+                _=async {while !pipe.clock.eof.load(Acquire){sleep(Duration::from_millis(2)).await}}=>{}
+            }
+            assert!(!pipe.clock.failed.load(Acquire));
+            assert_eq!(pipe.position(), 0.05);
+            let rx = pipe.consumer.as_mut().unwrap();
+            println!(
+                "workers=2 pending_after_completion={} seeks=32 last_frames={}",
+                decode::counts().1,
+                rx.slots()
+            );
+            assert!(rx.pop().unwrap()[0] > 0.);
+            drop(candidate);
+            output.stop();
+            assert_eq!(body.read(&mut [0]).await.unwrap(), 0);
+            assert_eq!(decode::counts(), (2, 0));
+        };
+        timeout(Duration::from_secs(5), scenario)
+            .await
+            .expect("decoder cancellation timed out");
     }
 }
