@@ -1,11 +1,18 @@
 import {setImmediate} from 'node:timers/promises'
 import {expect, test, vi} from 'vitest'
+import type {NativeAudioState} from '../src/features/player/contracts'
 import type {Track} from '../src/domain/track'
 
 type Db = {session: string; stamp?: string; document?: unknown; checkpoint?: unknown}
 type Commit = {expected?: string | null; document?: {entries: Array<{track?: Track}>}; checkpoint?: Record<string, unknown>}
 
 const control = vi.hoisted(() => ({
+  mobile: false,
+  transport: vi.fn(async (_action: string) => {}),
+  receive: (_state: NativeAudioState) => {},
+  sent: [] as string[][],
+  header: {} as NativeAudioState,
+  page: Promise.resolve({} as NativeAudioState),
   read: async (_payload?: unknown): Promise<unknown> => {
     throw new Error('queue read not configured')
   },
@@ -14,32 +21,48 @@ const control = vi.hoisted(() => ({
   }
 }))
 
-vi.mock('../src/services/platform', () => ({isMobile: false, isIOS: false, isAndroid: false, isOHOS: false}))
+vi.mock('../src/services/platform', () => ({
+  get isMobile() {
+    return control.mobile
+  },
+  isIOS: false,
+  get isAndroid() {
+    return control.mobile
+  },
+  isOHOS: false
+}))
 vi.mock('../src/services/contentVisibility', async () => {
   const {create} = await import('zustand')
   return {useContentVisibility: create(() => ({session: 'preview', rules: []})), ensureVisibility: async () => {}}
 })
 vi.mock('../src/features/player/mobileAudio', () => ({
-  observeMobileAudio: async () => {},
-  snapshotMobileAudio: async () => ({}),
+  observeMobileAudio: async (cb: typeof control.receive) => {
+    control.receive = cb
+  },
+  snapshotMobileAudio: async () => control.header,
   mobilePlaybackClock: () => 0,
   setMobileCollection: async () => {},
   prepareMobileAudio: async () => {},
   playMobileAudio: async () => {},
-  controlMobileAudio: async () => {}
+  controlMobileAudio: control.transport
 }))
 vi.mock('../src/features/player/iosAudio', () => ({
   iosListenerAge: () => 0,
   restartIOSAudioObservation: async () => {},
   syncIOSQueue: async () => {}
 }))
-vi.mock('../src/features/player/androidAudio', () => ({syncAndroidQueue: async () => {}}))
+vi.mock('../src/features/player/androidAudio', () => ({
+  syncAndroidQueue: async (rows: Track[]) => {
+    control.sent.push(rows.map(r => r.id))
+  }
+}))
 vi.mock('../src/features/player/ohosAudio', () => ({syncOHOSQueue: async () => {}}))
 vi.mock('../src/services/desktopApi', () => ({
   inDesktopShell: true,
   configureLoudnessMode: async () => ({gainDb: 0}),
   getTrackPlaybackUrl: async (track: Track) => `local://${track.id}`,
   getTrackPlaybackPlan: async (track: Track) => ({url: `local://${track.id}`}),
+  preparePlayedTrack: async (track: Track) => track,
   recordPlayedTrack: async (track: Track) => track,
   getVideoParts: async () => ({parts: []})
 }))
@@ -67,7 +90,7 @@ const track = (id: string, cid: number): Track => ({
 const a = track('bilibili:BV1:1', 1)
 const b = track('bilibili:BV1:2', 2)
 
-function oldDb(): Db {
+function oldDb() {
   return {
     session: 'session-1',
     stamp: 'stamp-old',
@@ -104,6 +127,7 @@ function setupEnvironment(storage: Storage) {
       invoke: async (command: string, payload?: unknown) => {
         if (command === 'playback_queue_read') return control.read(payload)
         if (command === 'playback_queue_commit') return control.commit(payload)
+        if (command === 'plugin:android-player|snapshot') return control.page
         if (command === 'account_session') return 'session-1'
         if (command === 'playback_checkpoint') return null
         if (command === 'listening_scope') return 'local'
@@ -272,4 +296,65 @@ test('an edit during a failed initial read shares the hydration retry and commit
   expect(reads).toBe(2)
   expect(writes).toHaveLength(1)
   expect(entries(db).map(row => row.track?.id)).toEqual([b.id])
+})
+
+test.each(['decoder failure', 'pause before ticket', 'confirmed paused reconnect'])('R78 native selection — %s', async scenario => {
+  control.mobile = true
+  control.header = {}
+  try {
+    const db = oldDb()
+    control.sent = []
+    db.document.managed = true
+    db.document.entries.push({...db.document.entries[0], track: b, queueEntryId: 'B', sourceEntryId: b.id})
+    const writes: Commit[] = []
+    control.read = async () => structuredClone(db)
+    control.commit = databaseWrites(db, writes)
+    setupEnvironment(memoryStorage().storage)
+    const store = await loadStore()
+    await setImmediate()
+    expect(store.getState().current?.id).toEqual(a.id)
+    const next: NativeAudioState = {
+      id: b.id,
+      status: 'buffering',
+      position: 0,
+      stopped: true,
+      awaitingHandoff: false,
+      engineInstanceId: 'e',
+      sessionId: 'b',
+      sourceRevision: 2,
+      sequence: 1,
+      autonomousQueue: true,
+      track: {...b, queueId: 'q-old', queueRevision: 1, queueEntryId: 'B', bindingStatus: 'ready', bindingVersion: 0}
+    }
+    if (scenario === 'confirmed paused reconnect') {
+      control.receive({...next, status: 'paused', position: 21})
+      await setImmediate()
+      expect(db.checkpoint.current).toBe('B')
+      expect(db.checkpoint.progressSeconds).toBe(21)
+      return
+    }
+    control.receive(next)
+    await setImmediate()
+    control.receive(scenario === 'pause before ticket' ? {...next, status: 'paused', sequence: 2} : {...next, status: 'error', error: 'decoder failed', recoveryAttempted: true, sequence: 2})
+    await setImmediate()
+    expect(db.checkpoint.current).toEqual('old-entry')
+    expect(db.checkpoint.progressSeconds).toBe(12)
+    if (scenario === 'pause before ticket') {
+      expect(store.getState().status).toBe('paused')
+      control.transport.mockClear()
+      await store.getState().toggle()
+      expect(control.transport.mock.calls).toEqual([['resume-user']])
+      expect(db.checkpoint.current).toBe('old-entry')
+    }
+    control.receive({...next, status: 'paused', awaitingHandoff: true, sequence: 3})
+    await setImmediate()
+    expect(db.checkpoint.current).toBe('old-entry')
+    control.receive({...next, status: 'playing', stopped: false, position: 2, sequence: 4})
+    await setImmediate()
+    expect(store.getState().current?.id).toBe(b.id)
+    expect(db.checkpoint.current).toBe('B')
+  } finally {
+    control.mobile = false
+    control.header = {}
+  }
 })

@@ -210,17 +210,20 @@ mod tests {
             assert!(binding.finish(&mut c, &mut result, || true).is_err());
             let old = read(&c, false).unwrap();
             assert_ne!(old["checkpoint"]["current"], *id);
-            let tx = c.transaction().unwrap();
-            confirm(
-                &tx,
-                &json!({"track":result["track"],"accountSession":session}),
-                "native",
-                20.,
-            )
-            .unwrap();
-            tx.commit().unwrap();
+            let history = &fixture["order"].as_array().unwrap()[..=i];
+            let deck =
+                json!({"version":1,"history":history,"cursor":i,"played":history,"remaining":[]});
+            let mut slot = Some(
+                json!({"ticket":"renew","track":result["track"],"accountSession":session,"record":false}),
+            );
+            let ack =
+                json!({"ticket":"renew","owner":"native","position":20.0,"shuffleState":deck});
+            let media = result["track"]["id"].as_str().unwrap();
+            assert!(super::super::accept(&mut c, &mut slot, &session, media, &ack).unwrap());
+            assert!(!super::super::accept(&mut c, &mut slot, &session, media, &ack).unwrap());
             let state = read(&c, false).unwrap();
             assert_ne!(state["stamp"], old["stamp"]);
+            assert_eq!(state["checkpoint"]["shuffleState"], deck);
             assert!(
                 commit(
                     &mut c,
@@ -236,6 +239,20 @@ mod tests {
                 .is_none()
             );
             assert_eq!(state["checkpoint"]["current"], *id);
+            assert_eq!(state["checkpoint"]["shuffleState"]["history"][i], *id);
+            commit(
+                &mut c,
+                &session,
+                Commit {
+                    expected: Some(state["stamp"].as_str().unwrap().to_owned()),
+                    document: None,
+                    checkpoint: json!({"nativeSession":"native","current":id,"progressSeconds":22}),
+                    legacy: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(read(&c, false).unwrap()["checkpoint"]["shuffleState"], deck);
             assert_eq!(
                 state["document"]["entries"][i]["track"]["coverUrl"],
                 "https://example.org/a"

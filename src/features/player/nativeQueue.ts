@@ -1,5 +1,6 @@
 import {invoke} from '@tauri-apps/api/core'
 import {requireRandomUuid} from '../../shared/randomUuid'
+import type {ShuffleState} from '../../domain/shuffle'
 import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
@@ -44,7 +45,7 @@ export async function nativeQueueEnvelope(
   repeatMode: string,
   shuffled: boolean,
   threshold: ResumeThreshold,
-  source?: {occurrences?: EntryQueue; offlineOnly?: boolean; collectionRef?: string; kind: string; entryOrigins?: Record<string, string[]>; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]}
+  source?: {shuffleState?: ShuffleState; occurrences?: EntryQueue; offlineOnly?: boolean; collectionRef?: string; kind: string; entryOrigins?: Record<string, string[]>; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]}
 ) {
   const owner = (queueOwner ??= requireRandomUuid())
   const epoch = accountEpoch(),
@@ -62,6 +63,7 @@ export async function nativeQueueEnvelope(
     ...(source?.occurrences ? projectOccurrences(source.occurrences, source.entryOrigins) : {}),
     repeatMode,
     shuffled,
+    ...(shuffled && source?.shuffleState ? {shuffleState: source.shuffleState} : {}),
     autoResume: threshold !== null,
     resumeThresholdSeconds: threshold,
     collectionPlayback: Boolean(source?.collectionRef) || source?.kind === 'season',

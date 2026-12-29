@@ -36,6 +36,7 @@ export const commands = {
 	 */
 	biliVideoSource: (bvid: string, cid: number, refresh: boolean | null, compatible: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<VideoSource>("bili_video_source", { bvid, cid, refresh, compatible }, options),
 	biliVideoSourceV2: (request: BiliVideoSourceRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<VideoSource>("bili_video_source_v2", { request }, options),
+	biliCancelWarmPlayback: (options?: InvokeOptions) => __TAURI_INVOKE<void>("bili_cancel_warm_playback", undefined, options),
 	biliWarmPlayback: (bvid: string, cid: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("bili_warm_playback", { bvid, cid }, options),
 	collectionsChange: (action: string, id: string | null, name: string | null, item: Collection_Deserialize | null, expectedAccountSession: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("collections_change", { action, id, name, item, expectedAccountSession }, options),
 	collectionsImportSeasons: (expectedAccountSession: string, items: Collection_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<number>("collections_import_seasons", { expectedAccountSession, items }, options),
@@ -43,7 +44,7 @@ export const commands = {
 	feedbackOpenLink: (destination: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("feedback_open_link", { destination }, options),
 	libraryHistoryPresence: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<HistoryPresence>("library_history_presence", { expectedAccountSession }, options),
 	libraryRecent: (options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("library_recent", undefined, options),
-	libraryRecordPlay: (track: TrackInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize>("library_record_play", { track }, options),
+	libraryRecordPlay: (expectedAccountSession: string, track: TrackInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize>("library_record_play", { expectedAccountSession, track }, options),
 	libraryRemoveHistory: (expectedAccountSession: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("library_remove_history", { expectedAccountSession, trackIds }, options),
 	librarySaveTrack: (expectedAccountSession: string, track: TrackInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize>("library_save_track", { expectedAccountSession, track }, options),
 	librarySummary: (options?: InvokeOptions) => __TAURI_INVOKE<LibrarySummary>("library_summary", undefined, options),

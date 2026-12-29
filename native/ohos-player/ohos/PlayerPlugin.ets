@@ -1,3 +1,4 @@
+import { ShuffleState } from '../../../src/domain/shuffle';
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { OutputGain } from './OutputGain';
 import { common, Configuration, Want, wantAgent } from '@kit.AbilityKit';
@@ -26,6 +27,7 @@ import { NativeQueue, QueueUpdate, QueueTrack, ResolveResult, NotificationLyricL
 interface ResolvingSelection { track: QueueTrack; ended: boolean }
 interface Request { id: number; plugin: string; command: string; payload: string }
 interface Args {
+  handoff?: string;
   data?: string; diagnosticId?: string; url?: string; upgradeUrl?: string; id?: string; title?: string; artist?: string;
   album?: string; coverUrl?: string; durationSeconds?: number;
   mixWithOthersEnabled?: boolean; mixWithOthersRevision?: number;
@@ -39,7 +41,7 @@ interface Args {
 interface PlaybackCapabilities {autonomousQueue: boolean; seamlessSourceSwitch: boolean; nativeSleepTimer: boolean; snapshotRebind: boolean}
 interface Snapshot {
   capabilities: PlaybackCapabilities;
-  engineInstanceId: string; sessionId: string; diagnosticId?: string; sourceRevision: number; autonomousQueue: boolean; queueVersion: number; track?: QueueTrack; expandedEntries?: Record<string, QueueTrack[]>;
+  awaitingHandoff?: boolean; engineInstanceId: string; sessionId: string; diagnosticId?: string; sourceRevision: number; autonomousQueue: boolean; queueVersion: number; track?: QueueTrack; expandedEntries?: Record<string, QueueTrack[]>;
   id: string; status: string; position: number; duration: number; rate: number;
   sleepDeadline: number; sleepDuration: number; sleepExpired: boolean; sleepAfterTrack: boolean;
   stopped: boolean; error?: string; errorCode?: string; action?: string; floatingLyricsEnabled?: boolean; revision?: number; sequence?: number; seekRevision?: number;
@@ -62,7 +64,9 @@ interface PlaybackDiagnosticEvent {
   bvid: string; cid: number; elapsedMs: number; code?: string;
 }
 interface PlaybackDiagnosticPayload { accountSession: string; event: PlaybackDiagnosticEvent }
+interface Handoff { shuffleState?:ShuffleState; ticket:string; owner:string; position:number }
 interface ListeningSample {
+  handoff?: Handoff;
   accountSession: string; trackId: string; seconds?: number; position?: number;
   observedAt: number; sessionId?: string; collectionRef?: string;
 }
@@ -100,7 +104,7 @@ export class PlayerPlugin {
   private cancelResolution(keepSelection: boolean = false): void {
     if (!keepSelection) this.resolvingSelection = null;
     this.nativeRequest += 1;
-    native.bilimusicOhosCancelResolve();
+    if (!keepSelection || this.resolvingSelection) native.bilimusicOhosCancelResolve();
     clearTimeout(this.resolveTimer);
     const pending = this.pendingResolve; this.pendingResolve = null;
     pending?.({error:'播放已取消'});
@@ -147,6 +151,7 @@ export class PlayerPlugin {
     this.lyricId = '';
     const previous=this.player; this.player=null; this.pendingSeek=-1;
     const request = this.nativeRequest;
+    this.awaitingHandoff=true;
     this.queue.select(track);
     this.resolvingSelection = { track, ended };
     this.setTrackMetadata(track.id, track.title, track.artist, track.album, track.durationSeconds);
@@ -184,7 +189,7 @@ export class PlayerPlugin {
       if (result.lyrics?.lines.length) {
         this.applyLyricTimeline({action:'update',id:result.track.id,lines:result.lyrics.lines,biasMs:result.lyrics.biasMs,lrc:result.lyrics.rawText,subtitles:result.lyrics.subtitles}, true);
       }
-      await this.play({id:result.track.id,title:result.track.title,artist:result.track.artist,album:result.track.album,durationSeconds:result.track.durationSeconds,coverUrl:result.track.coverUrl,url:result.url,upgradeUrl:result.upgradeUrl,position:result.position,
+      await this.play({handoff:result.handoff,id:result.track.id,title:result.track.title,artist:result.track.artist,album:result.track.album,durationSeconds:result.track.durationSeconds,coverUrl:result.track.coverUrl,url:result.url,upgradeUrl:result.upgradeUrl,position:result.position,
         loudnessGainDb:result.loudnessGainDb,automaticResume:result.automaticResume,collectionRef:this.queue.collectionRef,rate:this.rate,volume:this.volume,playing:true,preserveSession:true,accountSession});
     } catch(error) {
       if(request!==this.nativeRequest || !this.desiredPlaying) return;
@@ -195,6 +200,7 @@ export class PlayerPlugin {
       this.desiredPlaying=false; this.emit(); await this.stopBackground();
     }
   }
+  private awaitingHandoff: boolean = false;
   private context: common.UIAbilityContext;
   private player: media.AVPlayer | null = null;
   private session: avSession.AVSession | null = null;
@@ -611,7 +617,7 @@ export class PlayerPlugin {
   }
 
   private snapshot(): Snapshot {
-    return { capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expandedEntries:this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
+    return { awaitingHandoff:this.awaitingHandoff || undefined, capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expandedEntries:this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
       duration: Math.max(0, (this.player?.duration ?? 0) / 1000), rate: this.rate,
       sleepDeadline: this.sleepingAt, sleepDuration: this.sleepDuration, sleepExpired: this.sleepExpired, sleepAfterTrack: this.sleepAfterTrack,
       stopped: this.player === null, error: this.error || undefined, errorCode: this.error ? this.errorCode || undefined : undefined };
@@ -964,7 +970,7 @@ export class PlayerPlugin {
     if (revision !== this.mediaRevision) return;
     await this.ensureSession(revision);
     if (revision !== this.mediaRevision) return;
-    this.queue.observe(args.id);
+    if (!args.preserveSession) this.awaitingHandoff=false;
     this.mediaAdvancedAt = Date.now(); this.watchdogPosition = -1;
     this.rate = args.rate ?? 1; this.volume = Math.max(0,Math.min(1,args.volume ?? 1));
     this.outputGain.plan(args.loudnessGainDb ?? 0);
@@ -1000,7 +1006,17 @@ export class PlayerPlugin {
         try {
           if (state === 'initialized') { await player.prepare(); return; }
           if (state === 'prepared') { this.diagnostic('media-ready', 'succeeded'); clearTimeout(timeout); resolve(); return; }
-          if (state === 'playing') this.status = 'playing';
+          if (state === 'playing') {
+            this.status = 'playing';
+            this.awaitingHandoff=false;
+            this.queue.observe(args.id);
+            if (args.handoff && this.playbackAccount === this.queue.accountSession) {
+              const receipt:Handoff = { shuffleState:this.queue.snapshotDeck(), ticket:args.handoff, owner:this.engineInstanceId + ':' + this.sessionId, position:Math.max(0, player.currentTime / 1000) };
+              const sample:ListeningSample = { accountSession:this.playbackAccount, trackId:this.id, observedAt:Date.now(), handoff:receipt };
+              args.handoff = undefined;
+              native.bilimusicOhosListening(JSON.stringify(sample));
+            }
+          }
           else if (state === 'paused') { this.accountListening(true, this.status === 'playing'); this.status = 'paused'; }
           else if (state === 'completed') {
             this.accountListening(true, true); this.status = 'paused'; this.previousPosition = -1;
@@ -1209,6 +1225,7 @@ export class PlayerPlugin {
     if (args.action === 'pause' || args.action === 'stop' || args.action === 'prepare' || args.action === 'interruptionPause') this.playbackIntent += 1;
     switch (args.action) {
       case 'prepare': {
+        this.awaitingHandoff = false;
         this.cancelResumeSeek();
         this.cancelResolution(); this.cancelPreparation?.(); this.accountListening(true);
         this.playbackAccount = ''; this.initialPositionPending = true;
@@ -1235,6 +1252,7 @@ export class PlayerPlugin {
         if (this.player?.state === 'playing') await this.player.pause();
         await this.stopBackground(); break;
       case 'stop': {
+        this.awaitingHandoff = false;
         this.sleepAfterTrack = false; this.sleepingAt = 0; this.sleepExpired = false;
         this.pendingUpgradeUrl = '';
         this.desiredPlaying = false;

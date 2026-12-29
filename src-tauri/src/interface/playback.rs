@@ -551,6 +551,7 @@ async fn playback_plan_with_loudness(
         };
         (track, paths, account, operation)
     };
+    super::commands::bili_cancel_warm_playback();
     let mut plan = source_plan(&request, &track, paths, &account).await?;
     let fresh = if matches!(
         plan.source,

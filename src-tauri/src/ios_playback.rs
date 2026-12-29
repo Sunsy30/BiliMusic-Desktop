@@ -131,6 +131,9 @@ pub unsafe extern "C" fn bilimusic_ios_listen(raw: *const c_char) {
             if let (Some(scope), Some(id)) =
                 (value["accountSession"].as_str(), value["id"].as_str())
             {
+                if let Some(receipt) = value.get("handoff") {
+                    crate::native_playback::confirm_handoff(&app, scope, id, receipt);
+                }
                 if let Some(seconds) = value["seconds"].as_f64() {
                     let _ = crate::interface::media::record(
                         &app,

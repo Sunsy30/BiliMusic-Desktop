@@ -35,6 +35,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::commands::bili_video_parts,
             crate::interface::commands::bili_video_source,
             crate::interface::commands::bili_video_source_v2,
+            crate::interface::commands::bili_cancel_warm_playback,
             crate::interface::commands::bili_warm_playback,
             crate::interface::commands::collections_change,
             crate::interface::commands::collections_import_seasons,

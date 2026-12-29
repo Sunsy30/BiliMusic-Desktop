@@ -1,4 +1,10 @@
+struct SavedShuffle: Decodable {
+    let version, cursor: Int
+    let remaining, played, history: [String]
+}
+
 struct QueueArgs: Decodable {
+    let shuffleState: SavedShuffle?
     let currentQueueEntryId: String?
     let offlineOnly: Bool?
     let accountSession: String?

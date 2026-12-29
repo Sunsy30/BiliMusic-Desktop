@@ -79,6 +79,7 @@ pub fn library_summary(database: State<'_, Database>) -> Result<LibrarySummary, 
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn library_record_play(
     database: State<'_, Database>,
+    expected_account_session: String,
     track: TrackInput,
 ) -> Result<TrackRecord, CommandError> {
     validate_track(&track)?;
@@ -86,6 +87,7 @@ pub fn library_record_play(
         .0
         .lock()
         .map_err(|_| CommandError::database("数据库正忙"))?;
+    check_account_session(&connection, &expected_account_session)?;
     LibraryRepository::record_play(&mut connection, &track).map_err(CommandError::database)
 }
 
@@ -594,9 +596,42 @@ pub async fn bili_playback_source(
     Ok(source)
 }
 
+static WARMING: std::sync::Mutex<Option<tokio_util::sync::CancellationToken>> =
+    std::sync::Mutex::new(None);
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn bili_cancel_warm_playback() {
+    if let Some(token) = WARMING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        token.cancel()
+    }
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_warm_playback(
+    provider: State<'_, BilibiliProvider>,
+    database: State<'_, Database>,
+    media_proxy: State<'_, MediaProxy>,
+    bvid: String,
+    cid: i64,
+) -> Result<(), CommandError> {
+    let token = tokio_util::sync::CancellationToken::new();
+    if let Some(old) = WARMING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(token.clone())
+    {
+        old.cancel()
+    }
+    tokio::select! {
+        biased;
+        _=token.cancelled()=>Ok(()),
+        result=warm_blocks(provider,database,media_proxy,bvid,cid)=>result,
+    }
+}
+
+async fn warm_blocks(
     provider: State<'_, BilibiliProvider>,
     database: State<'_, Database>,
     media_proxy: State<'_, MediaProxy>,

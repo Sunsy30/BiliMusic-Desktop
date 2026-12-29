@@ -7,25 +7,6 @@ import Tauri
 import UIKit
 import WebKit
 
-struct PlayArgs: Decodable {
-    let url: String
-    let id: String
-    let position: Double?
-    let volume: Double?
-    let playing: Bool?
-    let rate: Double?
-    let collectionRef: String?
-    let seamless: Bool?
-    let track: QueueTrack?
-    let loudnessGainDb: Double?
-    let loudnessEnabled: Bool?
-    let loudnessRevision: Double?
-    let upgradeUrl: String?
-    let automaticResume: AutomaticResumePolicy?
-    let diagnosticId: String?
-    let accountSession: String?
-}
-
 struct ControlArgs: Decodable {
     let settingsRevision: Double?
     let session: String?
@@ -65,45 +46,6 @@ struct ListenerArgs: Decodable { let event: String
 
 struct RemoveListenerArgs: Decodable { let event: String
     let channelId: UInt64
-}
-
-struct ResolveRequest: Encodable {
-    let diagnosticId: String?
-    let initialErrorCode: String?
-    let offlineOnly: Bool
-    let visibilityScopes: [String]
-    let accountSession: String?
-    let profile: String
-    let track: QueueTrack
-    let restart: Bool
-    let autoResume: Bool
-    let resumeThresholdSeconds: Double
-    let collectionPlayback: Bool
-    let refresh: Bool
-    let position: Double?
-    let subtitles: Bool
-    let subtitleLanguage: String
-    let subtitleRevision: Int
-}
-
-struct ResolvedTrack: Decodable {
-    let skip: Bool?
-    let loudnessGainDb: Double?
-    let url: String?
-    let track: QueueTrack?
-    let error: String?
-    let errorCode: String?
-    let upgradeUrl: String?
-    let automaticResume: AutomaticResumePolicy?
-    let position: Double?
-    let entryId: String?
-    let parts: [QueueTrack]?
-    let lyrics: NativeSavedLyrics?
-    let kind: String?
-    let id: String?
-    let timeline: NativeSavedLyrics?
-    let subtitleRevision: Int?
-    let accountSession: String?
 }
 
 @_silgen_name("bilimusic_ios_diagnostic_exit")
@@ -181,6 +123,7 @@ class PlayerPlugin: Plugin {
     private var queueVersion: Int64 = 0
     private var queueOwner = ""
     private var retiredQueueOwners = Set<String>()
+    private var handoff: String?
     private var listeningSession = UUID().uuidString
     private var listeningSeconds: Double = 0
     private var userVolume: Float = 1
@@ -248,6 +191,7 @@ class PlayerPlugin: Plugin {
     private var listeners: [UInt64: Channel] = [:]
     private var repeatMode = "all"
     private let shuffleDeck = ShuffleDeck()
+    private var awaitingStart = false
     private var shuffled = false
     private var autoResume = true
     private var resumeThresholdSeconds: Double = 0
@@ -611,6 +555,8 @@ class PlayerPlugin: Plugin {
             guard state.id == args.id else { invoke.reject("歌曲已切换")
                 return
             }
+            handoff = nil
+            state.awaitingHandoff = nil
             beginPlaybackDiagnostic(args.diagnosticId)
             savePosition(force: true)
             playbackAccount = args.accountSession ?? queueSession
@@ -626,7 +572,7 @@ class PlayerPlugin: Plugin {
             lastMediaPosition = -1
             state.revision = generation
             let key = queueKey(args.id)
-            observeQueueTrack(key)
+            awaitingStart = true
             let suppliedTrack = args.track?.id == args.id ? args.track : nil
             let preparedTrack = state.track?.id == args.id ? state.track : nil
             state.track = tracks.first { $0.queueKey == key } ?? suppliedTrack ?? preparedTrack
@@ -688,6 +634,9 @@ class PlayerPlugin: Plugin {
             }
             if queueSession != args.accountSession || shuffled != args.shuffled {
                 shuffleDeck.reset()
+                if queueSession != args.accountSession, args.shuffled, let deck = args.shuffleState, deck.version == 1 {
+                    shuffleDeck.restore(deck.remaining, deck.played, deck.history, deck.cursor)
+                }
             }
             if replacedOwner {
                 consumedNext = [:]
@@ -752,6 +701,8 @@ class PlayerPlugin: Plugin {
                 pausedAt = nil
                 savePosition(force: true)
                 accountListening(flush: true)
+                handoff = nil
+                awaitingStart = true
                 listeningSession = UUID().uuidString
                 guard let raw = currentProfile() else {
                     invoke.reject("无法读取当前播放账号，请重新播放", code: "profile_unavailable")
@@ -1340,7 +1291,7 @@ class PlayerPlugin: Plugin {
         }
         guard player.currentItem != nil else {
             if let track = state.track ?? tracks.first(where: { $0.queueKey == queueKey(state.id) }) {
-                resolve(track, position: checkpoint)
+                resolve(track, refresh: true, position: checkpoint)
             }
             return
         }
@@ -1682,7 +1633,8 @@ class PlayerPlugin: Plugin {
     }
 
     private func savePosition(force: Bool = false, completed: Bool = false, observed: Bool = false) {
-        guard let id = state.id, let account = playbackAccount, player.currentItem?.status == .readyToPlay,
+        guard !awaitingStart, let id = state.id, let account = playbackAccount,
+              player.currentItem?.status == .readyToPlay,
               !mediaSourceInvalidated, !initialSeekPending, !seekPending, !playbackRecovery.seekFailed else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if !force && now - positionSavedAt < 15 {
@@ -1731,6 +1683,25 @@ class PlayerPlugin: Plugin {
         state.advancing = hasMediaAdvanced && desiredPlaying && !seekPending && !initialSeekPending && player
             .timeControlStatus == .playing && now - lastMediaAdvanceAt < 1.5
         if state.advancing {
+            if awaitingStart {
+                state.awaitingHandoff = nil
+                observeQueueTrack(queueKey(state.id))
+                awaitingStart = false
+            }
+            if let ticket = handoff, let account = playbackAccount, account == queueSession, let id = state.id,
+               position.isFinite,
+               let data = try? JSONSerialization.data(withJSONObject: [
+                   "accountSession": account, "id": id,
+                   "handoff": [
+                       "ticket": ticket,
+                       "owner": "\(engineInstanceId):\(listeningSession)",
+                       "shuffleState": shuffled ? shuffleDeck.snapshot() as Any : NSNull(),
+                       "position": max(0, position)
+                   ]
+               ]), let json = String(data: data, encoding: .utf8) {
+                handoff = nil
+                json.withCString { recordNativeListening($0) }
+            }
             cancelPlaybackWatchdog()
             endBackgroundTask()
         } else if desiredPlaying && !state.stopped && state.error == nil {
@@ -1906,9 +1877,7 @@ class PlayerPlugin: Plugin {
             consumedNext[id] = entry.ticket
             playNext.removeAll { $0.id == id }
         }
-        if shuffled {
-            shuffleDeck.observe(shuffleItems(), id)
-        }
+        if shuffled { shuffleDeck.confirm(shuffleItems(), id) }
     }
 
     private func advance(_ direction: Int, ended: Bool = false) {
@@ -1943,11 +1912,11 @@ class PlayerPlugin: Plugin {
             if direction > 0, let requested = playNext.lazy.compactMap({ entry in
                 self.tracks.first { $0.queueKey == entry.id && $0.queueKey != current }
             }).first {
-                observeQueueTrack(current)
+                shuffleDeck.discardProposal()
                 resolve(requested)
                 return
             }
-            target = shuffleDeck.target(shuffleItems(), current, direction)
+            target = shuffleDeck.propose(shuffleItems(), current, direction)
         } else {
             target = orderedQueueTarget(
                 entryOrder,
@@ -1992,6 +1961,8 @@ class PlayerPlugin: Plugin {
         accountListening(flush: true)
         playbackAccount = account
         if !refresh {
+            handoff = nil
+            state.awaitingHandoff = true
             listeningSession = UUID().uuidString
             beginPlaybackDiagnostic(nil)
         } else {
@@ -2009,7 +1980,7 @@ class PlayerPlugin: Plugin {
         player.pause()
         player.replaceCurrentItem(with: nil)
         queueCursor = track.queueEntryId
-        observeQueueTrack(track.queueKey)
+        awaitingStart = true
         state.id = track.id
         state.track = track
         // Recovery keeps the previous clock visible until the replacement item is positioned.
@@ -2045,6 +2016,7 @@ class PlayerPlugin: Plugin {
                   resumeThresholdSeconds: resumeThresholdSeconds,
                   collectionPlayback: collection,
                   refresh: refresh,
+                  firstStart: refresh && state.awaitingHandoff == true,
                   position: position,
                   subtitles: notificationLyrics.subtitlesEnabled,
                   subtitleLanguage: notificationLyrics.subtitleLanguage,
@@ -2126,6 +2098,7 @@ class PlayerPlugin: Plugin {
         }
         let policy = explicitPosition == nil ? (result.automaticResume ?? recoveryResumePolicy) : nil
         recoveryResumePolicy = nil
+        handoff = result.handoff
         outputGain.plan(result.loudnessGainDb ?? 0)
         do { try start(
             url,
@@ -2341,7 +2314,9 @@ class PlayerPlugin: Plugin {
             queue: .main
         ) { [weak self] note in self?.interrupted(note) })
     }
+}
 
+extension PlayerPlugin {
     private func bindRemoteCommands() {
         guard remoteTargets.isEmpty else { return }
         if #unavailable(iOS 16.0) {
