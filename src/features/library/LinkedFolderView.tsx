@@ -1,3 +1,4 @@
+import {stageVisit, type StageRestore} from '../../shared/stageRestore'
 import {TrackNumber} from './TrackNumber'
 import {playbackClick} from '../../shared/playbackClick'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
@@ -62,6 +63,8 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState<string>()
+  const epoch = accountEpoch()
+  const draft = useMemo(stageVisit, [epoch, folderId, expanded])
   const [confirm, setConfirm] = useState<FavoriteVideo>()
   const [bvid, setBvid] = useState('')
   const [adding, setAdding] = useState(false)
@@ -234,7 +237,8 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
         {(video, index, measure) => (
           <div {...measure}>
             <LinkedVideoRow
-              key={video.bvid}
+              key={epoch + ':' + folderId + ':' + video.bvid}
+              draft={draft}
               folderId={folderId}
               video={video}
               index={index}
@@ -263,6 +267,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
 }
 
 function LinkedVideoRow({
+  draft,
   index,
   folderId,
   video,
@@ -276,6 +281,7 @@ function LinkedVideoRow({
   onOpen,
   onRemove
 }: {
+  readonly draft: StageRestore
   readonly folderId: number
   readonly index: number
   readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>
@@ -381,7 +387,7 @@ function LinkedVideoRow({
           !selecting &&
           multiple && (
             <ListActivity.Provider value={active}>
-              <LinkedVideoParts onCurrentPart={setHasCurrentPart} folderId={folderId} bvid={video.bvid} partOverrides={partOverrides} queue={queue} title={title} />
+              <LinkedVideoParts draft={draft} onCurrentPart={setHasCurrentPart} folderId={folderId} bvid={video.bvid} partOverrides={partOverrides} queue={queue} title={title} />
             </ListActivity.Provider>
           )
         ))}
@@ -396,7 +402,23 @@ function linkedVideoByline(video: FavoriteVideo, artist: string | undefined, exp
   return [artist, expired ? '已失效' : duration, playCount].filter(Boolean).join(' · ')
 }
 
-function LinkedVideoParts({folderId, bvid, partOverrides, queue, title, onCurrentPart}: {readonly onCurrentPart: (visible: boolean) => void; readonly folderId: number; readonly bvid: string; readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>; readonly queue: Track[]; readonly title: string}) {
+function LinkedVideoParts({
+  draft,
+  folderId,
+  bvid,
+  partOverrides,
+  queue,
+  title,
+  onCurrentPart
+}: {
+  readonly draft: StageRestore
+  readonly onCurrentPart: (visible: boolean) => void
+  readonly folderId: number
+  readonly bvid: string
+  readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>
+  readonly queue: Track[]
+  readonly title: string
+}) {
   const detail = useQuery({queryKey: accountQueryKey('collection-parts', bvid), queryFn: () => getVideoParts(bvid)})
   if (detail.isLoading) return <p className="batch-message">正在加载分 P…</p>
   if (detail.error)
@@ -411,5 +433,5 @@ function LinkedVideoParts({folderId, bvid, partOverrides, queue, title, onCurren
     const track = toTrack(video, part)
     return applyLinkedTrackOverrides(track, partOverrides.get(track.id))
   })
-  return <VideoPartsList onCurrentPart={onCurrentPart} savedContainer locateCurrent linkedFolderId={folderId} queueSource={{kind: 'season', title, origin: 'linked-favorite', playlistKey: `linkedFolder:${folderId}`}} playbackTracks={seasonPlaybackQueue(queue, tracks[0], tracks)} tracks={tracks} />
+  return <VideoPartsList visit={draft} onCurrentPart={onCurrentPart} savedContainer locateCurrent linkedFolderId={folderId} queueSource={{kind: 'season', title, origin: 'linked-favorite', playlistKey: `linkedFolder:${folderId}`}} playbackTracks={seasonPlaybackQueue(queue, tracks[0], tracks)} tracks={tracks} />
 }

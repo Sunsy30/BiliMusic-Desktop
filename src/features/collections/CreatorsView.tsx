@@ -23,6 +23,7 @@ import {commandErrorMessage, getVideoParts} from '../../services/desktopApi'
 import {creatorVideoRow} from '../../services/mediaSources'
 import {seasonPlaybackQueue} from '../player/playerStore'
 import {toTrack} from '../../services/collectionTrack'
+import {stageVisit, type StageRestore} from '../../shared/stageRestore'
 import {VideoPartsList} from '../library/VideoPartsList'
 import {useSeasonCover} from '../../shared/useSeasonCover'
 import {Artwork} from '../../shared/Artwork'
@@ -331,7 +332,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
   // A -> B -> A is a new browsing session: cached responses may supply data,
   // but only the current session's explicit choice can open an inline panel.
   const partsScope = useMemo(() => ({}), [epoch, mid, inputQuery, activeTab, order])
-  const [partsChoice, setPartsChoice] = useState<{scope: object; bvid: string}>()
+  const [partsChoice, setPartsChoice] = useState<{scope: object; bvid: string; draft: StageRestore}>()
   const [error, setError] = useState('')
   const videoResult = useInfiniteQuery({
     queryKey: videoKey(order),
@@ -443,7 +444,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
         }
         onStartSelection={() => setPartsChoice(undefined)}
         onOpenParts={track => {
-          setPartsChoice(previous => (previous?.scope === partsScope && previous.bvid === track.source.bvid ? undefined : {scope: partsScope, bvid: track.source.bvid}))
+          setPartsChoice(previous => (previous?.scope === partsScope && previous.bvid === track.source.bvid ? undefined : {scope: partsScope, bvid: track.source.bvid, draft: stageVisit()}))
         }}
         renderDetails={track =>
           track.source.bvid === expandedBvid && (
@@ -463,7 +464,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
                   </button>
                 </p>
               )}
-              {parts && (partTracks.length ? <VideoPartsList tracks={partTracks} playbackTracks={seasonPlaybackQueue(queue, partTracks[0], partTracks)} queueSource={queueSource} /> : <p className="batch-message">暂无可播放的分 P</p>)}
+              {parts && (partTracks.length ? <VideoPartsList key={epoch + ':' + expandedBvid} visit={partsChoice?.draft} tracks={partTracks} playbackTracks={seasonPlaybackQueue(queue, partTracks[0], partTracks)} queueSource={queueSource} /> : <p className="batch-message">暂无可播放的分 P</p>)}
             </section>
           )
         }

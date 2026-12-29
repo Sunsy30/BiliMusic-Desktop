@@ -28,6 +28,7 @@ import {TrackSelectionSlot, TrackSelectionToolbar} from './TrackSelectionToolbar
 
 export function VideoPartsList({
   tracks,
+  visit,
   visibleTracks = tracks,
   renderActions,
   renderDetails,
@@ -72,6 +73,7 @@ export function VideoPartsList({
   readonly onStartSelection?: () => void
   readonly queueSource?: QueueSource
   readonly playbackTracks?: Track[]
+  readonly visit?: import('../../shared/stageRestore').StageRestore
   readonly tracks: Track[]
   readonly visibleTracks?: Track[]
   readonly renderActions?: (track: Track) => ReactNode
@@ -81,7 +83,10 @@ export function VideoPartsList({
   const ids = useMemo(() => (linkedFolderId ? [] : tracks.map(track => track.source.bvid)), [tracks, linkedFolderId])
   const overrides = useLinkedMatchedCovers(ids)
   const withOverrides = (track: Track) => applyLinkedTrackOverrides(track, track.resolveParts ? overrides.byVideo.get(track.source.bvid) : overrides.byPart.get(track.id))
-  const [expandedVideo, setExpandedVideo] = useState<string>()
+  const [expandedVideo, setExpandedVideo] = useState<string | undefined>(visit?.expanded)
+  useLayoutEffect(() => {
+    visit?.save({expanded: expandedVideo})
+  }, [visit, expandedVideo])
   const rules = useVisibilityRules()
   const [shownScope, setShownScope] = useState<string>(),
     [visibilityError, setVisibilityError] = useState('')
@@ -136,8 +141,8 @@ export function VideoPartsList({
       else if (parts && count === parts.length) known.set(bvid, parts.filter(include).map(withOverrides))
     }
   }
-  const standaloneSelection = useTrackSelection(videoCollection ? [] : visibleTracks.map(withOverrides))
-  const multipart = useMultipartSelection(videoCollection ? visibleTracks.map(track => (known.has(track.source.bvid) || track.partCount === 1 ? withOverrides(track) : {...withOverrides(track), resolveParts: true})) : [], known)
+  const standaloneSelection = useTrackSelection(videoCollection ? [] : visibleTracks.map(withOverrides), visit)
+  const multipart = useMultipartSelection(videoCollection ? visibleTracks.map(track => (known.has(track.source.bvid) || track.partCount === 1 ? withOverrides(track) : {...withOverrides(track), resolveParts: true})) : [], known, visit)
   const selection = videoCollection ? multipart : standaloneSelection
   const startSelection = () => {
     onStartSelection?.()

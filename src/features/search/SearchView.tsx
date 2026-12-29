@@ -28,11 +28,12 @@ import {retryOnceUnlessBiliPaused} from '../../services/biliRequestStatus'
 import {useVisibleVideoPages} from '../../shared/useVisibleVideoPages'
 import {LoadMore} from '../../shared/LoadMore'
 import {Artwork} from '../../shared/Artwork'
+import {stageVisit, type StageRestore} from '../../shared/stageRestore'
 import {VideoPartsList} from '../library/VideoPartsList'
 import {chooseVideoPlaylist} from '../library/trackActionStore'
 import './search-results.css'
 
-type ExpandedState = {open?: boolean; loading?: boolean; detail?: BiliVideoParts; error?: string; request?: number}
+type ExpandedState = {draft?: StageRestore; open?: boolean; loading?: boolean; detail?: BiliVideoParts; error?: string; request?: number}
 const layoutPreferenceKey = 'bilibili-search-results-layout'
 const minimumTwoColumnWidth = isMobile ? 620 : 720
 
@@ -171,7 +172,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     if (twoColumns) setPartsDialog(item)
     if (existing?.detail && (!isMobile || twoColumns)) {
       if (inline || existing.error) {
-        setExpanded(state => ({...state, [item.bvid]: {detail: existing.detail, open: inline ? !existing.open : existing.open}}))
+        setExpanded(state => ({...state, [item.bvid]: {detail: existing.detail, draft: inline ? stageVisit() : existing.draft, open: inline ? !existing.open : existing.open}}))
       }
       return
     }
@@ -183,7 +184,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
       setExpanded(state => {
         const row = state[item.bvid]
         if (row?.request !== request) return state
-        return {...state, [item.bvid]: {detail, open: current && inline ? detail.parts.length > 1 : row.open}}
+        return {...state, [item.bvid]: {detail, draft: stageVisit(), open: current && inline ? detail.parts.length > 1 : row.open}}
       })
       if (current && isMobile && !twoColumns && detail.parts.length > 1) setPartsPage(detail)
     } catch (cause) {
@@ -270,9 +271,11 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     )
   if (!items.length) return <EmptyState icon={SearchX} title="没有找到结果" detail="可以尝试歌曲名、歌手名或 BV 号" />
 
-  const renderParts = (detail: BiliVideoParts) =>
+  const renderParts = (detail: BiliVideoParts, draft?: StageRestore) =>
     detail.parts.length ? (
       <VideoPartsList
+        key={accountEpoch() + ':' + detail.bvid}
+        visit={draft}
         stickyToolbar
         queueSource={{kind: 'video', title: detail.title}}
         tracks={detail.parts.map(part => toTrack(detail, part))}
@@ -428,7 +431,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
                 {state.error}
               </div>
             )}
-            {open && state?.detail && <div id={`search-parts-${item.bvid}`}>{renderParts(state.detail)}</div>}
+            {open && state?.detail && <div id={`search-parts-${item.bvid}`}>{renderParts(state.detail, state.draft)}</div>}
           </>
         )}
       </SearchResultCard>
@@ -540,7 +543,7 @@ export function SearchView(props: {readonly query: string; readonly active?: boo
         idPrefix="search-kind"
         panelId="search-kind-panel"
         label="搜索类型"
-        renderPanel={(kind, paneActive) => (kind === 'video' ? <VideoResultsView {...props} active={Boolean(props.active) && paneActive} /> : <CreatorsView query={props.query} active={Boolean(props.active) && paneActive} onOpen={item => props.onCollectionOpen?.(item)} />)}
+        renderPanel={(kind, paneActive) => (kind === 'video' ? <VideoResultsView key={accountEpoch() + ':' + props.query} {...props} active={Boolean(props.active) && paneActive} /> : <CreatorsView query={props.query} active={Boolean(props.active) && paneActive} onOpen={item => props.onCollectionOpen?.(item)} />)}
       />
     </div>
   )
