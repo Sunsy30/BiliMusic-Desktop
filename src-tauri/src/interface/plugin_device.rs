@@ -293,7 +293,7 @@ pub async fn plugin_device(
     action: String,
     data: Value,
 ) -> Reply {
-    if window.label() != "main" {
+    if crate::testbed_mode() || window.label() != "main" {
         return Err("仅限主窗口".into());
     }
     let app = window.app_handle();

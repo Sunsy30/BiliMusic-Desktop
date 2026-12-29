@@ -811,25 +811,16 @@ impl DesktopCatalog {
     }
 }
 
-pub(super) fn verify_executable(
-    bytes: &[u8],
-    id: &str,
-    release: &DesktopRelease,
-) -> Option<ExecutablePlugin> {
-    if !release.executable()
-        || bytes.len() != release.size
-        || schema::sha256(bytes) != release.sha256
-    {
-        return None;
-    }
-    let (manifest, resources) = read_executable_archive(bytes)?;
-    validate_executable_package(id, release, manifest, resources)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LocalPackageError {
+    Invalid,
+    IdMismatch,
 }
 
 type Archive = (ExecutableManifest, BTreeMap<String, Vec<u8>>);
 
 fn read_executable_archive(bytes: &[u8]) -> Option<Archive> {
-    if bytes.len() > limits_generated::ARCHIVE_BYTES {
+    if bytes.is_empty() || bytes.len() > limits_generated::ARCHIVE_BYTES {
         return None;
     }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
@@ -893,36 +884,11 @@ fn read_executable_archive(bytes: &[u8]) -> Option<Archive> {
     Some((manifest, resources))
 }
 
-pub(super) fn verify_local_package(bytes: &[u8]) -> Option<(ExecutablePlugin, DesktopRelease)> {
-    let (manifest, resources) = read_executable_archive(bytes)?;
-    let id = manifest.id.clone();
-    let release = DesktopRelease {
-        format: manifest.format.clone(),
-        host_api_version: manifest.host_api_version,
-        version: manifest.version.clone(),
-        min_app_version: manifest.min_app_version.clone(),
-        platforms: manifest.platforms.clone(),
-        min_web_view: manifest.min_web_view.clone(),
-        permissions: serde_json::to_value(&manifest.permissions).ok()?,
-        dependencies: manifest.dependencies.clone(),
-        changelog: vec![],
-        sha256: schema::sha256(bytes),
-        size: bytes.len(),
-    };
-    if !schema::valid_id(&id) || !release.executable() || !release.valid() {
-        return None;
-    }
-    Some((
-        validate_executable_package(&id, &release, manifest, resources)?,
-        release,
-    ))
-}
-
 fn validate_executable_package(
-    id: &str,
-    release: &DesktopRelease,
     manifest: ExecutableManifest,
     resources: BTreeMap<String, Vec<u8>>,
+    id: &str,
+    release: &DesktopRelease,
 ) -> Option<ExecutablePlugin> {
     if !manifest.matches_release(id, release)
         || (manifest.min_web_view.is_some()
@@ -1006,6 +972,107 @@ fn validate_executable_package(
         grants: Vec::new(),
         resources: Arc::new(resources),
     })
+}
+
+pub(super) fn verify_executable(
+    bytes: &[u8],
+    id: &str,
+    release: &DesktopRelease,
+) -> Option<ExecutablePlugin> {
+    if !release.executable()
+        || bytes.len() != release.size
+        || schema::sha256(bytes) != release.sha256
+    {
+        return None;
+    }
+    let (manifest, resources) = read_executable_archive(bytes)?;
+    validate_executable_package(manifest, resources, id, release)
+}
+
+/// Both local sources validate the original identity before applying their own
+/// activation policy. The resulting release has no market signature or grants.
+pub(super) fn verify_local_package(
+    bytes: &[u8],
+    expected_id: Option<&str>,
+) -> Result<(ExecutablePlugin, DesktopRelease), LocalPackageError> {
+    let (manifest, resources) = read_executable_archive(bytes).ok_or(LocalPackageError::Invalid)?;
+    if let Some(expected) = expected_id
+        && manifest.id != expected
+    {
+        return Err(LocalPackageError::IdMismatch);
+    }
+    let id = manifest.id.clone();
+    if !schema::valid_id(&id) {
+        return Err(LocalPackageError::Invalid);
+    }
+    let permissions =
+        serde_json::to_value(&manifest.permissions).map_err(|_| LocalPackageError::Invalid)?;
+    let release = DesktopRelease {
+        format: manifest.format.clone(),
+        host_api_version: manifest.host_api_version,
+        version: manifest.version.clone(),
+        min_app_version: manifest.min_app_version.clone(),
+        platforms: manifest.platforms.clone(),
+        min_web_view: manifest.min_web_view.clone(),
+        permissions,
+        dependencies: manifest.dependencies.clone(),
+        changelog: vec!["本机开发包".into()],
+        sha256: schema::sha256(bytes),
+        size: bytes.len(),
+    };
+    if !release.executable() || !release.valid() {
+        return Err(LocalPackageError::Invalid);
+    }
+    let package = validate_executable_package(manifest, resources, &id, &release)
+        .ok_or(LocalPackageError::Invalid)?;
+    Ok((package, release))
+}
+
+/// Local metadata is never persisted as a signed publication.
+pub(super) fn local_catalog(
+    packages: &[(&str, &DesktopRelease)],
+    revision: u64,
+    expires_at: u64,
+    revoked: Vec<Revocation>,
+) -> Option<DesktopCatalog> {
+    let mut authors = BTreeSet::new();
+    let mut entries: BTreeMap<&str, Vec<&DesktopRelease>> = BTreeMap::new();
+    for (id, release) in packages {
+        let (author, _) = id.split_once('.')?;
+        authors.insert(author);
+        entries.entry(id).or_default().push(release);
+    }
+    let catalog = serde_json::json!({
+        "schemaVersion": 4,
+        "revision": revision,
+        "expiresAt": expires_at,
+        "authors": authors
+            .into_iter()
+            .map(|author| serde_json::json!({
+                "id": author,
+                "name": author,
+                "description": "本机开发包",
+            }))
+            .collect::<Vec<_>>(),
+        "plugins": entries
+            .into_iter()
+            .map(|(id, releases)| {
+                let author = id.split_once('.').map_or(id, |(author, _)| author);
+                serde_json::json!({
+                    "id": id,
+                    "name": id,
+                    "description": "本机开发包",
+                    "author": author,
+                    "category": "local",
+                    "keywords": [],
+                    "releases": releases,
+                })
+            })
+            .collect::<Vec<_>>(),
+        "revoked": revoked,
+    });
+    let catalog: DesktopCatalog = serde_json::from_value(catalog).ok()?;
+    catalog.valid().then_some(catalog)
 }
 
 fn valid_device_layout(layout: &Value) -> bool {

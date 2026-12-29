@@ -748,6 +748,17 @@ impl PluginRegistry {
         id: &str,
         release: &DesktopRelease,
     ) -> Result<(Vec<u8>, ExecutablePlugin), PluginError> {
+        #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+        if let super::LocalSource::Testbed(overlay) = &self.local_source {
+            let bytes = overlay
+                .lock()
+                .map_err(|_| PluginError::Storage)?
+                .bytes_for(id, release)
+                .ok_or(PluginError::InvalidPackage)?;
+            let package =
+                verify_executable(&bytes, id, release).ok_or(PluginError::InvalidPackage)?;
+            return Ok((bytes, package));
+        }
         let path = release.path(id);
         for origin in &self.origins {
             if let Some(bytes) = self.fetch(origin, &path, release.size).await
@@ -935,13 +946,15 @@ impl PluginRegistry {
                 self.cleanup_private(state, digest);
             }
         }
-        if !self.development
-            && staged
-                .iter()
-                .any(|row| !row.repairing && !self.is_local_id(&row.id))
-        {
+        let mut downloads = staged
+            .iter()
+            .filter(|row| {
+                !row.repairing && !state.developer.as_ref().is_some_and(|d| d.owns(&row.id))
+            })
+            .peekable();
+        if !self.development && downloads.peek().is_some() {
             let mut legacy = self.read_state();
-            for row in staged.iter().filter(|row| !row.repairing) {
+            for row in downloads {
                 legacy.record_download(&row.id, row.version.clone());
             }
             let _ = self.save_state(&legacy);

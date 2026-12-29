@@ -1,6 +1,7 @@
 //! Local builds get a new principal, never the publisher's storage, grants or service tokens.
 //! The signed catalog and market installation are not rewritten during testing.
-use super::super::executable_package::verify_local_package;
+use super::super::LocalSource;
+use super::super::executable_package::{local_catalog, verify_local_package};
 use super::*;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,8 +23,18 @@ impl Developer {
     }
 }
 impl PluginRegistry {
+    fn device_flag(&self) -> Option<&std::sync::OnceLock<AtomicBool>> {
+        match &self.local_source {
+            LocalSource::Device(active) => Some(active),
+            #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+            LocalSource::Testbed(_) => None,
+        }
+    }
     fn device_enabled(&self) -> bool {
-        self.device_active
+        let Some(active) = self.device_flag() else {
+            return false;
+        };
+        active
             .get_or_init(|| {
                 AtomicBool::new(
                     self.read_desktop_state()
@@ -33,9 +44,10 @@ impl PluginRegistry {
             .load(Ordering::Acquire)
     }
     pub(super) fn set_device_active(&self, active: bool) {
-        self.device_active
-            .get_or_init(|| AtomicBool::new(active))
-            .store(active, Ordering::Release);
+        if let Some(flag) = self.device_flag() {
+            flag.get_or_init(|| AtomicBool::new(active))
+                .store(active, Ordering::Release);
+        }
     }
     fn local_build(&self) -> Option<Build> {
         if !self.device_enabled() {
@@ -68,10 +80,10 @@ impl PluginRegistry {
         }
         self.snapshot_executables(signed)
     }
-    pub(in crate::infrastructure::plugins) fn cached_desktop_catalog(
+    pub(in crate::infrastructure::plugins) fn device_catalog(
         &self,
+        signed: Option<DesktopCatalog>,
     ) -> Option<DesktopCatalog> {
-        let signed = self.signed_desktop_catalog();
         match self.local_build() {
             Some(build) => self.overlay(signed, &build),
             None => signed,
@@ -79,21 +91,28 @@ impl PluginRegistry {
     }
     fn overlay(&self, signed: Option<DesktopCatalog>, build: &Build) -> Option<DesktopCatalog> {
         // Do not renew the lease of expired market packages or service descriptors.
-        let mut catalog=match signed.filter(|c|c.expires_at>time_now()){
-            Some(c)=>c,
-            None=>serde_json::from_value(json!({"schemaVersion":4,"revision":1,"expiresAt":time_now()+86400,"authors":[],"plugins":[],"revoked":[]})).ok()?
+        let mut local = local_catalog(
+            &[(&build.alias, &build.release)],
+            1,
+            time_now() + 86400,
+            vec![],
+        )?;
+        local.plugins.first_mut()?.name = format!("{} · 本地开发", build.original);
+        let Some(mut catalog) = signed.filter(|c| c.expires_at > time_now()) else {
+            return Some(local);
         };
         if find_entry(&catalog, &build.alias).is_some() {
             return None;
         }
         catalog.plugins.retain(|p| p.id != build.original);
-        catalog.plugins.push(serde_json::from_value(json!({
-            "id":build.alias,"name":format!("{} · 本地开发",build.original),"author":build.alias.split('.').next(),
-            "category":"tool","description":"本机导入，未经市场审核","keywords":[],"screenshots":[],"releases":[build.release]
-        })).ok()?);
+        catalog.plugins.extend(local.plugins);
+        catalog.authors.extend(local.authors);
         Some(catalog)
     }
     pub(crate) async fn device_status(&self) -> Result<Value, PluginError> {
+        if self.isolated() {
+            return Ok(json!({"enabled":false, "active":null}));
+        }
         let _guard = self.operations.lock().await;
         let state = self.read_desktop_state()?;
         let build = state
@@ -108,6 +127,9 @@ impl PluginRegistry {
         )
     }
     pub(crate) async fn device_mode(&self, enabled: bool) -> Result<(), PluginError> {
+        if self.isolated() {
+            return Err(PluginError::PermissionRequired);
+        }
         let _guard = self.operations.lock().await;
         let mut state = self.read_desktop_state()?;
         if enabled == state.developer.is_some() {
@@ -181,7 +203,7 @@ impl PluginRegistry {
         if !self.device_enabled() {
             return Err(PluginError::PermissionRequired);
         }
-        let (p, r) = verify_local_package(bytes).ok_or(PluginError::InvalidPackage)?;
+        let (p, r) = verify_local_package(bytes, None).map_err(|_| PluginError::InvalidPackage)?;
         if !r.compatible(
             self.platform,
             &self.version,
@@ -200,8 +222,8 @@ impl PluginRegistry {
                 g.required
                     || (g.supported(self.platform)
                         && g.accepts_webview(page)
-                        && catalog.as_ref().map_or_else(
-                            || !matches!(g.name.as_str(), "accounts.connect" | "accounts.request"),
+                        && catalog.as_ref().map_or(
+                            !matches!(g.name.as_str(), "accounts.connect" | "accounts.request"),
                             |c| c.supports_service_scope(&g.grant()),
                         ))
             })
@@ -222,8 +244,11 @@ impl PluginRegistry {
         F: FnOnce(ExecutablePlugin, Option<Version>, PrivateStorage) -> Pending,
         Pending: Future<Output = Result<PrivateStorage, PluginError>>,
     {
+        if !self.device_enabled() {
+            return Err(PluginError::PermissionRequired);
+        }
         let (mut package, release) =
-            verify_local_package(&bytes).ok_or(PluginError::InvalidPackage)?;
+            verify_local_package(&bytes, None).map_err(|_| PluginError::InvalidPackage)?;
         if approved != release.sha256
             || !release.compatible(
                 self.platform,

@@ -29,6 +29,7 @@ mod publication_tests;
 ))]
 mod r34_freeze_tests;
 mod statistics_tests;
+mod testbed_overlay_tests;
 
 type Files = HashMap<String, Vec<u8>>;
 

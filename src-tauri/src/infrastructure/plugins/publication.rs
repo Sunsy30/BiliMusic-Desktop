@@ -283,6 +283,9 @@ impl PluginRegistry {
 
 impl PluginRegistry {
     pub(super) fn signed_desktop_catalog(&self) -> Option<DesktopCatalog> {
+        if self.isolated() {
+            return None;
+        }
         #[cfg(test)]
         if let Some(catalog) = self
             .desktop_test_catalog

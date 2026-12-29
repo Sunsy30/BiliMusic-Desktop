@@ -79,10 +79,8 @@
 .update-settings .device-version {
   font: inherit;
   color: inherit;
-  touch-action: manipulation;
   user-select: none;
-  padding-block: 4px;
-  margin-block: -4px;
+  margin: -4px 0;
 }
 .update-settings .device-version:focus-visible {
   outline: 2px solid var(--cyan);
@@ -93,7 +91,7 @@
   box-shadow: none;
   border: 0;
   min-height: 0;
-  padding-inline: 0;
+  padding: 4px 0;
   text-align: inherit;
   white-space: normal;
 }

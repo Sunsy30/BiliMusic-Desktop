@@ -546,7 +546,9 @@ export function installExtensionHost() {
     const current = ++snapshot
     const sessionEpoch = accountEpoch()
     const pluginSnapshot = usePluginStore.getState().snapshot
-    const nextInstalled = new Map((pluginSnapshot?.installed ?? []).map(row => [row.package.id, JSON.stringify([row.enabled, row.revoked, row.compatible, row.trusted, row.package.version, row.entry?.releases?.find(release => release.version === row.package.version)?.sha256, row.authorityIssue ?? null, row.grants ?? null])]))
+    const nextInstalled = new Map(
+      (pluginSnapshot?.installed ?? []).map(row => [row.package.id, JSON.stringify([row.enabled, row.revoked, row.compatible, row.trusted, row.package.version, row.entry?.releases?.find(release => release.version === row.package.version)?.sha256, row.authorityIssue ?? null, row.grants ?? null])])
+    )
     const invalidated = new Set<string>()
     for (const id of installedSnapshot.keys()) {
       if (nextInstalled.get(id) === installedSnapshot.get(id)) continue

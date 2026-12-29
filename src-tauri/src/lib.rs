@@ -206,14 +206,19 @@ pub fn run() {
                     .with_storage_state(storage_state.clone()),
             );
             storage_state.register_reclaimer(blobs.clone());
-            app.manage(
-                infrastructure::plugins::PluginRegistry::new(
-                    app_data.join("plugins-v1"),
-                    app.package_info().version.clone(),
-                    &app.config().identifier,
-                )
-                .with_private_blobs((*blobs).clone()),
-            );
+            let registry = infrastructure::plugins::PluginRegistry::new(
+                app_data.join("plugins-v1"),
+                app.package_info().version.clone(),
+                &app.config().identifier,
+            )
+            .with_private_blobs((*blobs).clone());
+            #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+            let registry = if testbed_minimal() {
+                registry.with_testbed_overlay()
+            } else {
+                registry
+            };
+            app.manage(registry);
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_device::Device::default());
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
