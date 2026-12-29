@@ -230,3 +230,11 @@ test('batch directory hits preserve multi-part coverage, overlapping folders and
   assert.deepEqual(z.records, [c])
   assert.equal(groupedHits([a], lists, [], [])[0].id, 'no-playlist')
 })
+
+test('multiple download records share one covered slot without removing either file', () => {
+  const files = [download('pending', first, 'pending'), download('saved', first)]
+  const [directory] = groupedHits(files, [{id: 'p', name: 'mix', trackCount: 1}], [['p', first.id, false]], ['p', 'p'])
+  assert.equal(directory.covered, 1)
+  assert.equal(directory.searchHit, true)
+  assert.deepEqual(directory.records, files)
+})

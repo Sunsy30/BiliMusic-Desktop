@@ -24,8 +24,8 @@ export function useDownloadDirectories(records: DownloadRecord[], mode: Download
   const collections = useQuery({queryKey: accountQueryKey('collections'), queryFn: listCollections, enabled: groupCollections, networkMode: 'always'})
   const snapshots = useQuery({queryKey: accountQueryKey('collection-snapshots'), queryFn: () => listCollectionSnapshots(), enabled: groupCollections, networkMode: 'always', retry: false})
   const playlists = useQuery({queryKey: accountQueryKey('playlists'), queryFn: listPlaylists, enabled: groupPlaylists, networkMode: 'always'})
-  const ids = [...new Set(records.map(r => r.trackId))]
-  const videos = [...new Set(records.map(recordVideo).filter(Boolean))]
+  const ids = useMemo(() => (groupPlaylists ? [...new Set(records.map(r => r.trackId))] : []), [groupPlaylists, records])
+  const videos = useMemo(() => (groupPlaylists ? [...new Set(records.map(recordVideo).filter(Boolean))] : []), [groupPlaylists, records])
   const search = mode === 'playlists' && !selected ? keyword : ''
   const membership = useQuery({
     queryKey: accountQueryKey('download-membership', playlists.dataUpdatedAt, ids, videos, search),
