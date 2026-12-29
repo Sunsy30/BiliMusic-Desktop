@@ -23,15 +23,21 @@ export function useLinkedFolderRefresh(folderId: number | undefined, localPendin
   const retryAt = pause?.retryAt
   // Re-render once the button can be enabled. Do not send a request from the timer.
   const [now, setNow] = useState(() => Date.now())
-  const wait = Math.max(0, (retryAt ?? 0) - now)
   useEffect(() => {
-    const remaining = Math.max(0, (retryAt ?? 0) - Date.now())
-    if (!remaining) return
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining, 2_147_483_647))
+    if (retryAt === undefined) return
+    let timer: number | undefined
+    const checkDeadline = () => {
+      // The rate limit may already have expired when the refresh result arrives.
+      const current = Date.now()
+      const remaining = retryAt - current
+      setNow(current)
+      if (remaining > 0) timer = window.setTimeout(checkDeadline, Math.min(remaining, 2_147_483_647))
+    }
+    checkDeadline()
     return () => window.clearTimeout(timer)
   }, [retryAt])
 
-  const canRetry = !offline && !refreshing && !wait
+  const canRetry = !offline && !refreshing && (retryAt === undefined || retryAt <= now)
   const refresh = useCallback(async () => {
     if (folderId === undefined || !canRetry) return
     await reloadLinkedFolder(client, folderId).catch(() => undefined)
@@ -42,6 +48,8 @@ export function useLinkedFolderRefresh(folderId: number | undefined, localPendin
     void loadStaleLinkedFolder(client, folderId)?.catch(() => undefined)
   }, [client, epoch, folderId, localPending, offline])
 
-  const message = pause ? biliPauseMessage(pause) : error ? commandErrorMessage(error) : ''
+  let message = ''
+  if (pause) message = biliPauseMessage(pause, now)
+  else if (error) message = commandErrorMessage(error)
   return {refreshing, refresh, error, read: data?.read ?? 0, message, pause, paused: Boolean(pause), canRetry}
 }
