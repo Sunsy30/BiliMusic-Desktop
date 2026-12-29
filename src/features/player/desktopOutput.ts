@@ -44,7 +44,7 @@ const order = createSnapshotOrder()
 const clock = createNativeClock()
 let listener: Promise<() => void> | undefined
 let consumer: ((state: NativeAudioState) => void) | undefined
-function receive(s: NativeAudioState) {
+export function receive(s: NativeAudioState) {
   if (!order.accept(s)) return
   levels = (s as NativeAudioState & {meter?: number[]}).meter ?? []
   if (!s.action) clock.update(s, performance.now())

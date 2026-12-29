@@ -3,6 +3,7 @@ mod advance;
 mod decode;
 mod device;
 mod owner;
+mod projection;
 mod queue;
 use crate::infrastructure::media_proxy::MediaProxy;
 use serde_json::{Value, json};
@@ -30,6 +31,8 @@ struct Service {
     output: device::Output,
     exchange_id: u64,
     queue: queue::Queue,
+    expansions: std::collections::BTreeMap<String, Vec<Value>>,
+    structure: u64,
     pending: Option<advance::Pending>,
     timer: owner::Timer,
     meter: owner::Meter,
@@ -285,8 +288,11 @@ impl Service {
         value["sleepDuration"] = json!(self.timer.duration);
         value["sleepExpired"] = json!(self.timer.expired);
         value["sleepAfterTrack"] = json!(self.timer.after);
+        value["expansionVersion"] = json!(self.structure);
+        value["hasExpansions"] = json!(!self.expansions.is_empty());
         value["queueVersion"] = self.queue.header["version"].clone();
         value["queueLength"] = json!(self.queue.rows.len());
+        value["capabilities"] = json!({"autonomousQueue":true,"seamlessSourceSwitch":true,"nativeSleepTimer":true,"snapshotRebind":true});
         value["autonomousQueue"] = json!(true);
         value["awaitingHandoff"] = json!(!self.confirmed);
         value["confirmed"] = json!(self.confirmed);
@@ -311,6 +317,8 @@ impl Service {
         self.queued_steps = 0;
         self.timer = owner::Timer::default();
         self.queue = queue::Queue::default();
+        self.expansions.clear();
+        self.structure += 1;
         self.output.stop();
         self.finish_swap(app, false);
         self.upgrade = None;
@@ -471,7 +479,9 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             {
                 s.queue = queue::Queue::default()
             }
-            if s.queue.page(page.clone())? {
+            if s.queue.page_for(page.clone(), |id| {
+                crate::interface::drawing_budget::document_matches("main", id)
+            })? {
                 if let Some((direction, natural)) = s.refresh_intent() {
                     let paused = s.paused;
                     s.advance(&app, direction, natural, false).await?;
@@ -483,6 +493,8 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
                     }
                 }
                 s.warmed = false;
+                s.structure += 1;
+                s.expansions.clear();
                 let current = s.track.clone();
                 s.end = s
                     .queue
@@ -522,6 +534,32 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         a if a.starts_with("sleep") => s
             .timer
             .set(a, request["value"].as_f64().unwrap_or_default()),
+        "expansions" => {
+            return Ok(
+                s.expansion_page(request["expansionOffset"].as_u64().unwrap_or_default() as usize)
+            );
+        }
+        "bindingChanges" => {
+            let db = app.state::<crate::infrastructure::database::Database>();
+            let c = db.0.lock().map_err(|_| "数据库正忙")?;
+            return crate::infrastructure::playback_queue::binding_changes(&c, &request)
+                .map_err(|e| e.to_string());
+        }
+        "queuePage" => {
+            let db = app.state::<crate::infrastructure::database::Database>();
+            let c = db.0.lock().map_err(|_| "数据库正忙")?;
+            let offset = request["offset"].as_u64().unwrap_or(0) as usize;
+            let mut page = crate::infrastructure::playback_queue::read_range(
+                &c,
+                false,
+                Some((offset, if offset == 0 { 64 } else { 512 })),
+            )
+            .map_err(|e| e.to_string())?;
+            if page["session"] == s.account && !s.track.is_null() {
+                page["playback"] = s.state.clone();
+            }
+            return Ok(page);
+        }
         "snapshot" => {
             return Ok(if s.track.is_null() {
                 json!({"stopped":true})

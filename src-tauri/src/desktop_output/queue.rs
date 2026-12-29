@@ -13,8 +13,15 @@ pub(super) fn key(t: &Value) -> &str {
         .unwrap_or("")
 }
 impl Queue {
-    pub fn page(&mut self, mut p: Value) -> Result<bool, String> {
+    pub fn page_for(
+        &mut self,
+        mut p: Value,
+        live: impl FnOnce(&str) -> bool,
+    ) -> Result<bool, String> {
         let owner = p["owner"].as_str().ok_or("缺少来源")?.to_owned();
+        if !live(&owner) {
+            return Err("队列页面已关闭".into());
+        }
         let rev = p["version"].as_u64().ok_or("缺少版本")?;
         let rows = p["tracks"].as_array_mut().ok_or("缺少条目")?;
         if rows.len() > 512 {
@@ -142,10 +149,26 @@ impl Queue {
 fn atomic_queue_mirror() {
     let mut q = Queue::default();
     let page = |offset, version| json!({"owner":"a","version":version,"tracks":[{"id":offset}],"pageOffset":offset,"pageTotal":2});
-    assert!(!q.page(page(0, 1)).unwrap());
+    assert!(!q.page_for(page(0, 1), |_| true).unwrap());
     assert!(q.rows.is_empty());
-    assert!(q.page(page(1, 2)).is_err());
-    assert!(q.page(page(1, 1)).unwrap());
-    assert!(!q.page(page(0, 1)).unwrap());
+    assert!(q.page_for(page(1, 2), |_| true).is_err());
+    assert!(q.page_for(page(1, 1), |_| true).unwrap());
+    assert!(!q.page_for(page(0, 1), |_| true).unwrap());
     assert_eq!(q.rows.len(), 2);
+}
+
+#[test]
+fn retired_document_cannot_reset_staging_or_publish() {
+    let mut q = Queue::default();
+    let page = |owner: &str, version, offset, total, id: &str| json!({"owner":owner,"version":version,"pageOffset":offset,"pageTotal":total,"tracks":[{"id":id}]});
+    let new = |s: &str| s == "new";
+    assert!(q.page_for(page("old", 1, 0, 1, "B"), |_| true).unwrap());
+    assert!(!q.page_for(page("new", 1, 0, 2, "A"), new).unwrap());
+    for (i, n) in [(0, 2), (1, 2), (0, 1)] {
+        assert!(q.page_for(page("old", 3, i, n, "B"), new).is_err())
+    }
+    assert_eq!(key(&q.rows[0]), "B");
+    assert!(q.page_for(page("new", 1, 1, 2, "C"), new).unwrap());
+    assert!(q.page_for(page("old", 4, 0, 1, "B"), new).is_err());
+    assert_eq!(key(&q.rows[1]), "C");
 }

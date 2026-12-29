@@ -191,6 +191,7 @@ impl Service {
                 plan["position"] = json!(start.max(plan["position"].as_f64().unwrap_or(0.)))
             }
         }
+        self.expand(&plan);
         self.start(app, &plan).await?;
         self.authority = resolved.authority.clone();
         self.update(app, &plan).await?;
@@ -272,15 +273,15 @@ mod tests {
     fn offline_switch_invalidates_a_late_resolution_but_version_only_refresh_does_not() {
         let mut s = Service::default();
         let page = |v, offline| json!({"owner":"doc","version":v,"offlineOnly":offline,"tracks":[{"id":"A"},{"id":"B"}]});
-        s.queue.page(page(1, false)).unwrap();
+        s.queue.page_for(page(1, false), |_| true).unwrap();
         let mut work = task(false, false);
         work.policy = s.queue.resolution_policy();
         let token = work.live.clone();
         s.pending = Some(work);
-        s.queue.page(page(2, false)).unwrap();
+        s.queue.page_for(page(2, false), |_| true).unwrap();
         assert_eq!(s.refresh_intent(), None);
         assert!(token.load(Ordering::Acquire));
-        s.queue.page(page(3, true)).unwrap();
+        s.queue.page_for(page(3, true), |_| true).unwrap();
         assert!(!s.pending.as_ref().unwrap().valid(&s.queue));
         assert_eq!(s.refresh_intent(), Some((1, false)));
         assert!(!token.load(Ordering::Acquire));
@@ -300,7 +301,7 @@ mod tests {
             for v in [1, 2] {
                 assert!(
                     s.queue
-                        .page(page(v, json!([{"id":"A"},{"id":"B"}])))
+                        .page_for(page(v, json!([{"id":"A"},{"id":"B"}])), |_| true)
                         .unwrap()
                 );
                 assert_eq!(s.refresh_intent(), None);
@@ -309,7 +310,7 @@ mod tests {
             s.enqueue_step(1, false, false);
             assert_eq!(s.queued_steps, if natural { 0 } else { 1 });
             s.queue
-                .page(page(3, json!([{"id":"A"},{"id":"C"}])))
+                .page_for(page(3, json!([{"id":"A"},{"id":"C"}])), |_| true)
                 .unwrap();
             assert_eq!(s.refresh_intent(), Some((1, natural)));
             assert!(!token.load(Ordering::Acquire));

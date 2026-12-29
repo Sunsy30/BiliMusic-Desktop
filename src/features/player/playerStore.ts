@@ -213,7 +213,9 @@ function shuffleTarget(queue: Track[], current: string | undefined, direction: n
 let nativeAutonomousQueue = false
 let nativeQueuePending: Promise<unknown> = Promise.resolve()
 let mirrorRevision = 0
+let desktopAttached = false
 function mirrorQueue() {
+  if (desktopOutput && !desktopAttached) return
   const revision = ++mirrorRevision,
     epoch = accountEpoch()
   nativeQueuePending = ensureNativeReady().then(() => {
@@ -788,7 +790,10 @@ type PlayerSnapshotDraft = Pick<
   'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'queueSourceBindings' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'muted' | 'lastAudibleVolume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'
 > & {offlineQueue?: boolean}
 
+// A read-only paint hint. Never used as a queue by actions, persistence or mirroring.
+export const useRestoringRows = create<Track[] | EntryQueue>(() => [])
 const {storage: playerStorage, flush: flushPlayerSnapshot, journal: queueJournal, ready: queueReady} = createPlayerSnapshotStorage<PlayerSnapshotDraft>()
+if (desktopOutput && queueJournal) queueJournal.preview = rows => useRestoringRows.setState(rows, true)
 window.addEventListener('pagehide', () => {
   flushPosition()
   flushPlayerSnapshot()
@@ -2047,7 +2052,7 @@ function flushPosition(notify = false, completed = false) {
   })
 }
 function syncPlaylistProgress(state: PlayerState, previous: PlayerState, confirmed = false) {
-  if (accountResetting || opening) return
+  if (desktopOutput || accountResetting || opening) return
   const playlistKey = state.queueSource?.playlistKey
   const current = state.current
   if (!playlistKey || !current || isLocalTrack(current)) return
@@ -2147,7 +2152,7 @@ function mobilePlayerPlugin() {
   return isIOS ? 'ios-player' : 'android-player'
 }
 const nativeExpansions = new NativeExpansions(
-  expansionOffset => invokeNativePage<IOSAudioState>(`plugin:${nativePlayerPlugin}|snapshot`, {expansionOffset}),
+  expansionOffset => (desktopAvailable ? audioCommand<IOSAudioState>({action: 'expansions', expansionOffset}) : invokeNativePage<IOSAudioState>(`plugin:${nativePlayerPlugin}|snapshot`, {expansionOffset})),
   accountEpoch,
   applyNativeState,
   snapshotMobileAudio,
@@ -2267,7 +2272,12 @@ function applyNativeState(state: IOSAudioState): void | false {
     syncPlaylistProgress(playerBefore, playerBefore, true)
   } else if (foreign && state.status === 'playing' && state.id !== pendingRoute?.id && state.track) opening = undefined
   playbackHandoff.completeAdvance()
+  if (desktopOutput && state.playlistProgress && state.playlistProgress.session !== lastNativeState?.playlistProgress?.session) {
+    const {key, id, bvid} = state.playlistProgress
+    recordPlaylistProgress(key, id, bvid)
+  }
   lastNativeState = state
+  if (desktopOutput && state.shuffleState) usePlayerStore.setState({shuffleState: state.shuffleState})
   if (isDetachedServiceStopped(state)) {
     nativeAutonomousQueue = false
   } else if (state.capabilities !== undefined || state.autonomousQueue !== undefined) {
@@ -2366,7 +2376,7 @@ function applyNativeState(state: IOSAudioState): void | false {
   if (state.status === 'paused' && usePlayerStore.getState().status === 'resolving') ++playRequest
   loadedTrackId = state.stopped ? null : state.id
   if (isAndroid && loadedTrackId) androidDetachedPosition = undefined
-  if (state.status === 'error' && state.error && !state.recoveryAttempted && !document.hidden && recoverPlayback({code: state.errorCode, message: state.error})) return
+  if (!desktopOutput && state.status === 'error' && state.error && !state.recoveryAttempted && !document.hidden && recoverPlayback({code: state.errorCode, message: state.error})) return
   if (!state.stopped && state.status === 'paused' && usePlayerStore.getState().status !== 'paused' && !isLocalTrack(current)) {
     window.dispatchEvent(new Event('bilimusic-data-changed'))
   }
@@ -2400,7 +2410,7 @@ function ensureNativeReady(rebind = false) {
   if (nativeReady && !rebind) return nativeReady
   const epoch = accountEpoch()
   const observe = () => (rebind ? restartIOSAudioObservation() : observeMobileAudio(onNativeState))
-  const readiness = (queueJournal ? queueReady().then(observe) : observe())
+  const readiness = (desktopOutput ? Promise.all([observe(), queueReady()]) : queueJournal ? queueReady().then(observe) : observe())
     .then(async () => {
       const intent = playRequest
       const snapshot = await snapshotMobileAudio()
@@ -2408,6 +2418,7 @@ function ensureNativeReady(rebind = false) {
         onNativeState(snapshot)
         await nativeExpansions.settled()
       }
+      if (desktopOutput && nativeReady === readiness && accountEpoch() === epoch) desktopAttached = true
     })
     .catch(error => {
       if (nativeReady === readiness) nativeReady = undefined
@@ -2453,7 +2464,7 @@ async function refreshNativePlayback(epoch: number, rebind: boolean) {
   }
   const managed = entryPlayer.queue
   if (queueJournal && managed && epoch === accountEpoch() && !accountResetting) {
-    const saved = await queueJournal.backgroundBindings(managed.queueId)
+    const saved = await queueJournal.backgroundBindings(managed)
     if (saved && epoch === accountEpoch() && !accountResetting) entryPlayer.restoreNative(saved)
   }
   return epoch === accountEpoch() && !accountResetting
@@ -2501,7 +2512,7 @@ async function reconcileMobilePlayback(rebind = false, foreground = false) {
 }
 if (nativeOutput) {
   const resume = () => {
-    if (!document.hidden) void reconcileMobilePlayback(isIOS && iosListenerAge() > 2_000, true)
+    if (desktopOutput || !document.hidden) void reconcileMobilePlayback(isIOS && iosListenerAge() > 2_000, true)
   }
   document.addEventListener('visibilitychange', resume)
   window.addEventListener('pageshow', resume)
@@ -2685,7 +2696,7 @@ if (nativeOutput)
 
 // A recreated WebView must mirror its restored/adopted queue even before the
 // user edits it. Read the native snapshot first to retain background advances.
-if (nativeOutput) {
+if (nativeOutput && !desktopOutput) {
   mirrorQueue()
 }
 
