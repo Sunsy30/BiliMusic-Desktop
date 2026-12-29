@@ -1645,7 +1645,7 @@ async fn fetch_playback_range_preferred(
     None
 }
 
-fn playback_candidates(urls: &[String]) -> Vec<usize> {
+pub(crate) fn playback_candidates(urls: &[String]) -> Vec<usize> {
     let mut indices: Vec<usize> = (0..urls.len())
         .filter(|index| !urls[..*index].contains(&urls[*index]))
         .collect();
