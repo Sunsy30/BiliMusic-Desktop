@@ -42,7 +42,7 @@ try:
             size:tauri::LogicalSize::new(24.,24.).into()})
     }''')
     edit('floating_lyrics.rs','',
-         'fn floating_lyrics_unlock_ready(window: WebviewWindow) -> Result<(), String> {',
+         'fn floating_lyrics_unlock_ready(\n    window: WebviewWindow,\n    document: String,\n) -> Result<(), String> {',
          after='\n    if std::env::var_os("M17_NO_ACK").is_some() { return Err("injected".into()); }')
     edit('interface/drawing_budget.rs','''pub(crate) fn probe_budget()->(usize,u64) {
         let b=budget_guard(); (b.windows.len(),b.total_bytes)

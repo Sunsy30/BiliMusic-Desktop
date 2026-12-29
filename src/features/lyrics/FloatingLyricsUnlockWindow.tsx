@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
+import {documentSession} from '../../shared/documentSession'
 import {LockKeyholeOpen} from '../../shared/icons'
 import type {FloatingFrame} from '../../services/floatingLyrics'
 
@@ -33,7 +34,7 @@ export function FloatingLyricsUnlockWindow() {
         if (!alive) return
         void (async () => {
           try {
-            await invoke('floating_lyrics_unlock_ready')
+            await invoke('floating_lyrics_unlock_ready', {document: await documentSession()})
           } catch {
             // The unlock handshake is best-effort.
           }
@@ -54,7 +55,8 @@ export function FloatingLyricsUnlockWindow() {
         onClick={() => {
           setBusy(true)
           setError('')
-          void invoke('floating_lyrics_unlock')
+          void documentSession()
+            .then(document => invoke('floating_lyrics_unlock', {document}))
             .catch(() => setError('解锁失败，请重试或在设置中解锁'))
             .finally(() => setBusy(false))
         }}

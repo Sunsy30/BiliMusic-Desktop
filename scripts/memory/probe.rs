@@ -10,9 +10,21 @@ thread_local! {
 
 fn census(app: AppHandle) -> Value {
     let mut windows = json!({});
+    let mut retiring = Vec::new();
     for (name, w) in app.webview_windows() {
         let id = name.clone();
-        w.with_webview(move |web| {
+        // The registry can still contain a window while AppKit is tearing down
+        // its handle. Keep the prior weak reference, flag this sample separately.
+        let (Ok(native), Ok(visible), Ok(size), Ok(scale)) = (
+            w.ns_window(),
+            w.is_visible(),
+            w.inner_size(),
+            w.scale_factor(),
+        ) else {
+            retiring.push(name);
+            continue;
+        };
+        if w.with_webview(move |web| {
             let view = unsafe { &*web.inner().cast::<AnyObject>() };
             VIEWS.with_borrow_mut(|v| {
                 if !v
@@ -23,19 +35,16 @@ fn census(app: AppHandle) -> Value {
                 }
             });
         })
-        .unwrap();
-        let native = w.ns_window().unwrap().cast::<AnyObject>();
+        .is_err()
+        {
+            retiring.push(name);
+            continue;
+        }
+        let native = native.cast::<AnyObject>();
         let ignore: bool = unsafe { msg_send![native, ignoresMouseEvents] };
         let handle: isize = unsafe { msg_send![native, windowNumber] };
         let occlusion: usize = unsafe { msg_send![native, occlusionState] };
-        windows[name] = json!([
-            w.is_visible().unwrap(),
-            ignore,
-            handle,
-            w.inner_size().unwrap(),
-            w.scale_factor().unwrap(),
-            occlusion
-        ]);
+        windows[name] = json!([visible, ignore, handle, size, scale, occlusion]);
     }
     let live = VIEWS.with_borrow(|v| {
         v.iter()
@@ -43,7 +52,7 @@ fn census(app: AppHandle) -> Value {
             .filter_map(|(n, (label, weak))| weak.load().map(|_| json!([label, n])))
             .collect::<Vec<_>>()
     });
-    json!({"windows":windows,"live":live,"leases":crate::interface::drawing_budget::probe_budget()})
+    json!({"retiring":retiring,"windows":windows,"live":live,"leases":crate::interface::drawing_budget::probe_budget()})
 }
 
 fn request(app: &AppHandle, line: &str) -> Value {

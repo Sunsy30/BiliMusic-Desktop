@@ -58,7 +58,11 @@ class Run:
         return self
 
     def __exit__(self, *args):
-        self.p.stdin.close()
+        try:
+            self.p.stdin.close()
+        except BrokenPipeError:
+            if not args[0]:
+                raise
         try:
             self.p.wait(6)
         except sp.TimeoutExpired:
@@ -85,6 +89,8 @@ class Run:
 
     def sample(self, stage, status=True, **data):
         view = self.ask('status') if status else None
+        if status and view is None:
+            raise RuntimeError('missing window census')
         rows = footprint(self.p.pid, self.skip)
         mib = round(sum(r[1] for r in rows.values()) / 2**20, 3)
         self.log(stage, view=view, mib=mib, processes=rows, **data)
@@ -115,3 +121,11 @@ class Run:
 
     def home(self):
         self.until(lambda:self.js("!!document.querySelector('#root button')"),10)
+
+def subscriptions(run, label):
+    """Tauri 2.12.7 JS callback IDs. Missing documents are not zero counts."""
+    return run.js("""(() => {
+        const table=window.__internal_unstable_listeners_object_id__
+        return table ? Object.fromEntries(Object.getOwnPropertyNames(table)
+          .map(k=>[k,Object.getOwnPropertyNames(table[k]).length])) : null
+    })()""", label)
