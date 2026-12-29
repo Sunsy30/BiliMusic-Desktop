@@ -64,7 +64,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState<string>()
   const epoch = accountEpoch()
-  const draft = useMemo(stageVisit, [epoch, folderId, expanded])
+  const draft = useMemo(() => ({epoch, folderId, expanded, visit: stageVisit()}), [epoch, folderId, expanded]).visit
   const [confirm, setConfirm] = useState<FavoriteVideo>()
   const [bvid, setBvid] = useState('')
   const [adding, setAdding] = useState(false)

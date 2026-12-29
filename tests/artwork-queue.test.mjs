@@ -307,9 +307,9 @@ test('an exhausted instance fails without starting an unbudgeted decode', async 
   assert.equal(queue.stats().bytes, 0)
 })
 test('waiting jobs share a read, detach and revoke without delivering late decodes', async () => {
-  let resolve
-  const gate = new Promise(done => {
-    resolve = done
+  let release
+  const gate = new Promise(resolve => {
+    release = resolve
   })
   const {queue, owner, counts, add} = await filledQueue(gate)
   try {
@@ -327,7 +327,7 @@ test('waiting jobs share a read, detach and revoke without delivering late decod
     assert.equal(queue.stats().active, 2)
   } finally {
     owner.abort()
-    resolve()
+    release()
   }
   await tick()
   assert.equal(queue.stats().bytes, 0)

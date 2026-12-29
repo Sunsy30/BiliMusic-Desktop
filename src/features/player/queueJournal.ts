@@ -12,7 +12,7 @@ configureQueueIdGenerator(requireRandomUuid)
 
 type Draft = QueueDraft & {progressSeconds?: number; durationSeconds?: number; queueReversed?: boolean; queueSource?: unknown; queueOrigins?: unknown; queueSourceBindings?: Record<string, PluginSourceBinding>; shuffleState?: unknown; offlineQueue?: boolean}
 type Stored = Omit<EntryQueue, 'sources'> & Pick<Draft, 'queueReversed' | 'queueSource' | 'queueOrigins'> & {sources?: unknown}
-type Checkpoint = Pick<Draft, 'progressSeconds' | 'durationSeconds' | 'shuffleState'> & {current?: string; detached?: Track}
+type Checkpoint = Pick<Draft, 'progressSeconds' | 'durationSeconds' | 'shuffleState'> & {current?: string; detached?: Track; nativeSession?: string}
 type Result = {session: string; stamp?: string; document?: Stored; checkpoint?: Checkpoint; legacy?: StorageValue<Draft>}
 type Transport = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
 type Loaded = {queue: Track[]; base?: Track[]; model: EntryQueue}
@@ -56,6 +56,7 @@ function tick(state: Draft, model: EntryQueue): Checkpoint {
 function applyDocument(doc: Stored, checkpoint: Checkpoint): Draft {
   const {queueOrigins, queueReversed, queueSource, ...rest} = doc
   const {current, detached, ...progress} = checkpoint
+  delete progress.nativeSession
   const queueBase = doc.entries.flatMap(r => (r.track ? [r.track] : []))
   const active = doc.entries.find(row => row.queueEntryId === current)?.track ?? detached ?? null
   const sources = normalizeQueueSources(doc.sources)
@@ -94,6 +95,13 @@ function hasQueueSnapshot(state: Draft | undefined) {
 export class QueueJournal {
   private session?: string
   private stamp?: string
+  private nativeSession?: string
+  private authority?: Checkpoint
+  private clockRevision = 0
+  private retiredQueue?: string
+  observeNative(session: string) {
+    this.nativeSession = session
+  }
   private written?: EntryQueue
   private chain: Promise<void> = Promise.resolve()
   private generation = 0
@@ -118,6 +126,9 @@ export class QueueJournal {
     this.loading = false
     this.session = undefined
     this.stamp = undefined
+    this.nativeSession = undefined
+    this.authority = undefined
+    this.retiredQueue = undefined
     this.written = undefined
     this.edited = undefined
     this.request = undefined
@@ -266,15 +277,65 @@ export class QueueJournal {
     const {session, generation} = this
     const model = this.index.read(state)
     const checkpoint = tick(state, model)
+    const owner = this.nativeSession
+    const revision = this.clockRevision
     this.chain = this.chain
       .then(async () => {
         if (generation !== this.generation || !session) return
         const change = {expected: this.stamp, checkpoint, document: this.written === model ? undefined : documentFor(state, model)}
-        const stamp = await this.transport<string>('playback_queue_commit', {session, change})
-        if (generation !== this.generation) return
+        if (owner) checkpoint.nativeSession = owner
+        const live = () => this.live(generation, this.epoch) && session === this.session
+        const reconcile = (latest: Checkpoint) => {
+          // A page may edit the order without owning the new playback clock.
+          // Even the same owner can renew or seek while this edit waits.
+          if (revision === this.clockRevision && owner && owner === this.nativeSession && checkpoint.current === latest.current && owner === latest.nativeSession) {
+            this.authority = undefined
+            return true
+          }
+          this.authority = latest
+          if (!change.document) return false
+          if (change.document.queueId !== this.written?.queueId) {
+            this.authority = undefined
+            return true
+          }
+          const current = latest.current
+          if (current && !change.document.entries.some(row => row.queueEntryId === current)) {
+            const detached = this.written?.entries.find(row => row.queueEntryId === current)?.track
+            if (!detached) return false
+            change.checkpoint = {...latest, current: undefined, detached}
+            this.authority = change.checkpoint
+          } else change.checkpoint = latest
+          return true
+        }
+        const refresh = async () => {
+          const latest = await this.transport<Result>('playback_queue_read')
+          if (!live() || latest.session !== session || !latest.stamp || !latest.checkpoint) return false
+          this.clockRevision++
+          this.stamp = latest.stamp
+          this.authority = latest.checkpoint
+          if (latest.document?.queueId !== this.written?.queueId || latest.stamp.split(':')[0] !== change.expected?.split(':')[0]) {
+            this.retiredQueue = this.written?.queueId
+            return false
+          }
+          change.expected = latest.stamp
+          return reconcile(latest.checkpoint)
+        }
+        if (!live() || this.retiredQueue === model.queueId) return
+        if (owner !== this.nativeSession) {
+          if (!change.document || !(await refresh()) || !live()) return
+        } else if (this.authority && !reconcile(this.authority)) return
+        let stamp: string
+        try {
+          stamp = await this.transport<string>('playback_queue_commit', {session, change})
+        } catch (error) {
+          if (!live() || (error as {code?: string})?.code !== 'queue_conflict') throw error
+          if (!(await refresh()) || !live() || !change.document) return
+          stamp = await this.transport<string>('playback_queue_commit', {session, change})
+        }
+        if (!live()) return
         this.stamp = stamp
         this.written = model
-        if (this.epoch === accountEpoch()) safePreferences(key, state, version)
+        safePreferences(key, state, version)
         return undefined
       })
       .catch((error: unknown) => {

@@ -164,6 +164,11 @@ fn replace(
 
 // The account check, compare-and-swap and all writes share the database lock.
 // A position tick never encodes the list or touches individual bindings.
+pub(crate) fn progress_stamp(previous: &str) -> String {
+    let structure = previous.split(':').next().unwrap_or(previous);
+    format!("{structure}:{}", uuid::Uuid::new_v4())
+}
+
 pub fn commit(
     c: &mut Connection,
     session: &str,
@@ -184,8 +189,32 @@ pub fn commit(
     if previous != change.expected {
         return Ok(None);
     }
-    let stamp = uuid::Uuid::new_v4().to_string();
-    let checkpoint = change.checkpoint.to_string();
+    let stamp = if change.document.is_some() {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        progress_stamp(previous.as_deref().ok_or_else(invalid)?)
+    };
+    let mut next = change.checkpoint;
+    // Mobile clocks do not retransmit the native shuffle deck on every tick.
+    if next["nativeSession"].is_string() && next.get("shuffleState").is_none() {
+        let old: Option<String> = tx
+            .query_row(
+                "SELECT checkpoint FROM local_queue_head WHERE singleton=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = old {
+            let saved = parse(raw)?;
+            if saved["nativeSession"] == next["nativeSession"]
+                && saved["current"] == next["current"]
+                && saved["shuffleState"].is_object()
+            {
+                next["shuffleState"] = saved["shuffleState"].clone();
+            }
+        }
+    }
+    let checkpoint = next.to_string();
     if let Some(doc) = change.document {
         if previous.is_none()
             && let Some(old) = change.legacy
