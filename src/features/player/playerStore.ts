@@ -1,3 +1,5 @@
+import {invoke as invokeNativePage} from '@tauri-apps/api/core'
+import {NativeExpansions} from './nativeExpansions'
 import {decideRoute} from './routeDecision'
 import {beforeListeningSeek} from './listeningSeek'
 import {claimCandidate, displaceCandidate} from './playbackCandidate'
@@ -204,6 +206,16 @@ function shuffleTarget(queue: Track[], current: string | undefined, direction: n
 }
 let nativeAutonomousQueue = false
 let nativeQueuePending: Promise<unknown> = Promise.resolve()
+let mirrorRevision = 0
+function mirrorQueue() {
+  const revision = ++mirrorRevision,
+    epoch = accountEpoch()
+  nativeQueuePending = ensureNativeReady().then(() => {
+    if (revision !== mirrorRevision || epoch !== accountEpoch()) return
+    return syncNativeQueue()
+  })
+  void nativeQueuePending.catch(error => console.warn('BiliMusic: queue update failed', error))
+}
 let audio: HTMLAudioElement | null = null
 let trackGainDb = 0
 const desktopGain = createOutputGain()
@@ -1207,8 +1219,7 @@ export const usePlayerStore = create<PlayerState>()(
             isMobile
               ? ensureNativeReady().then(async () => {
                   if (request !== playRequest) return undefined
-                  const state = get()
-                  return syncNativeQueue(state.queue, state.repeatMode, state.shuffled, state.resumeThresholdSeconds, state.queueSource)
+                  return syncNativeQueue()
                 })
               : undefined
           ])
@@ -2096,8 +2107,44 @@ let nativeFailureKey: string | undefined
 let nativeLyricsScope: {id: string; session: string} | undefined
 export const nativeLyricPlaybackSession = (id: string) => (nativeLyricsScope?.id === id ? nativeLyricsScope.session : undefined)
 let floatingStyleRevision = 0
+const nativePlayerPlugin = isOHOS ? 'ohos-player' : mobilePlayerPlugin()
+function mobilePlayerPlugin() {
+  return isIOS ? 'ios-player' : 'android-player'
+}
+const nativeExpansions = new NativeExpansions(
+  expansionOffset => invokeNativePage<IOSAudioState>(`plugin:${nativePlayerPlugin}|snapshot`, {expansionOffset}),
+  accountEpoch,
+  applyNativeState,
+  snapshotMobileAudio,
+  () => playRequest
+)
 function onNativeState(state: IOSAudioState) {
-  if (accountResetting) return
+  if (!accountResetting) nativeExpansions.receive(state)
+}
+function applyNativeGroups(groups: NonNullable<IOSAudioState['expandedEntries']>) {
+  const current = usePlayerStore.getState()
+  let queueBase = current.queueBase ?? current.queue
+  if (queueBase.some(t => t.resolveParts && Object.hasOwn(groups, t.id))) {
+    const queueOrigins = {...current.queueOrigins}
+    const rows = new Map<string, Track>()
+    for (const track of queueBase) {
+      if (!track.resolveParts || !Object.hasOwn(groups, track.id)) {
+        rows.set(track.id, track)
+        continue
+      }
+      const origins = queueOrigins[track.id] ?? ['']
+      for (const part of groups[track.id]) {
+        queueOrigins[part.id] = origins
+        rows.set(part.id, withTrackTitle(part))
+      }
+    }
+    queueBase = [...rows.values()]
+    usePlayerStore.setState({queueBase, queueOrigins})
+    reprojectVisibility()
+  }
+}
+function applyNativeState(state: IOSAudioState): void | false {
+  if (accountResetting) return false
   const playerBefore = usePlayerStore.getState()
   if (state.action) {
     if (state.action === 'ended') {
@@ -2166,21 +2213,23 @@ function onNativeState(state: IOSAudioState) {
   // Reject stale queue entries before the handoff retires the live session.
   const snapshot = state.track?.queueEntryId ? entryPlayer.prepareNativeSnapshot(state.track) : undefined
   if (state.track?.queueEntryId) {
-    if (!snapshot || (snapshot.ready && state.id !== state.track.id)) return
+    if (!snapshot || (snapshot.ready && state.id !== state.track.id)) return false
     const player = usePlayerStore.getState()
-    if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return
+    if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return false
   }
-  if (!playbackHandoff.shouldAcceptNativeSnapshot(state, {playRequest})) return
+  if (!playbackHandoff.shouldAcceptNativeSnapshot(state, {playRequest})) return false
   const foreign = state.id && (state.id !== playerBefore.current?.id || (state.track?.queueEntryId && state.track.queueEntryId !== playerBefore.occurrences?.current) || (state.sessionId && nativeSession !== state.engineInstanceId + ':' + state.sessionId))
-  if (state.id && pendingRoute?.id === state.id && pendingRoute.diagnostic && state.diagnosticId && pendingRoute.diagnostic !== state.diagnosticId && !state.awaitingHandoff && !state.recoveryAttempted) return
+  if (state.id && pendingRoute?.id === state.id && pendingRoute.diagnostic && state.diagnosticId && pendingRoute.diagnostic !== state.diagnosticId && !state.awaitingHandoff && !state.recoveryAttempted) return false
+  // Queue structure is authoritative even while the decoder has not taken over.
+  if (isMobile && state.expandedEntries) applyNativeGroups(state.expandedEntries)
   if (waitingForNativeStart(state, Boolean(foreign))) {
     if (state.status === 'error') nativeError(state.error)
     else if (state.status === 'buffering' || state.status === 'paused') usePlayerStore.setState({status: state.status})
     return
   }
-  if (opening && state.status==='playing' && state.id !== pendingRoute?.id && state.id===playerBefore.current?.id && state.track) {
-    opening=undefined
-    syncPlaylistProgress(playerBefore,playerBefore,true)
+  if (opening && state.status === 'playing' && state.id !== pendingRoute?.id && state.id === playerBefore.current?.id && state.track) {
+    opening = undefined
+    syncPlaylistProgress(playerBefore, playerBefore, true)
   } else if (foreign && state.status === 'playing' && state.id !== pendingRoute?.id && state.track) opening = undefined
   playbackHandoff.completeAdvance()
   lastNativeState = state
@@ -2234,20 +2283,6 @@ function onNativeState(state: IOSAudioState) {
     const next = {deadline: state.sleepDeadline, duration: state.sleepDuration ?? 0, expired: Boolean(state.sleepExpired), afterTrack: state.sleepAfterTrack || undefined}
     if (sleep.deadline !== next.deadline || sleep.duration !== next.duration || sleep.expired !== next.expired || sleep.afterTrack !== next.afterTrack) usePlayerStore.setState({sleep: next})
   }
-  if (isMobile && state.expandedEntries) {
-    const current = usePlayerStore.getState()
-    let queueBase = current.queueBase ?? current.queue
-    let queueOrigins = {...current.queueOrigins}
-    for (const [id, parts] of Object.entries(state.expandedEntries)) {
-      const origins = queueOrigins[id] ?? ['']
-      queueOrigins = {...queueOrigins, ...Object.fromEntries(parts.map(part => [part.id, origins]))}
-      queueBase = replaceSeasonEntry(queueBase, id, parts, true)
-    }
-    if (queueBase !== current.queueBase) {
-      usePlayerStore.setState({queueBase, queueOrigins})
-      reprojectVisibility()
-    }
-  }
   if (isMobile && state.track?.resolveParts && state.track.source.cid <= 0 && state.status !== 'error') return
   if (isMobile && state.track && !usePlayerStore.getState().occurrences && state.id !== usePlayerStore.getState().current?.id) {
     const current = usePlayerStore.getState()
@@ -2255,14 +2290,17 @@ function onNativeState(state: IOSAudioState) {
       ++queueIntent
       controlScope.invalidate()
       recoveryAttempted = false
-      if(state.status==='buffering')beginSelection()
+      if (state.status === 'buffering') beginSelection()
       const queued = current.queue.find(item => item.id === state.id)
       const local = isLocalTrack(queued)
       const track = queued && local ? queued : withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry, ...(isAndroid && queued ? {liked: queued.liked} : {})})
       requestedStartAt = undefined
       resetOutroState()
       initialPositionPending = state.status === 'buffering'
-      usePlayerStore.setState({current: track, queue: local ? current.queue : current.queue.map(item => (item.id === track.id ? track : item)), progressSeconds: 0})
+      // A same-version confirmation often repeats the row just projected by the page.
+      // Compare only that row on track changes, never the queue on clock ticks.
+      const unchanged = local || JSON.stringify(queued) === JSON.stringify(track)
+      usePlayerStore.setState({current: track, queue: unchanged ? current.queue : current.queue.map(item => (item.id === track.id ? track : item)), progressSeconds: 0})
       const intro = applyIntroBound(0, track.id, state.duration || track.durationSeconds, true)
       if (intro > 0 && (state.position ?? 0) < intro - 0.5) void controlMobileAudio('seek', intro).catch(() => undefined)
       if (!local) window.dispatchEvent(new Event('bilimusic-data-changed'))
@@ -2329,8 +2367,12 @@ function ensureNativeReady(rebind = false) {
   const observe = () => (rebind ? restartIOSAudioObservation() : observeMobileAudio(onNativeState))
   const readiness = (queueJournal ? queueReady().then(observe) : observe())
     .then(async () => {
+      const intent = playRequest
       const snapshot = await snapshotMobileAudio()
-      if (nativeReady === readiness && accountEpoch() === epoch) onNativeState(snapshot)
+      if (nativeReady === readiness && accountEpoch() === epoch && intent === playRequest) {
+        onNativeState(snapshot)
+        await nativeExpansions.settled()
+      }
     })
     .catch(error => {
       if (nativeReady === readiness) nativeReady = undefined
@@ -2367,8 +2409,12 @@ async function refreshNativePlayback(epoch: number, rebind: boolean) {
   const refreshesSnapshot = !nativeReady || rebind
   await ensureNativeReady(rebind)
   if (!refreshesSnapshot) {
+    const intent = playRequest
     const snapshot = await snapshotMobileAudio()
-    if (epoch === accountEpoch()) onNativeState(snapshot)
+    if (epoch === accountEpoch() && intent === playRequest) {
+      onNativeState(snapshot)
+      await nativeExpansions.settled()
+    }
   }
   const managed = entryPlayer.queue
   if (queueJournal && managed && epoch === accountEpoch() && !accountResetting) {
@@ -2484,8 +2530,12 @@ export function appendCreatorQueuePage(expected: {source: QueueSource; page: num
   return true
 }
 
-const syncNativeQueue: typeof nativeQueueWriter = async (tracks, mode, shuffled, threshold, source) => {
+async function syncNativeQueue() {
+  const scope = accountEpoch()
+  if (nativeExpansions.restoring) await nativeExpansions.settled()
+  if (scope !== accountEpoch() || accountResetting) throw new Error('账号已更新')
   const state = usePlayerStore.getState()
+  const {queue: tracks, repeatMode: mode, shuffled, resumeThresholdSeconds: threshold, queueSource: source} = state
   if (state.occurrences && queueJournal) {
     const epoch = accountEpoch()
     flushPlayerSnapshot()
@@ -2577,22 +2627,14 @@ if (isMobile)
       state.queueSource !== previous.queueSource ||
       state.playNextEntries !== previous.playNextEntries
     ) {
-      nativeQueuePending = ensureNativeReady().then(() => {
-        const current = usePlayerStore.getState()
-        return syncNativeQueue(current.queue, current.repeatMode, current.shuffled, current.resumeThresholdSeconds, current.queueSource)
-      })
-      void nativeQueuePending.catch(error => console.warn('BiliMusic: queue update failed', error))
+      mirrorQueue()
     }
   })
 
 // A recreated WebView must mirror its restored/adopted queue even before the
 // user edits it. Read the native snapshot first to retain background advances.
 if (isMobile) {
-  nativeQueuePending = ensureNativeReady().then(() => {
-    const state = usePlayerStore.getState()
-    return syncNativeQueue(state.queue, state.repeatMode, state.shuffled, state.resumeThresholdSeconds, state.queueSource)
-  })
-  void nativeQueuePending.catch(error => console.warn('BiliMusic: initial queue update failed', error))
+  mirrorQueue()
 }
 
 // Start once per app launch, after the system player reports its existing session.

@@ -180,7 +180,12 @@ class PlayerPlugin: Plugin {
     private var entryOrder: [String] = []
     private var playNext: [PlayNextEntry] = []
     private var consumedNext: [String: Int64] = [:]
-    private var expandedEntries: [String: [QueueTrack]] = [:]
+    private var pagedExpansions = false
+    private var expansionVersion: Int64 = 0
+    private var expandedEntries: [String: [QueueTrack]] = [:] {
+        didSet { expansionVersion += 1 }
+    }
+
     private var collectionRef: String?
     private var positionSavedAt: TimeInterval = 0
     private var positionObservedAt: Int64 = 0
@@ -645,6 +650,7 @@ class PlayerPlugin: Plugin {
             let requestedIds = Set(requested.map(\.id))
             consumedNext = consumedNext.filter { requestedIds.contains($0.key) }
             playNext = requested.filter { (consumedNext[$0.id] ?? 0) < $0.ticket }
+            pagedExpansions = args.expansionProtocol == 1
             queueVersion = version
             queueSession = args.accountSession
             var seen = Set<String>()
@@ -898,8 +904,25 @@ class PlayerPlugin: Plugin {
     }
 
     @objc public func snapshot(_ invoke: Invoke) {
-        onMain { [self] in refresh()
-            invoke.resolve(state)
+        let page = try? invoke.parseArgs(ExpansionRequest.self)
+        onMain { [self] in
+            if let offset = page?.expansionOffset, offset >= 0 {
+                invoke.resolve(ExpansionPage(
+                    engine: engineInstanceId,
+                    version: expansionVersion,
+                    groups: expandedEntries,
+                    offset: offset
+                ))
+                return
+            }
+            refresh()
+            var snapshot = state
+            if page?.expansionProtocol != 1 {
+                snapshot.expandedEntries = expandedEntries
+                snapshot.expansionVersion = nil
+                snapshot.hasExpansions = nil
+            }
+            invoke.resolve(snapshot)
         }
     }
 
@@ -1757,7 +1780,9 @@ class PlayerPlugin: Plugin {
         state.floatingLyricsEnabled = false
         state.recoveryAttempted = recoveryAttempted
         state.rate = Double(playbackRate)
-        state.expandedEntries = expandedEntries.isEmpty ? nil : expandedEntries
+        state.expansionVersion = pagedExpansions ? expansionVersion : nil
+        state.hasExpansions = pagedExpansions ? !expandedEntries.isEmpty : nil
+        state.expandedEntries = pagedExpansions || expandedEntries.isEmpty ? nil : expandedEntries
         state.sleepDeadline = sleepDeadline
         state.sleepDuration = sleepDuration
         state.sleepExpired = sleepExpired
@@ -2050,7 +2075,7 @@ class PlayerPlugin: Plugin {
         if result.skip == true, let id = result.entryId {
             let index = tracks.firstIndex(where: { $0.queueKey == id }) ?? 0
             tracks.removeAll(where: { $0.queueKey == id })
-            expandedEntries[id] = nil
+            expandedEntries[id] = pagedExpansions ? [] : nil
             if tracks.isEmpty || index >= tracks.count && repeatMode != "all" {
                 pause()
                 endBackgroundTask()

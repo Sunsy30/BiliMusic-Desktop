@@ -11,6 +11,9 @@ export type NativeAudioState = {
   autonomousQueue?: boolean
   queueVersion?: number
   track?: Track & {queueId?: string; queueRevision?: number; queueEntryId?: string; bindingVersion?: number; bindingStatus?: string}
+  expansionVersion?: number
+  expansionOffset?: number
+  hasExpansions?: boolean
   expandedEntries?: Record<string, Track[]>
   recoveryAttempted?: boolean
   sleepDeadline?: number

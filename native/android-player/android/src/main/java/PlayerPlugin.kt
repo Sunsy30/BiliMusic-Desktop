@@ -53,6 +53,12 @@ class PlayArgs {
 }
 
 @InvokeArg
+class SnapshotArgs {
+    var expansionProtocol: Int = 0
+    var expansionOffset: Int = -1
+}
+
+@InvokeArg
 class LyricsArgs {
     var data: String = "{}"
 }
@@ -930,6 +936,17 @@ class PlayerPlugin(
 
     @Command
     fun snapshot(invoke: Invoke) {
-        activity.runOnUiThread { invoke.resolve(PlaybackService.instance?.snapshot() ?: JSObject().put("stopped", true)) }
+        val args = invoke.parseArgs(SnapshotArgs::class.java)
+        val offset = args.expansionOffset
+        activity.runOnUiThread {
+            val service = PlaybackService.instance
+            invoke.resolve(
+                when {
+                    service == null -> JSObject().put("stopped", true)
+                    offset >= 0 -> service.expansionPage(offset)
+                    else -> service.snapshot(legacy = args.expansionProtocol != 1)
+                },
+            )
+        }
     }
 }

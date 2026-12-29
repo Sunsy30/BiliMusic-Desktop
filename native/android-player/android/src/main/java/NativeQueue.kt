@@ -17,6 +17,33 @@ internal class NativeQueue {
     var tracks: List<JSONObject> = emptyList()
         private set
     val expanded = JSONObject()
+    var pagedExpansions = false
+        private set
+    var expansionVersion = 0L
+        private set
+
+    fun expansionPage(offset: Int): JSONObject {
+        val page = JSONObject()
+        var skip = offset
+        var left = 512
+        for (id in expanded.keys()) {
+            val parts = expanded.getJSONArray(id)
+            val count = maxOf(1, parts.length())
+            if (skip >= count) {
+                skip -= count
+                continue
+            }
+            val end = minOf(count, skip + left)
+            val slice = JSONArray()
+            for (i in skip until minOf(parts.length(), end)) slice.put(parts.get(i))
+            page.put(id, slice)
+            left -= end - skip
+            skip = 0
+            if (left == 0) break
+        }
+        return page
+    }
+
     private var cursor = ""
 
     fun currentKey(media: String): String {
@@ -95,6 +122,8 @@ internal class NativeQueue {
             owner = nextOwner
         }
         version = nextVersion
+        pagedExpansions = data.optInt("expansionProtocol") == 1
+        expansionVersion++
         if (nextSession != accountSession) {
             expanded
                 .keys()
@@ -267,7 +296,8 @@ internal class NativeQueue {
     fun skip(entry: String): JSONObject? {
         val index = tracks.indexOfFirst { it.queueKey() == entry }
         tracks = tracks.filter { it.queueKey() != entry }
-        expanded.remove(entry)
+        expansionVersion++
+        if (pagedExpansions && index >= 0) expanded.put(entry, JSONArray()) else expanded.remove(entry)
         return if (tracks.isEmpty() ||
             (index >= tracks.size && repeatMode != "all")
         ) {
@@ -290,6 +320,7 @@ internal class NativeQueue {
         val inherited = origins.optJSONArray(entry) ?: JSONArray()
         for (i in 0 until parts.length()) origins.put(parts.getJSONObject(i).getString("id"), inherited)
         expanded.put(entry, parts)
+        expansionVersion++
         entryOrder =
             entryOrder.flatMap {
                 if (it ==

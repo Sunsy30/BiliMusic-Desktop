@@ -113,3 +113,18 @@ test('paged remote mirrors commit atomically across the old limit and reject mix
   assert.equal(q.update(page(0)), false)
   assert.equal(q.version, 2)
 })
+
+test('negotiated reverse pages include explicit skipped placeholders and preserve legacy mode', () => {
+  const q = new NativeQueue()
+  const rows = Array.from({length: 1100}, (_, i) => track(String(i)))
+  q.update(mirror({tracks: [track('g', {resolveParts: true}), track('gone', {resolveParts: true})], expansionProtocol: 1}))
+  const before = q.expansionVersion
+  q.resolved({entryId: 'g', parts: rows})
+  q.skip('gone')
+  assert.ok(q.expansionVersion > before)
+  assert.equal(q.expansionPage(0).g.length, 512)
+  assert.equal(q.expansionPage(1024).g.length, 76)
+  assert.deepEqual(q.expansionPage(1024).gone, [])
+  q.update(mirror({version: 2}))
+  assert.equal(q.pagedExpansions, false)
+})

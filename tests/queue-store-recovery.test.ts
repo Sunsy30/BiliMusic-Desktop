@@ -77,7 +77,7 @@ vi.mock('../src/services/mediaSources', () => ({videoDetailFromTrack: () => ({pa
 vi.mock('../src/services/videoPages', () => ({getVideoPages: async () => []}))
 vi.mock('../src/features/library/demoTracks', () => ({demoTracks: []}))
 vi.mock('../src/services/playlistProgress', () => ({clearPlaylistProgress: async () => {}, recordPlaylistProgress: async () => {}}))
-vi.mock('../src/services/trackTrim', () => ({effectiveTrackBounds: () => undefined, getTrackTrim: async () => null}))
+vi.mock('../src/services/trackTrim', () => ({effectiveTrackBounds: () => ({introSeconds: 0, endSeconds: undefined}), getTrackTrim: async () => null}))
 
 const key = 'resonance-player-v1'
 const track = (id: string, cid: number): Track => ({
@@ -353,6 +353,101 @@ test.each(['decoder failure', 'pause before ticket', 'confirmed paused reconnect
     await setImmediate()
     expect(store.getState().current?.id).toBe(b.id)
     expect(db.checkpoint.current).toBe('B')
+  } finally {
+    control.mobile = false
+    control.header = {}
+  }
+})
+test('R74 startup must not mirror stale queue before paused native expansion page', async () => {
+  control.mobile = true
+  control.header = {}
+  try {
+    const db = oldDb()
+    control.sent = []
+    const p = {...b, id: 'placeholder', resolveParts: true, source: {...b.source, cid: 0}}
+    db.document.entries.push({...db.document.entries[0], track: p, queueEntryId: 'pending', sourceEntryId: p.id})
+    const writes: Commit[] = []
+    control.read = async () => structuredClone(db)
+    control.commit = databaseWrites(db, writes)
+    setupEnvironment(memoryStorage().storage)
+    let reply!: (value: NativeAudioState) => void
+    control.page = new Promise(resolve => (reply = resolve))
+    control.header = {id: b.id, status: 'paused', position: 21, engineInstanceId: 'e', sessionId: 'b', sourceRevision: 2, sequence: 1, autonomousQueue: true, track: b, expansionVersion: 3, hasExpansions: true}
+    const store = await loadStore()
+    await setImmediate()
+    const sent = [...control.sent]
+    reply({...control.header, expansionOffset: 0, expandedEntries: {placeholder: [b]}})
+    await setImmediate()
+    expect(sent).toEqual([])
+    expect(store.getState().current?.id).toBe(b.id)
+    expect(store.getState().progressSeconds).toBe(21)
+    expect(control.sent).toEqual([[a.id, b.id]])
+  } finally {
+    control.mobile = false
+    control.header = {}
+  }
+})
+
+test.each([true, false])('paused legacy and paged tombstones remove the unresolved group before mirror (legacy=%s)', async legacy => {
+  control.mobile = true
+  try {
+    const db = oldDb()
+    const p = {...b, id: 'placeholder', resolveParts: true, source: {...b.source, cid: 0}}
+    db.document.entries.push({...db.document.entries[0], track: p, queueEntryId: 'pending', sourceEntryId: p.id})
+    control.read = async () => structuredClone(db)
+    control.commit = databaseWrites(db, [])
+    setupEnvironment(memoryStorage().storage)
+    control.sent = []
+    const expandedEntries = {placeholder: []}
+    control.header = {id: a.id, status: 'paused', position: 17, engineInstanceId: 'e', sessionId: 'a', track: a, ...(legacy ? {expandedEntries} : {expansionVersion: 1, hasExpansions: true})}
+    control.page = Promise.resolve({...control.header, expansionOffset: 0, expandedEntries})
+    const store = await loadStore()
+    await setImmediate()
+    expect(store.getState().status).toBe('paused')
+    expect(store.getState().queue.map(t => t.id)).toEqual([a.id])
+    expect(control.sent).toEqual([[a.id]])
+  } finally {
+    control.mobile = false
+    control.header = {}
+  }
+})
+
+test.each(['steady', 'startup', 'empty'])('R74 project complete pages before playback confirmation — %s', async mode => {
+  control.mobile = true
+  control.sent = []
+  try {
+    const db = oldDb()
+    const p = {...b, id: 'placeholder', resolveParts: true, source: {...b.source, cid: 0}}
+    db.document.entries.push({...db.document.entries[0], track: p, queueEntryId: 'pending', sourceEntryId: p.id})
+    control.read = async () => structuredClone(db)
+    control.commit = databaseWrites(db, [])
+    setupEnvironment(memoryStorage().storage)
+    let reply!: (state: NativeAudioState) => void
+    control.page = new Promise(resolve => (reply = resolve))
+    const pending: NativeAudioState = {id: b.id, status: 'buffering', position: 0, awaitingHandoff: true, engineInstanceId: 'e', sessionId: 'b', sourceRevision: 2, sequence: 2, autonomousQueue: true, track: b, expansionVersion: 3, hasExpansions: true}
+    control.header = mode === 'steady' ? {id: a.id, status: 'playing', position: 12, engineInstanceId: 'e', sessionId: 'a', sourceRevision: 1, sequence: 1, autonomousQueue: true, track: a, expansionVersion: 2, hasExpansions: false} : pending
+    const store = await loadStore()
+    await setImmediate()
+    if (mode === 'steady') {
+      control.sent = []
+      control.header = pending
+      control.receive(pending)
+      await setImmediate()
+    }
+    expect(control.sent).toEqual([])
+    reply({...pending, expansionOffset: 0, expandedEntries: {placeholder: mode === 'empty' ? [] : [b]}})
+    await setImmediate()
+    const expected = mode === 'empty' ? [a.id] : [a.id, b.id]
+    expect(store.getState().queue.map(row => row.id)).toEqual(expected)
+    expect(store.getState().current?.id).toBe(a.id)
+    expect(db.checkpoint.current).toBe('old-entry')
+    expect(control.sent).toEqual([expected])
+    if (mode === 'empty') return
+    control.receive({...pending, sequence: 3, status: 'playing', position: 2, awaitingHandoff: false})
+    await setImmediate()
+    expect(store.getState().current?.id).toBe(b.id)
+    expect(store.getState().queue.map(row => row.id)).toEqual(expected)
+    expect(control.sent).toEqual([expected])
   } finally {
     control.mobile = false
     control.header = {}
