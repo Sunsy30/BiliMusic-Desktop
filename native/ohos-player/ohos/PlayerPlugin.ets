@@ -1,6 +1,6 @@
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { OutputGain } from './OutputGain';
-import { common, Configuration, Want, wantAgent } from '@kit.AbilityKit';
+import { bundleManager, common, Configuration, Want, wantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { media } from '@kit.MediaKit';
 import { connection } from '@kit.NetworkKit';
@@ -428,6 +428,18 @@ export class PlayerPlugin {
     });
   }
 
+  private bundleName(): string {
+    try {
+      const name = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT).name;
+      if (typeof name === 'string' && name.trim()) return name.trim();
+    } catch (_) {
+      // Restricted runtimes can reject the bundle query; ability metadata names the same installed package.
+    }
+    const name = this.context.abilityInfo.bundleName;
+    if (typeof name === 'string' && name.trim()) return name.trim();
+    throw new Error('无法读取应用包名');
+  }
+
   private async downloadDirectory(id: number): Promise<void> {
     try {
       const options = new picker.DocumentSaveOptions();
@@ -512,6 +524,14 @@ export class PlayerPlugin {
       if (args.action === 'networkOnline') {
         try {
           native.tauriOhosPluginResponse(request.id, true, JSON.stringify(connection.hasDefaultNetSync()));
+        } catch (error) {
+          native.tauriOhosPluginResponse(request.id, false, JSON.stringify({ message: String(error) } as BridgeError));
+        }
+        return;
+      }
+      if (args.action === 'bundleName') {
+        try {
+          native.tauriOhosPluginResponse(request.id, true, JSON.stringify(this.bundleName()));
         } catch (error) {
           native.tauriOhosPluginResponse(request.id, false, JSON.stringify({ message: String(error) } as BridgeError));
         }
