@@ -98,15 +98,22 @@ final class LocalBackupPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         return try result.get()
     }
 
-    // Accept the export destination only when it identifies one unambiguous backup.
+    /// Accept the export destination only when it identifies one unambiguous backup.
     private func backupDirectory(in root: URL) throws -> URL {
         let files = FileManager.default
-        if ["manifest.json", "library-backup.json"].contains(where: { files.fileExists(atPath: root.appendingPathComponent($0).path) }) {
+        if ["manifest.json", "library-backup.json"]
+            .contains(where: { files.fileExists(atPath: root.appendingPathComponent($0).path) }) {
             return root
         }
-        let children = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        let children = try files.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        )
         let candidates = children.filter { child in
-            guard child.lastPathComponent.range(of: #"^BiliMusic-Backup-[0-9]{8}-[0-9]{4}([0-9]{2})?(-[0-9]+)?$"#, options: .regularExpression) != nil,
+            guard child.lastPathComponent.range(
+                      of: #"^BiliMusic-Backup-[0-9]{8}-[0-9]{4}([0-9]{2})?(-[0-9]+)?$"#,
+                      options: .regularExpression
+                  ) != nil,
                   let info = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             else { return false }
             return info.isDirectory == true && info.isSymbolicLink == false

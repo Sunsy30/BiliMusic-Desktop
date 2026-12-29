@@ -197,8 +197,7 @@ export function startFloatingLyrics() {
       stored = saved
       lines = saved && parseLrc(saved.rawText).length ? storedLyricLines(saved) : []
       void publish()
-      const needsReading = (isAndroid || !isMobile) && !lines.some(line => line.romanization?.trim()) &&
-        (useFloatingPreferences.getState().language === 'romanization' || !lines.some(line => line.translation))
+      const needsReading = (isAndroid || !isMobile) && !lines.some(line => line.romanization?.trim()) && (useFloatingPreferences.getState().language === 'romanization' || !lines.some(line => line.translation))
       if (saved && lines.length && (!lines.some(line => line.words?.length) || needsReading)) {
         const enriched = await enrichStoredLyricLines(saved)
         if (request !== revision || key !== currentKey()) return

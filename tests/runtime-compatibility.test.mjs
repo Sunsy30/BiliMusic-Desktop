@@ -32,10 +32,7 @@ test('legacy WebViews can open a linked favorite containing a quoted song title'
   const context = legacy()
   runInContext(compatibility, context)
   runInContext(await bundle('src/domain/videoMetadata.ts'), context)
-  const tracks = runInContext(
-    `['普通标题', '【音乐分享】【测试歌手】《回归样曲》', '录音室《回归样曲》'].map((title, i) => module.exports.catalogVideoTrack({bvid:'BV' + i, cid:0, title}))`,
-    context
-  )
+  const tracks = runInContext(`['普通标题', '【音乐分享】【测试歌手】《回归样曲》', '录音室《回归样曲》'].map((title, i) => module.exports.catalogVideoTrack({bvid:'BV' + i, cid:0, title}))`, context)
   assert.equal(tracks.length, 3)
   assert.equal(tracks[1].videoTitle, '【音乐分享】【测试歌手】《回归样曲》')
   assert.equal(tracks[2].title, '回归样曲')
