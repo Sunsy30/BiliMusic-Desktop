@@ -1,0 +1,10 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "android",
+    "android-large",
+    "android-large-armv7"
+  ],
+  "summary": "释放闲置通知封面并分块校验 Android 更新包。",
+  "detail": "最后一个可见播放器页面离开或内存紧张时，原生清除闲置封面与可再生插件页缓存，保留正在使用的封面和播放服务。更新包分块落盘，发布与安装前分别校验。"
+}
