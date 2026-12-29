@@ -52,6 +52,30 @@ export function createArtworkQueue(decodeImage = decode) {
   const jobs = new Map<string, Job>()
   const counts = new Map<string, number>()
   const cache = createArtworkCache()
+  // A waiter keeps its existing read slot and pays for the Blob. Only a
+  // pending decode can turn a provisional upper bound into a smaller cost.
+  const decoding = new Set<Job>()
+  const waiting = new Set<() => void>()
+  function waitForCorrection(signal: AbortSignal, remaining: number) {
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(expire, remaining)
+      function clear() {
+        clearTimeout(timer)
+        waiting.delete(wake)
+        signal.removeEventListener('abort', expire)
+      }
+      function wake() {
+        clear()
+        resolve()
+      }
+      function expire() {
+        clear()
+        reject(new Error('artwork reservation interrupted'))
+      }
+      waiting.add(wake)
+      signal.addEventListener('abort', expire, {once: true})
+    })
+  }
   let scheduled = false,
     active = 0,
     hits = 0,
@@ -109,7 +133,18 @@ export function createArtworkQueue(decodeImage = decode) {
       // Rust validates the header against these maximum sides before
       // returning any bytes. Account for the Blob and one decoded surface.
       const side = source.size === 'preview' ? 640 : 512
-      job.reservation = cache.reserve(source, (blob.size ?? 0) + 4 * side * side)
+      const bytes = blob.size ?? 0
+      job.reservation = cache.reserve(source, bytes)
+      const deadline = performance.now() + 2000
+      for (;;) {
+        const blocked = job.reservation.adjust(bytes + 4 * side * side)
+        if (!blocked) break
+        const remaining = deadline - performance.now()
+        if (remaining <= 0 || ![...decoding].some(other => blocked === 'host' || other.source.instance === source.instance)) throw new Error('artwork memory limit')
+        await waitForCorrection(controller.signal, remaining)
+        check(job)
+      }
+      decoding.add(job)
       image = await decodeImage(blob, controller.signal)
       check(job)
       const entry = cache.store(source, image, job.reservation)
@@ -130,6 +165,7 @@ export function createArtworkQueue(decodeImage = decode) {
     jobs.delete(job.key)
     job.source.signal.removeEventListener('abort', job.revoke)
     job.reservation?.release()
+    if (decoding.delete(job)) for (const wake of waiting) wake()
     if (!job.running) return
     active--
     const plugin = job.source.plugin

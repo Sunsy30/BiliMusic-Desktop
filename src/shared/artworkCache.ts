@@ -49,7 +49,7 @@ export function createArtworkCache() {
     const owner = source.instance
     const memory = reserveMemory('decoded', 0)
     let released = false
-    function adjust(next: number) {
+    function adjust(next: number): 'instance' | 'host' | undefined {
       if (released || !Number.isSafeInteger(next) || next < 0 || next > instanceLimit) throw new Error('artwork memory limit')
       const delta = next - memory.bytes
       const charge = () => (retained.get(owner) ?? 0) + delta
@@ -58,10 +58,10 @@ export function createArtworkCache() {
           () => charge() <= instanceLimit,
           cached => cached.owner === owner
         )
-        if (charge() > instanceLimit) throw new Error('artwork memory limit')
+        if (charge() > instanceLimit) return 'instance'
         const fits = () => bytes + delta <= hostLimit && memoryAvailable('decoded') >= delta
         evictIdle(fits, () => true)
-        if (!fits()) throw new Error('artwork memory limit')
+        if (!fits()) return 'host'
       }
       const balance = charge()
       if (balance) retained.set(owner, balance)
@@ -69,8 +69,9 @@ export function createArtworkCache() {
       bytes += delta
       peak = Math.max(peak, bytes)
       memory.set(next)
+      return undefined
     }
-    adjust(cost)
+    if (adjust(cost)) throw new Error('artwork memory limit')
     return {
       adjust,
       release() {
@@ -85,7 +86,7 @@ export function createArtworkCache() {
   function store(source: ArtworkSource, image: Decoded, memory: ReturnType<typeof reserve>) {
     const key = artworkKey(source)
     const owner = source.instance
-    memory.adjust(image.cost)
+    if (memory.adjust(image.cost)) throw new Error('artwork memory limit')
     images.get(key)?.evict()
     const entry: Entry = {
       key,
