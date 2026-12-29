@@ -85,7 +85,7 @@ function navigation(event: KeyboardEvent, index: number, count: number) {
 // A non-zero transition duration (including the reduced-motion reset) can
 // leave the old spacer height in layout for one frame and clamp the next scroll.
 function spacer(key: string, height: number) {
-  return <div key={key} aria-hidden="true" style={{height, gridColumn: '1/-1', width: '100%', transitionProperty: 'none'}} />
+  return <div key={key} data-window-spacer="" aria-hidden="true" style={{height, gridColumn: '1/-1', width: '100%', transitionProperty: 'none'}} />
 }
 function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, margin: number, gap: number, measure: Measure['ref']) {
   let end = margin

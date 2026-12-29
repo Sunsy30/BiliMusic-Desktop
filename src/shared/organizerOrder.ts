@@ -29,8 +29,19 @@ export function dropPlacement(point: DragPoint, rect: Bounds, sameLine: boolean,
   return {position, axis} as const
 }
 
+function isGap(list: HTMLElement, element: Element | null) {
+  return element?.parentElement === list && (element.hasAttribute?.('data-gallery-line') || element.hasAttribute?.('data-window-spacer'))
+}
+
+function edgeCard(list: HTMLElement, last: boolean) {
+  let child = last ? list.lastElementChild : list.firstElementChild
+  while (child?.hasAttribute?.('data-window-spacer')) child = last ? child.previousElementSibling : child.nextElementSibling
+  if (child?.hasAttribute?.('data-gallery-line')) return last ? child.lastElementChild : child.firstElementChild
+  return child
+}
+
 function directChild(list: HTMLElement, element: Element | null): HTMLElement | undefined {
-  if (!element || element === list || !list.contains(element)) return
+  if (!element || element === list || isGap(list, element) || !list.contains(element)) return
   for (let child = element; child.parentElement; child = child.parentElement) {
     if (child.parentElement.hasAttribute?.('data-gallery-line') && child.parentElement.parentElement === list) return child as HTMLElement
     if (child.parentElement === list) return child instanceof HTMLElement ? child : undefined
@@ -43,7 +54,7 @@ export function organizerDrop(list: HTMLElement, source: HTMLElement, point: Dra
   let row = directChild(list, hit)
   if (!row) {
     // Never probe through a sticky control, overlay, or the dragged row's original slot.
-    if ((!hit?.contains(list) && !hit?.hasAttribute?.('data-gallery-line')) || (point.x >= origin.left && point.x < origin.right && point.y >= origin.top && point.y < origin.bottom)) return
+    if ((!hit?.contains(list) && !isGap(list, hit)) || (point.x >= origin.left && point.x < origin.right && point.y >= origin.top && point.y < origin.bottom)) return
     const offsets = grid
       ? [
           [-12, 0],
@@ -60,7 +71,7 @@ export function organizerDrop(list: HTMLElement, source: HTMLElement, point: Dra
       if (row) break
     }
     if (!row) {
-      const edge = [list.firstElementChild, list.lastElementChild]
+      const edge = [edgeCard(list, false), edgeCard(list, true)]
       for (const [index, element] of edge.entries()) {
         if (!(element instanceof HTMLElement) || element === source || !element.dataset.orderRow) continue
         const rect = element.getBoundingClientRect()

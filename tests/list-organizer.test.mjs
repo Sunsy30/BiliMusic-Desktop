@@ -351,7 +351,7 @@ test('organizer commits one draft on pointer-up, saves once, and retains focus f
   await Promise.resolve()
   assert.equal(saves.length, 1)
   assert.equal(saves[0].expected[0], '0')
-  assert.deepEqual(saves[0].ordered.slice(0, 4), ['1', '2', '3', '0'])
+  assert.deepEqual(saves[0].ordered, ['1', '2', '3', '0', ...ids(items).slice(4)])
   assert.equal(render().editing, false)
 })
 
