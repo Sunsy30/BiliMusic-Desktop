@@ -157,6 +157,16 @@ fn covers(url: &Url, method: &Method, scope: &Value) -> bool {
     })
 }
 
+pub(super) fn transport_failure(error: reqwest::Error) -> PluginFailure {
+    if error.is_timeout() {
+        problem("timeout", "插件网络请求超时")
+    } else if error.is_connect() {
+        upstream().with_cause("connect_failed")
+    } else {
+        upstream().with_cause("transport_error")
+    }
+}
+
 pub(super) async fn protected_client(url: &Url) -> Result<Client, PluginFailure> {
     let host = url.domain().ok_or_else(denied)?;
     let port = url.port_or_known_default().ok_or_else(invalid)?;
@@ -165,13 +175,15 @@ pub(super) async fn protected_client(url: &Url) -> Result<Client, PluginFailure>
         tokio::net::lookup_host((host, port)),
     )
     .await
-    .map_err(|_| upstream())?
-    .map_err(|_| upstream())?
+    .map_err(|_| problem("timeout", "域名解析超时"))?
+    .map_err(|_| upstream().with_cause("dns_failure"))?
     .collect();
-    if addresses.is_empty()
-        || addresses
-            .iter()
-            .any(|address| !public_address(address.ip()))
+    if addresses.is_empty() {
+        return Err(upstream().with_cause("dns_failure"));
+    }
+    if addresses
+        .iter()
+        .any(|address| !public_address(address.ip()))
     {
         return Err(denied());
     }
@@ -393,13 +405,21 @@ async fn scoped_request(input: &Value, scope: &Value) -> Result<Value, PluginFai
             request = request.json(raw);
         }
     }
-    let mut response = request.send().await.map_err(|_| upstream())?;
+    let mut response = request.send().await.map_err(transport_failure)?;
     let status = response.status().as_u16();
+    let invalid_body = || {
+        if status >= 400 {
+            upstream().with_cause(format!("http:{status}"))
+        } else {
+            upstream().with_cause("invalid_response")
+        }
+    };
     if (300..400).contains(&status) && status != 304 {
-        return Err(problem("upstream_error", "服务要求跳转，插件请求已停止"));
+        return Err(problem("upstream_error", "服务要求跳转，插件请求已停止")
+            .with_cause(format!("http:{status}")));
     }
     if status == 429 {
-        return Err(problem("rate_limited", "服务请求过于频繁"));
+        return Err(problem("rate_limited", "服务请求过于频繁").with_cause("http:429"));
     }
     let headers = ["content-type", "etag", "last-modified", "retry-after"]
         .into_iter()
@@ -412,7 +432,7 @@ async fn scoped_request(input: &Value, scope: &Value) -> Result<Value, PluginFai
         })
         .collect::<serde_json::Map<String, Value>>();
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| upstream())? {
+    while let Some(chunk) = response.chunk().await.map_err(transport_failure)? {
         if body.len() + chunk.len() > HTTP_RESPONSE {
             return Err(problem("limit_exceeded", "服务响应过大"));
         }
@@ -422,8 +442,8 @@ async fn scoped_request(input: &Value, scope: &Value) -> Result<Value, PluginFai
         Value::Null
     } else {
         match input["responseType"].as_str() {
-            Some("json") => serde_json::from_slice(&body).map_err(|_| upstream())?,
-            Some("text") => Value::String(String::from_utf8(body).map_err(|_| upstream())?),
+            Some("json") => serde_json::from_slice(&body).map_err(|_| invalid_body())?,
+            Some("text") => Value::String(String::from_utf8(body).map_err(|_| invalid_body())?),
             Some("bytes") => json!({"$bytes": STANDARD.encode(body)}),
             _ => return Err(invalid()),
         }
@@ -445,8 +465,15 @@ fn mapped(error: super::error::CommandError) -> PluginFailure {
         "account_changed" | "recommendation_source_changed" => {
             problem("stale_context", "账号会话已变化")
         }
+        "netease_protocol_error" => upstream().with_cause("invalid_response"),
+        "source_expired" => problem("not_found", "服务资源已失效"),
+        "netease_login_timeout" => problem("timeout", "登录服务超时"),
+        "netease_login_cancelled" => problem("user_cancelled", "已取消登录"),
         _ => upstream(),
     };
+    if let Some(status) = error.http_status {
+        failure = failure.with_cause(format!("http:{status}"));
+    }
     failure.retry_at_ms = error.retry_at;
     failure
 }
@@ -517,7 +544,9 @@ pub async fn extension_service(
         _ => return Err(denied()),
     };
     host.pending_owner(&request, "accounts.request")?;
-    Ok(json!({"status": 200, "data": operation.filter_response(&raw).ok_or_else(upstream)?}))
+    Ok(
+        json!({"status": 200, "data": operation.filter_response(&raw).ok_or_else(|| upstream().with_cause("response_schema"))?}),
+    )
 }
 
 #[tauri::command]

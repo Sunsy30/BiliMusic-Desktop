@@ -121,6 +121,16 @@ test('storage and blob failures record timeout, cancellation and sanitized codes
   const {session, manifest: value} = setup(t, async () => {
     throw Object.assign(new Error('secret-token-should-not-leak /private/path'), {code: 'timeout'})
   })
+  const original = globalThis.timelineStorage.invoke
+  globalThis.timelineStorage.invoke = async () => {
+    throw Object.assign(new Error('private storage path'), {code: 'storage_insufficient_space'})
+  }
+  const full = beginOperationTimeline('storage')
+  await assert.rejects(ioHandlers['storage.commit'](session, callFor(value, full, 'storage.commit', [{partition: 'device', patch: {key: 'value'}}])), {code: 'storage_insufficient_space'})
+  const snapshot = localOperationTimeline(full.id)[0]
+  assert.ok(snapshot.events.some(event => event.outcome === 'failed' && event.code === 'storage_insufficient_space'))
+  assert.equal(JSON.stringify(snapshot).includes('private storage path'), false)
+  globalThis.timelineStorage.invoke = original
   const timeout = beginOperationTimeline('storage')
   await assert.rejects(ioHandlers['storage.commit'](session, callFor(value, timeout, 'storage.commit', [{partition: 'device', patch: {key: 'value'}}])), {code: 'timeout'})
   const timeoutSnapshot = localOperationTimeline(timeout.id)[0]

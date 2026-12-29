@@ -99,6 +99,15 @@ const diagnosticSteps = new Set([
   'plugin-execute',
   'plugin-capability',
   'plugin-render',
+  'plugin-package-check',
+  'plugin-page-skeleton',
+  'plugin-page-created',
+  'plugin-page-loaded',
+  'plugin-page-painted',
+  'plugin-page-visible',
+  'plugin-page-presented',
+  'plugin-page-reopened',
+  'plugin-page-restored',
   'plugin-deactivate',
   'plugin-exit'
 ])
@@ -263,7 +272,57 @@ const optionalDiagnosticFields = {
   pluginVersion: isPluginVersion
 }
 
-const pluginDiagnosticFields = new Set(['pluginId', 'pluginVersion', 'code', 'elapsedMs'])
+const pluginDiagnosticFields = new Set(['pluginId', 'pluginVersion', 'code', 'initialCode', 'elapsedMs'])
+const pluginCodes = new Set([
+  'invalid_argument',
+  'unsupported',
+  'not_found',
+  'permission_denied',
+  'user_cancelled',
+  'cancelled',
+  'stale_context',
+  'conflict',
+  'read_only',
+  'auth_required',
+  'verification_required',
+  'offline',
+  'upstream_error',
+  'rate_limited',
+  'busy',
+  'limit_exceeded',
+  'storage_full',
+  'storage_too_large',
+  'blob_revision_conflict',
+  'storage_migrating',
+  'storage_insufficient_space',
+  'timeout',
+  'internal',
+  'plugin_worker_exit',
+  'standard_runtime_hooks_owner',
+  'standard_runtime_options',
+  'standard_runtime_hooks_mixed',
+  'standard_runtime_sentinel',
+  'standard_runtime_contaminated',
+  'entry_marker_invalid',
+  'entry_marker_outside',
+  'plugin_safe_mode',
+  'plugin_cooldown',
+  'disconnected',
+  'invalid_state',
+  'port_in_use',
+  'storage_unavailable',
+  'storage_unsupported',
+  'unavailable'
+])
+const pluginCauses = new Set(['dns_failure', 'connect_failed', 'transport_error', 'invalid_response', 'response_schema', 'credential_store'])
+
+function validDiagnosticField(area, outcome, key, value) {
+  if (area === 'plugin') {
+    if (key === 'code' && pluginCodes.has(value)) return true
+    if (key === 'initialCode') return outcome === 'failed' && (pluginCauses.has(value) || matchesText(value, /^http:[1-5]\d{2}$/, 8))
+  }
+  return Object.hasOwn(optionalDiagnosticFields, key) && optionalDiagnosticFields[key](value)
+}
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -281,14 +340,7 @@ function validPluginDiagnostic(area, step, details) {
 }
 
 function validDiagnosticEvent(area, step, outcome, details) {
-  return (
-    diagnosticAreas.has(area) &&
-    diagnosticSteps.has(step) &&
-    diagnosticOutcomes.has(outcome) &&
-    validPluginDiagnostic(area, step, details) &&
-    (details.cid === undefined || details.bvid !== undefined) &&
-    Object.entries(details).every(([key, value]) => Object.hasOwn(optionalDiagnosticFields, key) && optionalDiagnosticFields[key](value))
-  )
+  return diagnosticAreas.has(area) && diagnosticSteps.has(step) && diagnosticOutcomes.has(outcome) && validPluginDiagnostic(area, step, details) && (details.cid === undefined || details.bvid !== undefined) && Object.entries(details).every(([key, value]) => validDiagnosticField(area, outcome, key, value))
 }
 
 function validateDiagnosticRecord(record, operation, previous, error) {

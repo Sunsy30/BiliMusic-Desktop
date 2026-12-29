@@ -2536,6 +2536,7 @@ export type PluginFailure_Deserialize = {
 	message: string,
 	retryAtMs?: number | null,
 	field?: string | null,
+	diagnosticCause?: string | null,
 };
 
 export type PluginFailure_Serialize = {
@@ -2543,6 +2544,7 @@ export type PluginFailure_Serialize = {
 	message: string,
 	retryAtMs?: number,
 	field?: string,
+	diagnosticCause?: string,
 };
 
 export type PluginManifestEntry = PluginManifestEntry_Serialize | PluginManifestEntry_Deserialize;

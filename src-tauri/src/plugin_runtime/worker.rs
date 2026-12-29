@@ -444,29 +444,7 @@ fn failure_from_exception(exception: JsValue<'_>) -> PluginFailure {
     let code = exception
         .as_object()
         .and_then(|object| object.get::<_, String>("code").ok());
-    let known = code.filter(|value| {
-        matches!(
-            value.as_str(),
-            "invalid_argument"
-                | "unsupported"
-                | "not_found"
-                | "permission_denied"
-                | "user_cancelled"
-                | "cancelled"
-                | "stale_context"
-                | "conflict"
-                | "read_only"
-                | "auth_required"
-                | "verification_required"
-                | "offline"
-                | "upstream_error"
-                | "rate_limited"
-                | "busy"
-                | "limit_exceeded"
-                | "timeout"
-                | "internal"
-        )
-    });
+    let known = code.filter(|value| super::error_codes::SDK_CODES.contains(&value.as_str()));
     PluginFailure::new(
         known.unwrap_or_else(|| "internal".into()),
         "插件无法完成操作",
@@ -3120,6 +3098,10 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(thrown, Error::Exception));
             assert_eq!(failure_from_exception(ctx.catch()).code, "invalid_argument");
+            for code in crate::plugin_runtime::error_codes::SDK_CODES {
+                ctx.eval::<(), _>(format!("throw {{ code: '{code}' }}")).unwrap_err();
+                assert_eq!(failure_from_exception(ctx.catch()).code, *code);
+            }
             let unknown = ctx
                 .eval::<(), _>("(() => { throw new Error('plain failure') })()")
                 .unwrap_err();

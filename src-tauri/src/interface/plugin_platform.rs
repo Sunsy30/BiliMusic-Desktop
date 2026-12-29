@@ -56,14 +56,8 @@ fn timeline_subject(method: &str) -> &'static str {
 pub(super) fn timeline_code(failure: &PluginFailure) -> &'static str {
     match failure.code.as_str() {
         "cancelled" | "user_cancelled" => "cancelled",
-        "timeout" => "timeout",
-        "stale_context" => "stale_context",
-        "permission_denied" => "permission_denied",
-        "limit_exceeded" => "limit_exceeded",
-        "busy" => "busy",
         "plugin_worker_exit" => "worker_exit",
-        "invalid_argument" => "invalid_argument",
-        _ => "failed",
+        code => crate::plugin_runtime::error_codes::known(code).unwrap_or("failed"),
     }
 }
 

@@ -46,7 +46,7 @@ import {demoTracks} from '../library/demoTracks'
 import {createDesktopSleepTimer, noSleep, type SleepState} from './desktopSleepTimer'
 import {isDetachedServiceStopped} from './contracts'
 import {createPlaybackHandoff, type PlaybackWatermark} from './playbackHandoff'
-import {beginOperationTimeline, clearOperationTimelines, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
+import {beginOperationTimeline, clearOperationTimelines, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 import {registerPlaybackAudioElement} from '../visual/audio'
 
 configureQueueIdGenerator(requireRandomUuid)
@@ -281,25 +281,6 @@ function retireNativeSession(session: PlayerTimelineSession | undefined) {
     const oldest = retiredNativeSessions.values().next().value
     if (oldest) retiredNativeSessions.delete(oldest)
   }
-}
-
-function playerCode(error: unknown): string {
-  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
-  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  if (code === 'stale_context') return 'stale_context'
-  if (code === 'permission_denied') return 'permission_denied'
-  if (code === 'limit_exceeded') return 'limit_exceeded'
-  if (code === 'busy') return 'busy'
-  if (code === 'invalid_argument') return 'invalid_argument'
-  return 'failed'
-}
-
-function playerOutcome(error: unknown): TimelineOutcome {
-  const code = playerCode(error)
-  if (code === 'cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  return 'failed'
 }
 
 function playerFailureEvent(outcome: TimelineOutcome): 'state' | 'timeout' | 'cancel' {
@@ -1225,8 +1206,8 @@ export const usePlayerStore = create<PlayerState>()(
           // The media error event may already have reported the specific failure before play() rejected.
           if (!isMobile && stage === 'audio-start' && get().status === 'error') return
           if (session) {
-            const outcome = playerOutcome(error)
-            recordPlayerEvent(session, playerFailureEvent(outcome), outcome, playStarted, playerCode(error), outcome === 'cancelled')
+            const outcome = pluginTimelineOutcome(error)
+            recordPlayerEvent(session, playerFailureEvent(outcome), outcome, playStarted, pluginTimelineCode(error), outcome === 'cancelled')
             session.timeline.finish(outcome)
           }
           const issue = playbackIssue(stage, error, '暂时无法播放这首歌，请重试')

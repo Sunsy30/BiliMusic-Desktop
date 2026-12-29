@@ -1,5 +1,6 @@
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 mod call_context;
+pub(crate) mod error_codes;
 mod logging_gate;
 mod logging_generated;
 mod native_codec;
@@ -73,6 +74,9 @@ pub struct PluginFailure {
     pub retry_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    // Native <-> application bridge only. Removed before replying to the worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) diagnostic_cause: Option<String>,
 }
 
 impl PluginFailure {
@@ -82,7 +86,21 @@ impl PluginFailure {
             message: message.into(),
             retry_at_ms: None,
             field: None,
+            diagnostic_cause: None,
         }
+    }
+
+    pub(crate) fn with_cause(mut self, cause: impl Into<String>) -> Self {
+        let cause = cause.into();
+        if error_codes::safe_cause(&cause) {
+            self.diagnostic_cause = Some(cause);
+        }
+        self
+    }
+
+    fn for_worker(mut self) -> Self {
+        self.diagnostic_cause = None;
+        self
     }
 
     fn disconnected() -> Self {
@@ -1846,7 +1864,7 @@ async fn run_invocation(
                                 outcome.as_ref().err(),
                             );
                         }
-                        (call_id, outcome)
+                        (call_id, outcome.map_err(PluginFailure::for_worker))
                     });
                 }
                 Some(WorkerFrame::Cancel { id: call_id, .. }) => {
@@ -2216,7 +2234,7 @@ impl Connection {
                                     outcome.as_ref().err(),
                                 );
                             }
-                            (id, outcome)
+                            (id, outcome.map_err(PluginFailure::for_worker))
                         });
                     }
                     Some(WorkerFrame::Cancel { id, .. }) => {

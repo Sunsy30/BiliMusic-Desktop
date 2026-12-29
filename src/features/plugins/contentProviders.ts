@@ -1,4 +1,4 @@
-import {operationTimelineForId, timelineNow, type TimelineOutcome} from '../../services/operationTimeline'
+import {operationTimelineForId, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineOutcome} from '../../services/operationTimeline'
 import {PluginError, HOST_CONTRACTS} from '../../../packages/plugin-sdk/contract.mjs'
 import type {ProviderDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 import type {InstalledExtension} from './host'
@@ -14,25 +14,6 @@ const resolve = 'bilimusic.content.resolve'
 // Existing three-argument senders remain callable; the host adapter supplies
 // dispatchProviderExtension, which forwards the context to real cancellation.
 export type Dispatch = (plugin: string, kind: 'extension', payload: Record<string, unknown>, callContext?: PluginCallContext) => Promise<unknown>
-function contentCode(error: unknown): string {
-  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
-  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  if (code === 'stale_context') return 'stale_context'
-  if (code === 'permission_denied') return 'permission_denied'
-  if (code === 'limit_exceeded') return 'limit_exceeded'
-  if (code === 'busy') return 'busy'
-  if (code === 'invalid_argument') return 'invalid_argument'
-  return 'failed'
-}
-
-function contentOutcome(error: unknown): TimelineOutcome {
-  const code = contentCode(error)
-  if (code === 'cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  return 'failed'
-}
-
 function contentFailureEvent(outcome: TimelineOutcome): 'content' | 'timeout' | 'cancel' {
   if (outcome === 'timeout') return 'timeout'
   if (outcome === 'cancelled') return 'cancel'
@@ -121,8 +102,8 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
       return result
     } catch (error) {
       if (timeline) {
-        const outcome = contentOutcome(error)
-        timeline.record({event: contentFailureEvent(outcome), subject: 'content', outcome, pluginId: plugin, link: requestId, hit: 'network', code: contentCode(error), cancelled: outcome === 'cancelled', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1})
+        const outcome = pluginTimelineOutcome(error)
+        timeline.record({event: contentFailureEvent(outcome), subject: 'content', outcome, pluginId: plugin, link: requestId, hit: 'network', code: pluginTimelineCode(error), cancelled: outcome === 'cancelled', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1})
       }
       throw error
     } finally {

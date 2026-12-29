@@ -219,8 +219,19 @@ impl Input {
         {
             return None;
         }
-        self.code = self.code.filter(|value| safe_code(value));
-        self.initial_code = self.initial_code.filter(|value| safe_code(value));
+        self.code = self.code.filter(|value| {
+            safe_code(value)
+                || (self.area == Area::Plugin
+                    && crate::plugin_runtime::error_codes::known(value).is_some())
+        });
+        self.initial_code = self.initial_code.filter(|value| {
+            if self.area == Area::Plugin {
+                self.outcome == Outcome::Failed
+                    && crate::plugin_runtime::error_codes::safe_cause(value)
+            } else {
+                safe_code(value)
+            }
+        });
         self.codec = self.codec.filter(|value| {
             let family = value.split('.').next().unwrap_or_default();
             matches!(
@@ -305,6 +316,7 @@ impl Input {
             })?;
             return Some(Self {
                 code: self.code,
+                initial_code: self.initial_code,
                 plugin_id: Some(id),
                 plugin_version: Some(version),
                 elapsed_ms: self.elapsed_ms,
@@ -1159,6 +1171,43 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].1.record.at, now);
         assert_eq!(bytes, MAX_BYTES / 2);
+    }
+
+    #[test]
+    fn plugin_failure_codes_survive_sanitization_without_arbitrary_details() {
+        use crate::plugin_runtime::error_codes::{SDK_CODES, diagnostic};
+        let mut input = Input::new(
+            &operation(),
+            Area::Plugin,
+            Step::PluginCapability,
+            Outcome::Failed,
+        );
+        input.plugin_id = Some("author.tool".into());
+        input.plugin_version = Some("1.0.0".into());
+        for code in SDK_CODES.iter().copied().chain([
+            "plugin_safe_mode",
+            "standard_runtime_options",
+            "plugin_worker_exit",
+        ]) {
+            let expected = diagnostic(code);
+            assert_ne!(expected, "plugin_failed");
+            input.code = Some(expected.into());
+            input.initial_code = Some("http:503".into());
+            let event = input.clone().sanitized().unwrap();
+            assert_eq!(event.code.as_deref(), Some(expected));
+            assert_eq!(event.initial_code.as_deref(), Some("http:503"));
+        }
+        for secret in [
+            "cookie=secret",
+            "http:600",
+            "http:403?token=123",
+            "http:099",
+            "unknown_private",
+        ] {
+            assert_eq!(diagnostic(secret), "plugin_failed");
+            input.initial_code = Some(secret.into());
+            assert!(input.clone().sanitized().unwrap().initial_code.is_none());
+        }
     }
 
     #[test]

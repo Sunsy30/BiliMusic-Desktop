@@ -67,18 +67,7 @@ const HITS: &[&str] = &[
     "cache", "memory", "network", "shared", "local", "miss", "unknown",
 ];
 const UNITS: &[&str] = &["ms", "bytes", "count", "items", "requests", "round-trips"];
-const CODES: &[&str] = &[
-    "cancelled",
-    "timeout",
-    "stale_context",
-    "permission_denied",
-    "limit_exceeded",
-    "busy",
-    "worker_exit",
-    "invalid_argument",
-    "failed",
-    "unknown",
-];
+const CODES: &[&str] = &["worker_exit", "failed", "unknown"];
 
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,10 +183,10 @@ impl TimelineEvent {
             .outcome
             .take()
             .filter(|value| OUTCOMES.contains(&value.as_str()));
-        self.code = self
-            .code
-            .take()
-            .filter(|value| CODES.contains(&value.as_str()));
+        self.code = self.code.take().filter(|value| {
+            CODES.contains(&value.as_str())
+                || crate::plugin_runtime::error_codes::known(value).is_some()
+        });
         self.hit = self
             .hit
             .take()
