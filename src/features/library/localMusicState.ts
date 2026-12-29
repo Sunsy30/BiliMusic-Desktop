@@ -53,22 +53,31 @@ export function useLocalSummary(active = true) {
   const revision = useLocalMusic(s => s.revision)
   return useQuery({queryKey: accountQueryKey('local-music', revision), queryFn: localSummary, enabled: active, networkMode: 'always', retry: false, staleTime: Infinity, gcTime: 0})
 }
-export async function importMusic(directory: boolean) {
+export async function importMusic(directory: boolean, onImported?: () => void) {
   if (useLocalMusic.getState().importing) return
   const epoch = accountEpoch()
   const report = (notice: string) => {
     if (epoch === accountEpoch()) useLocalMusic.setState({notice})
   }
   useLocalMusic.setState({importing: true, notice: '正在选择和读取音乐…'})
+  let cancelled = false
   try {
     const result = await pickLocalMusic(directory, c => report('正在导入 · 已处理 ' + (c.imported + c.duplicates + c.failed) + ' 首'))
-    report(result.cancelled ? '' : ['已导入 ' + result.imported + ' 首', result.duplicates && '跳过重复 ' + result.duplicates + ' 首', result.failed && '失败 ' + result.failed + ' 首'].filter(Boolean).join(' · '))
+    cancelled = result.cancelled
+    if (cancelled) {
+      report('')
+      return
+    }
+    if (epoch !== accountEpoch()) return
+    onImported?.()
+    report(['已导入 ' + result.imported + ' 首', result.duplicates && '跳过重复 ' + result.duplicates + ' 首', result.failed && '失败 ' + result.failed + ' 首'].filter(Boolean).join(' · '))
   } catch (error) {
     report(commandErrorMessage(error))
   } finally {
     if (epoch === accountEpoch()) {
       useLocalMusic.setState({importing: false})
-      refreshLocalMusic()
+      // Failed imports may have committed earlier batches. Only cancellation is a no-op.
+      if (!cancelled) refreshLocalMusic()
     }
   }
 }

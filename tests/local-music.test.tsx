@@ -79,6 +79,14 @@ async function click(id: string) {
   })
   fireEvent.click(button)
 }
+function deferImport() {
+  let finish!: (result: unknown) => void
+  const pending = new Promise(resolve => {
+    finish = resolve
+  })
+  mocks.invoke.mockImplementation((cmd, args) => (cmd === 'local_music_import' ? pending : request(cmd, args)))
+  return finish
+}
 test('loads beyond 10k with bounded IPC calls, early rows and logarithmic snapshots', async () => {
   size = 12021
   const pages: number[] = []
@@ -100,32 +108,92 @@ test('a stale session stops paging and cannot publish a previous picker result',
   await expect(readLocalTracks(null, new AbortController().signal, preview)).rejects.toThrow('ACCOUNT_SESSION_EXPIRED')
   expect(preview).toHaveBeenCalledTimes(1)
   show()
-  let finish!: (v: unknown) => void
-  mocks.invoke.mockImplementation((cmd, args) =>
-    cmd === 'local_music_import'
-      ? new Promise(resolve => {
-          finish = resolve
-        })
-      : request(cmd, args)
-  )
+  const finish = deferImport()
+  const onImported = vi.fn()
   await act(async () => {
-    const pending = importMusic(true)
-    await vi.waitFor(() => expect(typeof finish).toBe('function'))
+    const pending = importMusic(true, onImported)
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('local_music_import', expect.anything(), undefined))
     advanceAccountEpoch()
     finish({imported: 999})
     await pending
   })
+  expect(onImported).not.toHaveBeenCalled()
   expect(useLocalMusic.getState().notice).toBe('')
   expect(mocks.stop).toHaveBeenCalledTimes(1)
 })
 test.each([false, true])('multi-file and directory imports use the system picker with no app selection limit, folder=%s', async directory => {
   show(directory)
+  await click('lists')
+  await click('list-mix')
   await click('import')
   await click(directory ? 'directory' : 'files')
   await screen.findByText('已导入 3 首 · 跳过重复 1 首 · 失败 2 首')
+  expect(screen.getByLabelText('切换本地歌单').textContent).toBe('全部歌曲')
+  expect(useLocalMusic.getState().revision).toBe(1)
   expect(mocks.invoke).toHaveBeenCalledWith('local_music_import', {expectedAccountSession: 'session', directory}, undefined)
   expect(mocks.stop).toHaveBeenCalledTimes(1)
 })
+
+test.each([
+  {large: false, directory: true},
+  {large: true, directory: true},
+  {large: false, directory: false},
+  {large: true, directory: false}
+])('cancelling import keeps the playlist, filter and selection (large=$large, directory=$directory)', async ({large, directory}) => {
+  show(large)
+  if (directory) {
+    await click('lists')
+    await click('list-mix')
+  }
+  await click('search')
+  fireEvent.change(screen.getByRole('searchbox'), {target: {value: '音乐 1'}})
+  await click('select')
+  await click('track-' + row(1).id)
+  const reads = () => mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'local_music_tracks').length
+  const before = reads()
+  const finish = deferImport()
+  await click('import')
+  await click(directory ? 'directory' : 'files')
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('local_music_import', {expectedAccountSession: 'session', directory}, undefined))
+  expect(screen.getByLabelText('切换本地歌单').textContent).toBe(directory ? playlist.name : '全部歌曲')
+  await act(async () => finish({cancelled: true, imported: 0, duplicates: 0, failed: 0}))
+  expect(mocks.stop).toHaveBeenCalledTimes(1)
+  expect(useLocalMusic.getState()).toMatchObject({importing: false, notice: ''})
+  expect(screen.getByLabelText('切换本地歌单').textContent).toBe(directory ? playlist.name : '全部歌曲')
+  expect(document.querySelector('.local-row[data-selected] strong')?.textContent).toBe('音乐 1')
+  expect(reads()).toBe(before)
+  await click('exit')
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('音乐 1')
+})
+
+test('finishing an import respects a newer playlist choice', async () => {
+  show()
+  const finish = deferImport()
+  await click('import')
+  await click('directory')
+  await click('lists')
+  await click('list-mix')
+  await act(async () => finish({cancelled: false, imported: 1, duplicates: 0, failed: 0}))
+  await screen.findByText('已导入 1 首')
+  expect(screen.getByLabelText('切换本地歌单').textContent).toBe(playlist.name)
+  expect(useLocalMusic.getState().revision).toBe(1)
+})
+
+test('an import error still refreshes songs committed by earlier batches', async () => {
+  show()
+  await screen.findByText('音乐 0')
+  mocks.invoke.mockImplementation((cmd, args) => {
+    if (cmd !== 'local_music_import') return request(cmd, args)
+    size++
+    throw new Error('import interrupted')
+  })
+  await click('import')
+  await click('files')
+  await screen.findByText('音乐 3')
+  expect(useLocalMusic.getState().importing).toBe(false)
+  expect(useLocalMusic.getState().notice).not.toBe('')
+})
+
 test('multi-select creates a local playlist atomically and does not touch cloud playlists', async () => {
   show()
   await click('select')
