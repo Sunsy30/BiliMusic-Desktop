@@ -1,0 +1,5 @@
+{
+  "kind": "changed",
+  "platforms": ["android", "ios", "ohos"],
+  "summary": "移动端多选时，六个批量操作在一行内显示，减少对列表内容的遮挡。"
+}

@@ -170,16 +170,16 @@ test('a compact playlist keeps its active search when selection is completed', t
   assert.ok(view.queryByText('城市漫游') === null)
 })
 
-test('floating grid wraps six visible actions and keeps progress outside the action group', () => {
+test('floating grid keeps six visible actions in one row and keeps progress outside the action group', () => {
   function Actions({count}) {
     const buttons = Array.from({length: count}, (_, index) => createElement(FloatingListAction, {key: index, label: `操作 ${index + 1}`, short: '操作', icon: createElement('svg')}))
     return createElement(FloatingListActions, {label: '测试操作'}, ...buttons.slice(0, 5), count > 5 && createElement(Fragment, {key: 'last'}, buttons[5], createElement(FloatingListActionStatus, null, createElement('span', {role: 'status'}, '匹配中 1/2'))))
   }
   const view = render(createElement(Actions, {count: 5}), {container: page.appendChild(document.createElement('main'))})
   const group = within(page).getByRole('group', {name: '测试操作'})
-  assert.equal(group.hasAttribute('data-wrap'), false)
+  assert.equal(within(group).getAllByRole('button').length, 5)
   view.rerender(createElement(Actions, {count: 6}))
-  assert.equal(group.hasAttribute('data-wrap'), true)
+  assert.equal(group.hasAttribute('data-wrap'), false)
   assert.equal(group.querySelectorAll(':scope > button > svg').length, 6)
   assert.ok(within(group).queryByRole('status') === null)
   assert.equal(within(pill()).getByRole('status').textContent, '匹配中 1/2')

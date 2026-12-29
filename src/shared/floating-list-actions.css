@@ -88,26 +88,31 @@ body > .floating-list-actions { position:fixed; }
   .floating-list-actions > .floating-list-action-group {
     /* Grid's minmax() is supported in Chrome 66. doiuse matches it as max(). */
     /* doiuse-disable css-math-functions */
-    --floating-action-column:minmax(0,64px);
+    --floating-action-column:minmax(min-content,64px);
     /* doiuse-enable css-math-functions */
     display:grid;
     grid-auto-flow:column;
     grid-auto-columns:var(--floating-action-column);
-    grid-gap:4px;
-    padding:4px 6px;
-  }
-  .floating-list-actions > .floating-list-action-group[data-wrap] {
-    grid-auto-flow:row;
-    grid-template-columns:repeat(3,var(--floating-action-column));
+    align-items:stretch;
+    grid-gap:2px;
+    padding:4px 2px;
   }
   .floating-list-actions > .floating-list-action-group button {
     flex-direction:column;
+    min-width:44px;
     min-height:var(--large-target,52px);
-    padding:6px 2px;
+    padding:6px 1px;
     background:transparent;
     font-size:var(--text-11);
   }
   .floating-list-actions > .floating-list-action-group button > svg { width:18px;height:18px;margin:0 0 4px; }
   .floating-action-full { display:none; }
-  .floating-action-short { display:inline; }
+  .floating-action-short { display:block;max-width:50px;white-space:normal;word-break:keep-all;overflow-wrap:break-word; }
+}
+
+/* Very narrow split views still need access to every action. */
+@media (max-width:319px) {
+  .floating-list-actions > .floating-list-action-group { grid-auto-columns:1fr; }
+  .floating-list-actions > .floating-list-action-group button { min-width:0; }
+  .floating-action-short { max-width:100%;word-break:normal; }
 }

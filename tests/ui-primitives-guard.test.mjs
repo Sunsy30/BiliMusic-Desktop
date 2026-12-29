@@ -160,14 +160,14 @@ test('floating list actions own button typography and fit a responsive grid with
   assert.match(contract, /\.floating-list-action-group button > svg\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px/)
   const mobile = postcss.parse(contract).nodes.find(node => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width:640px)')
   const mobileGroup = mobile.nodes.find(node => node.selector === group)
-  const wrappedGroup = mobile.nodes.find(node => node.selector === `${group}[data-wrap]`)
   const declarations = rule => Object.fromEntries(rule.nodes.filter(node => node.type === 'decl').map(({prop, value}) => [prop, value]))
   const slots = declarations(mobileGroup)
-  assert.equal(slots['--floating-action-column'], 'minmax(0,64px)')
+  assert.equal(slots['--floating-action-column'], 'minmax(min-content,64px)')
   assert.equal(slots['grid-auto-columns'], 'var(--floating-action-column)')
-  assert.equal(slots['grid-gap'], '4px')
+  assert.equal(slots['grid-auto-flow'], 'column')
+  assert.equal(slots['grid-gap'], '2px')
   assert.ok(slots.width === undefined || slots.width === 'auto')
-  assert.equal(declarations(wrappedGroup)['grid-template-columns'], `repeat(3,${slots['grid-auto-columns']})`)
+  assert.doesNotMatch(contract, /grid-auto-flow:\s*row|grid-template-columns:/)
   for (const [path, css] of styles) {
     postcss.parse(css).walkRules(rule => {
       if (!/\.(?:floating-list-actions|floating-list-action-group|download-selection-bar|linked-bulk-actions|track-bulk-actions)\b/.test(rule.selector)) return
