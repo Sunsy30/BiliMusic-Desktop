@@ -1,10 +1,56 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
 
 /// Only the main run loop touches the player. AVFoundation owns asynchronous
 /// network reads, decoder queues and the real-time Core Audio render callback.
+struct OutputRoute {
+    var sleeping = false
+    var connected = true
+    var ready: Bool { !sleeping && connected }
+    func allows(_ desired: Bool) -> Bool { ready && desired }
+}
+
 private final class Output {
+    var route = OutputRoute()
+    var routeGeneration = 0
+    private var systemObservers: [NSObjectProtocol] = []
+    init() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
+            systemObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                self?.route.sleeping = note.name == NSWorkspace.willSleepNotification
+                self?.routeChanged()
+            })
+        }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address,
+                                            .main) { [weak self] _, _ in self?.routeChanged() }
+    }
+
+    /// AVPlayer follows the default endpoint. Never construct another player for
+    /// a route notification. Invalidate any in-flight quality exchange instead.
+    func routeChanged() {
+        routeGeneration += 1
+        let serial = routeGeneration
+        if candidate != nil { discard()
+            exchange = "failed"
+        }
+        player.pause()
+        route.connected = false
+        guard !route.sleeping else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, serial == self.routeGeneration else { return }
+            self.route.connected = outputAvailable()
+            self.update()
+        }
+    }
+
     var player = AVPlayer()
     var volume: Float = 1
     var gain = OutputGain()
@@ -74,8 +120,10 @@ private final class Output {
                 guard let self, self.candidate === player, self.readiness != nil,
                       player.status != .unknown else { return }
                 self.readiness = nil
-                if player.status == .readyToPlay { self.align(player, args, 2) }
-                else { self.discard()
+                if player.status == .readyToPlay {
+                    self.align(player, args, 2)
+                } else {
+                    self.discard()
                     self.exchange = "failed"
                 }
             }
@@ -83,10 +131,8 @@ private final class Output {
     }
 
     func align(_ next: AVPlayer, _ args: [String: Any], _ retries: Int) {
-        next.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero) { [
-            weak self,
-            weak next
-        ] done in
+        let time = player.currentTime()
+        next.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak next] done in
             DispatchQueue.main.async {
                 guard let self, let next, self.candidate === next else { return }
                 guard done, next.status == .readyToPlay, !self.ended else {
@@ -113,7 +159,7 @@ private final class Output {
                         self.player.actionAtItemEnd = .pause
                         self.observe(item)
                         self.meter()
-                        if let db = args["loudnessGainDb"] as? Double { self.gain.plan(db) }
+                        if let decibels = args["loudnessGainDb"] as? Double { self.gain.plan(decibels) }
                         self.level(true)
                         next.isMuted = false
                         self.update()
@@ -173,7 +219,7 @@ private final class Output {
     }
 
     func update() {
-        if desired, positioned, !ended, !failure {
+        if route.allows(desired), positioned, !ended, !failure {
             if player.rate != rate { player.rate = rate }
         } else { player.pause() }
     }
@@ -188,11 +234,11 @@ private final class Output {
         positioned = false
         item.cancelPendingSeeks()
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] ok in
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] success in
             DispatchQueue.main.async {
                 guard let self, self.revision == ticket else { return }
-                self.positioned = ok
-                self.failure = !ok
+                self.positioned = success
+                self.failure = !success
                 self.update()
             }
         }
@@ -201,6 +247,7 @@ private final class Output {
     func start(_ args: [String: Any]) {
         guard let text = args["url"] as? String, let url = URL(string: text) else { return }
         clear()
+        route.connected = outputAvailable()
         let item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = (args["bufferMs"] as? Double ?? 500) / 1000
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
@@ -217,10 +264,14 @@ private final class Output {
         let position = args["position"] as? Double ?? 0
         desired = args["playing"] as? Bool ?? true
         var policy: AutomaticResumePolicy?
-        if let raw = args["automaticResume"] as? [String: Any], let bytes = try? JSONSerialization.data(withJSONObject: raw) {
+        if let raw = args["automaticResume"] as? [String: Any],
+           let bytes = try? JSONSerialization.data(withJSONObject: raw) {
             policy = try? JSONDecoder().decode(AutomaticResumePolicy.self, from: bytes)
         }
-        guard let start = try? playbackStartPosition(position, duration: item.duration.seconds, policy: policy) else { failure = true; return }
+        guard let start = try? playbackStartPosition(position, duration: item.duration.seconds, policy: policy)
+        else { failure = true
+            return
+        }
         if start > 0 { seek(start) } else { positioned = true
             update()
         }
@@ -259,6 +310,12 @@ private final class Output {
         var result: [String: Any] = ["status": status, "position": time.isFinite ? time : 0,
                                      "duration": duration.isFinite ? duration : 0, "rate": rate, "ended": ended,
                                      "stalls": stalls, "advancing": running, "ready": item.status == .readyToPlay]
+        result["deviceUnavailable"] = !route.ready
+        result["routeGeneration"] = routeGeneration
+        result["bufferSeconds"] = item.loadedTimeRanges.first.map { max(
+            0,
+            CMTimeRangeGetEnd($0.timeRangeValue).seconds - (time.isFinite ? time : 0)
+        ) }.flatMap { $0.isFinite ? $0 : nil } ?? 0
         if analysis { result["meter"] = BMLevels() }
         if let exchange { result["exchange"] = exchange
             self.exchange = nil

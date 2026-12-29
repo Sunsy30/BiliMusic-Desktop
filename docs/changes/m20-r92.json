@@ -1,0 +1,9 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "mac",
+    "mac-intel"
+  ],
+  "summary": "在默认音频设备变化和系统睡眠时保留播放意图。",
+  "detail": "监听默认 Core Audio 端点和 NSWorkspace 睡眠唤醒事件。同一个 AVPlayer 在可用端点恢复后依最新意图续播，设备重选期间废弃未提交的音质切换，系统元数据仍由既有媒体服务发布。"
+}

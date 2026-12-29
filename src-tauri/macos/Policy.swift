@@ -1,6 +1,6 @@
 import Foundation
 
-// Project a proposal on an isolated deck. Rust publishes it only after first output.
+/// Project a proposal on an isolated deck. Rust publishes it only after first output.
 func queueTarget(_ args: [String: Any]) -> [String: Any] {
     let items = (args["items"] as? [[String: String]] ?? []).compactMap { row in
         row["id"].map { ShuffleItem(id: $0, artist: row["artist"] ?? "", bvid: row["bvid"] ?? "") }
@@ -10,8 +10,13 @@ func queueTarget(_ args: [String: Any]) -> [String: Any] {
     var id = args["priority"] as? String
     if args["shuffled"] as? Bool == true {
         let deck = ShuffleDeck()
-        if let s = args["shuffleState"] as? [String: Any] {
-            deck.restore(s["remaining"] as? [String] ?? [], s["played"] as? [String] ?? [], s["history"] as? [String] ?? [], s["cursor"] as? Int ?? -1)
+        if let snapshot = args["shuffleState"] as? [String: Any] {
+            deck.restore(
+                snapshot["remaining"] as? [String] ?? [],
+                snapshot["played"] as? [String] ?? [],
+                snapshot["history"] as? [String] ?? [],
+                snapshot["cursor"] as? Int ?? -1
+            )
         }
         if id == nil { id = deck.target(items, current, direction) }
         guard let id else { return [:] }
@@ -19,7 +24,13 @@ func queueTarget(_ args: [String: Any]) -> [String: Any] {
         return ["id": id, "deck": deck.snapshot()]
     }
     if id == nil {
-        id = orderedQueueTarget(args["order"] as? [String] ?? [], items.map(\.id), current, direction, args["wrap"] as? Bool ?? false)
+        id = orderedQueueTarget(
+            args["order"] as? [String] ?? [],
+            items.map(\.id),
+            current,
+            direction,
+            args["wrap"] as? Bool ?? false
+        )
     }
     return id.map { ["id": $0] } ?? [:]
 }
