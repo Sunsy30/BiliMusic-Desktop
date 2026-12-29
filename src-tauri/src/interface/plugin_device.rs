@@ -1,4 +1,4 @@
-//! Device-initiated debugging. The CLI is never given a Tauri command name or
+//! Device-approved debugging. USB accepts one loopback tunnel only during pairing. The CLI is never given a Tauri command name or
 //! a filesystem path. A pairing code is a one-use secret, not a plugin grant.
 use super::{
     plugin_platform::PluginHost,
@@ -42,17 +42,35 @@ struct Wire {
 impl Wire {
     async fn connect(code: &str) -> Result<Self, String> {
         let (addr, secret) = code.trim().split_once('/').ok_or("请输入完整的配对码")?;
-        let addr = addr.parse::<SocketAddrV4>().map_err(|_| "电脑地址无效")?;
         let secret = URL_SAFE_NO_PAD.decode(secret).map_err(|_| "配对码无效")?;
-        if secret.len() != 16
-            || !(addr.ip().is_private() || addr.ip().is_loopback())
-            || addr.port() < 1024
-        {
-            return Err("请使用电脑显示的局域网配对码".into());
+        if secret.len() != 16 {
+            return Err("配对码无效".into());
         }
-        let mut stream = TcpStream::connect(addr)
-            .await
-            .map_err(|_| "无法连接电脑，请检查网络和配对码")?;
+        // USB forwarding is host-to-device, including on iOS. The device
+        // still initiates the authenticated protocol on the accepted socket.
+        let mut stream = if let Some(port) = addr.strip_prefix("usb:") {
+            let port = port
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p >= 49152)
+                .ok_or("USB 配对码无效")?;
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+                .await
+                .map_err(|_| "USB 端口不可用，请在电脑上重新生成配对码")?;
+            listener
+                .accept()
+                .await
+                .map_err(|_| "无法连接 USB 调试通道")?
+                .0
+        } else {
+            let addr = addr.parse::<SocketAddrV4>().map_err(|_| "电脑地址无效")?;
+            if !(addr.ip().is_private() || addr.ip().is_loopback()) || addr.port() < 1024 {
+                return Err("请使用电脑显示的局域网配对码".into());
+            }
+            TcpStream::connect(addr)
+                .await
+                .map_err(|_| "无法连接电脑，请检查网络和配对码")?
+        };
         let mut salt = [0; 32];
         SystemRandom::new().fill(&mut salt).map_err(|_| CLOSED)?;
         stream.write_all(&salt).await.map_err(|_| CLOSED)?;
@@ -319,7 +337,13 @@ pub async fn plugin_device(
             Ok::<_, String>((wire, info))
         })
         .await
-        .map_err(|_| "连接超时")??;
+        .map_err(|_| {
+            if code.starts_with("usb:") {
+                "USB 连接超时，请检查数据线、设备授权和电脑端命令"
+            } else {
+                "连接超时"
+            }
+        })??;
         let plugin = info["plugin"]
             .as_str()
             .or_else(|| status["active"]["id"].as_str())
@@ -500,6 +524,39 @@ mod tests {
         assert_eq!(last["operation"], "op");
         assert_eq!(last["truncated"], true);
         assert!(events.bytes <= BUDGET);
+    }
+
+    #[tokio::test]
+    async fn usb_pair_uses_temporary_loopback_and_keeps_pairing_secret_required() {
+        use std::net::Ipv4Addr;
+        use tokio::net::TcpListener;
+        let secret = URL_SAFE_NO_PAD.encode([1; 16]);
+        assert!(Wire::connect(&format!("usb:2222/{secret}")).await.is_err());
+        assert!(Wire::connect("usb:59001/bad").await.is_err());
+        let port = (49152..=u16::MAX)
+            .find(|port| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).is_ok())
+            .unwrap();
+        let code = format!("usb:{port}/{secret}");
+        let mut connection = Box::pin(Wire::connect(&code));
+        // Poll once to start listening before the simulated USB forward arrives.
+        assert!(futures_util::poll!(&mut connection).is_pending());
+        let mut computer = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        let mut wire = connection.await.unwrap();
+        assert!(
+            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .await
+                .is_err()
+        );
+        computer.write_all(&16u32.to_be_bytes()).await.unwrap();
+        computer.write_all(&[0; 16]).await.unwrap();
+        assert!(wire.exchange(json!({"hello":1})).await.is_err());
+        drop(computer);
+        drop(wire);
+        let waiting = Wire::connect(&code);
+        let _ = timeout(Duration::from_millis(20), waiting).await;
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.is_ok());
     }
 
     #[cfg(desktop)]

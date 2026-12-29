@@ -167,11 +167,25 @@ npx bilimusic-plugin build my-plugin
 
 ### 连接电脑
 
-1. 让电脑和设备接入同一可信局域网。运行 `bilimusic-plugin dev ./my-plugin --device` 并保留此终端，CLI 会构建项目并监听改动。只想排查已导入的插件时，改用 `bilimusic-plugin device pair`。也可以用 `device pair --plugin author.name` 指定要推送的插件。
-2. 在「开发」下主动开启 **「电脑调试」**，粘贴终端显示的完整配对码，两分钟内有效。多网卡时可在命令末尾指定 `--host 192.168.1.2`，换成电脑的局域网 IPv4 地址。连接同一台电脑上的客户端可用 `--host 127.0.0.1`。
+1. 选择[USB 数据线](#通过-usb-数据线连接)或可信局域网。使用局域网时，电脑和设备接入同一网络，运行 `bilimusic-plugin dev ./my-plugin --device` 并保留此终端，CLI 会构建项目并监听改动。只想排查已导入的插件时，改用 `bilimusic-plugin device pair`。也可以用 `device pair --plugin author.name` 指定要推送的插件。
+2. 在「开发」下主动开启 **「电脑调试」**，粘贴终端显示的完整配对码，两分钟内有效。局域网模式下，多网卡时可在命令末尾指定 `--host 192.168.1.2`，换成电脑的局域网 IPv4 地址。连接同一台电脑上的客户端可用 `--host 127.0.0.1`。
 3. 在设备上核对电脑名和插件 ID，再允许本次连接。首次推包和新增权限需要确认。保存文件会重新构建并替换本地插件，重新打开插件入口检查效果。
 
 **调试数据可能包含隐私。** 获准的电脑可以控制目标插件、查看异常和堆栈、SDK 调用参数和结果、网络状态、控制台输出及本地插件存储。常见登录凭据会遮盖，返回内容仍可能包含个人资料。事件只在会话内有限缓存，过大时会截断或丢弃。终端、Agent 和重定向文件可能保存输出，分享前请检查内容。不要分享配对码。
+
+### 通过 USB 数据线连接
+
+用支持数据传输的线连接设备并解锁。电脑与设备无需在同一网络，调试通道不依赖 Wi-Fi。插件本身访问在线服务仍需联网。
+
+| 设备 | 准备工作 | 启动源码监听 |
+| --- | --- | --- |
+| Android 手机、平板、车机或 TV | 安装 Android SDK Platform Tools，在系统开发者选项开启 USB 调试并授权电脑 | `bilimusic-plugin dev ./my-plugin --device --usb android` |
+| iPhone、iPad | 设备选择信任此电脑，确保 `idevice_id` 和 `iproxy` 可用。macOS 可运行 `brew install libimobiledevice libusbmuxd` | `bilimusic-plugin dev ./my-plugin --device --usb ios` |
+| 鸿蒙 | 安装 DevEco Studio 或 HDC，启用 USB 调试并完成授权 | `bilimusic-plugin dev ./my-plugin --device --usb harmony` |
+
+只联调已导入的插件时，使用 `bilimusic-plugin device pair --usb ios`，按设备替换最后一个参数。连接多台设备时，加 `--serial ID` 指定 USB 设备，分别用 `adb devices -l`、`idevice_id -l`、`hdc list targets -v` 查找。安卓模拟器需显式指定，例如 `--serial emulator-5554`。
+
+在应用中打开「电脑调试」，输入以 `usb:` 开头的完整配对码并确认。后续命令和局域网模式相同。USB 模式不能与 `--host`、`--port` 混用，失败时不会自动切换到局域网。拔线后重新启动配对命令，使用新码连接。
 
 ### 命令行与 Agent
 

@@ -11,6 +11,7 @@ import {parseArgs} from 'node:util'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {readPluginArchive} from '../dist/archive.js'
 import {buildProject} from './project.mjs'
+import {openUsb} from './device-usb.mjs'
 
 const limit = 24 * 1024 * 1024
 const home = join(homedir(), '.bilimusic')
@@ -80,6 +81,7 @@ export async function serveDevice(socket: Socket, secret: Buffer, receive: (data
 
 export const deviceHelp = `device pair [--plugin author.name] [--host 192.168.1.2] [--port 0]
 dev [project] --device
+USB: add --usb android|ios|harmony [--serial ID] to device pair or dev --device
 device list | status | inspect | reload | rollback | disconnect
 device install file.bmplugin [--watch]
 device open --entry command | action --id command
@@ -126,6 +128,8 @@ function options(args: string[], cwd: string) {
       host: {type: 'string'},
       session: {type: 'string'},
       device: {type: 'boolean'},
+      usb: {type: 'string'},
+      serial: {type: 'string'},
       plugin: {type: 'string'},
       after: {type: 'string'},
       entry: {type: 'string'},
@@ -142,6 +146,8 @@ function options(args: string[], cwd: string) {
   const project = pos[0] === 'dev'
   const op = project ? 'pair' : pos[1]
 
+  if (v.usb !== undefined && (op !== 'pair' || !['android', 'ios', 'harmony'].includes(v.usb) || v.host !== undefined || v.port !== undefined)) throw new Error('USB 仅支持 dev --device 或 device pair，请指定 --usb android|ios|harmony，不能同时指定 --host 或 --port')
+  if (v.serial !== undefined && (!v.usb || !v.serial)) throw new Error('--serial 需要与 --usb 同时使用')
   const session = v.session ?? 'default'
   if (!/^[a-zA-Z0-9_-]{1,48}$/.test(session)) throw new Error('invalid session')
   const path = join(home, 'device-' + session + '.json')
@@ -241,14 +247,21 @@ async function pair({project, v, dir, session, path, output}: Options) {
       })
       .catch(error => output(failure(message(error))))
   }
+  let usb: Awaited<ReturnType<typeof openUsb>> | undefined
   const lan = createServer({allowHalfOpen: false}, socket => {
-    socket.setTimeout(10000, () => socket.destroy())
-    void serveDevice(socket, secret, async data => {
+    void accept(socket)
+  })
+  function stopListening() {
+    if (lan.listening) lan.close()
+  }
+  function accept(socket: Socket) {
+    socket.setTimeout(usb ? 2000 : 10000, () => socket.destroy())
+    return serveDevice(socket, secret, async data => {
       if (finished) throw new Error('closed')
       if (!peer && data.hello === 1) {
         peer = socket
         socket.setTimeout(100000)
-        lan.close()
+        stopListening()
         return {computer: hostname(), plugin: target}
       }
       if (socket !== peer || typeof data.plugin !== 'string' || (target && target !== data.plugin)) throw new Error('bad_session')
@@ -280,7 +293,7 @@ async function pair({project, v, dir, session, path, output}: Options) {
         socket.destroy()
         if (peer === socket) stop()
       })
-  })
+  }
   function stop() {
     if (finished) return
     finished = true
@@ -290,7 +303,8 @@ async function pair({project, v, dir, session, path, output}: Options) {
     pending.clear()
     events.length = 0
     peer?.destroy()
-    lan.close()
+    usb?.close()
+    stopListening()
     control.close()
     void rm(path, {force: true})
   }
@@ -298,7 +312,6 @@ async function pair({project, v, dir, session, path, output}: Options) {
   await mkdir(home, {recursive: true, mode: 0o700})
   try {
     await new Promise<void>((resolve, reject) => control.once('error', reject).listen(0, '127.0.0.1', resolve))
-    await new Promise<void>((resolve, reject) => lan.once('error', reject).listen(Number(v.port ?? 0), address, resolve))
     const existing = await readFile(path, 'utf8').catch(() => null)
     if (existing) {
       const pid = Number(JSON.parse(existing).pid)
@@ -310,16 +323,34 @@ async function pair({project, v, dir, session, path, output}: Options) {
       }
       await rm(path)
     }
+    if (v.usb)
+      usb = await openUsb(v, () => {
+        console.error('USB 转发进程意外退出，请检查连接')
+        process.exitCode = 1
+        stop()
+      })
+    else await new Promise<void>((resolve, reject) => lan.once('error', reject).listen(Number(v.port ?? 0), address, resolve))
     await writeFile(path, JSON.stringify({port: (control.address() as AddressInfo).port, auth, pid: process.pid}), {mode: 0o600, flag: 'wx'})
   } catch (error) {
     clearTimeout(expiry)
-    lan.close()
+    usb?.close()
+    stopListening()
     control.close()
     throw error
   }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
-  const code = address + ':' + (lan.address() as AddressInfo).port + '/' + secret.toString('base64url')
+  if (finished) {
+    await rm(path, {force: true})
+    return
+  }
+  const endpoint = usb?.address ?? address + ':' + (lan.address() as AddressInfo).port
+  const code = endpoint + '/' + secret.toString('base64url')
+  if (usb)
+    void usb.run(accept).catch(error => {
+      console.error(message(error))
+      stop()
+    })
   console.error('配对码（两分钟内有效，请勿分享） ' + code)
 }
 export async function runDevice(args: string[], cwd: string) {

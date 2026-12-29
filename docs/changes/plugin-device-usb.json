@@ -1,0 +1,5 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "插件实机调试支持通过 USB 数据线连接 Android、iOS 和鸿蒙设备，可用命令行指定设备并在本机推包、查看日志。"
+}
