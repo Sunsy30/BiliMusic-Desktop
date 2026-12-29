@@ -1,3 +1,36 @@
+struct ExpansionRequest: Decodable {
+    let expansionOffset: Int?
+    let expansionProtocol: Int?
+}
+
+struct ExpansionPage: Encodable {
+    let engineInstanceId: String
+    let expansionVersion: Int64
+    let expansionOffset: Int
+    let expandedEntries: [String: [QueueTrack]]
+
+    init(engine: String, version: Int64, groups: [String: [QueueTrack]], offset: Int) {
+        engineInstanceId = engine
+        expansionVersion = version
+        expansionOffset = offset
+        var page: [String: [QueueTrack]] = [:]
+        var skip = offset, left = 512
+        for (id, parts) in groups {
+            let count = max(1, parts.count)
+            if skip >= count {
+                skip -= count
+                continue
+            }
+            let end = min(count, skip + left)
+            page[id] = Array(parts[skip ..< min(end, parts.count)])
+            left -= end - skip
+            skip = 0
+            if left == 0 { break }
+        }
+        expandedEntries = page
+    }
+}
+
 struct SavedShuffle: Decodable {
     let version, cursor: Int
     let remaining, played, history: [String]
@@ -5,6 +38,7 @@ struct SavedShuffle: Decodable {
 
 struct QueueArgs: Decodable {
     let shuffleState: SavedShuffle?
+    let expansionProtocol: Int?
     let currentQueueEntryId: String?
     let offlineOnly: Bool?
     let accountSession: String?

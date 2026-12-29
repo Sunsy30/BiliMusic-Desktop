@@ -27,6 +27,7 @@ import { NativeQueue, QueueUpdate, QueueTrack, ResolveResult, NotificationLyricL
 interface ResolvingSelection { track: QueueTrack; ended: boolean }
 interface Request { id: number; plugin: string; command: string; payload: string }
 interface Args {
+  expansionOffset?: number; expansionProtocol?: number;
   handoff?: string;
   data?: string; diagnosticId?: string; url?: string; upgradeUrl?: string; id?: string; title?: string; artist?: string;
   album?: string; coverUrl?: string; durationSeconds?: number;
@@ -39,7 +40,9 @@ interface Args {
   automaticResume?: AutomaticResumePolicy; preserveSession?: boolean; request?: number;
 }
 interface PlaybackCapabilities {autonomousQueue: boolean; seamlessSourceSwitch: boolean; nativeSleepTimer: boolean; snapshotRebind: boolean}
+interface ExpansionPage {expansionOffset:number; engineInstanceId:string; expansionVersion:number; expandedEntries:Record<string, QueueTrack[]>}
 interface Snapshot {
+  expansionVersion?: number; hasExpansions?: boolean;
   capabilities: PlaybackCapabilities;
   awaitingHandoff?: boolean; engineInstanceId: string; sessionId: string; diagnosticId?: string; sourceRevision: number; autonomousQueue: boolean; queueVersion: number; track?: QueueTrack; expandedEntries?: Record<string, QueueTrack[]>;
   id: string; status: string; position: number; duration: number; rate: number;
@@ -602,7 +605,19 @@ export class PlayerPlugin {
 
   private async command(command: string, args: Args): Promise<Object> {
     if (command === 'lyrics') return this.lyrics(JSON.parse(args.data ?? '{}') as LyricsPayload);
-    if (command === 'snapshot') return this.snapshot();
+    if (command === 'snapshot') {
+      if (args.expansionOffset !== undefined && args.expansionOffset >= 0) {
+        const page:ExpansionPage = {expansionOffset:args.expansionOffset,engineInstanceId:this.engineInstanceId,expansionVersion:this.queue.expansionVersion,expandedEntries:this.queue.expansionPage(args.expansionOffset)};
+        return page;
+      }
+      const state = this.snapshot();
+      if (args.expansionProtocol !== 1) {
+        state.expandedEntries = this.queue.expanded;
+        state.expansionVersion = undefined;
+        state.hasExpansions = undefined;
+      }
+      return state;
+    }
     if (command === 'secret') return this.secret(args);
     if (command === 'observe_listening') { this.listeningObserved = true; return new EmptyResult(); }
     if (command === 'open_url') {
@@ -617,7 +632,7 @@ export class PlayerPlugin {
   }
 
   private snapshot(): Snapshot {
-    return { awaitingHandoff:this.awaitingHandoff || undefined, capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expandedEntries:this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
+    return { awaitingHandoff:this.awaitingHandoff || undefined, capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expansionVersion:this.queue.pagedExpansions ? this.queue.expansionVersion : undefined,hasExpansions:this.queue.pagedExpansions ? this.queue.hasExpansions : undefined,expandedEntries:this.queue.pagedExpansions ? undefined : this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
       duration: Math.max(0, (this.player?.duration ?? 0) / 1000), rate: this.rate,
       sleepDeadline: this.sleepingAt, sleepDuration: this.sleepDuration, sleepExpired: this.sleepExpired, sleepAfterTrack: this.sleepAfterTrack,
       stopped: this.player === null, error: this.error || undefined, errorCode: this.error ? this.errorCode || undefined : undefined };

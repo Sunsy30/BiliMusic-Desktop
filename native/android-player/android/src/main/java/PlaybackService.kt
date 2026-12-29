@@ -2189,7 +2189,14 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    fun snapshot(): JSObject {
+    fun expansionPage(offset: Int): JSObject =
+        JSObject()
+            .put("engineInstanceId", engineInstanceId)
+            .put("expansionVersion", queue.expansionVersion)
+            .put("expansionOffset", offset)
+            .put("expandedEntries", queue.expansionPage(offset))
+
+    fun snapshot(legacy: Boolean = false): JSObject {
         stateSequence += 1
         expireSleepIfNeeded()
         samplePlaybackPosition()
@@ -2239,8 +2246,14 @@ class PlaybackService : MediaSessionService() {
                 .put("position", lastPosition)
                 .put("positionObservedAt", positionObservedAt)
                 .put("track", nativeTrack)
-                .put("expandedEntries", queue.expanded)
-                .put("recoveryAttempted", recoveryAttempted)
+                .apply {
+                    if (queue.pagedExpansions && !legacy) {
+                        put("expansionVersion", queue.expansionVersion)
+                        put("hasExpansions", queue.expanded.length() > 0)
+                    } else {
+                        put("expandedEntries", queue.expanded)
+                    }
+                }.put("recoveryAttempted", recoveryAttempted)
                 .put(
                     "duration",
                     lastDuration,

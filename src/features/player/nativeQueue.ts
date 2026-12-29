@@ -70,6 +70,7 @@ export async function nativeQueueEnvelope(
     collectionRef: source?.collectionRef,
     ...(source?.offlineOnly ? {offlineOnly: true} : {}),
     accountSession,
+    expansionProtocol: 1,
     version: currentVersion,
     owner
   }

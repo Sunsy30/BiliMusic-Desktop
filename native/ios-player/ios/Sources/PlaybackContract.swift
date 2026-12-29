@@ -65,6 +65,8 @@ struct PlayerSnapshot: Encodable {
     var seekRevision = 0
     var advancing = false
     var recoveryAttempted = false
+    var expansionVersion: Int64?
+    var hasExpansions: Bool?
     var expandedEntries: [String: [QueueTrack]]?
     var sleepDeadline: Double = 0
     var sleepDuration: Double = 0
