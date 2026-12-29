@@ -338,7 +338,7 @@ export function CreatorPage({item, onOpen, searchQuery, visit, active = true}: {
   const epoch = accountEpoch()
   // A -> B -> A is a new browsing session: cached responses may supply data,
   // but only the current session's explicit choice can open an inline panel.
-  const partsScope = useMemo(() => ({}), [epoch, mid, inputQuery, activeTab, order])
+  const partsScope = useMemo(() => ({epoch, mid, inputQuery, activeTab, order}), [epoch, mid, inputQuery, activeTab, order])
   const [partsChoice, setPartsChoice] = useState<{scope: object; bvid: string; draft: StageRestore}>()
   const [error, setError] = useState('')
   const videoResult = useInfiniteQuery({
