@@ -1,5 +1,5 @@
 import {invoke} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {ArrowUpRight, Pause, Play, Power, SkipBack, SkipForward} from '../../shared/icons'
 import {useEffect, useState} from 'react'
 import {documentSession} from '../../shared/documentSession'

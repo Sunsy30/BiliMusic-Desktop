@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
 import {documentSession} from '../../shared/documentSession'
+import {listen} from '../../shared/documentEvents'
 import {LockKeyholeOpen} from '../../shared/icons'
 import type {FloatingFrame} from '../../services/floatingLyrics'
 

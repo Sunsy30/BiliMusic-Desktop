@@ -1,4 +1,4 @@
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../shared/documentEvents'
 import type {Track} from '../domain/track'
 import {accountEpoch} from './accountScope'
 import {scopedCommand, commands, type LocalMusicPlaylist, type LocalMusicImport} from './desktopCommands'
