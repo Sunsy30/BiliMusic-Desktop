@@ -45,6 +45,7 @@ struct PlayerSnapshot: Encodable {
     var capabilities = PlaybackCapabilities()
     var engineInstanceId = ""
     var sessionId = ""
+    var awaitingHandoff: Bool?
     var diagnosticId: String?
     var sourceRevision: Int64 = 0
     var autonomousQueue = false

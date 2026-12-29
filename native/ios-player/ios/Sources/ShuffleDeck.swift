@@ -17,7 +17,47 @@ final class ShuffleDeck {
         self.random = random
     }
 
+    func snapshot() -> [String: Any] {
+        ["version": 1, "cursor": cursor, "remaining": remaining, "played": Array(played), "history": history]
+    }
+
+    func restore(_ rest: [String], _ used: [String], _ past: [String], _ index: Int) {
+        guard index >= -1, index < past.count, past.count <= 200, used.count <= 10000,
+              rest.count <= 10000 else { return }
+        remaining = rest
+        played = Set(used)
+        history = past
+        cursor = index
+    }
+
+    private var proposal: (String, ShuffleDeck)?
+
+    func discardProposal() { proposal = nil }
+
+    func confirm(_ incoming: [ShuffleItem], _ id: String) {
+        if let proposal, proposal.0 == id {
+            let draft = proposal.1
+            restore(draft.remaining, Array(draft.played), draft.history, draft.cursor)
+        }
+        proposal = nil
+        observe(incoming, id)
+    }
+
+    func propose(_ incoming: [ShuffleItem], _ current: String, _ direction: Int) -> String? {
+        let draft = fork()
+        let key = draft.target(incoming, current, direction)
+        proposal = key.map { ($0, draft) }
+        return key
+    }
+
+    private func fork() -> ShuffleDeck {
+        let draft = ShuffleDeck(random: random)
+        draft.restore(remaining, Array(played), history, cursor)
+        return draft
+    }
+
     func reset() {
+        proposal = nil
         remaining = []
         played = []
         history = []

@@ -5,6 +5,7 @@ export type NativeAudioState = {
   capabilities?: NativeCapabilities
   engineInstanceId?: string
   sessionId?: string
+  awaitingHandoff?: boolean
   diagnosticId?: string
   sourceRevision?: number
   autonomousQueue?: boolean

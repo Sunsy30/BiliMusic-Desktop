@@ -1,3 +1,4 @@
+import { ShuffleState } from '../../../src/domain/shuffle';
 import { ShuffleDeck, ShuffleItem } from '../../../src/domain/shuffle';
 import { AutomaticResumePolicy } from './ResumePolicy';
 // System queue mirror only. URLs, metadata, resume policy and recording are
@@ -5,11 +6,11 @@ import { AutomaticResumePolicy } from './ResumePolicy';
 export interface QueueSource { provider: string; bvid: string; cid: number; page: number; aid?: number; uploaderId?: number; uploaderName?: string }
 export interface QueueTrack { queueId?: string; queueRevision?: number; queueEntryId?: string; bindingVersion?: number; bindingStatus?: string; id: string; title: string; artist?: string; album?: string; coverUrl?: string; durationSeconds: number; source: QueueSource; resolveParts?: boolean; partCount?: number; videoTitle?: string; displayTitle?: string; chapterContext?: boolean; publishedAt?: number; playCount?: number }
 export interface PlayNextEntry { id: string; ticket: number }
-export interface QueueUpdate { pageOffset?: number; pageTotal?: number; currentQueueEntryId?: string; offlineOnly?: boolean; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]; entryOrigins?: Record<string,string[]>; tracks: QueueTrack[]; repeatMode: string; shuffled: boolean; autoResume?: boolean; resumeThresholdSeconds?: number; collectionPlayback?: boolean; collectionRef?: string; accountSession: string; version: number; owner: string }
+export interface QueueUpdate { shuffleState?: ShuffleState; pageOffset?: number; pageTotal?: number; currentQueueEntryId?: string; offlineOnly?: boolean; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]; entryOrigins?: Record<string,string[]>; tracks: QueueTrack[]; repeatMode: string; shuffled: boolean; autoResume?: boolean; resumeThresholdSeconds?: number; collectionPlayback?: boolean; collectionRef?: string; accountSession: string; version: number; owner: string }
 export interface ResolvePayload { diagnosticId?: string; offlineOnly?: boolean; visibilityScopes: string[]; track: QueueTrack; accountSession: string; restart: boolean; autoResume: boolean; resumeThresholdSeconds: number; collectionPlayback: boolean; subtitles?: boolean; subtitleLanguage?: string; subtitleRevision?: number }
 export interface NotificationLyricLine { timeMs: number; text: string; endTimeMs?: number }
 export interface NativeLyrics { rawText: string; lines: NotificationLyricLine[]; biasMs: number; subtitles?: boolean }
-export interface ResolveResult { skip?: boolean; loudnessGainDb?: number; lyrics?: NativeLyrics; url?: string; upgradeUrl?: string; error?: string; errorCode?: string; track?: QueueTrack; position?: number; entryId?: string; parts?: QueueTrack[]; automaticResume?: AutomaticResumePolicy; kind?: string; id?: string; timeline?: NativeLyrics; subtitleRevision?: number }
+export interface ResolveResult { handoff?: string; skip?: boolean; loudnessGainDb?: number; lyrics?: NativeLyrics; url?: string; upgradeUrl?: string; error?: string; errorCode?: string; track?: QueueTrack; position?: number; entryId?: string; parts?: QueueTrack[]; automaticResume?: AutomaticResumePolicy; kind?: string; id?: string; timeline?: NativeLyrics; subtitleRevision?: number }
 interface SessionNeighbors { previous?: string; next?: string }
 export class NativeQueue {
   private cursor: string = '';
@@ -19,6 +20,10 @@ export class NativeQueue {
     return this.cursor && this.tracks.some(track => track.queueEntryId === this.cursor && track.id === media) ? this.cursor : media;
   }
   private shuffle: ShuffleDeck = new ShuffleDeck();
+  private proposed?: ShuffleDeck;
+  private proposedId?: string;
+
+  snapshotDeck(): ShuffleState | undefined { return this.shuffled ? this.shuffle.snapshot() : undefined; }
   tracks: QueueTrack[] = [];
   expanded: Record<string, QueueTrack[]> = {};
   version: number = 0;
@@ -82,7 +87,10 @@ export class NativeQueue {
     }
     // Commit only after every entry validates; malformed mirrors cannot retire a live owner.
     if (args.owner !== this.owner && this.owner) this.retiredOwners.add(this.owner);
-    if (this.accountSession !== args.accountSession || this.shuffled !== args.shuffled) this.shuffle.reset();
+    if (this.accountSession !== args.accountSession || this.shuffled !== args.shuffled) {
+      this.proposed = undefined;
+      this.shuffle = new ShuffleDeck(Math.random, this.accountSession !== args.accountSession && args.shuffled ? args.shuffleState : undefined);
+    }
     if (args.owner !== this.owner || this.accountSession !== args.accountSession) this.consumedNext.clear();
     const requested = args.playNextEntries ?? [];
     const requestedIds = new Set(requested.map(entry => entry.id));
@@ -121,11 +129,12 @@ export class NativeQueue {
     if (this.shuffled) {
       const requested = direction > 0 ? this.playNext.find(entry => entry.id !== id && this.find(entry.id))?.id : undefined;
       if (requested) {
-        this.observe(id);
-        this.observe(requested);
+        this.proposed = undefined;
         return this.find(requested);
       }
-      const target = this.shuffle.target(this.shuffleItems(),id,direction);
+      this.proposed = new ShuffleDeck(Math.random, this.shuffle.snapshot());
+      const target = this.proposed.target(this.shuffleItems(),id,direction);
+      this.proposedId = target;
       return this.find(target ?? '');
     }
     const visible=this.tracks.map(track=>this.key(track)), sequence=index>=0?visible:this.entryOrder;
@@ -143,6 +152,8 @@ export class NativeQueue {
       this.consumedNext.set(id, entry.ticket);
       this.playNext = this.playNext.filter(item => item.id !== id);
     }
+    if (this.proposed && this.proposedId === id) this.shuffle = this.proposed;
+    this.proposed = undefined;
     if (this.shuffled) this.shuffle.observe(this.shuffleItems(),id);
   }
 

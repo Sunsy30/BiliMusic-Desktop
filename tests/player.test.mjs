@@ -39,7 +39,7 @@ const output = await build({
     `
               : `
       export const inDesktopShell = true;
-      export const recordPlayedTrack = track => globalThis.testApi.record(track);
+      export const preparePlayedTrack = track => globalThis.testApi.prepare(track); export const recordPlayedTrack = track => globalThis.testApi.record(track);
       export const getVideoParts = async () => ({ parts: [] });
       export const getTrackPlaybackUrl = (track, refresh) => globalThis.testApi.resolve(track, refresh);
       export const configureLoudnessMode = async (...args) => globalThis.testApi.configureLoudness?.(...args) ?? {gainDb: 0};
@@ -107,7 +107,8 @@ function setup(snapshot) {
   globalThis.testApi = {
     writes: [],
     positions: new Map(snapshot?.state?.current ? [[snapshot.state.current.id, snapshot.state.progressSeconds || 0]] : []),
-    record: async track => {
+    record: async track => track,
+    prepare: async track => {
       globalThis.testApi.trackDuration = track.durationSeconds
       return track
     },
@@ -654,7 +655,7 @@ test('offline time updates keep the large queue and library stable and skip unch
 test('changing list during resolution cannot restore the old queue or song', async () => {
   const {store, listeners} = setup(),
     pending = deferred()
-  globalThis.testApi.record = async value => (value.id === '1' ? pending.promise : value)
+  globalThis.testApi.prepare = async value => (value.id === '1' ? pending.promise : value)
   const first = store.getState().playFromList([track('1'), track('2')], '1')
   await store.getState().playFromList([track('3'), track('4')], '4')
   pending.resolve(track('1'))
@@ -1280,7 +1281,7 @@ test('a duration reported after loadedmetadata is awaited rather than treating a
 test('an explicit seek while reading the local record wins over the automatic resume threshold', async () => {
   const {store, audio, listeners} = setup()
   const pending = deferred()
-  testApi.record = () => pending.promise
+  testApi.prepare = () => pending.promise
   store.getState().setResumeThreshold(null)
   const playing = store.getState().play(track('1'))
   await new Promise(setImmediate)
@@ -1985,3 +1986,90 @@ test('R76 real player seek only, no output', async () => {
     performance.now = orig
   }
 })
+
+test('R78 failed direct playback', async () => {
+  const {store, listeners} = setup()
+  const recorded = []
+  globalThis.testApi.plan = async () => {
+    throw Error('no source')
+  }
+  globalThis.testApi.record = async t => {
+    recorded.push(t.id)
+    return t
+  }
+  await store.getState().play(track('1'))
+  listeners.pagehide()
+  assert.equal(store.getState().status, 'error')
+  assert.deepEqual(recorded, [])
+})
+
+test('first recovery records once after playback, later renewal does not count again', async () => {
+  const {store} = setup()
+  const recorded = []
+  globalThis.testApi.record = async t => {
+    recorded.push(t.id)
+    return t
+  }
+  globalThis.testApi.plan = async () => {
+    throw Error('no source')
+  }
+  const song = track('1')
+  await store.getState().play(song)
+  assert.deepEqual(recorded, [])
+  globalThis.testApi.plan = async () => ({url: 'local://1'})
+  await store.getState().play(song, 0, true)
+  assert.deepEqual(recorded, ['1'])
+  await store.getState().play(song, 5, true)
+  assert.deepEqual(recorded, ['1'])
+})
+
+for (const outcome of ['failed', 'superseded']) {
+  test(`R78 shuffle commits only heard tracks after a ${outcome} request, including restart and previous`, async () => {
+    const original = Math.random
+    Math.random = () => 0.9
+    let fixture
+    try {
+      fixture = setup()
+    } finally {
+      Math.random = original
+    }
+    const {store, storage, listeners} = fixture
+    const heard = []
+    testApi.record = async song => {
+      heard.push(song.id)
+      return song
+    }
+    await store.getState().playFromList(['1', '2', '3'].map(track), '1')
+    store.getState().toggleShuffle()
+    const gate = deferred()
+    const started = deferred()
+    testApi.plan = async () => {
+      started.resolve()
+      if (outcome === 'failed') throw Error('no source')
+      return gate.promise
+    }
+    const pending = store.getState().next()
+    await started.promise
+    if (outcome === 'failed') {
+      await pending
+      assert.equal(store.getState().status, 'error')
+    }
+    assert.equal(store.getState().current.id, '2')
+    assert.deepEqual(store.getState().shuffleState.history, ['1'])
+    testApi.plan = undefined
+    await store.getState().next()
+    gate.resolve({url: 'local://2'})
+    await pending
+    listeners.pagehide()
+    const persisted = JSON.parse(storage.get('resonance-player-v1'))
+    assert.deepEqual(heard, ['1', '3'])
+    assert.deepEqual(persisted.state.shuffleState.history, heard)
+    assert.deepEqual(persisted.state.shuffleState.played, heard)
+    const restored = setup(persisted).store
+    await restored.getState().previous()
+    assert.equal(restored.getState().current.id, '1')
+    await restored.getState().next()
+    assert.equal(restored.getState().current.id, '3')
+    assert.deepEqual(restored.getState().shuffleState.history, heard)
+  })
+}

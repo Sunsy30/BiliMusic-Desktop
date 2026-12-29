@@ -29,7 +29,7 @@ const output = await build({
             path === 'api'
               ? `
       export const inDesktopShell = true;
-      export const recordPlayedTrack = async t => t;
+      export const preparePlayedTrack = async t => t; export const recordPlayedTrack = async t => t;
       export const getVideoParts = async () => ({ parts: [] });
       export const getTrackPlaybackUrl = t => globalThis.iosTest.resolve(t);
       export const configureLoudnessMode = async () => ({gainDb: 0});

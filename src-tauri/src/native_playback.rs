@@ -15,7 +15,7 @@ use crate::infrastructure::{
         local_music::PREFIX as LOCAL_MUSIC_PREFIX,
     },
 };
-use crate::interface::commands::{library_record_play, validate_track};
+use crate::interface::commands::validate_track;
 use crate::interface::error::CommandError;
 use crate::interface::playback::native_playback_plan;
 use serde_json::{Value, json};
@@ -283,20 +283,116 @@ pub(crate) fn begin_transition() -> impl Fn() -> bool + Sync {
     use std::sync::atomic::{AtomicU64, Ordering};
     static GENERATION: AtomicU64 = AtomicU64::new(0);
     let captured = GENERATION.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    cancel_handoff();
     move || GENERATION.load(Ordering::SeqCst) == captured
 }
+// One native playback owner per process. Never persist a prepared URL or
+// expose the receipt to the WebView. Discard on supersession or process exit.
+static HANDOFF: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+pub(crate) fn cancel_handoff() {
+    HANDOFF.lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
+pub(crate) fn confirm_handoff(app: &tauri::AppHandle, scope: &str, id: &str, receipt: &Value) {
+    let db = app.state::<Database>();
+    let Ok(mut c) = db.0.lock() else { return };
+    let mut slot = HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
+    let url = slot
+        .as_ref()
+        .and_then(|v| v["url"].as_str())
+        .map(str::to_owned);
+    match accept(&mut c, &mut slot, scope, id, receipt) {
+        Ok(true) => {
+            if let Some(url) = url {
+                app.state::<crate::infrastructure::media_proxy::MediaProxy>()
+                    .decide_playback(&url, true);
+            }
+        }
+        Ok(false) => {}
+        Err(error) => eprintln!("Native handoff failed: {}", error.code),
+    }
+}
+
+fn accept(
+    c: &mut rusqlite::Connection,
+    slot: &mut Option<Value>,
+    scope: &str,
+    id: &str,
+    receipt: &Value,
+) -> Result<bool, CommandError> {
+    let Some(candidate) = slot.as_ref() else {
+        return Ok(false);
+    };
+    let Some(owner) = receipt["owner"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() < 200)
+    else {
+        return Ok(false);
+    };
+    let Some(position) = receipt["position"].as_f64().filter(|p| *p >= 0.) else {
+        return Ok(false);
+    };
+    if candidate["ticket"] != receipt["ticket"]
+        || candidate["accountSession"] != scope
+        || candidate["track"]["id"] != id
+    {
+        return Ok(false);
+    }
+    let tx = c.transaction().map_err(CommandError::database)?;
+    if crate::infrastructure::database::account_session(&tx).map_err(CommandError::database)?
+        != scope
+    {
+        return Ok(false);
+    }
+    if candidate["track"].get("queueEntryId").is_some() {
+        let mut confirmed = candidate.clone();
+        if let Some(deck) = receipt.get("shuffleState") {
+            confirmed["shuffleState"] = deck.clone();
+        }
+        occurrence::confirm(&tx, &confirmed, owner, position)?;
+    }
+    if candidate["record"] != false && !id.starts_with(LOCAL_MUSIC_PREFIX) {
+        LibraryRepository::confirm_play(&tx, id).map_err(CommandError::database)?;
+    }
+    tx.commit().map_err(CommandError::database)?;
+    slot.take();
+    Ok(true)
+}
+
+// Only an unconfirmed first start can transfer its history obligation to a retry.
+// Renewals also carry a receipt so the proxy can move its active route.
+fn needs_history(payload: &Value) -> bool {
+    payload["refresh"] != true || payload["firstStart"] == true
+}
+
 pub(crate) async fn resolve_with_guard(
     app: &tauri::AppHandle,
     payload: Value,
     current: impl Fn() -> bool + Sync,
 ) -> Result<Value, CommandError> {
     let mut trace = None;
-    let result = tokio::time::timeout(
+    let scope = payload["accountSession"].clone();
+    let record = needs_history(&payload);
+    let mut result = tokio::time::timeout(
         std::time::Duration::from_secs(20),
-        occurrence::transition(app, payload, current, &mut trace),
+        occurrence::transition(app, payload, &current, &mut trace),
     )
     .await
     .unwrap_or_else(|_| Err(resolution_timeout()));
+    if let Ok(answer) = &mut result
+        && answer["skip"] != true
+        && scope.is_string()
+    {
+        let mut slot = HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
+        if current() {
+            let prefix = if record { "start:" } else { "renew:" };
+            let ticket = format!("{prefix}{}", uuid::Uuid::new_v4());
+            *slot = Some(
+                json!({"ticket":ticket,"accountSession":scope,"track":answer["track"],"record":record,"url":answer["url"]}),
+            );
+            answer["handoff"] = json!(ticket);
+        }
+    }
     if let Some(trace) = trace {
         let (outcome, code) = match &result {
             Ok(result) if result["skip"] == true => (Outcome::Skipped, None),
@@ -539,10 +635,11 @@ async fn resolve_inner(
             }
         }
     } else {
-        let record = library_record_play(
-            app.state::<Database>(),
-            input(&track).map_err(CommandError::validation)?,
-        )?;
+        let source = input(&track).map_err(CommandError::validation)?;
+        validate_track(&source)?;
+        let db = app.state::<Database>();
+        let mut c = db.0.lock().map_err(CommandError::database)?;
+        let record = LibraryRepository::upsert(&mut c, &source).map_err(CommandError::database)?;
         drop(gate);
         record
     };
@@ -702,6 +799,44 @@ pub(crate) fn record_diagnostic(app: &tauri::AppHandle, payload: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_failure_supersession_and_duplicate_handoff() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        let session = crate::infrastructure::database::account_session(&c).unwrap();
+        let track = json!({"id":"bilibili:BVnative:3","source":{"provider":"bilibili","bvid":"BVnative","cid":3,"page":1},"title":"Native","durationSeconds":120});
+        let source = input(&track).unwrap();
+        LibraryRepository::upsert(&mut c, &source).unwrap();
+        let count = |db: &rusqlite::Connection| {
+            db.query_row("SELECT count(*) FROM play_history", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count(&c), 0);
+        let mut slot = Some(json!({"ticket":"new","accountSession":session,"track":track}));
+        let mut ack = json!({"ticket":"old","owner":"engine:one","position":0});
+        assert!(!accept(&mut c, &mut slot, &session, &source.id, &ack).unwrap());
+        ack["ticket"] = json!("new");
+        assert!(!accept(&mut c, &mut slot, "old", &source.id, &ack).unwrap());
+        assert_eq!(count(&c), 0);
+        assert!(needs_history(&json!({"refresh":true,"firstStart":true})));
+        c.execute_batch("CREATE TRIGGER abort_history BEFORE INSERT ON play_history BEGIN SELECT RAISE(ABORT,'fault'); END").unwrap();
+        assert!(accept(&mut c, &mut slot, &session, &source.id, &ack).is_err());
+        assert!(slot.is_some());
+        c.execute_batch("DROP TRIGGER abort_history").unwrap();
+        assert!(accept(&mut c, &mut slot, &session, &source.id, &ack).unwrap());
+        assert!(!accept(&mut c, &mut slot, &session, &source.id, &ack).unwrap());
+        assert_eq!(count(&c), 1);
+        let record = needs_history(&json!({"refresh":true,"firstStart":false}));
+        assert!(!record);
+        slot =
+            Some(json!({"ticket":"renew","accountSession":session,"track":track,"record":record}));
+        ack["ticket"] = json!("renew");
+        assert!(accept(&mut c, &mut slot, &session, &source.id, &ack).unwrap());
+        assert_eq!(count(&c), 1);
+    }
 
     #[test]
     fn local_mirrors_cannot_be_reinterpreted_as_videos() {

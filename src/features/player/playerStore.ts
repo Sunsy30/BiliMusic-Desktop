@@ -1,5 +1,6 @@
 import {decideRoute} from './routeDecision'
 import {beforeListeningSeek} from './listeningSeek'
+import {claimCandidate, displaceCandidate} from './playbackCandidate'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import {configureQueueIdGenerator, readyTracks, type EntryQueue, type PluginSourceBinding} from '../../domain/playbackQueue'
 import {EntryPlayer, type QueueSourceAdapter} from './entryPlayer'
@@ -26,7 +27,7 @@ import {iosListenerAge, restartIOSAudioObservation, syncIOSQueue, type IOSAudioS
 import {create} from 'zustand'
 import {persist} from 'zustand/middleware'
 import {canRestoreTrack, isLocalTrack, isLocalTrackId, type Track} from '../../domain/track'
-import {configureLoudnessMode, getTrackPlaybackPlan, inDesktopShell, recordPlayedTrack} from '../../services/desktopApi'
+import {configureLoudnessMode, getTrackPlaybackPlan, inDesktopShell, preparePlayedTrack, recordPlayedTrack} from '../../services/desktopApi'
 import {videoDetailFromTrack} from '../../services/mediaSources'
 import {getVideoPages} from '../../services/videoPages'
 import {getVideoParts} from '../../services/desktopApi'
@@ -57,6 +58,7 @@ export type PlaybackStatus = 'idle' | 'resolving' | 'buffering' | 'playing' | 'p
 export const playbackRates = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
 export type RepeatMode = 'off' | 'all' | 'one'
 export type QueueSource = {
+  shuffleState?: ShuffleState
   occurrences?: EntryQueue
   origin?: 'linked-favorite'
   offlineOnly?: boolean
@@ -145,9 +147,61 @@ export type PlayerState = {
   updateTrack: (track: Track, expectedVersion?: number) => void
 }
 
-let pendingRoute: {url: string; id: string; request: number} | undefined
+// UI selection is speculative until the media owner reports a successful start.
+// Retain only the last durable position, never an entire queue or media plan.
+let opening: {proposal?: {id: string; request: number; deck: ShuffleDeck}; skipped?: Set<string>; queueId: PlayerState['queueId']; current: PlayerState['current']; entry?: string; progressSeconds: number; durationSeconds: number; shuffleState?: ShuffleState; epoch: number} | undefined
+function beginSelection() {
+  if (!inDesktopShell || opening) return
+  const {queueId, current, occurrences, progressSeconds, durationSeconds, shuffleState} = usePlayerStore.getState()
+  opening = {queueId, current, entry: occurrences?.current, progressSeconds, durationSeconds, shuffleState, epoch: accountEpoch()}
+}
+function confirmSelection() {
+  const state = usePlayerStore.getState()
+  const track = state.current
+  if (!opening || !track || opening.epoch !== accountEpoch()) return
+  if (state.shuffled && !state.occurrences && (!isMobile || !nativeAutonomousQueue)) {
+    const draft = opening.proposal
+    if (draft?.id === track.id && draft.request === playRequest) shuffleDeck = draft.deck
+    shuffleDeck.observe(shuffleItems(state.queue), track.id)
+    usePlayerStore.setState({shuffleState: shuffleDeck.snapshot()})
+  }
+  opening = undefined
+  if (!isLocalTrack(track)) void recordPlayedTrack(track).catch(() => console.warn('BiliMusic: history commit failed'))
+  syncPlaylistProgress(state, state, true)
+  entryPlayer.confirmSelection()
+  if (state.playNextEntries?.some(entry => entry.id === track.id)) usePlayerStore.setState({playNextEntries: state.playNextEntries.filter(entry => entry.id !== track.id)})
+  else usePlayerStore.setState({current: track})
+}
+let pendingRoute: {url: string; id: string; request: number; diagnostic?: string} | undefined
 let shuffleDeck = new ShuffleDeck()
 const shuffleItems = (tracks: Track[]) => tracks.map(track => ({id: track.id, artist: track.artist ?? '', bvid: track.source.bvid}))
+function shuffleTarget(queue: Track[], current: string | undefined, direction: number) {
+  const confirmed = opening ? opening.current?.id : current
+  // Bypass failed or superseded requests only until the next successful handoff.
+  // They stay in the logical queue and never become played entries.
+  if (opening && current && current !== confirmed) {
+    opening.skipped ??= new Set()
+    opening.skipped.add(current)
+  }
+  const skipped = opening?.skipped
+  if (direction < 0 && current !== confirmed && queue.some(item => item.id === confirmed)) return confirmed
+  if (direction > 0) {
+    const requested = nextRequestedId(
+      usePlayerStore.getState().playNextEntries?.filter(row => !skipped?.has(row.id)),
+      queue,
+      confirmed
+    )
+    if (requested) return requested
+  }
+  const deck = inDesktopShell ? shuffleDeck.fork() : shuffleDeck
+  const id = deck.target(shuffleItems(queue), confirmed ?? '', direction, skipped)
+  if (id && id !== current) {
+    beginSelection()
+    if (opening) opening.proposal = {id, request: playRequest + 1, deck}
+    else usePlayerStore.setState({shuffleState: deck.snapshot()})
+  }
+  return id
+}
 let nativeAutonomousQueue = false
 let nativeQueuePending: Promise<unknown> = Promise.resolve()
 let audio: HTMLAudioElement | null = null
@@ -492,10 +546,10 @@ export async function resolveSeasonEntry(entry: Track) {
   return video.parts.map(part => toTrack(video, part))
 }
 
-export async function prepareSeasonQueueEntry(entry: Track, current: () => boolean = () => true) {
+export async function prepareSeasonQueueEntry(entry: Track, current: () => boolean = () => true, project = true) {
   const intent = playbackIntent()
   const parts = await resolveSeasonEntry(entry)
-  if (parts.length && intent === playbackIntent() && current()) {
+  if (project && parts.length && intent === playbackIntent() && current()) {
     const state = usePlayerStore.getState(),
       origins = state.queueOrigins?.[entry.id] ?? ['']
     usePlayerStore.setState({queueBase: replaceSeasonEntry(state.queueBase ?? state.queue, entry.id, parts), queueOrigins: {...state.queueOrigins, ...Object.fromEntries(parts.map(part => [part.id, origins]))}})
@@ -640,6 +694,8 @@ async function ensurePlaying(explicit = true) {
 export function resetPlayerForAccount() {
   if (accountReset) return accountReset
   accountResetting = true
+  opening = undefined
+  pendingRoute = undefined
   cancelPlayerTimeline(playerTimelineSession, 'cleanup')
   playerTimelineSession = undefined
   retiredNativeSessions.clear()
@@ -652,6 +708,7 @@ export function resetPlayerForAccount() {
   playbackTrace = undefined
   playbackHandoff.reset()
   lastNativeState = undefined
+  unconfirmedNativeEntry = undefined
   ++queueIntent
   ++playRequest
   loadedTrackId = null
@@ -919,7 +976,8 @@ function replaceQueueCurrent(queue: EntryQueue, activeTrack: Track | null, activ
   return queue.entries.find(row => row.track?.id === activeTrack.id && !row.hidden)?.queueEntryId
 }
 
-function installCatalogQueue(queue: EntryQueue, mode: ListPlaybackModeValue, active: PlayerState): EntryQueue {
+function installCatalogQueue(queue: EntryQueue, mode: ListPlaybackModeValue, active: PlayerState, selecting: boolean): EntryQueue {
+  if (mode !== 'replace-queue' && selecting) beginSelection()
   return mode === 'replace-queue' ? {...queue, current: replaceQueueCurrent(queue, active.current, active.occurrences?.current)} : queue
 }
 
@@ -927,7 +985,7 @@ async function applyOccurrenceListPlayback(access: PlayerStoreAccess, built: Bui
   const active = access.get()
   const readyAll = built.queue.entries.flatMap(row => (row.track ? [row.track] : []))
   const queueOrigins = Object.fromEntries(readyAll.map(track => [track.id, origins(track)]))
-  const installedQueue = installCatalogQueue(built.queue, mode, active)
+  const installedQueue = installCatalogQueue(built.queue, mode, active, !!built.selectedEntry)
   ++queueIntent
   entryPlayer.reset()
   access.set({
@@ -959,6 +1017,7 @@ async function applyStandardListPlayback(access: PlayerStoreAccess, built: Built
   const selected = listPlaybackSelectedTrack(built, queue, localParts)
   const keepPlaying = listPlaybackKeepPlaying(mode, selected, current, status)
   const changed = listPlaybackQueueChanged(oldSource, input.source, oldQueue, queue)
+  if (mode !== 'replace-queue' && selected && (!keepPlaying || built.resumeCheckpoint)) beginSelection()
   access.set({
     playNextEntries: undefined,
     queueId: built.queue.queueId,
@@ -1036,6 +1095,8 @@ export const usePlayerStore = create<PlayerState>()(
           return
         }
         if (!refreshing) {
+          if (previous.current?.id !== track.id) flushPosition()
+          beginSelection()
           recoveryAttempted = false
           controlScope.invalidate()
           ++logicalPlaybackVersion
@@ -1051,7 +1112,6 @@ export const usePlayerStore = create<PlayerState>()(
         requestedStartAt = startAt
         pendingDesktopUpgrade = undefined
         ++queueIntent
-        if (previous.current?.id !== track.id) flushPosition()
         loadedTrackId = null
         desktopObservation = undefined
         desktopSeek = undefined
@@ -1113,7 +1173,7 @@ export const usePlayerStore = create<PlayerState>()(
           trace.emit('resolve', 'succeeded')
           recordingTrack = true
           trace.emit('track-record', 'started')
-          const [recordedTrack, , resumeAt] = await Promise.all([recordPlayedTrack(track), isMobile ? prepareMobileAudio(track, get().progressSeconds) : Promise.resolve(), startAt ?? checkpointAt ?? positionWrite.then(() => readPlaybackPosition(track.id))])
+          const [recordedTrack, , resumeAt] = await Promise.all([preparePlayedTrack(track), isMobile ? prepareMobileAudio(track, get().progressSeconds) : Promise.resolve(), startAt ?? checkpointAt ?? positionWrite.then(() => readPlaybackPosition(track.id))])
           if (request !== playRequest) return
           recordingTrack = false
           trace.emit('track-record', 'succeeded')
@@ -1166,7 +1226,7 @@ export const usePlayerStore = create<PlayerState>()(
             position = get().progressSeconds
             resumePolicy = undefined
           }
-          pendingRoute = {url: plan.url, id: storedTrack.id, request}
+          pendingRoute = {url: plan.url, id: storedTrack.id, request, diagnostic: trace.operation}
           loadedCollectionRef = get().queueSource?.collectionRef
           stage = 'audio-start'
           trace.update({source: plan.source, codec: plan.codec, requestedQuality: plan.requestedQuality, actualQuality: plan.actualQuality})
@@ -1209,7 +1269,11 @@ export const usePlayerStore = create<PlayerState>()(
           commitDesktopSeek(element)
           if (plan.upgradeUrl) pendingDesktopUpgrade = {url: plan.upgradeUrl, startAt: position + 0.75, request, qualityIntent}
           await element.play()
-          if (request === playRequest) decideRoute(plan.url, true)
+          if (request === playRequest) {
+            decideRoute(plan.url, true)
+            pendingRoute = undefined
+            confirmSelection()
+          }
           if (session) {
             recordPlayerEvent(session, 'state', 'succeeded', playStarted)
             session.succeeded = true
@@ -1217,6 +1281,7 @@ export const usePlayerStore = create<PlayerState>()(
         } catch (error) {
           if (request !== playRequest) return
           decideRoute(pendingRoute?.url, false)
+          pendingRoute = undefined
           // The media error event may already have reported the specific failure before play() rejected.
           if (!isMobile && stage === 'audio-start' && get().status === 'error') return
           if (session) {
@@ -1235,7 +1300,7 @@ export const usePlayerStore = create<PlayerState>()(
             const remaining = queue.filter(item => !rejected.has(item.id) && !rejected.has(item.source.bvid))
             const order = queueEntryOrder(queueBase ?? queue)
             const id = shuffled
-              ? (nextRequestedId(get().playNextEntries, remaining, track.id) ?? shuffleDeck.target(shuffleItems(remaining), track.id, 1))
+              ? shuffleTarget(remaining, track.id, 1)
               : orderedQueueTarget(
                   order,
                   remaining.map(item => item.id),
@@ -1245,7 +1310,6 @@ export const usePlayerStore = create<PlayerState>()(
                 )
             const next = remaining.find(item => item.id === id)
             if (next) {
-              if (shuffled) set({shuffleState: shuffleDeck.snapshot()})
               await get().play(next, undefined, false, undefined, true, rejected)
               return
             }
@@ -1310,7 +1374,7 @@ export const usePlayerStore = create<PlayerState>()(
         const active = get()
         const readyAll = built.queue.entries.flatMap(row => (row.track ? [row.track] : []))
         const queueOrigins = Object.fromEntries(readyAll.map(track => [track.id, origins(track)]))
-        const installedQueue = installCatalogQueue(built.queue, mode, active)
+        const installedQueue = installCatalogQueue(built.queue, mode, active, !!built.selectedEntry)
         entryPlayer.admit(installedQueue, {
           queueSource: input.source && {...input.source},
           sourceId: input.sourceId,
@@ -1342,7 +1406,7 @@ export const usePlayerStore = create<PlayerState>()(
           return Boolean(row.hidden) === hidden ? row : {...row, hidden}
         })
         const filteredQueue = entries.some((row, i) => row !== input.queue.entries[i]) ? {...input.queue, entries} : input.queue
-        const installedQueue = installCatalogQueue(filteredQueue, mode, get())
+        const installedQueue = installCatalogQueue(filteredQueue, mode, get(), input.selectNow !== false && !!filteredQueue.current)
         entryPlayer.admit(installedQueue, {
           title: input.title,
           queueSource: input.queueSource,
@@ -1501,6 +1565,12 @@ export const usePlayerStore = create<PlayerState>()(
             await controlMobileAudio('pause').catch(failed)
             return
           }
+          if (unconfirmedNativeEntry?.request === playRequest && status === 'paused') {
+            // The visible checkpoint still belongs to the previous track.
+            markPlayIntentNow()
+            await controlMobileAudio('resume-user').catch(failed)
+            return
+          }
           if (loadedTrackId === current.id && status !== 'error') {
             const pausing = status === 'playing' || status === 'buffering'
             if (isAndroid && !pausing) {
@@ -1621,7 +1691,7 @@ export const usePlayerStore = create<PlayerState>()(
           return
         }
         const id = shuffled
-          ? (nextRequestedId(get().playNextEntries, queue, current?.id) ?? shuffleDeck.target(shuffleItems(queue), current?.id ?? '', 1))
+          ? shuffleTarget(queue, current?.id, 1)
           : orderedQueueTarget(
               queueEntryOrder(get().queueBase ?? queue),
               queue.map(t => t.id),
@@ -1630,7 +1700,6 @@ export const usePlayerStore = create<PlayerState>()(
               !fromEnded || repeatMode === 'all'
             )
         const track = queue.find(item => item.id === id)
-        if (shuffled) set({shuffleState: shuffleDeck.snapshot()})
         if (track) await get().play(track, fromEnded && track.id === current?.id ? 0 : undefined, false, undefined, true)
         else if (fromEnded) set({status: 'paused'})
       },
@@ -1641,7 +1710,7 @@ export const usePlayerStore = create<PlayerState>()(
         if (get().occurrences) return entryPlayer.advance(-1)
         const {current, queue, progressSeconds, shuffled} = get()
         const id = shuffled
-          ? shuffleDeck.target(shuffleItems(queue), current?.id ?? '', -1)
+          ? shuffleTarget(queue, current?.id, -1)
           : orderedQueueTarget(
               queueEntryOrder(get().queueBase ?? queue),
               queue.map(t => t.id),
@@ -1649,7 +1718,6 @@ export const usePlayerStore = create<PlayerState>()(
               -1,
               true
             )
-        if (shuffled) set({shuffleState: shuffleDeck.snapshot()})
         const track = queue.find(item => item.id === id)
         if (track && track.id !== current?.id) await get().play(track, undefined, false, undefined, true)
         else if (current && progressSeconds > 0) get().seek(0)
@@ -1657,6 +1725,7 @@ export const usePlayerStore = create<PlayerState>()(
       seek: seconds => {
         const valid = controlScope.begin('seek')
         const state = get()
+        displaceCandidate()
         desktopSeekRevision += 1
         const target = Math.max(0, Math.min(seconds, state.durationSeconds || seconds))
         if (state.current) noteManualSeekForOutro(state.current.id, target, state.durationSeconds || state.current.durationSeconds)
@@ -1786,7 +1855,16 @@ export const usePlayerStore = create<PlayerState>()(
         shuffled,
         repeatMode,
         resumeThresholdSeconds,
-        offlineQueue: useOfflinePlayback.getState().offline
+        offlineQueue: useOfflinePlayback.getState().offline,
+        ...(opening && opening.epoch === accountEpoch()
+          ? {
+              current: opening.current,
+              progressSeconds: opening.progressSeconds,
+              durationSeconds: opening.durationSeconds,
+              shuffleState: opening.queueId === queueId ? opening.shuffleState : undefined,
+              occurrences: occurrences && {...occurrences, current: opening.queueId === queueId && occurrences.entries.some(row => row.queueEntryId === opening?.entry) ? opening.entry : undefined}
+            }
+          : {})
       })
     }
   )
@@ -1837,6 +1915,7 @@ export const entryPlayer: EntryPlayer = new EntryPlayer({
       ...(options.shuffle ? {shuffleState: options.shuffle} : {})
     })
   },
+  selecting: beginSelection,
   waiting() {
     ++playRequest
     ++queueIntent
@@ -1901,7 +1980,7 @@ export async function controlDesktopSleep(action: 'sleepAfterTrack' | 'sleepStar
 }
 
 function flushPosition(notify = false, completed = false) {
-  if (isMobile || !audio || initialPositionPending) return
+  if (opening || isMobile || !audio || initialPositionPending) return
   const state = usePlayerStore.getState()
   if (!state.current || loadedTrackId !== state.current.id || isLocalTrack(state.current)) return
   // A lifecycle flush of a paused clock must keep the original observation time.
@@ -1921,12 +2000,12 @@ function flushPosition(notify = false, completed = false) {
     if (notify) window.dispatchEvent(new Event('bilimusic-data-changed'))
   })
 }
-function syncPlaylistProgress(state: PlayerState, previous: PlayerState) {
-  if (accountResetting) return
+function syncPlaylistProgress(state: PlayerState, previous: PlayerState, confirmed = false) {
+  if (accountResetting || opening) return
   const playlistKey = state.queueSource?.playlistKey
   const current = state.current
   if (!playlistKey || !current || isLocalTrack(current)) return
-  if (current.id === previous.current?.id && playlistKey === previous.queueSource?.playlistKey) return
+  if (!confirmed && current.id === previous.current?.id && playlistKey === previous.queueSource?.playlistKey) return
   const fromPlayNext = previous.playNextEntries?.some(entry => entry.id === current.id) || state.playNextEntries?.some(entry => entry.id === current.id)
   if (fromPlayNext) return
   const bvid = current.source.provider === 'bilibili' ? current.source.bvid : undefined
@@ -1936,8 +2015,11 @@ usePlayerStore.subscribe((state, previous) => {
   syncPlaylistProgress(state, previous)
   if (state.current?.id !== previous.current?.id && typeof sessionStorage !== 'undefined') sessionStorage.removeItem('lyrics-subtitles-override')
   if (state.occurrences && (state.shuffled !== previous.shuffled || state.repeatMode !== previous.repeatMode || state.status !== previous.status)) entryPlayer.schedule()
-  if (state.shuffled !== previous.shuffled || !state.queue.length) shuffleDeck.reset()
-  if (!state.occurrences && (!isMobile || !nativeAutonomousQueue) && state.shuffled && (state.queue !== previous.queue || state.current?.id !== previous.current?.id || !previous.shuffled)) {
+  if (state.shuffled !== previous.shuffled || !state.queue.length) {
+    shuffleDeck.reset()
+    if (opening) opening.proposal = undefined
+  }
+  if (!opening && !state.occurrences && (!isMobile || !nativeAutonomousQueue) && state.shuffled && (state.queue !== previous.queue || state.current?.id !== previous.current?.id || !previous.shuffled)) {
     shuffleDeck.observe(shuffleItems(state.queue), state.current?.id ?? '')
     usePlayerStore.setState({shuffleState: shuffleDeck.snapshot()})
   }
@@ -1954,7 +2036,7 @@ usePlayerStore.subscribe((state, previous) => {
       if (recoveryAttempted && previous.status !== 'paused') trace.emit('recovery', 'succeeded')
     }
   }
-  if (state.playNextEntries?.length && (state.queue !== previous.queue || state.current?.id !== previous.current?.id)) {
+  if (!opening && state.playNextEntries?.length && (state.queue !== previous.queue || state.current?.id !== previous.current?.id)) {
     const ids = new Set(state.queue.map(track => track.id))
     const remaining = state.playNextEntries.filter(entry => ids.has(entry.id) && entry.id !== state.current?.id)
     if (remaining.length !== state.playNextEntries.length) usePlayerStore.setState({playNextEntries: remaining})
@@ -1994,6 +2076,22 @@ function nativeError(error: unknown) {
 }
 let nativeHistorySession: string | undefined
 let nativeSession: string | undefined
+// Older engines may omit the handoff flag until the resolver returns a ticket.
+// Only a matching in-flight selection can make a paused snapshot provisional.
+let unconfirmedNativeEntry: {key: string; request: number} | undefined
+function waitingForNativeStart(state: IOSAudioState, foreign: boolean) {
+  const entry = state.track?.queueEntryId
+  const pending = state.awaitingHandoff || (foreign && entry && pendingRoute?.id !== state.id && (state.status === 'buffering' || state.status === 'error'))
+  if (!pending && !unconfirmedNativeEntry) return false
+  const key = state.sessionId && JSON.stringify([accountEpoch(), state.engineInstanceId, state.sessionId, entry ?? state.id])
+  if (pending) {
+    unconfirmedNativeEntry = key ? {key, request: playRequest} : undefined
+    return true
+  }
+  if (key && key === unconfirmedNativeEntry?.key && unconfirmedNativeEntry.request === playRequest && state.status === 'paused' && state.stopped) return true
+  unconfirmedNativeEntry = undefined
+  return false
+}
 let nativeFailureKey: string | undefined
 let nativeLyricsScope: {id: string; session: string} | undefined
 export const nativeLyricPlaybackSession = (id: string) => (nativeLyricsScope?.id === id ? nativeLyricsScope.session : undefined)
@@ -2073,6 +2171,17 @@ function onNativeState(state: IOSAudioState) {
     if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return
   }
   if (!playbackHandoff.shouldAcceptNativeSnapshot(state, {playRequest})) return
+  const foreign = state.id && (state.id !== playerBefore.current?.id || (state.track?.queueEntryId && state.track.queueEntryId !== playerBefore.occurrences?.current) || (state.sessionId && nativeSession !== state.engineInstanceId + ':' + state.sessionId))
+  if (state.id && pendingRoute?.id === state.id && pendingRoute.diagnostic && state.diagnosticId && pendingRoute.diagnostic !== state.diagnosticId && !state.awaitingHandoff && !state.recoveryAttempted) return
+  if (waitingForNativeStart(state, Boolean(foreign))) {
+    if (state.status === 'error') nativeError(state.error)
+    else if (state.status === 'buffering' || state.status === 'paused') usePlayerStore.setState({status: state.status})
+    return
+  }
+  if (opening && state.status==='playing' && state.id !== pendingRoute?.id && state.id===playerBefore.current?.id && state.track) {
+    opening=undefined
+    syncPlaylistProgress(playerBefore,playerBefore,true)
+  } else if (foreign && state.status === 'playing' && state.id !== pendingRoute?.id && state.track) opening = undefined
   playbackHandoff.completeAdvance()
   lastNativeState = state
   if (isDetachedServiceStopped(state)) {
@@ -2082,7 +2191,7 @@ function onNativeState(state: IOSAudioState) {
   }
   const session = state.id && state.engineInstanceId && state.sessionId ? `${state.engineInstanceId}:${state.sessionId}` : undefined
   const newSession = session !== undefined && session !== nativeSession
-  if(session) queueJournal?.observeNative(session)
+  if (session) queueJournal?.observeNative(session)
   if (state.track?.queueEntryId) {
     const player = usePlayerStore.getState()
     if (!snapshot?.ready) {
@@ -2146,6 +2255,7 @@ function onNativeState(state: IOSAudioState) {
       ++queueIntent
       controlScope.invalidate()
       recoveryAttempted = false
+      if(state.status==='buffering')beginSelection()
       const queued = current.queue.find(item => item.id === state.id)
       const local = isLocalTrack(queued)
       const track = queued && local ? queued : withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry, ...(isAndroid && queued ? {liked: queued.liked} : {})})
@@ -2176,6 +2286,7 @@ function onNativeState(state: IOSAudioState) {
   }
   if (pendingRoute?.id === current.id && pendingRoute.request === playRequest && (state.status === 'playing' || state.status === 'error')) {
     decideRoute(pendingRoute.url, state.status === 'playing')
+    if (state.status === 'playing') confirmSelection()
     pendingRoute = undefined
   }
   if (state.status === 'playing') initialPositionPending = false
@@ -2384,14 +2495,24 @@ const syncNativeQueue: typeof nativeQueueWriter = async (tracks, mode, shuffled,
   }
   const base = state.queueBase ?? tracks
   if (!state.occurrences && tracks.length && base.length === tracks.length && tracks.every((track, index) => isLocalTrack(track) && track.id === base[index].id)) {
-    return nativeQueueWriter(tracks, mode, shuffled, threshold, {...source, kind: 'playlist', title: source?.title ?? '', entryOrder: undefined, entryOrigins: undefined, playNextEntries: state.playNextEntries, offlineOnly: useOfflinePlayback.getState().offline})
+    return nativeQueueWriter(tracks, mode, shuffled, threshold, {...source, shuffleState: state.shuffleState, kind: 'playlist', title: source?.title ?? '', entryOrder: undefined, entryOrigins: undefined, playNextEntries: state.playNextEntries, offlineOnly: useOfflinePlayback.getState().offline})
   }
   const entryOrigins = {...state.queueOrigins}
   for (const track of base)
     for (const part of offlineEntries(track)) {
       entryOrigins[part.id] ??= entryOrigins[track.id] ?? ['']
     }
-  return nativeQueueWriter(tracks, mode, shuffled, threshold, {...source, kind: source?.kind ?? 'video', title: source?.title ?? '', occurrences: state.occurrences, entryOrigins, playNextEntries: state.playNextEntries, entryOrder: queueEntryOrder(base), offlineOnly: useOfflinePlayback.getState().offline})
+  return nativeQueueWriter(tracks, mode, shuffled, threshold, {
+    ...source,
+    shuffleState: state.shuffleState,
+    kind: source?.kind ?? 'video',
+    title: source?.title ?? '',
+    occurrences: state.occurrences,
+    entryOrigins,
+    playNextEntries: state.playNextEntries,
+    entryOrder: queueEntryOrder(base),
+    offlineOnly: useOfflinePlayback.getState().offline
+  })
 }
 function reorderVisibleBase(state: PlayerState, queue: Track[]) {
   const base = state.queueBase ?? state.queue
@@ -2505,8 +2626,10 @@ export async function startPlaybackOnLaunch() {
 
 // Resolve first; leave the current audio playing if a new quality is unavailable.
 export async function reloadCurrentAudioSource() {
+  displaceCandidate()
   const switchRequest = ++sourceSwitchRequest
   pendingDesktopUpgrade = undefined
+  let candidateUrl: string | undefined
   const track = usePlayerStore.getState().current
   if (!track || isLocalTrack(track) || loadedTrackId !== track.id) return
   const request = playRequest,
@@ -2517,9 +2640,11 @@ export async function reloadCurrentAudioSource() {
   try {
     const loudness = playbackLoudness()
     const plan = await getTrackPlaybackPlan(track, true, true, useOfflinePlayback.getState().offline, loudness)
+    candidateUrl = plan.url
     const {gain, options} = await refreshPlanGain(track.id, plan.loudnessGainDb, loudness, valid)
     trace.update({source: plan.source, codec: plan.codec, requestedQuality: plan.requestedQuality, actualQuality: plan.actualQuality})
     if (!valid()) {
+      decideRoute(candidateUrl, false)
       trace.emit('quality-switch', 'cancelled')
       return
     }
@@ -2532,6 +2657,7 @@ export async function reloadCurrentAudioSource() {
     decideRoute(plan.url, valid())
     trace.emit('quality-switch', valid() ? 'succeeded' : 'cancelled')
   } catch (error) {
+    decideRoute(candidateUrl, false)
     const issue = playbackIssue('audio-source', error, '')
     trace.emit('quality-switch', valid() ? 'failed' : 'cancelled', {code: issue.code})
     throw error
@@ -2548,6 +2674,15 @@ function maybeUpgradeDesktop() {
 }
 
 async function switchDesktopSource(url: string, valid: () => boolean, gainDb?: number, context?: ReturnType<typeof playbackLoudness>) {
+  const slot = claimCandidate('quality')!
+  try {
+    await adoptDesktopSource(url, () => slot.current() && valid(), gainDb, context)
+  } finally {
+    slot.release()
+  }
+}
+
+async function adoptDesktopSource(url: string, valid: () => boolean, gainDb?: number, context?: ReturnType<typeof playbackLoudness>) {
   const candidate = await prepareAudioSource(url, playbackClock, valid, usePlayerStore.getState().rate)
   try {
     if (!valid()) return

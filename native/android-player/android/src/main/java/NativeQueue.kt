@@ -35,7 +35,18 @@ internal class NativeQueue {
     }
 
     private var repeatMode = "all"
-    private val shuffle = ShuffleDeck()
+    private var shuffle = ShuffleDeck()
+    private var proposed: Pair<String, ShuffleDeck>? = null
+
+    fun snapshotDeck() = if (shuffled) JSONObject(shuffle.snapshot()) else null
+
+    private fun restoreDeck(deck: JSONObject) {
+        fun rows(key: String): List<String> {
+            val items = deck.optJSONArray(key) ?: return emptyList()
+            return (0 until items.length()).map { items.optString(it) }
+        }
+        if (deck.optInt("version") == 1) shuffle.restore(rows("remaining"), rows("played"), rows("history"), deck.optInt("cursor", -1))
+    }
 
     private data class NextEntry(
         val id: String,
@@ -91,7 +102,11 @@ internal class NativeQueue {
                 .toList()
                 .forEach { expanded.remove(it) }
         }
-        if (nextSession != accountSession || shuffled != data.optBoolean("shuffled")) shuffle.reset()
+        if (nextSession != accountSession || shuffled != data.optBoolean("shuffled")) {
+            proposed = null
+            shuffle.reset()
+            if (nextSession != accountSession && data.optBoolean("shuffled")) data.optJSONObject("shuffleState")?.let { restoreDeck(it) }
+        }
         accountSession = nextSession
         val keep = incoming.filter { it.optBoolean("resolveParts") }.map { it.getString("id") }.toSet()
         expanded
@@ -174,12 +189,14 @@ internal class NativeQueue {
             if (direction > 0) {
                 val requested = playNext.firstNotNullOfOrNull { if (it.id != id) find(it.id) else null }
                 if (requested != null) {
-                    observe(id)
-                    observe(requested.queueKey())
+                    proposed = null
                     return requested
                 }
             }
-            return find(shuffle.target(shuffleItems(), id, direction) ?: "")
+            val draft = shuffle.fork()
+            val key = draft.target(shuffleItems(), id, direction) ?: return null
+            proposed = key to draft
+            return find(key)
         }
         val visible = tracks.map { it.queueKey() }
         val sequence = if (index >= 0) visible else entryOrder
@@ -205,6 +222,8 @@ internal class NativeQueue {
             consumedNext[id] = entry.ticket
             playNext = playNext.filterNot { it.id == id }
         }
+        proposed?.takeIf { it.first == id }?.let { shuffle = it.second }
+        proposed = null
         if (shuffled) shuffle.observe(shuffleItems(), id)
     }
 

@@ -79,7 +79,7 @@ export async function loadRecognitionUploaderAffinities(): Promise<ReadonlyMap<s
 }
 
 const scopedCommands = new Set(
-  'library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track download_pause download_cancel mobile_export_download'.split(
+  'library_record_play library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track download_pause download_cancel mobile_export_download'.split(
     ' '
   )
 )
@@ -160,6 +160,12 @@ export async function prepareRecommendationTracks(tracks: Track[]): Promise<Trac
 }
 export const getVideoSource = (bvid: string, cid: number, refresh = false, compatible = false) => invoke<VideoSource>('bili_video_source_v2', {request: {bvid, cid, refresh, compatible}})
 export const getDanmaku = (cid: number) => invoke<DanmakuItem[]>('bili_danmaku', {cid})
+
+export async function preparePlayedTrack(track: Track): Promise<Track> {
+  if (!inDesktopShell || isLocalTrack(track)) return track
+  const stored = await scopedInvoke<StoredTrack>('library_save_track', {track: toTrackInput(track)})
+  return withTrackTitle({...sourceTrack(track), ...fromStoredTrack(stored), sourceTitleContext: stored.sourceTitleContext || track.sourceTitleContext, videoTitle: stored.sourceVideoTitle || track.videoTitle, partCount: track.partCount})
+}
 
 export async function recordPlayedTrack(track: Track): Promise<Track> {
   // The device library owns this record. Inserting it into the online library

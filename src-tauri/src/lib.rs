@@ -666,6 +666,7 @@ pub fn run() {
             interface::commands::bili_playback_source,
             interface::commands::bili_video_source_v2,
             interface::commands::bili_video_source,
+            interface::commands::bili_cancel_warm_playback,
             interface::commands::bili_warm_playback,
             interface::commands::bili_danmaku,
             interface::account::bili_qr_login_generate,

@@ -15,7 +15,7 @@ const compiled = await build({
         b.onResolve({filter: /playerStore$|desktopApi$|accountScope$|^@tauri-apps\/api\/core$/}, a => ({path: a.path, namespace: 'fixture'}))
         b.onLoad({filter: /.*/, namespace: 'fixture'}, ({path}) => ({
           contents: path.endsWith('playerStore')
-            ? 'export const entryPlayer={peek:()=>globalThis.prefetchFixture.state.occurrences?.next};export const usePlayerStore={getState:()=>globalThis.prefetchFixture.state,subscribe(fn){const fixture=globalThis.prefetchFixture;fixture.listener=fn;return ()=>{fixture.listener=undefined}}};export const prepareSeasonQueueEntry=(t,current)=>globalThis.prefetchFixture.resolve(t,current)'
+            ? 'export const entryPlayer={peek:()=>globalThis.prefetchFixture.state.occurrences?.next};export const usePlayerStore={getState:()=>globalThis.prefetchFixture.state,subscribe(fn){const fixture=globalThis.prefetchFixture;fixture.listener=fn;return ()=>{fixture.listener=undefined}}};export const prepareSeasonQueueEntry=(...args)=>globalThis.prefetchFixture.resolve(...args)'
             : path.endsWith('desktopApi')
               ? 'export const inDesktopShell=true'
               : path.endsWith('accountScope')
@@ -118,4 +118,17 @@ test('disposing prefetch releases subscriptions and prevents a late resolution f
   document.dispatchEvent(new Event('visibilitychange'))
   assert.equal(f.calls.length, 0)
   assert.equal(f.timers.size, 0)
+})
+
+test('warming a multipart candidate never projects it into the playing queue', async () => {
+  const f = setup({progressSeconds: 3})
+  f.state.queue[1].resolveParts = true
+  let project
+  f.resolve = (_t, _current, apply) => {
+    project = apply
+    return f.state.queue[1]
+  }
+  await f.fire()
+  assert.equal(project, false)
+  f.stop()
 })

@@ -27,7 +27,12 @@ for (const [name, path] of [
       const seen = [current]
       q.update({tracks: fixture.items.map(i => ({...i, title: i.id, durationSeconds: 20, source: {provider: 'bilibili', bvid: i.bvid, cid: 1, page: 1}})), repeatMode: 'all', shuffled: true, accountSession: 'a', owner: 'web', version: 1})
       for (let i = 1; i < 12; i++) {
+        const before = q.snapshotDeck()
         current = q.target(current, 1, false).id
+        assert.deepEqual(q.snapshotDeck(), before)
+        q.observe(current)
+        const saved = q.snapshotDeck()
+        assert.equal(saved.history[saved.cursor], current)
         seen.push(current)
       }
       assert.equal(new Set(seen).size, 12)

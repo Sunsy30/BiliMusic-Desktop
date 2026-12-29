@@ -98,6 +98,7 @@ class PlaybackService : MediaSessionService() {
         val profile: String,
         val queue: NativeQueue,
         val track: JSONObject,
+        val firstStart: Boolean,
         val position: Double,
         val positionObservedAt: Long,
         val rate: Float,
@@ -236,6 +237,11 @@ class PlaybackService : MediaSessionService() {
     private var queue = NativeQueue()
     private val systemQueue = SystemPlaybackQueue()
     private var nativeTrack: JSONObject? = null
+    private var handoff: String? = null
+    private var awaitingStart = false
+
+    // A native selection can be paused and resumed before the resolver returns a receipt.
+    private var nativeFirstStart = false
     private var nativeRequest = 0L
     private val lyricRequests = PlaybackLyricRequests()
     private var playbackLyricsAccount = ""
@@ -521,6 +527,9 @@ class PlaybackService : MediaSessionService() {
         cancelSourceSwitch()
         pendingUpgradeUrl = null
         if (!refresh) {
+            handoff = null
+            nativeFirstStart = true
+            awaitingStart = true
             resetRecovery()
             listeningSession =
                 java.util.UUID
@@ -592,6 +601,7 @@ class PlaybackService : MediaSessionService() {
         val payload =
             queue
                 .payload(scope, track, restart, refresh, position)
+                .put("firstStart", refresh && nativeFirstStart)
                 .put("diagnosticId", diagnosticId)
                 .put("initialErrorCode", initialErrorCode)
         if (compatibleAudio) payload.put("compatibleAudio", true)
@@ -685,6 +695,7 @@ class PlaybackService : MediaSessionService() {
                 .putExtra("rate", playbackRate.toDouble())
                 .putExtra("playing", true)
                 .putExtra("collectionRef", queue.collectionRef)
+                .putExtra("handoff", result.optString("handoff").takeIf { it.isNotEmpty() })
                 .putExtra("nativeRecovery", recoveryAttempted)
                 .putExtra("diagnosticId", diagnosticId)
                 .putExtra("accountSession", resolveAccount)
@@ -707,7 +718,7 @@ class PlaybackService : MediaSessionService() {
                 .putExtra("resumeDuration", it.durationSeconds)
                 .putExtra("resumeIntroSeconds", it.introSeconds)
         }
-        load(intent, waitingForFocus = focusResume.pending)
+        load(intent, waitingForFocus = focusResume.pending, nativeResolution = true)
     }
 
     private fun resetRecovery() {
@@ -741,7 +752,7 @@ class PlaybackService : MediaSessionService() {
     ) {
         val account = listeningAccount ?: return
         val media = player ?: return
-        if (!prepared || seeking || id.isEmpty()) return
+        if (awaitingStart || !prepared || seeking || id.isEmpty()) return
         val now = SystemClock.elapsedRealtime()
         if (!force && now - positionSavedAt < 15_000) return
         if (observed || (status == "playing" && media.isPlaying)) {
@@ -1127,7 +1138,9 @@ class PlaybackService : MediaSessionService() {
                 lastDuration = 0.0
                 positionObservedAt = 0L
                 userPositionSeek = false
-                queue.observe(id)
+                handoff = null
+                nativeFirstStart = false
+                awaitingStart = true
                 nativeTrack = queue.find(id)
                 prepareArtwork(intent.getStringExtra("coverUrl"))
                 status = "buffering"
@@ -1205,6 +1218,7 @@ class PlaybackService : MediaSessionService() {
                 stopRejectedMediaButtonStart(startId)
                 return@queryResumeCheckpoint
             }
+            nativeFirstStart = resume.firstStart
             resolveTrack(track, refresh = true, position = position ?: resume.position)
             diagnostic("media-key", "started", "service_restart")
         }
@@ -1220,11 +1234,14 @@ class PlaybackService : MediaSessionService() {
     private fun load(
         intent: Intent,
         waitingForFocus: Boolean = false,
+        nativeResolution: Boolean = false,
     ) {
         // Keep the transition wake lock until the engine has prepared and sought.
         nativeRequest = resolutionRequests.incrementAndGet()
         resolvingNative = false
         resolutionSeekPosition = null
+        if (!nativeResolution) nativeFirstStart = false
+        handoff = intent.getStringExtra("handoff")
         if (!intent.getBooleanExtra("nativeRecovery", false)) resetRecovery()
         playbackSource = intent.getStringExtra("playbackSource")
         val nextDiagnostic =
@@ -1253,7 +1270,7 @@ class PlaybackService : MediaSessionService() {
         resumeCheckpointReply = null
         positionObservedAt = 0L
         userPositionSeek = intent.getBooleanExtra("userPositionSeek", false)
-        if (!intent.getBooleanExtra("nativeRecovery", false) &&
+        if (!nativeResolution && !intent.getBooleanExtra("nativeRecovery", false) &&
             (id != intent.getStringExtra("id") || intent.getDoubleExtra("position", 0.0) < 1.0)
         ) {
             listeningSession =
@@ -1283,7 +1300,7 @@ class PlaybackService : MediaSessionService() {
         id = intent.getStringExtra("id") ?: ""
         title = intent.getStringExtra("title").orEmpty().ifBlank { "BiliMusic" }
         if (!FloatingLyricsOverlay.hasTimeline(id, lyricSession())) FloatingLyricsOverlay.setTimeline(JSONObject())
-        queue.observe(id)
+        awaitingStart = true
         diagnostic("start", "started")
         nativeTrack = queue.find(id) ?: nativeTrack?.takeIf { it.optString("id") == id }
         artist = intent.getStringExtra("artist") ?: ""
@@ -2197,7 +2214,8 @@ class PlaybackService : MediaSessionService() {
                 ).put(
                     "sessionId",
                     listeningSession,
-                ).put(
+                ).put("awaitingHandoff", nativeFirstStart)
+                .put(
                     "diagnosticId",
                     diagnosticId,
                 ).put(
@@ -2279,7 +2297,32 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun confirmHandoff() {
+        if (prepared && !seeking && player?.isPlaying == true &&
+            status == "playing" && listeningAccount == queue.accountSession
+        ) {
+            if (awaitingStart) {
+                queue.observe(id)
+                nativeFirstStart = false
+                awaitingStart = false
+            }
+            val ticket = handoff ?: return
+            val sendReceipt = listeningListener ?: return
+            handoff = null
+            val receipt =
+                JSONObject()
+                    .put(
+                        "ticket",
+                        ticket,
+                    ).put("owner", lyricSession())
+                    .put("position", lastPosition)
+                    .put("shuffleState", queue.snapshotDeck())
+            sendReceipt(JSObject().put("accountSession", listeningAccount).put("trackId", id).put("handoff", receipt))
+        }
+    }
+
     private fun publish(notify: Boolean = true) {
+        confirmHandoff()
         accountListening()
         // The app receives state first; OS presentation is coalesced separately.
         listener?.invoke(snapshot())
@@ -2548,6 +2591,7 @@ class PlaybackService : MediaSessionService() {
                     profile,
                     queue,
                     track,
+                    nativeFirstStart,
                     if (didFinishTrack) 0.0 else lastPosition,
                     positionObservedAt,
                     playbackRate,
