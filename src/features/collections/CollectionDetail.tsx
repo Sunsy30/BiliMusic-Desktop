@@ -497,5 +497,5 @@ function CollectionCatalogStatus({loading, fallback, error, unavailable, count, 
 }
 
 export function CollectionDetail(props: Parameters<typeof StandardCollectionDetail>[0]) {
-  return props.item.bvid.startsWith('up:') ? <CreatorPage item={props.item} onOpen={props.onOpenCollection} searchQuery={props.searchQuery} active={props.active} /> : <StandardCollectionDetail {...props} />
+  return props.item.bvid.startsWith('up:') ? <CreatorPage visit={props.visit} item={props.item} onOpen={props.onOpenCollection} searchQuery={props.searchQuery} active={props.active} /> : <StandardCollectionDetail {...props} />
 }

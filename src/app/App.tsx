@@ -272,7 +272,12 @@ export function App() {
       setCollectionResume(undefined)
       setCollectionSearch(origin?.search ?? '')
       if (origin?.lyrics && usePlayerStore.getState().current) setLyricsOpen(true)
-      scrollCollection(origin?.scroll ?? 0)
+      // Do not let the pixel-based resize observer overwrite a restored
+      // virtual row anchor when the creator catalog arrives asynchronously.
+      const returning = origin?.visit
+      const position = returning?.creatorTab === 'seasons' && !(origin?.search || returning.creatorSearch) ? returning.seasonPosition : returning?.videoPosition
+      if (position) cancelCollectionScroll.current?.()
+      else scrollCollection(origin?.scroll ?? 0)
     })
   }
   useLayoutEffect(() => {
