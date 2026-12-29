@@ -1,3 +1,4 @@
+import {viewGeneration} from '../../shared/memoryBudget'
 import * as tauriCore from '@tauri-apps/api/core'
 
 export type DrawingBudgetHostRequest = {
@@ -207,7 +208,7 @@ export function createDrawingBudgetHostTransport(): DrawingBudgetHostTransport |
   const available = typeof tauriCore.isTauri === 'function' && tauriCore.isTauri()
   if (!available) return undefined
   if (!defaultHostTransport) {
-    defaultHostTransport = request => tauriCore.invoke<DrawingBudgetHostReply>(DRAWING_BUDGET_COMMAND, {...request})
+    defaultHostTransport = request => tauriCore.invoke<DrawingBudgetHostReply>(DRAWING_BUDGET_COMMAND, {...request, session: viewGeneration ? `${viewGeneration}:${request.session}` : request.session})
   }
   return defaultHostTransport
 }

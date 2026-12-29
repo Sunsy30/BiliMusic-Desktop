@@ -1,3 +1,4 @@
+import {artworkQueue} from '../../shared/artworkQueue'
 import {invoke, isTauri} from '@tauri-apps/api/core'
 import {emit, listen} from '@tauri-apps/api/event'
 import {create} from 'zustand'
@@ -711,6 +712,7 @@ export function installExtensionHost() {
     if (Math.floor(current.progressSeconds) !== Math.floor(previous.progressSeconds)) pluginEvent('player.positionChanged', () => ({positionMs: Math.round(current.progressSeconds * 1000), durationMs: Math.round(current.durationSeconds * 1000)}))
   })
   const purgePages = () => {
+    artworkQueue.trim()
     void invoke('extension_page_acceleration', {purge: true}).catch(() => undefined)
   }
   window.addEventListener('memorypressure', purgePages)

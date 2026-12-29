@@ -386,3 +386,69 @@ test('development timeline console observes memory peaks while production instal
   assert.equal(window.__bilimusicTimeline, undefined)
   prodStop()
 })
+
+test('pressure only reclaims unreferenced artwork and does not refill it', async () => {
+  const before = used('decoded')
+  const disposed = []
+  const queue = module.createArtworkQueue(async id => ({url: id, cost: MIB, dispose: () => disposed.push(id)}))
+  const controller = new AbortController()
+  const releases = new Map()
+  for (const id of ['visible', 'idle']) {
+    queue.subscribe(artworkSource(controller, id), {
+      visible: true,
+      accept(url, release) {
+        releases.set(url, release)
+      },
+      failure() {
+        assert.fail('unexpected decode failure')
+      }
+    })
+  }
+  await settle(() => releases.size === 2)
+  releases.get('idle')()
+  queue.trim()
+  queue.trim()
+  assert.deepEqual(disposed, ['idle'])
+  assert.equal(used('decoded'), before + MIB)
+  assert.equal(queue.stats().active, 0)
+  controller.abort()
+  releases.get('visible')()
+  assert.equal(used('decoded'), before)
+})
+
+test('presentation views do not multiply the standard page and resource pools', async () => {
+  globalThis.__BM_VIEW_GENERATION__ = '42'
+  try {
+    const isolated = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}#aux`)
+    assert.equal(isolated.memoryAvailable('page'), 0)
+    assert.equal(isolated.memoryAvailable('decoded'), 0)
+    assert.equal(isolated.memoryAvailable('draw'), 32 * MIB)
+  } finally {
+    delete globalThis.__BM_VIEW_GENERATION__
+  }
+})
+
+test('shared host forwards pressure and page exit exactly once and detaches both handlers', async () => {
+  const {installTestHost} = await import('./fixtures/plugin-request-host.mjs')
+  const commands = []
+  const previous = globalThis.window
+  const stop = await installTestHost(null, {
+    listeners: new Map(),
+    async invoke(name, args) {
+      if (name === 'extension_active') return []
+      if (name === 'extension_page_acceleration') commands.push(args.purge)
+    }
+  })
+  const target = globalThis.window
+  const pressure = () => {
+    for (const type of ['memorypressure', 'pagehide']) target.dispatchEvent(new Event(type))
+  }
+  try {
+    pressure()
+  } finally {
+    stop()
+    globalThis.window = previous
+  }
+  pressure()
+  assert.deepEqual(commands, [true, true])
+})

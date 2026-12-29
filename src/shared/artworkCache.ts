@@ -110,5 +110,10 @@ export function createArtworkCache() {
       }
     }
   }
-  return {lookup, store, borrow, stats: () => ({bytes, peak, entries: images.size, idle: idle.size})}
+  const trim = () =>
+    evictIdle(
+      () => false,
+      () => true
+    )
+  return {lookup, store, borrow, trim, stats: () => ({bytes, peak, entries: images.size, idle: idle.size})}
 }

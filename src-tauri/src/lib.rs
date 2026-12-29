@@ -751,7 +751,10 @@ pub fn run() {
                 {
                     host.cancel_prompts();
                 }
-                interface::drawing_budget::release_window(window.label());
+                // Auxiliary teardown is bound to its native incarnation.
+                if window.label() == "main" {
+                    interface::drawing_budget::release_window(window.label());
+                }
             }
             #[cfg(desktop)]
             if window.label() == "main"

@@ -386,7 +386,7 @@ fn perform(app: &AppHandle, action: Action) -> tauri::Result<()> {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn create_panel(app: &AppHandle) -> tauri::Result<()> {
     use tauri::{WebviewUrl, WebviewWindowBuilder, WindowEvent};
-    let window =
+    let window = crate::interface::drawing_budget::build_auxiliary(
         WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?window=tray".into()))
             .title("BiliMusic")
             .decorations(false)
@@ -398,8 +398,8 @@ fn create_panel(app: &AppHandle) -> tauri::Result<()> {
             .shadow(true)
             .visible(false)
             .focused(false)
-            .inner_size(PANEL_SIZE.0, PANEL_SIZE.1)
-            .build()?;
+            .inner_size(PANEL_SIZE.0, PANEL_SIZE.1),
+    )?;
     #[cfg(target_os = "macos")]
     crate::window_lifecycle::set_corner_radius(&window, Some(14.))?;
     let handle = window.clone();

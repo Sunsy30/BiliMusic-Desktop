@@ -47,6 +47,7 @@ pub(crate) struct DrawingBudget {
     limit_bytes: u64,
     total_bytes: u64,
     peak_bytes: u64,
+    generations: BTreeMap<String, u64>,
     windows: BTreeMap<String, WindowLease>,
     retired_sessions: HashSet<String>,
     retired_order: VecDeque<String>,
@@ -58,6 +59,7 @@ impl DrawingBudget {
             limit_bytes,
             total_bytes: 0,
             peak_bytes: 0,
+            generations: BTreeMap::new(),
             windows: BTreeMap::new(),
             retired_sessions: HashSet::new(),
             retired_order: VecDeque::new(),
@@ -133,9 +135,24 @@ impl DrawingBudget {
     }
 
     pub(crate) fn release_all_windows(&mut self) {
+        self.generations.clear();
         let labels: Vec<String> = self.windows.keys().cloned().collect();
         for label in labels {
             self.retire_window(&label);
+        }
+    }
+
+    #[cfg(desktop)]
+    fn attach(&mut self, label: &str, generation: u64) {
+        self.retire_window(label);
+        self.generations.insert(label.to_owned(), generation);
+    }
+
+    #[cfg(desktop)]
+    fn detach(&mut self, label: &str, generation: u64) {
+        if self.generations.get(label) == Some(&generation) {
+            self.generations.remove(label);
+            self.retire_window(label);
         }
     }
 
@@ -147,6 +164,16 @@ impl DrawingBudget {
         bytes: u64,
     ) -> DrawingBudgetReply {
         if label.is_empty() || session.is_empty() {
+            return self.reply(0, 0, false, false, true);
+        }
+        if let Some(generation) = self.generations.get(label) {
+            if !session
+                .split_once(':')
+                .is_some_and(|(id, _)| id.parse::<u64>().ok() == Some(*generation))
+            {
+                return self.reply(0, 0, false, false, true);
+            }
+        } else if session.contains(':') {
             return self.reply(0, 0, false, false, true);
         }
         if self.retired_sessions.contains(session) {
@@ -207,6 +234,30 @@ fn budget_guard() -> MutexGuard<'static, DrawingBudget> {
     DRAWING_BUDGET
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+// Only the main view mounts the standard-page host and owns resource handles.
+// A presentation view gets no decoded/page pool of its own. Its drawing requests
+// share the existing application pool and carry a native window incarnation.
+#[cfg(desktop)]
+pub(crate) fn build_auxiliary(
+    builder: tauri::WebviewWindowBuilder<'_, tauri::Wry, tauri::AppHandle>,
+) -> tauri::Result<WebviewWindow> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+    let window = builder
+        .initialization_script(format!(
+            "Object.defineProperty(window,'__BM_VIEW_GENERATION__',{{value:'{generation}'}})"
+        ))
+        .build()?;
+    let label = window.label().to_owned();
+    budget_guard().attach(&label, generation);
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            budget_guard().detach(&label, generation);
+        }
+    });
+    Ok(window)
 }
 
 pub(crate) fn release_window(label: &str) {
@@ -470,6 +521,23 @@ mod tests {
         assert!(reopened.applied);
         assert_eq!(reopened.granted_bytes, 4 * MIB);
         assert_eq!(budget.total_bytes(), 4 * MIB);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn stale_window_cannot_charge_or_release_replacement() {
+        let mut b = DrawingBudget::new(64 * MIB);
+        b.attach("lyrics", 1);
+        assert!(b.lease("lyrics", "1:first", 1, 100).applied);
+        b.attach("lyrics", 2);
+        assert!(b.lease("lyrics", "2:next", 1, 200).applied);
+        b.detach("lyrics", 1);
+        assert!(b.lease("lyrics", "1:unseen", 1, 0).revoked);
+        assert!(b.lease("lyrics", "stale", 2, 0).revoked);
+        assert_eq!(b.total_bytes(), 200);
+        b.detach("lyrics", 2);
+        assert_eq!(b.total_bytes(), 0);
+        assert!(b.lease("lyrics", "2:late", 3, 200).revoked);
     }
 
     #[test]

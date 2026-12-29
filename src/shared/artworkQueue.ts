@@ -149,6 +149,6 @@ export function createArtworkQueue(decodeImage = decode) {
       job.controller.abort()
     }
   }
-  return {subscribe, reuse, has: (source: ArtworkSource) => !!cache.lookup(source), stats: () => ({active, waiting: [...jobs.values()].filter(x => !x.running).length, ...cache.stats(), hits, merged, aborted})}
+  return {subscribe, reuse, trim: cache.trim, has: (source: ArtworkSource) => !!cache.lookup(source), stats: () => ({active, waiting: [...jobs.values()].filter(x => !x.running).length, ...cache.stats(), hits, merged, aborted})}
 }
 export const artworkQueue = createArtworkQueue()

@@ -346,23 +346,24 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
         return Ok(());
     }
     state.ready.store(false, Ordering::Release);
-    let floating = WebviewWindowBuilder::new(
-        app,
-        LYRICS,
-        WebviewUrl::App("index.html?window=lyrics".into()),
+    let floating = crate::interface::drawing_budget::build_auxiliary(
+        WebviewWindowBuilder::new(
+            app,
+            LYRICS,
+            WebviewUrl::App("index.html?window=lyrics".into()),
+        )
+        .title("BiliMusic 悬浮歌词")
+        .inner_size(720.0, 176.0)
+        .min_inner_size(320.0, 176.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .focused(false)
+        .visible(false),
     )
-    .title("BiliMusic 悬浮歌词")
-    .inner_size(720.0, 176.0)
-    .min_inner_size(320.0, 176.0)
-    .decorations(false)
-    .transparent(true)
-    .shadow(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(true)
-    .focused(false)
-    .visible(false)
-    .build()
     .map_err(|e| e.to_string())?;
     let button = WebviewWindowBuilder::new(
         app,
@@ -385,7 +386,7 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
     // Keep the button independent so it can show above a mouse-ignoring window.
     #[cfg(not(target_os = "macos"))]
     let button = button.parent(&floating).map_err(|e| e.to_string())?;
-    let button = button.build();
+    let button = crate::interface::drawing_budget::build_auxiliary(button);
     if let Err(error) = button {
         let _ = floating.close();
         return Err(error.to_string());
@@ -631,23 +632,24 @@ pub(crate) fn create_plugin_lyrics_window(
 ) -> Result<(WebviewWindow, PluginWindowGeometry), String> {
     let width = width.clamp(240, 1600);
     let height = height.clamp(120, 900);
-    let window = WebviewWindowBuilder::new(
-        app,
-        label,
-        WebviewUrl::App("index.html?window=plugin-lyrics".into()),
+    let window = crate::interface::drawing_budget::build_auxiliary(
+        WebviewWindowBuilder::new(
+            app,
+            label,
+            WebviewUrl::App("index.html?window=plugin-lyrics".into()),
+        )
+        .title("BiliMusic 插件歌词")
+        .inner_size(f64::from(width), f64::from(height))
+        .min_inner_size(240.0, 120.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(always_on_top)
+        .skip_taskbar(true)
+        .resizable(!click_through)
+        .focused(false)
+        .visible(false),
     )
-    .title("BiliMusic 插件歌词")
-    .inner_size(f64::from(width), f64::from(height))
-    .min_inner_size(240.0, 120.0)
-    .decorations(false)
-    .transparent(true)
-    .shadow(false)
-    .always_on_top(always_on_top)
-    .skip_taskbar(true)
-    .resizable(!click_through)
-    .focused(false)
-    .visible(false)
-    .build()
     .map_err(|error| error.to_string())?;
     let geometry = match position {
         Some((x, y)) => match apply_plugin_window_geometry(
