@@ -19,17 +19,17 @@ export async function prepareDownloadSelection(tracks: readonly Track[], scope?:
   for (const track of tracks) {
     if (!active()) return
     if (track.source.provider !== 'bilibili' || trackHidden(track, scope ?? videoScope(track.source.bvid), rules())) continue
-    if (track.resolveParts || track.source.cid <= 0) {
-      try {
-        const detail = await getVideoParts(track.source.bvid)
-        const parts = detail.parts.filter(part => part.cid > 0)
-        if (parts.length) expanded.push(...parts.map(part => toTrack(detail, part)))
-        else failed++
-      } catch {
-        failed++
-      }
-    } else {
+    if (!track.resolveParts && track.source.cid > 0) {
       expanded.push(track)
+      continue
+    }
+    try {
+      const detail = await getVideoParts(track.source.bvid)
+      const parts = detail.parts.filter(part => part.cid > 0)
+      if (parts.length) expanded.push(...parts.map(part => toTrack(detail, part)))
+      else failed++
+    } catch {
+      failed++
     }
   }
   if (active()) return {tracks: downloadableSelection(expanded, rules(), scope), failed}

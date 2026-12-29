@@ -289,24 +289,28 @@ export async function getStoredLyrics(trackId: string, offlineOnly = globalThis.
   if (stored?.provider === 'bilibili') return null
   if (!stored && isLocalTrackId(trackId)) return readLocalMusicLyrics(trackId)
   if (!offlineOnly && stored && !stored.rawText && stored.provider !== 'local') {
-    try {
-      const candidate = await restoreSelectedLyrics(stored, epoch)
-      if (epoch !== accountEpoch()) return null
-      const lines = candidate ? candidateLines(candidate) : []
-      if (candidate && lines.length && stored.writeToken && stored.accountSession) {
-        const completed = await invoke<StoredLyrics | null>('lyrics_complete_selected', {trackId, expected: stored, rawText: candidate.syncedLyrics || candidate.plainLyrics || '', parsedJson: JSON.stringify(lines)})
-        if (epoch !== accountEpoch()) return null
-        if (completed?.rawText) window.dispatchEvent(new CustomEvent('bilimusic-lyrics-updated', {detail: completed}))
-        return completed
-      }
-    } catch {
-      /* Re-read the selection below: it may have changed during the failed request. */
-    }
-    if (epoch !== accountEpoch()) return null
-    const current = await invoke<StoredLyrics | null>('lyrics_get', {trackId})
-    return epoch === accountEpoch() ? current : null
+    return completeStoredLyrics(stored, trackId, epoch)
   }
   return epoch === accountEpoch() ? stored : null
+}
+
+async function completeStoredLyrics(stored: StoredLyrics, trackId: string, epoch: number) {
+  try {
+    const candidate = await restoreSelectedLyrics(stored, epoch)
+    if (epoch !== accountEpoch()) return null
+    const lines = candidate ? candidateLines(candidate) : []
+    if (candidate && lines.length && stored.writeToken && stored.accountSession) {
+      const completed = await invoke<StoredLyrics | null>('lyrics_complete_selected', {trackId, expected: stored, rawText: candidate.syncedLyrics || candidate.plainLyrics || '', parsedJson: JSON.stringify(lines)})
+      if (epoch !== accountEpoch()) return null
+      if (completed?.rawText) window.dispatchEvent(new CustomEvent('bilimusic-lyrics-updated', {detail: completed}))
+      return completed
+    }
+  } catch {
+    /* Re-read the selection below: it may have changed during the failed request. */
+  }
+  if (epoch !== accountEpoch()) return null
+  const current = await invoke<StoredLyrics | null>('lyrics_get', {trackId})
+  return epoch === accountEpoch() ? current : null
 }
 
 export async function saveStoredLyrics(trackId: string, candidate: LyricCandidate, lines: LyricLine[], manual: boolean): Promise<StoredLyrics> {
@@ -511,7 +515,9 @@ function assertLocalBackupAccount(epoch: number) {
 
 async function localBackupPlatform() {
   const {isAndroid, isIOS, isOHOS} = await import('./platform')
-  return isAndroid ? 'android-player' : isIOS ? 'ios-player' : isOHOS ? 'ohos-player' : undefined
+  if (isAndroid) return 'android-player'
+  if (isIOS) return 'ios-player'
+  return isOHOS ? 'ohos-player' : undefined
 }
 
 async function pickBackupDirectory(title: string) {
