@@ -5,7 +5,7 @@ struct AutomaticResumePolicy: Codable {
     let thresholdSeconds: Double
     let collection: Bool
     let durationSeconds: Double
-    var introSeconds: Double? = nil
+    var introSeconds: Double?
 }
 
 enum ResumePositionError: LocalizedError {
