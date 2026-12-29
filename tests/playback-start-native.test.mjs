@@ -31,11 +31,11 @@ test('Harmony native start policy executes the shared duration and checkpoint ca
 test('iOS native start policy compiles and executes the same shared cases', {skip: process.platform !== 'darwin'}, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'bilimusic-playback-start-'))
   try {
-    const policy = row => `AutomaticResumePolicy(enabled:${row.threshold !== null},thresholdSeconds:${row.threshold ?? 0},collection:${!!row.collection},durationSeconds:${row.listed})`
-    const cases = rows.map(row => `precondition(try! playbackStartPosition(${row.position},duration:${row.duration},policy:${row.explicit ? 'nil' : policy(row)}) == ${row.expected}, ${JSON.stringify(row.name)})`).join('\n')
+    const decoded = row => `try! JSONDecoder().decode(AutomaticResumePolicy.self, from: Data(#"${JSON.stringify(policy(row))}"#.utf8))`
+    const cases = [...rows, ...introRows].map(row => `precondition(try! playbackStartPosition(${row.position},duration:${row.duration},policy:${row.explicit ? 'nil' : decoded(row)}) == ${row.expected}, ${JSON.stringify(row.name)})`).join('\n')
     await writeFile(
       join(folder, 'main.swift'),
-      cases +
+      'import Foundation\n' + cases +
         '\nprecondition(try! playbackStartPosition(.nan,duration:120,policy:nil)==0)\ndo { _ = try playbackStartPosition(85,duration:0,policy:AutomaticResumePolicy(enabled:true,thresholdSeconds:600,collection:false,durationSeconds:0)); preconditionFailure("missing duration must preserve checkpoint") } catch ResumePositionError.missingDuration {}\nprint("native resume cases passed")\n'
     )
     const dev = '/Applications/Xcode.app/Contents/Developer'

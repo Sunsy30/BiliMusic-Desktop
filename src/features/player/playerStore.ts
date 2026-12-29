@@ -920,7 +920,10 @@ async function continueListPlayback(selected: Track, built: BuiltListPlayback, k
   }
   switchCollectionContext(source?.collectionRef)
   if (built.startAt !== undefined && loadedTrackId === selected.id) {
-    if (built.startAt === 0 || oldSource?.collectionRef !== source?.collectionRef) usePlayerStore.getState().seek(built.startAt)
+    if (built.startAt === 0 || oldSource?.collectionRef !== source?.collectionRef) {
+      const state = usePlayerStore.getState()
+      state.seek(applyIntroBound(built.startAt, selected.id, state.durationSeconds || selected.durationSeconds, built.startAt === 0))
+    }
   }
   if (status === 'paused') await ensurePlaying(built.startAt === undefined)
   if (selected.resolveParts) void prepareSeasonQueueEntry(selected).catch(() => undefined)

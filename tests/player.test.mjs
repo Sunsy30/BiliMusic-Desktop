@@ -7,7 +7,7 @@ import {entries, scenarios} from './fixtures/ui-plugin/content.mjs'
 const output = await build({
   stdin: {
     contents:
-      "export * from './src/features/player/playerStore'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
+      "export * from './src/features/player/playerStore'; export {saveTrackTrim,saveSelectedTrims,setTrackTrimScope} from './src/services/trackTrim'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
     resolveDir: process.cwd()
   },
   bundle: true,
@@ -125,6 +125,21 @@ const deferred = () => {
   })
   return {promise, resolve}
 }
+
+test('replaying a loaded list applies the intro again but allows manual seeks', async () => {
+  const {store, module, audio} = setup()
+  module.setTrackTrimScope('local')
+  const song = track('1')
+  module.saveTrackTrim(song.id, 42, 0)
+  const playAll = () => store.getState().playFromList([song], song.id, {kind: 'season', title: '合集'}, 0)
+  await playAll()
+  assert.equal(audio[0].currentTime, 42)
+  store.getState().seek(7)
+  assert.equal(audio[0].currentTime, 7)
+  audio[0].currentTime = 66
+  await playAll()
+  assert.equal(audio[0].currentTime, 42)
+})
 
 test('same-video occurrences have separate playback sessions, pause preserves the queue and clear cancels outstanding resolution', async () => {
   const {store, module, audio} = setup()
