@@ -419,6 +419,7 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
+ "webkit2gtk",
  "webview2-com",
  "windows",
  "winreg 0.55.0",

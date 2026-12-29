@@ -88,6 +88,7 @@ libc = "0.2"
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 gtk = "0.18"
+webkit2gtk = "2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-android-player = { path = "../native/android-player", version = "0.1.0" }
