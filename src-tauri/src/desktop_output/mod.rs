@@ -73,6 +73,26 @@ fn live(app: &AppHandle, scope: &str) -> bool {
     crate::interface::account::account_session(app.state()).is_ok_and(|s| s == scope)
 }
 impl Service {
+    fn consume_early_setting(&mut self, r: &Value) -> bool {
+        // Gain is bound to the track selected when the async lookup began.
+        // expectedSession alone may describe a newer playback by delivery.
+        if r["action"] == "loudness-gain"
+            && (r["id"] != self.track["id"]
+                || r["session"] != format!("{}:{}", self.engine, self.session))
+        {
+            return true;
+        }
+        if !self.track.is_null()
+            || !matches!(
+                r["action"].as_str(),
+                Some("loudness" | "analysis" | "loudness-gain")
+            )
+        {
+            return false;
+        }
+        self.output.configure(r, true);
+        true
+    }
     fn finish_swap(&mut self, app: &AppHandle, accepted: bool) {
         self.output.cancel();
         if let Some(Exchange { url, done, .. }) = self.swap.take() {
@@ -115,6 +135,72 @@ impl Service {
         .await?;
         Ok(rx)
     }
+    fn revoke_output(&mut self) {
+        self.output.stop();
+        self.pending = None;
+        self.paused = true;
+        self.queued_steps = 0;
+        self.sequence += 1;
+        self.state["status"] = json!("error");
+        self.state["advancing"] = json!(false);
+        self.state["error"] = json!("播放授权已过期");
+        self.state["sequence"] = json!(self.sequence);
+    }
+    fn pause_if_due(&mut self, time: i64, ended: bool) -> bool {
+        if !self.timer.due(time, ended) {
+            return false;
+        }
+        self.paused = true;
+        self.finished |= ended;
+        self.pending = None;
+        self.queued_steps = 0;
+        true
+    }
+    fn seek_to(&mut self, position: f64) {
+        self.pending = None;
+        self.queued_steps = 0;
+        self.finished = false;
+        self.warmed = false;
+        self.last_end = None;
+        if self.end.is_some_and(|end| position >= end) {
+            self.end = None
+        }
+        self.seek += 1;
+        self.upgrade = None;
+    }
+    // Replaying a completed occurrence is an explicit seek in its existing
+    // session. A wake or an implicit resume must never manufacture this edge.
+    fn resume_request(&mut self, explicit: bool) -> Option<Value> {
+        let ended = self.finished || self.state["ended"] == true;
+        if !explicit && (self.timer.expired || ended) {
+            return None;
+        }
+        self.paused = false;
+        self.timer.expired = false;
+        if self.pending.as_ref().is_some_and(|p| !p.warm) {
+            return None;
+        }
+        if ended {
+            let intro = self
+                .queue
+                .row(&self.track)
+                .and_then(|r| r["bounds"]["introSeconds"].as_f64())
+                .unwrap_or(0.);
+            let start = if intro > 0.
+                && self.end.is_none_or(|e| intro < e)
+                && self.state["duration"]
+                    .as_f64()
+                    .is_none_or(|d| d <= 0. || intro < d)
+            {
+                intro
+            } else {
+                0.
+            };
+            self.seek_to(start);
+            return Some(json!({"action":"seek","value":start}));
+        }
+        Some(json!({"action":if explicit{"resume-user"}else{"resume"}}))
+    }
     fn may_output(&self, action: &str) -> bool {
         !self.paused
             && action != "pause"
@@ -145,23 +231,12 @@ impl Service {
             || !proxy.owns_audio_route(&self.url).await
             || !live(app, &self.account)
         {
-            self.output.stop();
-            self.pending = None;
+            self.revoke_output();
             self.finish_swap(app, false);
-            self.paused = true;
-            self.queued_steps = 0;
-            self.sequence += 1;
-            self.state["status"] = json!("error");
-            self.state["advancing"] = json!(false);
-            self.state["error"] = json!("播放授权已过期");
-            self.state["sequence"] = json!(self.sequence);
             let _ = app.emit_to("main", "desktop-audio-state", &self.state);
             return Err("播放授权已过期".into());
         }
-        if self.timer.due(owner::now(), false) {
-            self.paused = true;
-            self.pending = None;
-        }
+        self.pause_if_due(owner::now(), false);
         let playing = self.may_output(request["action"].as_str().unwrap_or_default());
         let mut value = self
             .output
@@ -264,10 +339,7 @@ async fn watch(app: AppHandle, mut session: String) {
             let _ = service.stop(&app).await;
             return;
         }
-        if service.timer.due(owner::now(), false) {
-            service.paused = true;
-            service.pending = None;
-            service.queued_steps = 0;
+        if service.pause_if_due(owner::now(), false) {
             let _ = service.update(&app, &json!({"action":"pause"})).await;
             continue;
         }
@@ -316,10 +388,7 @@ async fn watch(app: AppHandle, mut session: String) {
             || service
                 .end
                 .is_some_and(|e| pos >= e && service.state["advancing"] == true);
-        if service.timer.due(owner::now(), ended) {
-            service.paused = true;
-            service.finished = ended;
-            service.pending = None;
+        if service.pause_if_due(owner::now(), ended) {
             let _ = service.update(&app, &json!({"action":"pause"})).await;
             continue;
         }
@@ -368,6 +437,9 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     let action = request["action"].as_str().ok_or("无效播放操作")?;
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
+    }
+    if s.consume_early_setting(&request) {
+        return Ok(Value::Null);
     }
     if !accept_command(&s.session, &request) {
         return Err("播放已切换".into());
@@ -434,11 +506,16 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             s.queued_steps = 0;
         }
         "resume" | "resume-user" => {
-            s.paused = false;
-            s.timer.expired = false;
-            if s.pending.as_ref().is_some_and(|p| !p.warm) {
+            if s.track.is_null() {
                 return Ok(Value::Null);
             }
+            let Some(next) = s.resume_request(action == "resume-user") else {
+                return Ok(Value::Null);
+            };
+            if next["action"] == "seek" {
+                s.finish_swap(&app, false)
+            }
+            return s.update(&app, &next).await;
         }
         "volume" => s.volume = request["value"].clone(),
         "collection" => s.collection = request["collectionRef"].clone(),
@@ -495,18 +572,8 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         }
         "rate" => s.finish_swap(&app, false),
         "seek" => {
-            s.pending = None;
-            s.queued_steps = 0;
-            s.finished = false;
-            s.warmed = false;
-            if s.end
-                .is_some_and(|e| request["value"].as_f64().unwrap_or(0.) >= e)
-            {
-                s.end = None
-            }
-            s.seek += 1;
+            s.seek_to(request["value"].as_f64().unwrap_or_default());
             s.finish_swap(&app, false);
-            s.upgrade = None;
         }
         "upgrade" | "target" => return Err("无效音频操作".into()),
         _ => {}
@@ -515,4 +582,38 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         return Ok(Value::Null);
     }
     s.update(&app, &request).await
+}
+
+#[test]
+fn replay_after_tail_rebuilds_clock_without_another_handoff() {
+    for (timer, eof) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut s = Service {
+            confirmed: true,
+            session: "play".into(),
+            track: json!({"id":"a"}),
+            state: json!({"ended":eof,"position":57,"duration":60}),
+            end: Some(57.),
+            ..Default::default()
+        };
+        s.queue
+            .rows
+            .push(json!({"id":"a","bounds":{"introSeconds":3}}));
+        if timer {
+            s.timer.set("sleepAfterTrack", 0.);
+            assert!(s.pause_if_due(100, true));
+        } else {
+            s.finished = true;
+            s.paused = true;
+        }
+        assert!(s.resume_request(false).is_none());
+        assert!(!s.may_output("sample"));
+        let request = s.resume_request(true).unwrap();
+        assert_eq!(request, json!({"action":"seek","value":3.0}));
+        assert_eq!(s.seek, 1);
+        assert!(s.may_output("seek") && s.confirmed && s.session == "play");
+        assert_eq!(s.meter.seconds, 0.);
+        s.state = json!({"ended":false,"position":3.});
+        assert_eq!(s.resume_request(true).unwrap()["action"], "resume-user");
+        assert_eq!(s.seek, 1);
+    }
 }
