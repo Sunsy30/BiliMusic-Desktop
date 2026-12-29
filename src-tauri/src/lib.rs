@@ -849,6 +849,7 @@ pub fn run() {
                         && let Err(message) = testbed::mark_ready()
                     {
                         eprintln!("BiliMusic testbed: ready record failed: {message}");
+                        #[cfg(target_os = "windows")]
                         testbed::request_exit(4);
                         app.exit(4);
                     }
