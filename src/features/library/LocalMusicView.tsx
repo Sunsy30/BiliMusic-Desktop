@@ -8,13 +8,14 @@ import {isMobile} from '../../services/platform'
 import {accountQueryKey} from '../../services/queryKeys'
 import {commandErrorMessage} from '../../services/userErrors'
 import {Artwork} from '../../shared/Artwork'
-import {Check, ChevronDown, FileAudio, FolderOpen, FolderInput, ListChecks, ListMusic, ListPlus, MoreHorizontal, Play, Plus, Square, SquareCheck, Trash2, X} from '../../shared/icons'
+import {Check, ChevronDown, FileAudio, FolderOpen, FolderInput, ListChecks, ListMusic, ListPlus, MoreHorizontal, Play, Plus, Square, SquareCheck, SkipForward, Trash2, X} from '../../shared/icons'
 import {ListSearch, matchesListSearch} from '../../shared/ListSearch'
 import {playbackClick} from '../../shared/playbackClick'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {StickyListToolbar} from '../../shared/StickyListToolbar'
 import {formatTrackDuration} from '../../shared/time'
 import {WindowedRows} from '../../shared/WindowedRows'
+import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {logicalPlaybackIdentity, playbackIntent, usePlayerStore} from '../player/playerStore'
 import {importMusic, openLocal, useLocalMusic, useLocalSummary} from './localMusicState'
 import './local-music.css'
@@ -136,6 +137,7 @@ function Songs({playlist, large, active, fill}: SongProps) {
     [active, filter]
   )
   const [preview, setPreview] = useState<Track[]>([])
+  const [trim, setTrim] = useState<Track[]>()
   const [selection, select] = useState<Set<string> | null>(null)
   const current = usePlayerStore(s => s.current?.id)
   const revision = useLocalMusic(s => s.revision)
@@ -182,6 +184,7 @@ function Songs({playlist, large, active, fill}: SongProps) {
     )
   return (
     <>
+      {trim && <TrackTrimDialog tracks={trim} onClose={() => setTrim(undefined)} />}
       <StickyListToolbar sticky={!fill} className="local-tools">
         {selection ? (
           <div className="local-batch">
@@ -192,6 +195,10 @@ function Songs({playlist, large, active, fill}: SongProps) {
             <button className="ui-btn ui-btn-ghost" data-focus="local-to-list" disabled={!selection.size} aria-label="加入本地歌单" onClick={() => openLocal({kind: 'add', ids: [...selection]})}>
               <ListPlus />
               <span>加入</span>
+            </button>
+            <button className="ui-btn ui-btn-ghost" data-focus="local-batch-trim" disabled={!selection.size} aria-label="跳过片头片尾" title="跳过片头片尾" onClick={() => setTrim(tracks.filter(track => selection.has(track.id)))}>
+              <SkipForward />
+              <span>片头尾</span>
             </button>
             <button className="ui-btn ui-btn-ghost" data-focus="local-batch-remove" disabled={!selection.size} aria-label="移除所选歌曲" onClick={() => openLocal({kind: 'remove', playlist, ids: [...selection]})}>
               <Trash2 />

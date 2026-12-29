@@ -7,7 +7,7 @@ import {entries, scenarios} from './fixtures/ui-plugin/content.mjs'
 const output = await build({
   stdin: {
     contents:
-      "export * from './src/features/player/playerStore'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
+      "export * from './src/features/player/playerStore'; export {saveTrackTrim,saveSelectedTrims,setTrackTrimScope} from './src/services/trackTrim'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
     resolveDir: process.cwd()
   },
   bundle: true,
@@ -1872,6 +1872,38 @@ test('missing local audio stops with an actionable error without skipping or ret
     assert.match(store.getState().error.message, /重新导入/)
     assert.equal(store.getState().queue[0].id, id)
   }
+})
+
+test('local playback applies batch intro and outro bounds and allows an individual override', async () => {
+  const tracks = [1, 2].map(n => {
+    const id = 'local:music:00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+    return {...track(String(n)), id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+  })
+  const {store, module, audio} = setup()
+  module.setTrackTrimScope('local')
+  assert.equal(
+    module.saveSelectedTrims(
+      tracks.map(t => t.id),
+      12,
+      10,
+      0,
+      'local'
+    ),
+    undefined
+  )
+  module.saveTrackTrim(tracks[1].id, 7, 5)
+  globalThis.testApi.plan = async () => ({url: 'http://127.0.0.1:1234/music', source: 'local-download'})
+  await store.getState().playFromList(tracks, tracks[0].id)
+  assert.equal(audio[0].currentTime, 12)
+  audio[0].currentTime = 109
+  audio[0].callbacks.timeupdate()
+  assert.equal(store.getState().current.id, tracks[0].id)
+  audio[0].currentTime = 110
+  audio[0].callbacks.timeupdate()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.getState().current.id, tracks[1].id)
+  assert.equal(audio[0].currentTime, 7)
+  audio[0].pause()
 })
 
 test('local library rows restore, skip offline and keep the original queue without requesting video quality or syncing positions', async () => {

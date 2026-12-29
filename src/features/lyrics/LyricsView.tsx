@@ -1284,15 +1284,13 @@ export function LyricsView({
                 onOpenSleepTimer()
               }}
             />
-            {!local && (
-              <TrackTrimEntry
-                track={current}
-                onOpen={() => {
-                  close()
-                  setTrimOpen(true)
-                }}
-              />
-            )}
+            <TrackTrimEntry
+              track={current}
+              onOpen={() => {
+                close()
+                setTrimOpen(true)
+              }}
+            />
             {bvid && (
               <SubtitleModeSetting
                 mode={subtitles.mode}
@@ -1891,7 +1889,7 @@ export function LyricsView({
           onClose={() => setChapterEditor(undefined)}
         />
       )}
-      {open && !local && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
+      {open && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
       {open && chooserOpen && <TrackLyricsDialog key={current.id} track={current} stored={stored} onClose={() => setChooserOpen(false)} onSaved={subtitles.clearOverride} />}
       {open && rateOpen && <MobilePlaybackRate onClose={() => setRateOpen(false)} />}
       {open && seasonOpen && season && <SeasonBrowser locateCurrent summary={season} onClose={() => setSeasonOpen(false)} />}

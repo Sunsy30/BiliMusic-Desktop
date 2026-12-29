@@ -708,15 +708,15 @@ export function LargePlayer({
               <>
                 <CaptionSetting inSettings />
                 <CaptionLanguageSetting />
-                <TrackTrimEntry
-                  track={current}
-                  onOpen={() => {
-                    setSettings(false)
-                    setTrimOpen(true)
-                  }}
-                />
               </>
             )}
+            <TrackTrimEntry
+              track={current}
+              onOpen={() => {
+                setSettings(false)
+                setTrimOpen(true)
+              }}
+            />
             <button
               onClick={() => {
                 setSettings(false)
@@ -730,7 +730,7 @@ export function LargePlayer({
         </LargeDialog>
       )}
       {compositionOpen && <CompositionEditorDialog large initialTarget={largeSurface?.target ?? 'layout:large-screen'} onClose={() => setCompositionOpen(false)} />}
-      {current && !local && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
+      {current && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
     </div>
   )
 }

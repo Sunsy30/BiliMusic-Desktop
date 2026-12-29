@@ -87,6 +87,10 @@
 
   white-space: nowrap;
 }
+.local-music .local-batch > small {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
 .local-music .local-batch {
   flex-wrap: wrap;
 }
@@ -276,4 +280,10 @@
   .local-music .local-heading > .ui-btn:nth-last-child(2) {
     margin-left: auto;
   }
+}
+
+@media (max-width: 480px) {
+  .local-music:not([data-large]) .local-batch {width:100%;justify-content:space-between;}
+  .local-music .local-batch .ui-btn > span {display:none;}
+  .local-music .local-batch > button > svg:first-child:not(:only-child) {margin-right:0;}
 }
