@@ -95,7 +95,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
   }
   const offline = useOfflinePlayback()
   const keyword = search.trim().toLowerCase()
-  const directories = useDownloadDirectories(records, mode, active, Boolean(keyword && mode === 'all'), Boolean(selectedId && showAll))
+  const directories = useDownloadDirectories(records, mode, active, keyword, selectedId, Boolean(selectedId && showAll))
   const groups = mode === 'collections' ? directories.collectionGroups : directories.playlistGroups
   const group = groups.find(item => item.id === selectedId)
   const atDirectory = mode !== 'all' && !group
@@ -334,7 +334,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
       {group && (
         <div className="download-directory-meta">
           <small>{downloadCount(group)}</small>
-          {group.tracks && (
+          {(group.tracks || group.total !== undefined) && (
             <div className="downloads-switch" role="group" aria-label="目录显示范围">
               <button className="ui-btn ui-btn-ghost" type="button" data-theme-part="button" data-theme-variant="toolbar" aria-pressed={!showAll} disabled={removal.selecting} onClick={() => setShowAll(false)}>
                 仅看已下载

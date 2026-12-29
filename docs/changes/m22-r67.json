@@ -1,0 +1,9 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "按能力试验 Windows 隐藏窗口内存目标。",
+  "detail": "保留既有懒建。仅实验开关启用时，关至托盘后同步控制器可见性，按接口能力附加 LOW，恢复时先复位 NORMAL。过期转换不执行。"
+}
