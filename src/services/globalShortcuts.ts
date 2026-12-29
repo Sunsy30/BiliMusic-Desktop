@@ -1,5 +1,6 @@
 import {invoke, type InvokeArgs} from '@tauri-apps/api/core'
-import {listen, type UnlistenFn} from '@tauri-apps/api/event'
+import {type UnlistenFn} from '@tauri-apps/api/event'
+import {listen} from '../shared/documentEvents'
 import {create} from 'zustand'
 import {globalShortcutBinding, shortcutActions, type ShortcutAction, type ShortcutBindings} from '../domain/shortcuts'
 import {inDesktopShell} from './desktopApi'

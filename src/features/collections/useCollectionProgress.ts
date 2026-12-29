@@ -1,4 +1,4 @@
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {useQuery} from '@tanstack/react-query'
 import {useEffect, useRef} from 'react'
 import {readCollectionProgress, type CollectionProgress} from '../../services/collections'

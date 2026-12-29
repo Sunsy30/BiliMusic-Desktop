@@ -1,6 +1,6 @@
 import {playingChapter, subscribePlayingChapter} from '../chapters/playingChapter'
 import {invoke} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {lyricDisplayText} from '../../domain/lyricDisplay'
 import {storedLyricLines, systemLrc, lyricAt} from '../../domain/lyricTimeline'
 import {parseLrc} from '../../domain/lrc'

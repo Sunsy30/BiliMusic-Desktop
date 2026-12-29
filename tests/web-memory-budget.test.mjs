@@ -4,7 +4,7 @@ import {build} from 'esbuild'
 
 const stubs = {
   '@tauri-apps/api/core': `export const isTauri = () => false; export const invoke = (command, args) => globalThis.__webMemory.invoke(command, args)`,
-  '@tauri-apps/api/event': `export const listen = async () => () => {}; export const emitTo = async () => undefined`,
+  '@tauri-apps/api/event': `export const listen = async () => () => globalThis.__webMemory.stopped++; export const emitTo = async () => undefined`,
   '@tauri-apps/plugin-dialog': `export const ask = async () => false`,
   './embeddedView': `export const beginEmbeddedView = () => () => true; export const forgetEmbeddedView = () => {}; export const useEmbeddedExtensionView = {getState: () => ({current: undefined})}`
 }
@@ -13,6 +13,7 @@ const {outputFiles} = await build({
   stdin: {
     contents: `
       export * from './src/shared/memoryBudget'
+      export {listen as listenDocument} from './src/shared/documentEvents'
       export {createArtworkQueue} from './src/shared/artworkQueue'
       export {PluginSession} from './src/features/plugins/context'
       export {StandardTree} from './src/features/plugins/standardTree'
@@ -451,4 +452,17 @@ test('shared host forwards pressure and page exit exactly once and detaches both
   }
   pressure()
   assert.deepEqual(commands, [true, true])
+})
+
+test('document exit detaches active and pending subscriptions once, preserving the page cache', async () => {
+  globalThis.__webMemory.stopped = 0
+  const first = await module.listenDocument('test', () => {})
+  window.dispatchEvent(Object.assign(new Event('pagehide'), {persisted: true}))
+  assert.equal(globalThis.__webMemory.stopped, 0)
+  const pending = module.listenDocument('test', () => {})
+  window.dispatchEvent(new Event('pagehide'))
+  const second = await pending
+  first()
+  second()
+  assert.equal(globalThis.__webMemory.stopped, 2)
 })

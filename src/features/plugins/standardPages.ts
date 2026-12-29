@@ -1,5 +1,5 @@
 import {invoke} from '@tauri-apps/api/core'
-import {listen as listenEvent} from '@tauri-apps/api/event'
+import {listen as listenEvent} from '../../shared/documentEvents'
 import {create} from 'zustand'
 import type {StandardAction} from '../../../packages/plugin-ui/index.mjs'
 import {PROTOCOL_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
