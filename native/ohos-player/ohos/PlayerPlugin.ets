@@ -151,7 +151,7 @@ export class PlayerPlugin {
     this.accountListening(true);
     this.sessionId = util.generateRandomUUID(true);
     this.beginDiagnostic();
-    this.lyricId = '';
+    this.lyricVersion += 1; this.lyricId = '';
     const previous=this.player; this.player=null; this.pendingSeek=-1;
     const request = this.nativeRequest;
     this.awaitingHandoff=true;
@@ -301,6 +301,10 @@ export class PlayerPlugin {
   private seekRevision: number = 0;
   private pendingSeek: number = -1;
   private currentMetadata: avSession.AVMetadata | null = null;
+  private metadataPending: boolean = false;
+  private metadataRunning: boolean = false;
+  private lyricVersion: number = 0;
+  private visible: boolean = true;
   private metadataTasks: Promise<void> = Promise.resolve();
   private sessionPositionPending: boolean = false;
   private sessionPositionInFlight: boolean = false;
@@ -733,6 +737,7 @@ export class PlayerPlugin {
       if (fromBackground) return;
       throw new Error('歌词内容过大');
     }
+    this.lyricVersion += 1;
     this.lyricId = args.id ?? ''; this.lyricText = lrc.replace(/[♪♫♬♩🎵🎶]/g,'');
     this.lyricLines = (args.lines ?? []).filter(line => Number.isFinite(line.timeMs) && typeof line.text === 'string');
     this.lyricBias = Number.isFinite(args.biasMs) ? args.biasMs ?? 0 : 0; this.lyricSubtitles = args.subtitles === true;
@@ -918,8 +923,35 @@ export class PlayerPlugin {
     this.metadataSignature = ''; this.metadataRetryAt = 0; this.coverRevision += 1;
   }
 
+  visibility(visible: boolean): void {
+    if (this.destroyed || this.visible === visible) return;
+    this.visible = visible;
+    if (visible) { this.emit(); void this.setMetadata(this.mediaRevision); }
+  }
+
+  pressure(level: number): void {
+    // Keep current artwork and the live lyric timeline. Only stale publication
+    // history can be dropped without affecting system controls.
+    if (level > 0 && !this.visible && !this.currentMetadata?.singleLyricText) this.currentMetadata = null;
+  }
+
   private setMetadata(revision: number): Promise<void> {
+    if (revision !== this.mediaRevision || this.destroyed) return this.metadataTasks;
+    this.metadataPending = true;
+    if (this.metadataRunning) return this.metadataTasks;
+    this.metadataRunning = true;
     this.metadataTasks = this.metadataTasks.catch(() => {}).then(async () => {
+      try {
+        while (this.metadataPending && !this.destroyed) {
+          this.metadataPending = false;
+          await this.publishMetadata(this.mediaRevision);
+        }
+      } finally { this.metadataRunning = false; }
+    });
+    return this.metadataTasks;
+  }
+
+  private async publishMetadata(revision: number): Promise<void> {
       if (revision !== this.mediaRevision || this.destroyed || !this.session || !this.id) return;
       // Build from live authoritative state when the queued task executes. A
       // lyric update queued before image decoding must never erase that image.
@@ -929,10 +961,10 @@ export class PlayerPlugin {
       const actualDuration = this.player?.duration ?? 0;
       const duration = actualDuration > 0 ? actualDuration : this.listedDuration;
       const lyric = this.lyricId === this.id ? this.lyricText : '';
-      const neighbors = this.queue.sessionNeighbors(this.id);
       const signature = JSON.stringify([revision, this.id, title, artist, this.album, duration, this.coverRevision,
-        lyric, currentLine, neighbors.previous, neighbors.next]);
+        this.lyricVersion, currentLine, this.queue.owner, this.queue.version, this.queue.expansionVersion]);
       if(signature === this.metadataSignature || Date.now() < this.metadataRetryAt) return;
+      const neighbors = this.queue.sessionNeighbors(this.id);
       const merged: avSession.AVMetadata = { assetId: this.id, title, artist, duration, lyric };
       if (this.album) merged.album = this.album;
       if (currentLine || this.currentMetadata?.singleLyricText) merged.singleLyricText = currentLine;
@@ -942,15 +974,14 @@ export class PlayerPlugin {
       // An explicitly present undefined image rejects the entire media card.
       if(this.cover !== undefined) merged.mediaImage=this.cover;
       try {
+        this.artwork.beginRead(this.cover);
         await this.session.setAVMetadata(merged);
-        if(revision === this.mediaRevision) { this.currentMetadata=merged;this.metadataSignature=signature; }
+        if(!this.destroyed && revision === this.mediaRevision) { this.currentMetadata=merged;this.metadataSignature=signature; }
       } catch(error) {
         if (revision !== this.mediaRevision || this.destroyed) return;
         this.metadataRetryAt=Date.now()+2000;
         hilog.warn(0xB110,'BiliMusicPlayer','Media metadata update failed; code=%{public}d',(error as BusinessError).code ?? -1);
-      }
-    });
-    return this.metadataTasks;
+      } finally { this.artwork.endRead(); }
   }
 
   private async play(args: Args): Promise<void> {
