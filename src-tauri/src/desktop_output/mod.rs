@@ -34,11 +34,84 @@ struct Service {
     diagnostic: Value,
     state: Value,
     url: String,
+    upgrade: Option<String>,
+    exchange_id: u64,
+    swap: Option<Exchange>,
+}
+struct Exchange {
+    session: String,
+    operation: u64,
+    revision: u64,
+    id: u64,
+    url: String,
+    done: tokio::sync::oneshot::Sender<bool>,
 }
 fn live(app: &AppHandle, scope: &str) -> bool {
     crate::interface::account::account_session(app.state()).is_ok_and(|s| s == scope)
 }
 impl Service {
+    fn consume_early_setting(&mut self, r: &Value) -> bool {
+        // Gain is bound to the track selected when the async lookup began.
+        // expectedSession alone may describe a newer playback by delivery.
+        if r["action"] == "loudness-gain"
+            && (r["id"] != self.track["id"]
+                || r["session"] != format!("{}:{}", self.engine, self.session))
+        {
+            return true;
+        }
+        if !self.track.is_null()
+            || !matches!(
+                r["action"].as_str(),
+                Some("loudness" | "analysis" | "loudness-gain")
+            )
+        {
+            return false;
+        }
+        self.output.configure(r, true);
+        true
+    }
+    fn finish_swap(&mut self, app: &AppHandle, accepted: bool) {
+        self.output.cancel();
+        if let Some(Exchange { url, done, .. }) = self.swap.take() {
+            if !accepted {
+                app.state::<MediaProxy>().decide_playback(&url, false);
+            }
+            if accepted {
+                app.state::<MediaProxy>().adopt_output_route(&url);
+                self.revision += 1;
+                self.url = url;
+            }
+            let _ = done.send(accepted);
+        }
+    }
+    async fn switch(
+        &mut self,
+        app: &AppHandle,
+        url: String,
+        gain: &Value,
+    ) -> Result<tokio::sync::oneshot::Receiver<bool>, String> {
+        if !app.state::<MediaProxy>().owns_audio_route(&url).await || !live(app, &self.account) {
+            return Err("音源已过期".into());
+        }
+        self.upgrade = None;
+        self.finish_swap(app, false);
+        self.exchange_id += 1;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.swap = Some(Exchange {
+            session: self.session.clone(),
+            operation: self.seek,
+            revision: self.revision,
+            id: self.exchange_id,
+            url: url.clone(),
+            done: tx,
+        });
+        self.update(
+            app,
+            &json!({"action":"upgrade","url":url,"loudnessGainDb":gain}),
+        )
+        .await?;
+        Ok(rx)
+    }
     async fn update(&mut self, app: &AppHandle, request: &Value) -> Result<Value, String> {
         let mut plan;
         let mut request = request;
@@ -47,13 +120,28 @@ impl Service {
             plan["position"] = device::call(app, &plan).await?["position"].take();
             request = &plan;
         }
+        let proxy = app.state::<MediaProxy>();
+        let eligible = if let Some(e) = &self.swap {
+            e.session == self.session
+                && e.operation == self.seek
+                && e.revision == self.revision
+                && e.id == self.exchange_id
+                && proxy.owns_audio_route(&e.url).await
+        } else {
+            true
+        };
         match request["action"].as_str() {
             Some("pause") => self.paused = true,
             Some("resume" | "resume-user") => self.paused = false,
             Some("play") => self.paused = request["playing"] == false,
             _ => {}
         }
-        let mut value = self.output.run(request, !self.paused)?;
+        let mut value = self
+            .output
+            .run(request, !self.paused, self.exchange_id, eligible)?;
+        if let Some(exchange) = value["exchange"].as_str() {
+            self.finish_swap(app, exchange == "accepted");
+        }
         self.sequence += 1;
         value["engineInstanceId"] = json!(self.engine);
         value["sessionId"] = json!(self.session);
@@ -74,8 +162,10 @@ impl Service {
             .map_err(|e| e.to_string())?;
         Ok(value)
     }
-    async fn stop(&mut self, _app: &AppHandle) -> Result<(), String> {
+    async fn stop(&mut self, app: &AppHandle) -> Result<(), String> {
         self.output.stop();
+        self.finish_swap(app, false);
+        self.upgrade = None;
         self.track = Value::Null;
         self.state = json!({"stopped":true});
         self.account.clear();
@@ -99,7 +189,15 @@ async fn watch(app: AppHandle, session: String) {
             let _ = service.stop(&app).await;
             return;
         }
-        if service.state["status"] != "paused" && service.state["status"] != "error" {
+        if service.state["status"] == "playing"
+            && service.state["position"].as_f64().unwrap_or_default() > 0.75
+            && let Some(url) = service.upgrade.take()
+        {
+            let _ = service.switch(&app, url, &Value::Null).await;
+        }
+        if service.swap.is_some()
+            || (service.state["status"] != "paused" && service.state["status"] != "error")
+        {
             let _ = service.update(&app, &json!({"action":"sample"})).await;
         }
     }
@@ -111,6 +209,9 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     let action = request["action"].as_str().ok_or("无效播放操作")?;
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
+    }
+    if s.consume_early_setting(&request) {
+        return Ok(Value::Null);
     }
     match action {
         "snapshot" => {
@@ -124,6 +225,24 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             s.stop(&app).await?;
             return Ok(Value::Null);
         }
+        "play" if request["seamless"] == true => {
+            if request["track"]["id"] != s.track["id"] || request["expectedSession"] != s.session {
+                return Err("播放已切换".into());
+            }
+            let result = s
+                .switch(
+                    &app,
+                    request["url"].as_str().unwrap_or_default().into(),
+                    &request["loudnessGainDb"],
+                )
+                .await?;
+            drop(s);
+            return if result.await.unwrap_or(false) {
+                Ok(Value::Null)
+            } else {
+                Err("音质切换未完成，已保留原音源".into())
+            };
+        }
         "play" => {
             let account = request["accountSession"].as_str().ok_or("缺少账号会话")?;
             let url = request["url"].as_str().ok_or("缺少媒体路由")?;
@@ -136,6 +255,8 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             if s.engine.is_empty() {
                 s.engine = uuid::Uuid::new_v4().to_string();
             }
+            s.finish_swap(&app, false);
+            s.upgrade = request["upgradeUrl"].as_str().map(str::to_owned);
             s.account = account.into();
             s.session = uuid::Uuid::new_v4().to_string();
             s.revision += 1;
@@ -144,7 +265,13 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             s.track = request["track"].clone();
             tauri::async_runtime::spawn(watch(app.clone(), s.session.clone()));
         }
-        "seek" => s.seek += 1,
+        "rate" => s.finish_swap(&app, false),
+        "seek" => {
+            s.seek += 1;
+            s.finish_swap(&app, false);
+            s.upgrade = None;
+        }
+        "upgrade" => return Err("无效音频操作".into()),
         _ => {}
     }
     if s.track.is_null() {

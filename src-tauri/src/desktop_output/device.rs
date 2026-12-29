@@ -261,15 +261,21 @@ impl Pipe {
 #[derive(Default)]
 pub(super) struct Output {
     current: Option<Pipe>,
+    candidate: Option<(u64, Pipe, f64)>,
     gain: f64,
     volume: f64,
     loudness: bool,
     settings: f64,
+    analysis_revision: u64,
     analysis: bool,
 }
 impl Output {
     pub fn stop(&mut self) {
         self.current = None;
+        self.candidate = None
+    }
+    pub fn cancel(&mut self) {
+        self.candidate = None
     }
     pub fn disconnected(&self) -> bool {
         self.current.as_ref().is_some_and(|p| {
@@ -289,23 +295,73 @@ impl Output {
         .clamp(0., 1.) as f32)
             .to_bits() as u64
     }
-    pub fn run(&mut self, r: &Value, playing: bool) -> Result<Value, String> {
-        let action = r["action"].as_str().unwrap_or("");
-        let value = r["value"].as_f64().unwrap_or_default();
-        let epoch = ROUTE.load(Acquire);
-        match action {
-            "play" => {
-                self.stop();
-                self.volume = r["volume"].as_f64().unwrap_or(1.);
-                self.gain = r["loudnessGainDb"].as_f64().unwrap_or(0.);
-                self.current = Some(Pipe::new(
-                    r["url"].as_str().ok_or("缺少音源")?.into(),
-                    r["position"].as_f64().unwrap_or(0.),
-                    r["rate"].as_f64().unwrap_or(1.).clamp(0.75, 2.),
-                )?);
+    fn commit_candidate(
+        &mut self,
+        serial: u64,
+        eligible: bool,
+        epoch: u64,
+        connect: impl FnOnce(&mut Pipe) -> Result<(), String>,
+    ) -> Option<&'static str> {
+        let mut exchange = None;
+
+        if let Some((id, next, gain)) = &mut self.candidate {
+            if *id != serial
+                || !eligible
+                || next.generation != epoch
+                || next.clock.failed.load(Acquire)
+            {
+                exchange = Some("failed");
+                self.cancel();
+            } else if next.clock.written.load(Acquire) > 0 {
+                // Catch up without rewinding an advancing source. No device callback
+                // can switch sources. Only this call, under the service lock, commits.
+                let current = self.current.as_ref().unwrap();
+                let n =
+                    ((current.position() - next.start).max(0.) * HZ as f64 / next.rate) as usize;
+                let rx = next.consumer.as_mut().unwrap();
+                let skip = n.min(rx.slots());
+                for _ in 0..skip {
+                    let _ = rx.pop();
+                }
+                next.start += skip as f64 * next.rate / HZ as f64;
+                next.clock.written.fetch_sub(skip as u64, Relaxed);
+                if rx.slots() > 0 && skip == n {
+                    next.clock
+                        .level
+                        .store(current.clock.level.load(Relaxed), Relaxed);
+                    if connect(next).is_ok() && epoch == ROUTE.load(Acquire) {
+                        self.gain = *gain;
+                        self.current = self.candidate.take().map(|(_, p, _)| p);
+                        exchange = Some("accepted");
+                    } else {
+                        self.cancel();
+                        exchange = Some("failed")
+                    }
+                } else if next.clock.eof.load(Acquire) {
+                    self.cancel();
+                    exchange = Some("failed")
+                }
             }
-            "volume" => self.volume = value,
-            "analysis" => self.analysis = value > 0.,
+        }
+
+        exchange
+    }
+    // Process-wide switches may arrive before the first playback plan.
+    // Gain itself is only meaningful for the active source.
+    pub(super) fn configure(&mut self, r: &Value, idle: bool) {
+        let action = r["action"].as_str().unwrap_or_default();
+        let value = r["value"].as_f64().unwrap_or_default();
+        match action {
+            "analysis" => {
+                let revision = r["settingsRevision"]
+                    .as_u64()
+                    .unwrap_or(self.analysis_revision);
+                if revision >= self.analysis_revision {
+                    self.analysis_revision = revision;
+                    self.analysis = value > 0.;
+                }
+            }
+            "loudness-gain" if idle => {}
             "loudness" | "loudness-gain" => {
                 let rev = r["settingsRevision"].as_f64().unwrap_or(self.settings);
                 if rev >= self.settings {
@@ -319,9 +375,49 @@ impl Output {
             }
             _ => {}
         }
+    }
+    fn begin_source(&mut self, r: &Value) {
+        self.stop();
+        self.volume = r["volume"].as_f64().unwrap_or(1.);
+        self.gain = r["loudnessGainDb"].as_f64().unwrap_or(0.);
+    }
+    pub fn run(
+        &mut self,
+        r: &Value,
+        playing: bool,
+        serial: u64,
+        eligible: bool,
+    ) -> Result<Value, String> {
+        let action = r["action"].as_str().unwrap_or("");
+        let value = r["value"].as_f64().unwrap_or_default();
+        let mut exchange = None;
+        let epoch = ROUTE.load(Acquire);
+        match action {
+            "play" => {
+                self.begin_source(r);
+                self.current = Some(Pipe::new(
+                    r["url"].as_str().ok_or("缺少音源")?.into(),
+                    r["position"].as_f64().unwrap_or(0.),
+                    r["rate"].as_f64().unwrap_or(1.).clamp(0.75, 2.),
+                )?);
+            }
+            "volume" => self.volume = value,
+            _ => self.configure(r, false),
+        }
         let Some(p) = self.current.as_ref() else {
             return Ok(json!({"stopped":true}));
         };
+        if action == "upgrade" {
+            self.candidate = Some((
+                serial,
+                Pipe::new(
+                    r["url"].as_str().ok_or("缺少候选")?.into(),
+                    p.position(),
+                    p.rate,
+                )?,
+                r["loudnessGainDb"].as_f64().unwrap_or(self.gain),
+            ));
+        }
         if matches!(action, "seek" | "rate") || self.reconnect(epoch, playing, available) {
             let position = if action == "seek" {
                 value.max(0.)
@@ -336,7 +432,13 @@ impl Output {
             let url = p.url.clone();
             self.current = None;
             self.current = Some(Pipe::new(url, position, rate)?);
+            if self.candidate.is_some() {
+                exchange = Some("failed");
+                self.cancel();
+            }
         }
+        exchange =
+            exchange.or_else(|| self.commit_candidate(serial, eligible, epoch, Pipe::connect));
         let gain = self.level();
         let p = self.current.as_mut().unwrap();
         let c = &p.clock;
@@ -364,6 +466,9 @@ impl Output {
             "buffering"
         };
         let mut state = json!({"status":status,"position":p.position(),"duration":f64::from_bits(c.duration.load(Acquire)),"rate":p.rate,"ended":ended,"advancing":running,"ready":frames+buffered>0,"deviceUnavailable":unavailable,"stalls":c.starved.load(Acquire),"bufferSeconds":buffered as f64/HZ as f64,"timingUs":[c.request.load(Acquire),c.byte.load(Acquire),c.decoded.load(Acquire),c.first.load(Acquire)]});
+        if let Some(exchange) = exchange {
+            state["exchange"] = json!(exchange)
+        }
         if self.analysis {
             state["meter"] = json!(
                 c.levels
@@ -379,6 +484,111 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn mock(url: &str) -> Pipe {
+        let (mut tx, rx) = rtrb::RingBuffer::new(2);
+        tx.push([0.25; 2]).unwrap();
+        let clock = Arc::new(Clock::new());
+        clock.written.store(1, Release);
+        Pipe {
+            clock,
+            consumer: Some(rx),
+            stream: None,
+            url: url.into(),
+            start: 0.,
+            rate: 1.,
+            generation: ROUTE.load(Acquire),
+        }
+    }
+    #[test]
+    fn analysis_is_optional_and_gain_ramps_once_over_300ms() {
+        let (mut tx, rx) = rtrb::RingBuffer::new(CAPACITY);
+        let clock = Arc::new(Clock::new());
+        clock.enabled.store(true, Release);
+        let mut render = Render::new(rx, clock.clone(), ROUTE.load(Acquire));
+        clock.level.store(0.5f32.to_bits() as u64, Release);
+        let mut block = [0.; 480];
+        for i in 0..60 {
+            for _ in 0..240 {
+                tx.push([0.5; 2]).unwrap();
+            }
+            clock.analysis.store(i > 0, Release);
+            assert_eq!(render.fill(&mut block), 240);
+            assert!((block[479] - 0.25 * (i + 1) as f32 / 60.).abs() < 0.0001);
+            assert_eq!(clock.levels[17].load(Acquire) > 0, i > 0);
+        }
+        assert_eq!(render.left, 0);
+        assert_eq!(clock.levels.len(), 18);
+    }
+    #[test]
+    fn first_source_keeps_versioned_switches_but_not_previous_gain() {
+        let mut service = super::super::Service::default();
+        for (action, value, rev) in [
+            ("loudness", 1, 9),
+            ("analysis", 1, 1),
+            ("loudness", 0, 8),
+            ("loudness-gain", 6, 100),
+        ] {
+            assert!(service.consume_early_setting(
+                &json!({"action":action,"value":value,"settingsRevision":rev})
+            ));
+        }
+        service.track = json!({"id":"same"});
+        service.engine = "device".into();
+        service.session = "new".into();
+        let mut gain = json!({"action":"loudness-gain","id":"same","session":"device:old","value":6,"settingsRevision":100});
+        assert!(service.consume_early_setting(&gain));
+        gain["session"] = json!("device:new");
+        assert!(!service.consume_early_setting(&gain));
+        let o = &mut service.output;
+        o.begin_source(&json!({"volume":0.8,"loudnessGainDb":-6}));
+        assert!(o.loudness && o.analysis);
+        assert!((f32::from_bits(o.level() as u32) - 0.401).abs() < 0.001);
+        o.configure(
+            &json!({"action":"loudness","value":0,"settingsRevision":8}),
+            false,
+        );
+        assert!(o.loudness);
+        o.configure(
+            &json!({"action":"analysis","value":0,"settingsRevision":2}),
+            false,
+        );
+        o.configure(
+            &json!({"action":"analysis","value":1,"settingsRevision":1}),
+            false,
+        );
+        o.begin_source(&json!({"volume":0.8}));
+        assert!(!o.analysis);
+        assert_eq!(o.gain, 0.);
+        assert_eq!(o.settings, 9.);
+    }
+    #[test]
+    fn only_owner_can_commit_a_swap() {
+        let mut o = Output {
+            current: Some(mock("old")),
+            ..Default::default()
+        };
+        let epoch = ROUTE.load(Acquire);
+        for invalid in [(1, true), (2, false)] {
+            o.candidate = Some((2, mock("new"), 0.));
+            assert_eq!(
+                o.commit_candidate(invalid.0, invalid.1, epoch, |_| panic!()),
+                Some("failed")
+            );
+            assert_eq!(o.current.as_ref().unwrap().url, "old");
+        }
+        o.candidate = Some((3, mock("new"), 0.));
+        o.cancel();
+        assert_eq!(o.commit_candidate(3, true, epoch, |_| panic!()), None);
+        assert_eq!(o.current.as_ref().unwrap().url, "old");
+        o.candidate = Some((4, mock("new"), 0.));
+        assert_eq!(
+            o.commit_candidate(4, true, epoch, |_| Ok(())),
+            Some("accepted")
+        );
+        o.cancel();
+        assert_eq!(o.current.as_ref().unwrap().url, "new");
+        assert_eq!(o.commit_candidate(4, true, epoch, |_| panic!()), None);
+    }
     #[test]
     fn silence_is_not_consumption_and_eof_waits_for_hardware() {
         let (mut tx, rx) = rtrb::RingBuffer::new(CAPACITY);

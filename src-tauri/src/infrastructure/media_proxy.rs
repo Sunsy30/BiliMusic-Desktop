@@ -316,6 +316,22 @@ impl MediaProxy {
             .get(id)
             .is_some_and(|entry| entry.expires_at > Instant::now())
     }
+    // A successful native exchange may follow another preparation. Promote
+    // its actual live route, never a different plan's pending reservation.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn adopt_output_route(&self, url: &str) {
+        let Some(raw) = url.split('?').next() else {
+            return;
+        };
+        let mut parts = raw.trim_end_matches("/index.m3u8").rsplit('/');
+        let Some(id) = parts.next() else { return };
+        if parts.next() != Some(self.state.access_token.as_str()) {
+            return;
+        }
+        let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
+        leases.playback = vec![id.to_owned()];
+        leases.pending.retain(|(k, _)| k != id);
+    }
     async fn local_url(&self, id: &str) -> String {
         let server = self.server.lock().await;
         format!("{}/{}/{}", server.base_url, self.state.access_token, id)
