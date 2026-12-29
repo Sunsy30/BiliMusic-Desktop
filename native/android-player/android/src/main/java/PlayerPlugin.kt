@@ -185,7 +185,19 @@ class PlayerPlugin(
     }
 
     override fun onDestroy(activity: androidx.appcompat.app.AppCompatActivity) {
+        if (activity !== this.activity) return
         neteaseLogin?.cancel()
+        if (PlaybackService.listener === stateListener) PlaybackService.listener = null
+        if (PlaybackService.controllerListener === mediaListener) PlaybackService.controllerListener = null
+        managedWebView?.let {
+            androidx.core.view.ViewCompat
+                .setOnApplyWindowInsetsListener(it, null)
+        }
+        managedWebView = null
+        activity.lifecycle.removeObserver(visibility)
+        activity.application.unregisterComponentCallbacks(visibility)
+        visibility.onStop(activity)
+        downloadWorker.shutdown()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -600,7 +612,27 @@ class PlayerPlugin(
         }
     }
 
+    private val stateListener: (JSObject) -> Unit = { event -> trigger("state", event) }
+    private val mediaListener: (android.media.session.MediaController) -> Unit = { activity.mediaController = it }
+    private val visibility =
+        object : androidx.lifecycle.DefaultLifecycleObserver, android.content.ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+            override fun onLowMemory() = PlaybackService.trimIdle()
+
+            override fun onTrimMemory(level: Int) = PlaybackService.trimIdle()
+
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                VisiblePlayers.enter(this)
+            }
+
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                if (VisiblePlayers.leave(this)) PlaybackService.trimIdle()
+            }
+        }
+
     override fun load(webView: WebView) {
+        if (managedWebView == null) activity.application.registerComponentCallbacks(visibility)
         managedWebView = webView
         // The WebView triggers the platform long-press haptic by itself, for every long
         // press, including labels and empty rows where the app has no long-press action.
@@ -695,8 +727,9 @@ class PlayerPlugin(
                 }
             },
         )
-        PlaybackService.listener = { event -> trigger("state", event) }
-        PlaybackService.controllerListener = { controller -> activity.mediaController = controller }
+        owner?.lifecycle?.addObserver(visibility)
+        PlaybackService.listener = stateListener
+        PlaybackService.controllerListener = mediaListener
         PlaybackService.instance?.attachController()
     }
 
