@@ -1,5 +1,7 @@
 # BiliMusic Plugin Tools
 
+1.11.0 使用 SDK 1.13.0，支持通过局域网或 USB 连接客户端进行实机调试。运行 `bilimusic-plugin device --help` 查看配对、安装与诊断命令。构建标准页时会检查异步状态所需的最低客户端版本。
+
 1.10.0 使用 SDK 1.12.0。组件目录、构建和校验支持 `button[tab]` 与 `button[toolbar]`，使用这些变体需要客户端 0.6.5 或更高版本。
 
 1.9.0 使用 SDK 1.11.0，支持[主题部件与受控样式](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_PARTS.md)的编译与校验。`validate` 和 `build` 会检查新部件需要的最低客户端版本。
