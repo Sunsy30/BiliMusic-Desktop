@@ -2044,27 +2044,38 @@ impl BilibiliProvider {
             }
             self.check_request_epoch(epoch)?;
             lease.validate()?;
-            let request =
-                self.authenticated_get_with(&self.client, url.clone(), session.as_deref());
-            let response = match request.send().await {
-                Err(error)
+            // Native queue resolution has a 20 s deadline. Keep the two playurl
+            // attempts inside it, including body reads, under one policy lease.
+            let playback =
+                priority == RequestPriority::Foreground && url.path() == "/x/player/playurl";
+            let send = |client: &Client| {
+                let request = self.authenticated_get_with(client, url.clone(), session.as_deref());
+                let request = if playback {
+                    request.timeout(Duration::from_secs(8))
+                } else {
+                    request
+                };
+                async {
+                    let response = request.send().await.map_err(safe_network_error)?;
+                    response_json(response, &lease, false).await
+                }
+            };
+            let (status, headers, json) = match send(&self.client).await {
+                Err(error @ ProviderError::Network(_))
                     if !lease.is_probe()
-                        && (error.is_connect() || (error.is_request() && !error.is_timeout())) =>
+                        && ((playback && error.retryable_read())
+                            || matches!(&error, ProviderError::Network(e)
+                                if e.is_connect() || (e.is_request() && !e.is_timeout()))) =>
                 {
-                    // Resume a dead pooled connection only before an HTTP response.
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     self.check_request_epoch(epoch)?;
                     lease.validate()?;
                     let fresh =
                         Self::build_client(self.cookies.clone()).map_err(safe_network_error)?;
-                    self.authenticated_get_with(&fresh, url, session.as_deref())
-                        .send()
-                        .await
+                    send(&fresh).await?
                 }
-                response => response,
-            }
-            .map_err(safe_network_error)?;
-            let (status, headers, json) = response_json(response, &lease, false).await?;
+                response => response?,
+            };
             let data = parse(&lease, status, &headers, json)?;
             let _session = self.session_cookie.read().await;
             self.check_request_epoch(epoch)?;
@@ -2589,6 +2600,70 @@ mod tests {
             );
         }
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn timed_out_audio_reports_the_source_stage_without_the_url() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/?token=private", listener.local_addr().unwrap());
+        let error = reqwest::Client::new()
+            .get(url)
+            .timeout(std::time::Duration::from_millis(50))
+            .send()
+            .await
+            .unwrap_err();
+        let error =
+            crate::interface::error::CommandError::audio_source(super::safe_network_error(error));
+        assert_eq!(error.code, "source_timeout");
+        assert!(error.retryable);
+        assert!(!error.message.contains("token"));
+    }
+
+    #[tokio::test]
+    async fn playback_read_retries_one_transient_failure_but_respects_server_backoff() {
+        use axum::{Router, http::StatusCode, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for (status, retry_after, attempts) in [
+            (StatusCode::BAD_GATEWAY, false, 2),
+            (StatusCode::SERVICE_UNAVAILABLE, true, 1),
+            (StatusCode::FORBIDDEN, false, 1),
+            (StatusCode::TOO_MANY_REQUESTS, false, 1),
+        ] {
+            let calls = super::Arc::new(AtomicUsize::new(0));
+            let count = calls.clone();
+            let app = Router::new().route(
+                "/x/player/playurl",
+                get(move || {
+                    let attempt = count.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        let mut headers = axum::http::HeaderMap::new();
+                        if retry_after {
+                            headers
+                                .insert("retry-after", axum::http::HeaderValue::from_static("30"));
+                        }
+                        if attempt == 0 {
+                            (status, headers, "")
+                        } else {
+                            (StatusCode::OK, headers, r#"{"code":0,"data":42}"#)
+                        }
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut provider = super::BilibiliProvider::new().unwrap();
+            provider.api_origin = format!("http://{}", listener.local_addr().unwrap());
+            provider.requests = super::Arc::new(super::requests::Policy::new(None));
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let result = provider
+                .get_data_with_priority::<i32>(
+                    provider.api_url("/x/player/playurl"),
+                    super::RequestPriority::Foreground,
+                )
+                .await;
+            server.abort();
+            assert_eq!(calls.load(Ordering::SeqCst), attempts);
+            assert_eq!(result.ok(), (attempts == 2).then_some(42));
+        }
     }
 
     #[tokio::test]
