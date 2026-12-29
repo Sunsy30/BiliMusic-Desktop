@@ -565,8 +565,91 @@ fn watch_unlock(app: tauri::AppHandle, generation: u64) {
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn floating_lyrics_snapshot(state: tauri::State<'_, FloatingLyrics>) -> Value {
-    state.frame.lock().unwrap().clone()
+pub fn floating_lyrics_snapshot(
+    window: WebviewWindow,
+    state: tauri::State<'_, FloatingLyrics>,
+) -> Value {
+    let stored = state.frame.lock().unwrap();
+    if window.label() == UNLOCK {
+        return serde_json::json!({"theme":stored["theme"]});
+    }
+    stored.clone()
+}
+
+// Each window owns a full reconnect snapshot. Transport never clones that
+// snapshot for a clock tick. A content identifier also fences late deltas.
+pub(crate) fn lyric_packet(stored: &mut Value, mut packet: Value) -> Result<Value, String> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    if !packet.is_object() {
+        return Err("无效的歌词消息".into());
+    }
+    let serial = SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
+    let full = packet["lines"].is_array();
+    if !full
+        && (!stored["lines"].is_array()
+            || packet["binding"].as_str().is_none()
+            || packet["binding"] != stored["binding"])
+    {
+        return Err("歌词内容版本已失效".into());
+    }
+    let same = !full
+        || (stored["id"] == packet["id"]
+            && stored["lines"] == packet["lines"]
+            && stored["contentVersion"].is_u64());
+    packet["delivery"] = serial.into();
+    packet["contentVersion"] = if same {
+        stored["contentVersion"].clone()
+    } else {
+        serial.into()
+    };
+    if same {
+        packet.as_object_mut().unwrap().remove("lines");
+        if packet["clockOnly"] == true {
+            for key in ["position", "rate", "playing", "capturedAt", "delivery"] {
+                stored[key] = packet[key].clone()
+            }
+        } else {
+            let lines = stored["lines"].take();
+            *stored = packet.clone();
+            stored["lines"] = lines;
+        }
+    } else {
+        *stored = packet.clone();
+    }
+    Ok(packet)
+}
+
+#[cfg(test)]
+mod packet_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn clock_cannot_resurrect_a_previous_timeline() {
+        let mut stored = Value::Null;
+        let content = json!({"id":"a","lines":[{"text":"verse"}],"binding":"a","position":0});
+        let first = lyric_packet(&mut stored, content.clone()).unwrap();
+        assert!(first["lines"].is_array());
+        let ptr = stored["lines"].as_array().unwrap().as_ptr();
+        assert!(
+            lyric_packet(&mut stored, content)
+                .unwrap()
+                .get("lines")
+                .is_none()
+        );
+        let clock = lyric_packet(
+            &mut stored,
+            json!({"clockOnly":true,"binding":"a","position":3}),
+        )
+        .unwrap();
+        assert!(clock.get("lines").is_none());
+        assert_eq!(ptr, stored["lines"].as_array().unwrap().as_ptr());
+        assert_eq!(clock["contentVersion"], first["contentVersion"]);
+        assert_eq!(stored["position"], 3);
+        let next = lyric_packet(&mut stored, json!({"id":"a","binding":"b","lines":[]})).unwrap();
+        assert_ne!(next["contentVersion"], first["contentVersion"]);
+        assert!(lyric_packet(&mut stored, clock).is_err());
+        assert_eq!(stored["lines"], json!([]));
+    }
 }
 
 #[tauri::command]
@@ -582,8 +665,10 @@ pub fn floating_lyrics_update(
     if frame.to_string().len() > 1_000_000 {
         return Err("歌词内容过长".into());
     }
-    *state.frame.lock().unwrap() = frame.clone();
-    if let Some(button) = window.app_handle().get_webview_window(UNLOCK) {
+    let frame = lyric_packet(&mut state.frame.lock().unwrap(), frame)?;
+    if frame.get("theme").is_some()
+        && let Some(button) = window.app_handle().get_webview_window(UNLOCK)
+    {
         let _ = button.emit(
             "floating-lyrics-theme",
             frame.get("theme").cloned().unwrap_or(Value::Null),

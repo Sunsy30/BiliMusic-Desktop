@@ -1,3 +1,4 @@
+import {floatingReceiver, type LyricPacket} from './floatingTransport'
 import {useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {emitTo} from '@tauri-apps/api/event'
@@ -60,14 +61,14 @@ function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWi
     if (pluginWindow) document.documentElement.dataset.pluginWindow = 'plugin-lyrics'
     document.getElementById('app-bootstrap')?.remove()
     let alive = true,
-      seen = false,
       tick = 0,
       index = -2
-    const receive = (value: FloatingFrame) => {
+    const receive = floatingReceiver((value, clockOnly) => {
       if (!alive || value?.id == null) return
       clock.current.update(
         {
           id: value.id || channel,
+          revision: (value as LyricPacket).contentVersion,
           position: value.position,
           playing: value.playing,
           rate: value.rate,
@@ -76,21 +77,23 @@ function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWi
         performance.now(),
         Date.now()
       )
+      const changed = !clockOnly || value.playing !== current.current?.playing || value.rate !== current.current?.rate
       current.current = value
-      setFrame(value)
+      if (changed) setFrame(value)
       setTimeMs(lyricClock())
-      onReceive(value)
-    }
-    const listener = listen<FloatingFrame>(channel, event => {
-      seen = true
-      receive(event.payload)
+      if (!clockOnly) onReceive(value)
+    })
+    let snapshot: Promise<LyricPacket> | undefined
+    const recover = () =>
+      (snapshot ??= invoke<LyricPacket>(snapshotCommand).finally(() => {
+        snapshot = undefined
+      }))
+    const listener = listen<LyricPacket>(channel, event => {
+      if (alive) receive(event.payload, recover)
     })
     void listener
-      .then(() => invoke<FloatingFrame>(snapshotCommand))
-      .then(value => {
-        if (!seen) receive(value)
-        return undefined
-      })
+      .then(() => (current.current ? null : recover()))
+      .then(value => receive(value))
       .catch(() => undefined)
     const animate = () => {
       const now = lyricClock()
@@ -174,7 +177,6 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
     document.documentElement.dataset.pluginWindow = 'plugin-lyrics'
     document.getElementById('app-bootstrap')?.remove()
     let alive = true,
-      seenFrame = false,
       seenStage = false,
       seenClock = false,
       tick = 0,
@@ -223,7 +225,7 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
         setPaintToken(value => value + 1)
       }
     }
-    const receiveFrame = (value: FloatingFrame) => {
+    const receiveFrame = floatingReceiver(value => {
       if (!alive || value?.id == null) return
       current.current = value
       setFrame(value)
@@ -233,7 +235,7 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
       setTimeMs(now)
       setActiveIndex(lyricAt(value.lines || [], now, !value.subtitles))
       setPaintToken(item => item + 1)
-    }
+    })
     const receiveStage = (value: unknown) => {
       if (!alive) return
       if (value == null) {
@@ -255,10 +257,14 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
       hostClock.current = next
       applyClock(true)
     }
+    let snapshot: Promise<PluginWindowSnapshot> | undefined
+    const recover = () =>
+      (snapshot ??= invoke<PluginWindowSnapshot>('plugin_window_snapshot').finally(() => {
+        snapshot = undefined
+      }))
     const listeners = [
-      listen<FloatingFrame>('plugin-window-frame', event => {
-        seenFrame = true
-        receiveFrame(event.payload)
+      listen<LyricPacket>('plugin-window-frame', event => {
+        if (alive) receiveFrame(event.payload, recover)
       }),
       listen<unknown>('plugin-window-stage', event => {
         seenStage = true
@@ -270,13 +276,10 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
       })
     ]
     void Promise.all(listeners)
-      .then(() => invoke<PluginWindowSnapshot>('plugin_window_snapshot'))
+      .then(recover)
       .then(value => {
         if (!alive || !value || value.id == null) return
-        if (!seenFrame) {
-          seenFrame = true
-          receiveFrame(value)
-        }
+        receiveFrame(value)
         if (!seenStage && 'stage' in value) receiveStage(value.stage)
         if (!seenClock && 'clock' in value) receiveClock(value.clock)
         return undefined
