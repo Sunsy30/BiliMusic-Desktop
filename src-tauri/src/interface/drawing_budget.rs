@@ -198,7 +198,7 @@ impl DrawingBudget {
         self.lease(label, session, sequence, bytes)
     }
 
-    fn lease(
+    pub(crate) fn lease(
         &mut self,
         label: &str,
         session: &str,
