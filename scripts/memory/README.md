@@ -1,0 +1,24 @@
+# #394 可复现基线
+
+在独立干净 worktree、独立系统测试用户中运行。关闭调试器和其他实验，接电并固定缩放、工作区、缓存和相同窗口位置。构建脚本临时插入受 stdin 控制的探针并还原源码，必须使用隔离标识，禁止签名分发。先保存不带探针的生产构建。A/B 各自重新构建，不传 --reuse。仅在相同前端重复编译时使用该选项。
+
+```sh
+out=$(mktemp -d)
+sh scripts/memory/signal.sh "$out"
+python3 scripts/memory/build.py "$out/A"
+python3 scripts/memory/windows.py "$out/A" "$out/windows.jsonl" 50 155
+python3 scripts/memory/daily.py "$out/A" "$out/day.jsonl" "$out/quiet.m4a"
+python3 scripts/memory/workers.py "$out/A" "$(git rev-parse HEAD)" > "$out/workers.json"
+pnpm run test:node tests/native-contract.test.mjs tests/ohos-queue.test.mjs tests/shuffle-native.test.mjs
+```
+
+windows 每轮面板两开、启用歌词、锁定、DOM 解锁、关闭。冷开延迟取每进程首轮。窗口字段为可见、穿透、句柄、物理尺寸、缩放和遮挡位。live 用 WK 弱引用序号，不以窗口表代替存活。leases 是账本条目和占用字节。每个 PID/启动时间记录角色、物理足迹字节和 CPU ticks，未归属进程、共享表面另查。daily 使用 HTML Audio 本地静音 AAC，记录媒体时钟与 waiting，不代表硬件欠载。workers 只算激活进程。
+
+同一镜像分别跑两组原版和交错 AB/BA 五对以上，每 5 秒及操作点采样。稳定段先取中位数，逐对相减，至少 80% 同向且中位数超过 AA 绝对差中位数。操作至少 30 次。原始样本只保留在本机，分享时删除 PID、路径及设备标识。
+
+共用 tests/fixtures。native-playback 的引擎、序列及来源版本由 TS 重放，Swift 验证字段。native-occurrences 重复媒体按 slot 前进，Swift 还验证倒退。shuffle 72 步由共享 TS、Swift 和 Android JVM 测试读取，鸿蒙通过 ETS 转译验证队列集成。编译和设备播放分开记录。
+
+移动端在干净模拟器导入相同 quiet.m4a，前台确认进度，退后台 30 秒，恢复、暂停、重开，核对会话及队列推进。Android 用 adb shell dumpsys meminfo 包名 与 dumpsys webviewupdate，单独记录子进程 PSS。大屏使用独立包重复并核对方向键。iOS 用 xcrun simctl 与 Instruments 分开记录宿主、内容和 GPU 足迹。鸿蒙用 hidumper --mem，记录 AVSession 和在途任务。Windows 用进程树私有工作集与提交量，Linux 汇总对应 smaps_rollup 的 Pss。不得在用户数据目录运行导入或回放。
+窗口销毁过程中，Tauri 可能仍列出已失去 AppKit 句柄的条目。探针在 retiring 标明本次无法取样的窗口，保留已登记的弱引用。不可将缺失读数算作释放。只在 retiring 为空、辅助窗口弱引用和租约都归零后判断回收。若系统已锁屏，单独记录遮挡位，不能将原生 show 返回时间当成可见恢复时间。
+
+有在播快照时用 control.py A B quiet.m4a 新目录交错 30 对，到原生可见且有启用的暂停按钮为止。第 1 对另点暂停与继续，等待状态反映实际指令。mac.subscriptions 读取锁定版本 Tauri 的页面事件表，仅用于隔离构建。原生监听登记须另行核对，不能把消失的文档当作已解绑。

@@ -40,6 +40,10 @@ for key in commands["next"] as! [String] {
     current = key
 }
 precondition(orderedQueueTarget(order, entries.map { $0.queueKey }, current, 1, false) == nil)
+for key in commands["reverse"] as! [String] {
+    precondition(orderedQueueTarget(order, entries.map { $0.queueKey }, current, -1, false) == key)
+    current = key
+}
 var state = PlayerSnapshot()
 state.engineInstanceId = value["engineInstanceId"] as! String
 state.sessionId = value["sessionId"] as! String
@@ -60,4 +64,18 @@ FileHandle.standardOutput.write(try JSONEncoder().encode(state))
   } finally {
     await rm(dir, {recursive: true, force: true})
   }
+})
+
+test('reconnect accepts a fresh engine but rejects the former clock and duplicate controls', async () => {
+  const bundle = await build({entryPoints: ['src/features/player/snapshotOrder.ts'], bundle: true, write: false, format: 'esm'})
+  const {createSnapshotOrder} = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+  const order = createSnapshotOrder()
+  assert.ok(order.accept(fixture))
+  const action = {...fixture, action: 'next', sequence: 9}
+  assert.ok(order.accept(action))
+  assert.ok(!order.accept(action))
+  assert.ok(order.accept({...fixture, engineInstanceId: 'restart', sequence: 1, sourceRevision: 1, status: 'paused'}))
+  assert.ok(!order.accept({...fixture, sequence: 10}))
+  assert.equal(order.latest.status, 'paused')
+  assert.equal(order.latest.track.queueEntryId, 'slot-1')
 })
