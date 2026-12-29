@@ -132,6 +132,7 @@ fn build_menu(app: &AppHandle, snapshot: Option<&Snapshot>) -> tauri::Result<Men
 #[cfg(target_os = "macos")]
 #[derive(Default)]
 struct Retirement {
+    overdue: bool,
     serial: Option<u64>,
     reopen: Option<(tauri::PhysicalPosition<f64>, tauri::Rect)>,
 }
@@ -152,10 +153,18 @@ impl Retirement {
         self.reopen = Some((cursor, rect));
         true
     }
+    fn timeout(&mut self, serial: u64) -> bool {
+        if self.serial != Some(serial) {
+            return false;
+        }
+        self.overdue = true;
+        self.reopen.take().is_some()
+    }
     fn finish(&mut self, serial: u64) -> Option<(tauri::PhysicalPosition<f64>, tauri::Rect)> {
         if self.serial != Some(serial) {
             return None;
         }
+        self.overdue = false;
         self.serial = None;
         self.reopen.take()
     }
@@ -316,6 +325,14 @@ mod startup_order_tests {
         assert!(r.begin(8));
         assert!(r.finish(7).is_none());
         assert_eq!(r.serial, Some(8));
+        assert!(r.defer(pos(5.), Default::default()));
+        assert!(!r.timeout(7));
+        assert!(!r.overdue);
+        assert!(r.timeout(8));
+        assert!(r.overdue);
+        assert!(!r.begin(9));
+        assert!(r.finish(8).is_none());
+        assert!(r.begin(9));
     }
 
     const INITIALIZE: &str = "pub fn initialize(app: &AppHandle) -> tauri::Result<()> {";
@@ -549,16 +566,18 @@ fn retire_panel(panel: &WebviewWindow, serial: u64) {
         }
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
-            let intent = a
-                .state::<TrayPlayer>()
-                .retiring
-                .lock()
-                .unwrap()
-                .finish(serial);
+            let state = a.state::<TrayPlayer>();
+            if a.get_webview_window(LABEL).is_some()
+                || crate::interface::drawing_budget::generation(LABEL).is_some()
+            {
+                if state.retiring.lock().unwrap().timeout(serial) {
+                    crate::show_main_window(&a);
+                }
+                return;
+            }
+            let intent = state.retiring.lock().unwrap().finish(serial);
             if let Some((cursor, rect)) = intent
-                && (a.get_webview_window(LABEL).is_some()
-                    || crate::interface::drawing_budget::generation(LABEL).is_some()
-                    || toggle_panel(&a, cursor, rect).is_err())
+                && toggle_panel(&a, cursor, rect).is_err()
             {
                 crate::show_main_window(&a);
             }
@@ -700,7 +719,18 @@ fn toggle_panel(
     #[cfg(target_os = "macos")]
     {
         let state = app.state::<TrayPlayer>();
-        if state.retiring.lock().unwrap().defer(cursor, rect) {
+        let overdue = state.retiring.lock().unwrap().overdue;
+        if overdue {
+            // Do not revive a native object whose destroy was accepted but
+            // still has not completed. The main window remains accessible.
+            if app.get_webview_window(LABEL).is_some()
+                || crate::interface::drawing_budget::generation(LABEL).is_some()
+            {
+                crate::show_main_window(app);
+                return Ok(());
+            }
+            *state.retiring.lock().unwrap() = Retirement::default();
+        } else if state.retiring.lock().unwrap().defer(cursor, rect) {
             return Ok(());
         }
         invalidate_idle(&state);
