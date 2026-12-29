@@ -1,6 +1,6 @@
 import type {Track} from './track'
 import type {LyricCandidate} from './lyrics'
-import {bestCandidate, candidateLines} from './lrc'
+import {bestCandidate} from './lrc'
 import {matchLexiconArtist} from './musicLexicon'
 import {decodeSongText, metadataArtist, primarySongTitle, songEditions, songQueries, songTextIdentity, songTitleIdentity, songVersionConflict, stripPerformerEdition, type SongQuery} from './songIdentity'
 
@@ -33,7 +33,7 @@ export function chooseAutomaticLyrics(track: Track, candidates: LyricCandidate[]
     if (identity.startsWith('|')) return []
     const delta = seconds > 0 && candidate.duration > 0 ? Math.abs(seconds - candidate.duration) : 0
     const compatible = queries.filter(q => (!q.credits.length || artistMatches(q.credits, actualCredits)) && !songVersionConflict(q.title, candidate.trackName))
-    if (!compatible.length || delta > artistTolerance || !candidateLines(candidate).length) return []
+    if (!compatible.length || delta > artistTolerance) return []
     return [{candidate, delta, identity, compatible}]
   })
   const exact = eligible.filter(({delta, identity, compatible}) =>
@@ -43,11 +43,12 @@ export function chooseAutomaticLyrics(track: Track, candidates: LyricCandidate[]
       return q.identity === identity && delta <= (hasCredit ? artistTolerance : strictTolerance)
     })
   )
-  if (exact.length)
-    return bestCandidate(
-      exact.map(match => match.candidate),
-      seconds
-    )
+  const bestExact = bestCandidate(
+    exact.map(match => match.candidate),
+    seconds
+  )
+
+  if (bestExact) return bestExact
 
   // Recognized performer suffixes are a weaker title match and still require close timing.
   const performerMatches = eligible.filter(
