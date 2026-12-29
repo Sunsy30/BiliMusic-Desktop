@@ -83,7 +83,7 @@ pub(super) fn interrupt() {
         device::bm_endpoint(false);
     }
 }
-fn sample(app: &AppHandle) {
+pub(super) fn sample(app: &AppHandle) -> bool {
     let (revision, pin) = {
         let r = ROUTE.lock().unwrap();
         (r.revision, r.pin.clone())
@@ -91,11 +91,13 @@ fn sample(app: &AppHandle) {
     let actual = resolve(&pin)
         .filter(|d| device::config(d).is_some())
         .and_then(|d| id(&d));
+    let available = actual.is_some();
     let changed = ROUTE.lock().unwrap().observe(revision, actual);
     if changed {
         device::bm_endpoint(false);
         let _ = app.emit_to("main", "desktop-endpoints-changed", ());
     }
+    available
 }
 pub(super) fn init(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let file = app.path().app_local_data_dir()?.join(STORE);
@@ -111,7 +113,13 @@ pub(super) fn init(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             if super::active() {
                 let a = app.clone();
-                let _ = tauri::async_runtime::spawn_blocking(move || sample(&a)).await;
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    let service = a.state::<tokio::sync::Mutex<super::Service>>();
+                    if let Ok(_guard) = service.try_lock() {
+                        sample(&a);
+                    }
+                })
+                .await;
             }
         }
     });

@@ -20,15 +20,19 @@ export const resolveSelectedTracks: ResolveSelectedTracks = async (selected, cur
       tracks.push(video)
       continue
     }
-    try {
-      const detail = await getVideoParts(video.source.bvid)
-      const parts = detail.parts.filter(part => part.cid > 0).map(part => toTrack(detail, part))
-      if (parts.length) tracks.push(...parts)
-      else failed++
-    } catch (error) {
-      if (biliRequestPause(error)) throw error
-      failed++
-    }
+    const parts = await resolveParts(video)
+    if (parts.length) tracks.push(...parts)
+    else failed++
   }
   if (account === accountEpoch() && current()) return {tracks: [...new Map(tracks.map(track => [track.id, track])).values()], failed}
+}
+
+async function resolveParts(video: Track) {
+  try {
+    const detail = await getVideoParts(video.source.bvid)
+    return detail.parts.filter(part => part.cid > 0).map(part => toTrack(detail, part))
+  } catch (error) {
+    if (biliRequestPause(error)) throw error
+    return []
+  }
 }

@@ -17,6 +17,8 @@ mod infrastructure;
 mod interface;
 #[cfg(target_os = "ios")]
 mod ios_playback;
+#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), all(test, desktop)))]
+mod linux_memory;
 #[cfg(desktop)]
 mod mini_player;
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos", test))]
@@ -38,6 +40,8 @@ mod testbed;
 #[cfg(desktop)]
 mod tray_player;
 mod window_lifecycle;
+#[cfg(any(windows, all(desktop, test)))]
+mod windows_memory;
 #[cfg(target_os = "windows")]
 mod windows_taskbar;
 
@@ -89,6 +93,8 @@ fn show_main_window(app: &tauri::AppHandle) {
         interface::drawing_budget::retry_on_recall(&window);
         #[cfg(target_os = "macos")]
         let _ = window.eval("window.dispatchEvent(new Event('bm-main-recall'))");
+        #[cfg(windows)]
+        windows_memory::transition(&window, true);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -337,9 +343,15 @@ pub fn run() {
                 }
                 #[cfg(desktop)]
                 if !testbed_mode() {
-                    tray_player::initialize(app.handle()).inspect_err(|_| {
+                    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+                    linux_memory::install(app.handle());
+                    if let Err(error) = tray_player::initialize(app.handle()) {
                         diagnostics.startup_step(Step::NativeReady, Outcome::Failed);
-                    })?;
+                        #[cfg(not(target_os = "linux"))]
+                        return Err(error.into());
+                        #[cfg(target_os = "linux")]
+                        eprintln!("Tray unavailable, retaining main window: {error}");
+                    }
                 }
                 diagnostics.startup_step(Step::NativeReady, Outcome::Succeeded);
             }
@@ -655,6 +667,8 @@ pub fn run() {
             interface::commands::search_history_clear,
             interface::commands::playlists_list,
             interface::commands::playlist_create,
+            interface::commands::download_membership,
+            interface::commands::download_directory_page,
             interface::commands::playlist_tracks,
             interface::commands::playlist_reorder,
             interface::commands::playlist_replace_video,

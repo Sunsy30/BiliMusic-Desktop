@@ -68,6 +68,8 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::commands::playlist_rename,
             crate::interface::commands::playlist_reorder,
             crate::interface::commands::playlist_replace_video,
+            crate::interface::commands::download_membership,
+            crate::interface::commands::download_directory_page,
             crate::interface::commands::playlist_tracks,
             crate::interface::commands::playlists_list,
             crate::interface::commands::search_history_clear,

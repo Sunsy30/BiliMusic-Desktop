@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from 'react'
 import {listen} from '@tauri-apps/api/event'
 import {Select, type SelectOption} from '../../shared/Select'
 import {Headphones} from '../../shared/icons'
-import {audioCommand} from '../player/desktopOutput'
+import {audioCommand, desktopOutput} from '../player/desktopOutput'
 
 type Endpoints = {devices: SelectOption[]; pin: string; lost: boolean}
 const supported = (globalThis as {__BM_ENDPOINTS__?: boolean}).__BM_ENDPOINTS__ === true
@@ -41,11 +41,15 @@ export function OutputSettings() {
   }, [])
   if (!supported || !state || (!state.pin && !state.devices.length)) return null
   async function select(pin: string) {
+    if (pin && !desktopOutput) {
+      setError('网页音频正在使用系统输出，请先播放原生支持的曲目')
+      return
+    }
     const request = ++generation.current
     setBusy(true)
     setError('')
     try {
-      const value = await audioCommand<Endpoints>({action: 'endpoints', pin})
+      const value = await audioCommand<Endpoints>({action: 'endpoints', pin, webOutput: !desktopOutput})
       if (request === generation.current) setState(value)
     } catch {
       if (request === generation.current) setError('切换失败，请检查设备连接')

@@ -36,6 +36,8 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
 
 #[derive(Default)]
 struct Service {
+    #[cfg(bm_portable)]
+    web_owner: Option<String>,
     queued_steps: i32,
     authority: Option<crate::interface::queue_resolution::ResolutionFence>,
     output: device::Output,
@@ -492,6 +494,55 @@ fn accept_command(session: &str, r: &Value) -> bool {
         || r["expectedSession"].as_str().is_none_or(|id| id == session)
 }
 
+// Only follow-system can authorize a web handoff. Probe once per command,
+// then check again at the actual native play/resume boundary.
+fn check_route(pinned: bool, probe: impl FnOnce() -> bool) -> Result<bool, String> {
+    let available = probe();
+    if pinned && !available {
+        return Err("指定输出设备已断开，请在播放设置中切换设备".into());
+    }
+    Ok(available)
+}
+
+fn allow_web(pinned: bool) -> Result<Value, String> {
+    if pinned {
+        return Err("当前格式需网页音频，请先切换为跟随系统".into());
+    }
+    Ok(Value::Bool(false))
+}
+
+#[cfg(any(test, bm_portable))]
+fn allow_pin(web_owner: Option<&str>, request: &Value) -> Result<(), String> {
+    if request["pin"].as_str().is_some_and(|p| !p.is_empty())
+        && (request["webOutput"] == true || web_owner.is_some_and(|doc| request["sender"] == doc))
+    {
+        return Err("网页音频正在使用系统输出，请先播放原生支持的曲目".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn fixed_route_never_grants_a_web_handoff() {
+    let mut probes = [true, false].into_iter();
+    let mut probe = || probes.next().unwrap();
+    assert_eq!(check_route(true, &mut probe), Ok(true));
+    assert!(check_route(true, probe).is_err());
+    assert!(allow_web(true).is_err());
+    assert_eq!(check_route(false, || false), Ok(false));
+    assert_eq!(allow_web(false), Ok(Value::Bool(false)));
+}
+
+#[test]
+fn web_owner_and_in_flight_handoff_reject_pin_before_persisting() {
+    let mut r = json!({"pin":"usb","sender":"current","webOutput":true});
+    assert!(allow_pin(None, &r).is_err());
+    r["webOutput"] = json!(false);
+    assert!(allow_pin(Some("current"), &r).is_err());
+    assert!(allow_pin(Some("retired"), &r).is_ok());
+    r["pin"] = json!("");
+    assert!(allow_pin(Some("current"), &r).is_ok());
+}
+
 pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, String> {
     let service = app.try_state::<Mutex<Service>>().ok_or("桌面输出不可用")?;
     let mut s = service.lock().await;
@@ -504,30 +555,47 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
     }
-    #[cfg(bm_portable)]
-    if action == "endpoints" {
-        return endpoints::command(&app, &request);
-    }
-    #[cfg(bm_portable)]
-    if matches!(action, "resume" | "resume-user" | "play" | "supports")
-        && endpoints::pinned()
-        && !device::available()
-    {
-        return Err("指定输出设备已断开，请在播放设置中切换设备".into());
-    }
     if s.consume_early_setting(&request) {
         return Ok(Value::Null);
     }
     if !accept_command(&s.session, &request) {
         return Err("播放已切换".into());
     }
+    #[cfg(bm_portable)]
+    let pinned = endpoints::pinned();
+    #[cfg(not(bm_portable))]
+    let pinned = false;
+    #[cfg(bm_portable)]
+    if action == "endpoints" {
+        allow_pin(s.web_owner.as_deref(), &request)?;
+        return endpoints::command(&app, &request);
+    }
+    if matches!(action, "resume" | "resume-user" | "play" | "supports")
+        && (pinned || action == "supports")
+    {
+        let result = check_route(pinned, || {
+            #[cfg(bm_portable)]
+            {
+                endpoints::sample(&app)
+            }
+            #[cfg(not(bm_portable))]
+            {
+                device::available()
+            }
+        });
+        if !matches!(result, Ok(true)) {
+            if pinned && !s.track.is_null() {
+                s.paused = true;
+                s.queued_steps = 0;
+                let _ = s.update(&app, &json!({"action":"pause"})).await;
+            }
+            return result.map(Value::Bool);
+        }
+    }
     match action {
         "supports" => {
-            if std::env::var("BILIMUSIC_RUST_AUDIO").as_deref() != Ok("1") || !device::available() {
-                return Ok(json!(false));
-            }
             let Some(ids) = request["locals"].as_array() else {
-                return Ok(json!(false));
+                return allow_web(pinned);
             };
             if ids.is_empty() {
                 return Ok(json!(true));
@@ -535,11 +603,11 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             let db = app.state::<crate::infrastructure::database::Database>();
             let c = db.0.lock().map_err(|_| "数据库正忙")?;
             let unsupported:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM local_audio WHERE track_id IN (SELECT value FROM json_each(?1)) AND (lower(path) LIKE '%.ogg' OR lower(path) LIKE '%.opus'))",[request["locals"].to_string()],|r|r.get(0)).map_err(|e|e.to_string())?;
-            #[cfg(bm_portable)]
-            if unsupported && endpoints::pinned() {
-                return Err("当前格式需网页音频，请先切换为跟随系统".into());
-            }
-            return Ok(json!(!unsupported));
+            return if unsupported {
+                allow_web(pinned)
+            } else {
+                Ok(Value::Bool(true))
+            };
         }
         "queue" => {
             let page = &request["page"];
@@ -654,12 +722,22 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             let old = s.track["id"].clone();
             let confirmed = s.confirmed;
             s.stop(&app).await?;
+            #[cfg(bm_portable)]
+            {
+                s.web_owner = None;
+            }
             s.timer = timer;
             s.request_id = request["diagnosticId"].clone();
             s.renew = confirmed && request["renew"] == true && old == request["id"];
             return Ok(Value::Null);
         }
         "stop" => {
+            // Serialize the actual owner change with settings, not just the earlier probe.
+            #[cfg(bm_portable)]
+            if request["handoffToWeb"] == true {
+                allow_web(pinned)?;
+                s.web_owner = Some(request["sender"].as_str().ok_or("缺少播放窗口")?.into());
+            }
             s.stop(&app).await?;
             return Ok(Value::Null);
         }

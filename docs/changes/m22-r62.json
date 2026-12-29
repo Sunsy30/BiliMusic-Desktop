@@ -1,0 +1,11 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "linux-x64-deb",
+    "linux-x64-appimage",
+    "linux-arm64-deb",
+    "linux-arm64-appimage"
+  ],
+  "summary": "提供 Linux 音频容器与 Range 分层诊断夹具。",
+  "detail": "提供独立合成 WAV、AAC 和分片 MP4，同一文件分别走本地与回环 Range，并记录 WebKitGTK 版本、播放事件、GStreamer 插件和端点。"
+}

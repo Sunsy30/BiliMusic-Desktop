@@ -315,6 +315,58 @@ pub fn playlist_create(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
+pub fn download_membership(
+    database: State<'_, Database>,
+    expected_account_session: String,
+    track_ids: Vec<String>,
+    videos: Vec<String>,
+    search: String,
+) -> Result<crate::infrastructure::repositories::playlists::DirectoryMembership, CommandError> {
+    let c = database.0.lock().map_err(CommandError::database)?;
+    check_account_session(&c, &expected_account_session)?;
+    crate::infrastructure::repositories::playlists::download_hits(&c, &track_ids, &videos, &search)
+        .map_err(CommandError::database)
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn download_directory_page(
+    database: State<'_, Database>,
+    expected_account_session: String,
+    playlist_id: String,
+    offset: u32,
+) -> Result<
+    (
+        Vec<TrackRecord>,
+        Vec<crate::infrastructure::providers::bilibili::FavoriteVideo>,
+    ),
+    CommandError,
+> {
+    let c = database.0.lock().map_err(CommandError::database)?;
+    check_account_session(&c, &expected_account_session)?;
+    if let Some(folder) = playlist_id.strip_prefix("bili-folder:") {
+        let mut stmt=c.prepare("SELECT j.value FROM linked_bili_folders,json_each(videos_json) j WHERE folder_id=?1 ORDER BY j.key LIMIT 256 OFFSET ?2").map_err(CommandError::database)?;
+        let mut rows = stmt
+            .query(rusqlite::params![folder, offset])
+            .map_err(CommandError::database)?;
+        let mut videos = vec![];
+        while let Some(r) = rows.next().map_err(CommandError::database)? {
+            videos.push(
+                serde_json::from_str(&r.get::<_, String>(0).map_err(CommandError::database)?)
+                    .map_err(CommandError::database)?,
+            );
+        }
+        return Ok((vec![], videos));
+    }
+    Ok((
+        crate::infrastructure::repositories::playlists::download_page(&c, &playlist_id, offset)
+            .map_err(CommandError::database)?,
+        vec![],
+    ))
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub fn playlist_tracks(
     database: State<'_, Database>,
     playlist_id: String,
