@@ -100,6 +100,7 @@ export const commands = {
 	downloadRemoveMany: (downloadIds: string[], expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadRemovalResult>("download_remove_many", { downloadIds, expectedAccountSession }, options),
 	downloadTrackV2: (request: DownloadTrackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_track_v2", { request }, options),
 	downloadsList: (options?: InvokeOptions) => __TAURI_INVOKE<DownloadRecord_Serialize[]>("downloads_list", undefined, options),
+	drawingDocumentClosed: (session: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("drawing_document_closed", { session }, options),
 	drawingBudgetLease: (session: string, sequence: number, bytes: number, options?: InvokeOptions) => __TAURI_INVOKE<DrawingBudgetReply>("drawing_budget_lease", { session, sequence, bytes }, options),
 	mobileDownloadDirectory: (options?: InvokeOptions) => __TAURI_INVOKE<string>("mobile_download_directory", undefined, options),
 	/**
