@@ -1,3 +1,4 @@
+import {resources} from './listResources'
 import type {ArtworkSource} from './artworkQueue'
 import {memoryAvailable, reserveMemory} from './memoryBudget'
 
@@ -120,11 +121,11 @@ export function createArtworkCache() {
       if (released) return
       released = true
       if (--entry.refs || images.get(entry.key) !== entry) return
-      if (discard || entry.expires <= Date.now()) entry.evict()
+      if (discard || bytes > resources.idleBytes || entry.expires <= Date.now()) entry.evict()
       else {
         idle.add(entry)
         entry.expiry = setTimeout(entry.evict, Math.min(5000, Math.max(0, entry.expires - Date.now())))
-        if (idle.size > 128) idle.values().next().value?.evict()
+        if (idle.size > resources.idle) idle.values().next().value?.evict()
       }
     }
   }
