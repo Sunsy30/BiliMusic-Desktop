@@ -14,6 +14,14 @@ def edit(name,extra,anchor='',insert=''):
     if anchor:
         assert old.count(anchor)==1
     new=(old.replace(anchor,insert+anchor) if anchor else old)+'\n'+extra
+    # Change only this test build. The distributed binary has no environment override.
+    if name == 'tray_player.rs':
+        timer='tokio::time::sleep(std::time::Duration::from_secs(30)).await;'
+        assert new.count(timer) <= 1
+        new=new.replace(timer, """let grace = match std::env::var("M17_GRACE").as_deref() {
+            Ok("0") => 0, Ok("120") => 120, _ => 30
+        };
+        tokio::time::sleep(std::time::Duration::from_secs(grace)).await;""")
     files[path]=(old,new)
     path.write_text(new)
 if '--reuse' not in sys.argv:

@@ -2,6 +2,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {listen} from '../../shared/documentEvents'
 import {ArrowUpRight, Pause, Play, Power, SkipBack, SkipForward} from '../../shared/icons'
 import {useEffect, useState} from 'react'
+import {documentSession} from '../../shared/documentSession'
 import {Artwork} from '../../shared/Artwork'
 import {formatDuration} from '../../shared/time'
 import '../../styles/tray-player.css'
@@ -23,10 +24,23 @@ type Snapshot = {
 type Action = 'dismiss' | 'show' | 'quit' | 'previous' | 'toggle' | 'next'
 
 const send = (action: Action) => {
-  void invoke('tray_player_action', {action: {action}}).catch(() => undefined)
+  void documentSession()
+    .then(document => invoke('tray_player_action', {action: {action}, document}))
+    .catch(() => undefined)
+}
+
+function isPanelVisible() {
+  return !(window as Window & {__BM_PANEL_HIDDEN__?: boolean}).__BM_PANEL_HIDDEN__
 }
 
 export function TrayPlayer() {
+  const [visible, setVisible] = useState(isPanelVisible)
+  useEffect(() => {
+    const change = () => setVisible(isPanelVisible())
+    window.addEventListener('bm-panel-visibility', change)
+    change()
+    return () => window.removeEventListener('bm-panel-visibility', change)
+  }, [])
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -37,6 +51,7 @@ export function TrayPlayer() {
     return () => window.removeEventListener('keydown', dismiss)
   }, [])
   useEffect(() => {
+    if (!visible) return
     let active = true
     const receive = (frame: Snapshot) => {
       if (!active) return
@@ -50,7 +65,7 @@ export function TrayPlayer() {
         if (!active) return
         void (async () => {
           try {
-            receive(await invoke<Snapshot>('tray_player_snapshot'))
+            receive(await invoke<Snapshot>('tray_player_snapshot', {document: await documentSession()}))
           } catch {
             // The tray snapshot is best-effort.
           }
@@ -63,19 +78,19 @@ export function TrayPlayer() {
         () => undefined
       )
     }
-  }, [])
+  }, [visible])
   useEffect(() => {
     if (snapshot?.theme === 'light' || snapshot?.theme === 'dark') {
       document.documentElement.dataset.theme = snapshot.theme
     }
   }, [snapshot?.theme])
   useEffect(() => {
-    if (!snapshot?.advancing) return
+    if (!visible || !snapshot?.advancing) return
     const tick = window.setInterval(() => {
       if (!document.hidden) setNow(Date.now())
     }, 500)
     return () => window.clearInterval(tick)
-  }, [snapshot?.advancing])
+  }, [visible, snapshot?.advancing])
 
   const hasTrack = Boolean(snapshot?.id)
   const duration = hasTrack ? Math.max(0, snapshot?.duration ?? 0) : 0
