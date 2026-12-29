@@ -24,7 +24,9 @@ import {alignAudioSource, prepareAudioSource} from './sourceSwitch'
 import {accountEpoch, advanceAccountEpoch} from '../../services/accountScope'
 import {isMobile, isIOS, isAndroid, isOHOS} from '../../services/platform'
 import * as mobileTransport from './mobileAudio'
-import {desktopOutput, desktopTransport} from './desktopOutput'
+import {desktopAvailable, selectDesktopOutput, audioCommand, desktopOutput, desktopTransport} from './desktopOutput'
+import {writeNativeQueue} from './nativeQueue'
+import {playbackIndex} from './queueJournal'
 import {syncAndroidQueue} from './androidAudio'
 import {iosListenerAge, restartIOSAudioObservation, syncIOSQueue, type IOSAudioState} from './iosAudio'
 import {create} from 'zustand'
@@ -57,7 +59,7 @@ import {registerPlaybackAudioElement} from '../visual/audio'
 
 configureQueueIdGenerator(requireRandomUuid)
 
-const nativeOutput = isMobile || desktopOutput
+let nativeOutput = isMobile || desktopOutput
 const {observeMobileAudio, setMobileCollection, prepareMobileAudio, playMobileAudio, controlMobileAudio, snapshotMobileAudio, mobilePlaybackClock} = desktopOutput ? desktopTransport : mobileTransport
 
 export type PlaybackStatus = 'idle' | 'resolving' | 'buffering' | 'playing' | 'paused' | 'error'
@@ -172,7 +174,7 @@ function confirmSelection() {
     usePlayerStore.setState({shuffleState: shuffleDeck.snapshot()})
   }
   opening = undefined
-  if (!isLocalTrack(track)) void recordPlayedTrack(track).catch(() => console.warn('BiliMusic: history commit failed'))
+  if (!desktopOutput && !isLocalTrack(track)) void recordPlayedTrack(track).catch(() => console.warn('BiliMusic: history commit failed'))
   syncPlaylistProgress(state, state, true)
   entryPlayer.confirmSelection()
   if (state.playNextEntries?.some(entry => entry.id === track.id)) usePlayerStore.setState({playNextEntries: state.playNextEntries.filter(entry => entry.id !== track.id)})
@@ -476,7 +478,7 @@ function noteManualSeekForOutro(trackId: string, seconds: number, duration: numb
   if (outroTriggeredKey === key) outroTriggeredKey = undefined
 }
 function maybeSkipTrackOutro(trackId: string, seconds: number, duration: number, playing: boolean) {
-  if (!playing || !trackId || duration <= 0) return false
+  if (desktopOutput || !playing || !trackId || duration <= 0) return false
   const {endSeconds} = effectiveTrackBounds(getTrackTrim(trackId), duration)
   if (endSeconds === undefined || seconds < endSeconds) return false
   const key = trackOutroKey(trackId)
@@ -1186,10 +1188,33 @@ export const usePlayerStore = create<PlayerState>()(
               throw new Error('无法读取合集中的这个视频')
             }
           }
+          if (desktopAvailable && !refreshing) {
+            // A queue containing unsupported files stays on the legacy driver.
+            // Switch at explicit session boundaries only. Stop the former owner first.
+            const locals = get()
+              .queue.filter(isLocalTrack)
+              .map(t => t.id)
+            if (isLocalTrack(track)) locals.push(track.id)
+            const supported = await audioCommand<boolean>({action: 'supports', locals})
+            if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
+            if (supported !== desktopOutput && !previous.sleep.deadline && !previous.sleep.afterTrack) {
+              if (!supported) await audioCommand({action: 'stop'})
+              if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
+              nativeOutput = supported
+              nativeAutonomousQueue = false
+              nativeSession = undefined
+              selectDesktopOutput(supported)
+              if (!supported) positionScope = playbackPositionScope()
+            }
+          }
           trace.emit('resolve', 'succeeded')
           recordingTrack = true
           trace.emit('track-record', 'started')
-          const [recordedTrack, , resumeAt] = await Promise.all([preparePlayedTrack(track), nativeOutput ? prepareMobileAudio(track, get().progressSeconds) : Promise.resolve(), startAt ?? checkpointAt ?? positionWrite.then(() => readPlaybackPosition(track.id))])
+          const [recordedTrack, , resumeAt] = await Promise.all([
+            preparePlayedTrack(track),
+            desktopOutput ? desktopTransport.prepareMobileAudio(track, get().progressSeconds, refreshing, trace.operation) : nativeOutput ? prepareMobileAudio(track, get().progressSeconds) : Promise.resolve(),
+            startAt ?? checkpointAt ?? positionWrite.then(() => readPlaybackPosition(track.id))
+          ])
           if (request !== playRequest) return
           recordingTrack = false
           trace.emit('track-record', 'succeeded')
@@ -1977,11 +2002,17 @@ const desktopSleep = createDesktopSleepTimer(
   }
 )
 
-if (!nativeOutput) {
-  window.addEventListener('focus', () => desktopSleep.check())
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => desktopSleep.check())
+if (!isMobile) {
+  window.addEventListener('focus', () => {
+    if (!nativeOutput) desktopSleep.check()
+  })
+  if (typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', () => {
+      if (!nativeOutput) desktopSleep.check()
+    })
 }
 export async function controlDesktopSleep(action: 'sleepAfterTrack' | 'sleepStart' | 'sleepCancel' | 'sleepDismiss' | 'sleepRepeat', seconds = 0) {
+  if (desktopOutput) return controlMobileAudio(action, seconds)
   if (action === 'sleepCancel') desktopSleep.cancel()
   else if (action === 'sleepAfterTrack') desktopSleep.afterTrack()
   else if (action === 'sleepDismiss') desktopSleep.dismiss()
@@ -2123,7 +2154,7 @@ const nativeExpansions = new NativeExpansions(
   () => playRequest
 )
 function onNativeState(state: IOSAudioState) {
-  if (!accountResetting) nativeExpansions.receive(state)
+  if (nativeOutput && !accountResetting) nativeExpansions.receive(state)
 }
 function applyNativeGroups(groups: NonNullable<IOSAudioState['expandedEntries']>) {
   const current = usePlayerStore.getState()
@@ -2327,7 +2358,7 @@ function applyNativeState(state: IOSAudioState): void | false {
     playbackTrace = {id: current.id, trace: startPlaybackDiagnosticTrace(trackDiagnosticDetails(current, usePlayerStore.getState().queueSource), state.diagnosticId), firstData: false}
   }
   if (pendingRoute?.id === current.id && pendingRoute.request === playRequest && (state.status === 'playing' || state.status === 'error')) {
-    decideRoute(pendingRoute.url, state.status === 'playing')
+    if (!desktopOutput) decideRoute(pendingRoute.url, state.status === 'playing')
     if (state.status === 'playing') confirmSelection()
     pendingRoute = undefined
   }
@@ -2433,6 +2464,7 @@ let rebinding = false
 let rebindPending = false
 let foregroundPending: number | undefined
 async function reconcileMobilePlayback(rebind = false, foreground = false) {
+  if (!nativeOutput) return
   if (foreground) foregroundPending = accountEpoch()
   if (rebind && !rebinding) rebindPending = true
   if (reconciling) return
@@ -2478,7 +2510,7 @@ if (nativeOutput) {
 let lastNativePollAt = 0
 if (nativeOutput)
   window.setInterval(() => {
-    if (document.hidden) return
+    if (!nativeOutput || document.hidden) return
     const state = usePlayerStore.getState()
     if (state.status === 'playing') {
       const position = playbackClock()
@@ -2492,7 +2524,22 @@ if (nativeOutput)
     }
   }, 250)
 
-const nativeQueueWriter = isOHOS ? syncOHOSQueue : isIOS ? syncIOSQueue : syncAndroidQueue
+const nativeQueueWriter: typeof syncAndroidQueue = desktopOutput
+  ? (tracks, mode, shuffled, threshold = 0, source) => {
+      const model = playbackIndex.read(usePlayerStore.getState())
+      const rows = new Map(model.entries.map(row => [row.track?.id, row]))
+      const mirror = tracks.map(t => {
+        const row = rows.get(t.id)
+        const bounds = effectiveTrackBounds(getTrackTrim(t.id), t.durationSeconds)
+        return {...t, bounds, checkpointBinding: row && {queueId: model.queueId, queueRevision: model.revision, queueEntryId: row.queueEntryId, bindingVersion: row.bindingVersion}}
+      })
+      return writeNativeQueue('desktop-output', mirror, mode, shuffled, threshold, source)
+    }
+  : isOHOS
+    ? syncOHOSQueue
+    : isIOS
+      ? syncIOSQueue
+      : syncAndroidQueue
 function queueTrackOrigins(state: PlayerState, track: Track): VisibilityOrigin[] {
   if (state.queueOrigins?.[track.id]) return state.queueOrigins[track.id]
   if (useOfflinePlayback.getState().offline) {
@@ -2535,17 +2582,16 @@ export function appendCreatorQueuePage(expected: {source: QueueSource; page: num
 }
 
 async function syncNativeQueue() {
-  if (desktopOutput) return invokeNativePage<string>('account_session')
   const scope = accountEpoch()
   if (nativeExpansions.restoring) await nativeExpansions.settled()
   if (scope !== accountEpoch() || accountResetting) throw new Error('账号已更新')
   const state = usePlayerStore.getState()
   const {queue: tracks, repeatMode: mode, shuffled, resumeThresholdSeconds: threshold, queueSource: source} = state
-  if (state.occurrences && queueJournal) {
+  if ((desktopOutput || state.occurrences) && queueJournal) {
     const epoch = accountEpoch()
     flushPlayerSnapshot()
     await queueJournal.settled()
-    if (epoch !== accountEpoch() || accountResetting || usePlayerStore.getState().occurrences?.queueId !== state.occurrences.queueId || usePlayerStore.getState().occurrences?.revision !== state.occurrences.revision || usePlayerStore.getState().occurrences?.current !== state.occurrences.current)
+    if (epoch !== accountEpoch() || accountResetting || usePlayerStore.getState().occurrences?.queueId !== state.occurrences?.queueId || usePlayerStore.getState().occurrences?.revision !== state.occurrences?.revision || usePlayerStore.getState().occurrences?.current !== state.occurrences?.current)
       throw new Error('队列或账号已更新')
   }
   const base = state.queueBase ?? tracks
@@ -2615,6 +2661,7 @@ useContentVisibility.subscribe((state, previous) => {
 })
 if (nativeOutput)
   usePlayerStore.subscribe((state, previous) => {
+    if (!nativeOutput) return
     const track = state.current
     // The queue mirrors favorites for both the current and upcoming tracks. A track
     // removed from the visible queue can still be playing.
@@ -2655,6 +2702,7 @@ export async function startPlaybackOnLaunch() {
   await Promise.all([queueReady(), ensureVisibility(), ensureNativeReady(), waitForOfflineLibrary()])
   if (epoch !== accountEpoch() || request !== playRequest || intent !== queueIntent || accountResetting) return
   const state = usePlayerStore.getState()
+  if (desktopOutput && lastNativeState?.sessionId && !lastNativeState.stopped) return
   if (!state.current || state.status !== 'paused' || state.sleep.expired || state.sleep.deadline || state.sleep.afterTrack) return
   const queue = state.queueBase ?? state.queue
   const currentId = state.current.id

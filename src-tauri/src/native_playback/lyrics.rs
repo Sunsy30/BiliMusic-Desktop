@@ -90,7 +90,13 @@ fn read_selection(
     Ok((session, saved))
 }
 
-#[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
+#[cfg(any(
+    test,
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos",
+    target_os = "macos"
+))]
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn resolve(app: &tauri::AppHandle, payload: &Value) -> Option<Value> {
     use crate::infrastructure::{

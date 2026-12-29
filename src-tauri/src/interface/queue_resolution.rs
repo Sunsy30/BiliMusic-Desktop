@@ -419,6 +419,42 @@ async fn resolve_active(job: Lookup<'_>) -> Result<Value, CommandError> {
     }
     Err(unavailable())
 }
+// A resolved native candidate can outlive the provider call. Keep both
+// existing revocation generations until handoff, including during a sleep.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub(crate) struct ResolutionFence {
+    authority: tokio::sync::watch::Receiver<()>,
+    host: tokio::sync::watch::Receiver<u64>,
+}
+#[cfg(target_os = "macos")]
+impl ResolutionFence {
+    pub(crate) fn capture(app: &AppHandle) -> Self {
+        Self {
+            authority: app.state::<PluginRegistry>().desktop_authority_changes(),
+            host: app.state::<PluginHost>().generation(),
+        }
+    }
+    pub(crate) fn revoked(&self) -> bool {
+        self.authority.has_changed().unwrap_or(true) || self.host.has_changed().unwrap_or(true)
+    }
+}
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn prepared_provider_result_expires_on_revocation_or_restart() {
+    let (grants, authority) = tokio::sync::watch::channel(());
+    let (runtime, host) = tokio::sync::watch::channel(1);
+    let fence = ResolutionFence { authority, host };
+    assert!(!fence.revoked());
+    grants.send_replace(());
+    assert!(fence.revoked());
+    let fresh = ResolutionFence {
+        authority: grants.subscribe(),
+        host: runtime.subscribe(),
+    };
+    runtime.send_replace(2);
+    assert!(fresh.revoked());
+}
 pub(crate) async fn resolve(app: &AppHandle, target: &Target) -> Result<Value, CommandError> {
     let registry = app.state::<PluginRegistry>();
     let host = app.state::<PluginHost>();

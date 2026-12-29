@@ -1,3 +1,4 @@
+import {desktopOutput} from './desktopOutput'
 import type {Resolved} from './queueSchedule'
 import type {Occurrence} from '../../domain/playbackQueue'
 import {requireRandomUuid} from '../../shared/randomUuid'
@@ -288,7 +289,7 @@ export class QueueJournal {
         const reconcile = (latest: Checkpoint) => {
           // A page may edit the order without owning the new playback clock.
           // Even the same owner can renew or seek while this edit waits.
-          if (revision === this.clockRevision && owner && owner === this.nativeSession && checkpoint.current === latest.current && owner === latest.nativeSession) {
+          if (!desktopOutput && revision === this.clockRevision && owner && owner === this.nativeSession && checkpoint.current === latest.current && owner === latest.nativeSession) {
             this.authority = undefined
             return true
           }
@@ -321,6 +322,10 @@ export class QueueJournal {
           return reconcile(latest.checkpoint)
         }
         if (!live() || this.retiredQueue === model.queueId) return
+        if (desktopOutput && owner && !change.document) {
+          if (owner === this.nativeSession) safePreferences(key, state, version)
+          return
+        }
         if (owner !== this.nativeSession) {
           if (!change.document || !(await refresh()) || !live()) return
         } else if (this.authority && !reconcile(this.authority)) return

@@ -191,7 +191,13 @@ impl SubtitleRequest {
         .await
     }
 
-    #[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
+    #[cfg(any(
+        test,
+        target_os = "macos",
+        target_os = "android",
+        target_os = "ios",
+        target_env = "ohos"
+    ))]
     pub async fn preferred_subtitle_lines(
         &self,
         app: &AppHandle,

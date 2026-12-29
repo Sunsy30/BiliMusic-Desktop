@@ -1,3 +1,4 @@
+import {desktopAvailable, desktopOutput} from './desktopOutput'
 import {observeListeningSeek} from './listeningSeek'
 import {isLocalTrackId} from '../../domain/track'
 import {invoke} from '@tauri-apps/api/core'
@@ -7,7 +8,21 @@ import {randomUuid} from '../../shared/randomUuid'
 import {playbackClock, usePlayerStore} from './playerStore'
 
 export function startListeningStatistics() {
-  if (!inDesktopShell || isMobile) return // Mobile players count inside their native playback services.
+  if (!inDesktopShell || isMobile) return
+  if (!desktopAvailable) return pageStatistics()
+  let dispose: ReturnType<typeof pageStatistics>
+  function select() {
+    dispose?.()
+    dispose = desktopOutput ? undefined : pageStatistics()
+  }
+  select()
+  window.addEventListener('bilimusic-desktop-owner', select)
+  return () => {
+    window.removeEventListener('bilimusic-desktop-owner', select)
+    dispose?.()
+  }
+}
+function pageStatistics() {
   let sessionId = randomUuid()
   if (!sessionId) return
   let scope: string | undefined,

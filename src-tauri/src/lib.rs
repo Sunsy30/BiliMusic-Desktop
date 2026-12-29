@@ -23,6 +23,14 @@ mod mini_player;
 mod native_playback;
 #[cfg(target_env = "ohos")]
 mod ohos_playback;
+#[cfg(any(
+    target_os = "ios",
+    target_os = "macos",
+    target_os = "android",
+    target_env = "ohos",
+    test
+))]
+mod playback_service;
 pub mod plugin_runtime;
 mod sync;
 #[cfg(desktop)]
