@@ -68,11 +68,11 @@ for (index,op) in (f["operations"] as! [[String:Any]]).enumerated(){
  let result=d.target(queue,current,op["direction"] as! Int)
  precondition(result==op["result"] as? String,"Shuffle differs at operation \\(index): \\(String(describing:result))")
 }
-print("70 operations matched")`
+print("\\((f["operations"] as! [[String:Any]]).count) operations matched")`
     )
     // eslint-disable-next-line sonarjs/no-os-command-from-path -- test helper intentionally uses PATH
     execFileSync('xcrun', ['swiftc', 'native/ios-player/ios/Sources/ShuffleDeck.swift', join(dir, 'main.swift'), '-o', join(dir, 'shuffle')], {stdio: 'pipe'})
-    assert.match(execFileSync(join(dir, 'shuffle'), [resolve('tests/fixtures/shuffle.json')], {encoding: 'utf8'}), /70 operations matched/)
+    assert.match(execFileSync(join(dir, 'shuffle'), [resolve('tests/fixtures/shuffle.json')], {encoding: 'utf8'}), /72 operations matched/)
   } finally {
     await rm(dir, {force: true, recursive: true})
   }
