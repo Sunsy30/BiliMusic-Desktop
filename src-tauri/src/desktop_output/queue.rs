@@ -95,6 +95,25 @@ impl Queue {
             self.header["shuffleState"] = deck.clone();
         }
     }
+    // The resolver input and its invalidation key share one allow-list.
+    pub(super) fn resolution_policy(&self) -> Value {
+        let h = &self.header;
+        let mut input = json!({});
+        for k in [
+            "accountSession",
+            "entryOrigins",
+            "autoResume",
+            "resumeThresholdSeconds",
+            "collectionPlayback",
+            "collectionRef",
+            "offlineOnly",
+        ] {
+            if let Some(value) = h.get(k) {
+                input[k] = value.clone()
+            }
+        }
+        input
+    }
     pub async fn choose(
         &self,
         app: &AppHandle,
@@ -118,20 +137,9 @@ impl Queue {
         let items:Vec<_>=self.rows.iter().map(|r|json!({"id":key(r),"artist":r["artist"].as_str().unwrap_or(""),"bvid":r["source"]["bvid"].as_str().unwrap_or("")})).collect();
         let mut answer=device::call(app,&json!({"action":"target","current":current,"items":items,"direction":direction,"priority":priority,"order":h["entryOrder"],"shuffled":h["shuffled"],"shuffleState":h["shuffleState"],"wrap":!natural||h["repeatMode"]=="all"})).await?;
         if let Some(r) = self.rows.iter().find(|r| answer["id"] == key(r)) {
-            let mut input = json!({"track":r,"restart":current==key(r)});
-            for k in [
-                "accountSession",
-                "entryOrigins",
-                "autoResume",
-                "resumeThresholdSeconds",
-                "collectionPlayback",
-                "collectionRef",
-                "offlineOnly",
-            ] {
-                if let Some(value) = h.get(k) {
-                    input[k] = value.clone()
-                }
-            }
+            let mut input = self.resolution_policy();
+            input["track"] = r.clone();
+            input["restart"] = json!(current == key(r));
             answer["input"] = input;
         }
         Ok(answer)
