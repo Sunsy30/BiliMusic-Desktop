@@ -15,7 +15,10 @@ export function selectDesktopOutput(enabled: boolean) {
   levels = []
   window.dispatchEvent(new Event('bilimusic-desktop-owner'))
 }
-export const audioCommand = <T = void>(request: object) => invoke<T>('desktop_audio', {request})
+export const audioCommand = <T = void>(request: object) => {
+  const sender = (globalThis as typeof globalThis & {__BM_DOCUMENT__?: string}).__BM_DOCUMENT__
+  return invoke<T>('desktop_audio', {request: sender ? {...request, sender} : request})
+}
 let levels: number[] = []
 let meterRevision = 0
 function meter(enabled: boolean) {
@@ -55,7 +58,7 @@ export function receive(s: NativeAudioState) {
 }
 export function observeDesktopAudio(cb: (state: NativeAudioState) => void) {
   consumer = cb
-  listener ??= import('@tauri-apps/api/event')
+  listener ??= import('../../shared/documentEvents')
     .then(({listen}) => listen<NativeAudioState>('desktop-audio-state', e => receive(e.payload)))
     .catch(error => {
       listener = undefined

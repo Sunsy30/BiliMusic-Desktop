@@ -86,6 +86,8 @@ fn show_main_window(app: &tauri::AppHandle) {
     let _ = app.show();
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "macos")]
+        interface::drawing_budget::retry_on_recall(&window);
+        #[cfg(target_os = "macos")]
         let _ = window.eval("window.dispatchEvent(new Event('bm-main-recall'))");
         let _ = window.unminimize();
         let _ = window.show();

@@ -468,6 +468,11 @@ fn accept_command(session: &str, r: &Value) -> bool {
 pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, String> {
     let service = app.try_state::<Mutex<Service>>().ok_or("桌面输出不可用")?;
     let mut s = service.lock().await;
+    if let Some(sender) = request["sender"].as_str()
+        && !crate::interface::drawing_budget::document_matches("main", sender)
+    {
+        return Err("窗口已更新".into());
+    }
     let action = request["action"].as_str().ok_or("无效播放操作")?;
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
@@ -716,4 +721,8 @@ async fn park_requires_current_owner_complete_mirror_and_consumable_audio() {
     s.timer.expired = false;
     s.revision += 1;
     assert!(!s.can_park(&r, "w"));
+}
+
+pub(crate) fn installed(app: &AppHandle) -> bool {
+    app.try_state::<Mutex<Service>>().is_some()
 }
