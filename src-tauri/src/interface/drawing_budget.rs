@@ -236,6 +236,11 @@ fn budget_guard() -> MutexGuard<'static, DrawingBudget> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn generation(label: &str) -> Option<u64> {
+    budget_guard().generations.get(label).copied()
+}
+
 // Only the main view mounts the standard-page host and owns resource handles.
 // A presentation view gets no decoded/page pool of its own. Its drawing requests
 // share the existing application pool and carry a native window incarnation.
