@@ -87,11 +87,15 @@ pub fn write(
     Ok(true)
 }
 
+// Fast-start keeps the original index as free space and appends a new one.
+// Share its maximum size with the download staging reservation.
+pub(crate) const MAX_MP4_MOVIE: u64 = 16 << 20;
+
 // Lofty's MP4 writer materializes the whole input and rewrites chunk offsets.
 // Give it only the metadata. Never relocate media, even for fast-start files.
 fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()> {
     use std::io::{Cursor, Error, ErrorKind, Read};
-    const LIMIT: u64 = 16 << 20;
+
     fn invalid() -> Error {
         Error::new(ErrorKind::InvalidData, "不支持的 M4A 结构")
     }
@@ -116,7 +120,7 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
         source.seek(SeekFrom::Start(pos))?;
         let (size, kind) = header(source, len - pos)?;
         match &kind {
-            b"moov" if movie.is_none() && size <= LIMIT => movie = Some((pos, size)),
+            b"moov" if movie.is_none() && size <= MAX_MP4_MOVIE => movie = Some((pos, size)),
             b"mdat" | b"free" | b"skip" | b"wide" => (),
             _ => return Err(invalid()),
         }
@@ -153,7 +157,11 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
     let mut rewritten = &bytes[prefix as usize..];
     let avail = rewritten.len() as u64;
     let (n, key) = header(&mut rewritten, avail)?;
-    if key != *b"moov" || n as usize != rewritten.len() + 8 || n > LIMIT {
+    if key != *b"moov" || n as usize != rewritten.len() + 8 || n > MAX_MP4_MOVIE {
+        return Err(invalid());
+    }
+    let movie_size = size - user.len() as u64 + rewritten.len() as u64;
+    if movie_size > MAX_MP4_MOVIE {
         return Err(invalid());
     }
     source.rewind()?;
@@ -166,7 +174,7 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
         target.write_all(b"free")?;
         target.seek(SeekFrom::Start(copy))?;
     }
-    target.write_all(&((size as usize - user.len() + rewritten.len()) as u32).to_be_bytes())?;
+    target.write_all(&(movie_size as u32).to_be_bytes())?;
     target.write_all(b"moov")?;
     let mut rest = &movie[..];
     while !rest.is_empty() {
