@@ -4,6 +4,7 @@ const bridge = vi.hoisted(() => ({listen: vi.fn(), invoke: vi.fn()}))
 vi.mock('@tauri-apps/api/core', () => ({invoke: bridge.invoke}))
 vi.mock('@tauri-apps/api/event', () => ({listen: bridge.listen}))
 test('desktop driver binds once and rejects a late snapshot without restarting audio', async () => {
+  vi.stubGlobal('__BM_DOCUMENT__', 'doc')
   const {desktopTransport: driver} = await import('../src/features/player/desktopOutput')
   let send!: (event: {payload: NativeAudioState}) => void
   bridge.listen.mockImplementation((_name, cb) => {
@@ -20,7 +21,8 @@ test('desktop driver binds once and rejects a late snapshot without restarting a
   expect((await driver.snapshotMobileAudio()).id).toBe('b')
   expect(bridge.listen).toHaveBeenCalledTimes(1)
   expect(receive).toHaveBeenCalledTimes(1)
-  expect(bridge.invoke.mock.calls).toEqual([['desktop_audio', {request: {action: 'snapshot'}}]])
+  vi.unstubAllGlobals()
+  expect(bridge.invoke.mock.calls).toEqual([['desktop_audio', {request: {action: 'snapshot', sender: 'doc'}}]])
 })
 test('a torn or reordered queue cannot escape the hydration barrier', async () => {
   const {readQueuePages} = await import('../src/features/player/queueJournal')
@@ -120,5 +122,26 @@ test('managed and ordinary views publish a sequenced first screen before the blo
         preview
       )
     ).rejects.toThrow()
+  }
+})
+
+test('a control issued before page load needs a document and cannot escape untagged', async () => {
+  vi.resetModules()
+  vi.stubGlobal('__BM_DESKTOP_OUTPUT__', true)
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('__BM_DOCUMENT__', undefined)
+  try {
+    bridge.invoke.mockClear()
+    const {audioCommand} = await import('../src/features/player/desktopOutput')
+    const request = audioCommand({action: 'pause'})
+    expect(bridge.invoke).not.toHaveBeenCalled()
+    vi.stubGlobal('__BM_DOCUMENT__', 'ready')
+    window.dispatchEvent(new Event('bm-document-ready'))
+    await request
+    expect(bridge.invoke.mock.calls).toEqual([['desktop_audio', {request: {action: 'pause', sender: 'ready'}}]])
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
   }
 })

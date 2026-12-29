@@ -315,8 +315,10 @@ pub(crate) fn page_event(
         matches!(event, tauri::webview::PageLoadEvent::Finished),
     );
     if let Some(id) = session {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         if label == "main" {
+            #[cfg(target_os = "macos")]
+            RETRY_ON_RECALL.store(false, Ordering::Release);
             static FIRST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
             if FIRST.get_or_init(|| id.clone()) == &id {
                 let _ = view.eval(format!("window.__BM_FIRST_DOCUMENT__='{id}'"));
@@ -336,12 +338,20 @@ pub(crate) fn terminated(view: &tauri::Webview) {
         if reload && let Some(host) = view.try_state::<crate::interface::mcp_host::McpHost>() {
             host.cancel_prompts();
         }
-        if reload && view.reload().is_err() {
+        // A second termination before Finished must not start a parallel
+        // reload. Leave one retry for an explicit recall instead.
+        if !reload || view.reload().is_err() {
             RETRY_ON_RECALL.store(true, Ordering::Release);
         }
         return;
     }
     release_window(view.label());
+    #[cfg(target_os = "ios")]
+    if view.label() == "main" {
+        crate::ios_playback::retire_document();
+        // Re-enter the ordinary listener + snapshot bootstrap, never issue play.
+        let _ = view.reload();
+    }
 }
 
 // Only the main view mounts the standard-page host and owns resource handles.

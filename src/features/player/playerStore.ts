@@ -1,4 +1,4 @@
-import {firstDesktopDocument} from '../../shared/documentSession'
+import {firstHostDocument} from '../../shared/documentSession'
 import {invoke as invokeNativePage} from '@tauri-apps/api/core'
 import {NativeExpansions} from './nativeExpansions'
 import {decideRoute} from './routeDecision'
@@ -2711,7 +2711,7 @@ export async function startPlaybackOnLaunch() {
   const epoch = accountEpoch(),
     request = playRequest,
     intent = queueIntent
-  if (desktopAvailable && !(await firstDesktopDocument())) return
+  if ((isIOS || desktopAvailable) && !(await firstHostDocument())) return
   await Promise.all([queueReady(), ensureVisibility(), ensureNativeReady(), waitForOfflineLibrary()])
   if (epoch !== accountEpoch() || request !== playRequest || intent !== queueIntent || accountResetting) return
   const state = usePlayerStore.getState()

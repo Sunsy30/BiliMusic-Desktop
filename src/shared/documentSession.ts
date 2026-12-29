@@ -20,7 +20,7 @@ export async function documentSession(): Promise<string | undefined> {
 export function rustDocument() {
   return (globalThis as HostWindow & {__BM_DESKTOP_OUTPUT__?: boolean}).__BM_DESKTOP_OUTPUT__ === true
 }
-export async function firstDesktopDocument() {
+export async function firstHostDocument() {
   const id = await documentSession().catch(() => undefined)
   return !!id && id === (globalThis as HostWindow & {__BM_FIRST_DOCUMENT__?: string}).__BM_FIRST_DOCUMENT__
 }

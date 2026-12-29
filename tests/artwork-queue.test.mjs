@@ -354,3 +354,21 @@ test('stalled decoder cannot hold the waiting slot indefinitely', async t => {
   }
   assert.equal(queue.stats().bytes, 0)
 })
+
+test('a 2 GiB large screen admits four simultaneous requests and preserves pending work', async () => {
+  const built = await build({entryPoints: ['src/shared/artworkQueue.ts'], define: {'import.meta.env': JSON.stringify({VITE_BILIMUSIC_EDITION: 'large-screen'})}, write: false, bundle: true, format: 'esm', platform: 'node'})
+  const module = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64'))
+  const queue = module.createArtworkQueue(async () => ({url: 'ok', cost: 1, dispose() {}}))
+  const controller = new AbortController()
+  const releases = []
+  for (let i = 0; i < 12; i++) {
+    const owner = String(i % 2)
+    queue.subscribe({identity: String(i), check() {}, plugin: owner, instance: owner, revision: '1', signal: controller.signal, size: 'thumbnail', read: async () => new Blob(['a'])}, {visible: true, failure: () => assert.fail(), accept: (_, release) => releases.push(release)})
+  }
+  await Promise.resolve()
+  assert.equal(queue.stats().active, 4)
+  await tick()
+  assert.equal(releases.length, 12)
+  controller.abort()
+  assert.equal(queue.stats().bytes, 0)
+})

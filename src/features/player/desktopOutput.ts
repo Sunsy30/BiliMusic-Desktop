@@ -1,3 +1,4 @@
+import {documentSession} from '../../shared/documentSession'
 import {invoke} from '@tauri-apps/api/core'
 import type {Track} from '../../domain/track'
 import {createNativeClock} from './nativeClock'
@@ -15,9 +16,10 @@ export function selectDesktopOutput(enabled: boolean) {
   levels = []
   window.dispatchEvent(new Event('bilimusic-desktop-owner'))
 }
-export const audioCommand = <T = void>(request: object) => {
-  const sender = (globalThis as typeof globalThis & {__BM_DOCUMENT__?: string}).__BM_DOCUMENT__
-  return invoke<T>('desktop_audio', {request: sender ? {...request, sender} : request})
+export const audioCommand = async <T = void>(request: object) => {
+  const sender = await documentSession()
+  if (!sender) throw new Error('播放窗口尚未就绪')
+  return invoke<T>('desktop_audio', {request: {...request, sender}})
 }
 let levels: number[] = []
 let meterRevision = 0

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tauri::{Manager, State, ipc::Channel};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 #[derive(Default)]
 pub struct UpdateState(Mutex<Session>);
@@ -207,22 +207,75 @@ fn valid_request(session: &Session, id: &str) -> Result<(), String> {
         Ok(())
     }
 }
+#[cfg(test)]
 pub(super) fn verify_download(data: &[u8], package: &DownloadPackage) -> Result<(), String> {
     let digest = ring::digest::digest(&ring::digest::SHA256, data);
+    verify_digest(data.len() as u64, digest, package)
+}
+fn verify_digest(
+    size: u64,
+    digest: ring::digest::Digest,
+    package: &DownloadPackage,
+) -> Result<(), String> {
     let actual = digest
         .as_ref()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    if data.len() as u64 != package.size || !actual.eq_ignore_ascii_case(&package.sha256) {
+    if size != package.size || !actual.eq_ignore_ascii_case(&package.sha256) {
         return Err("安装包校验失败，请重新下载".into());
     }
     Ok(())
 }
+async fn verify_file(path: &Path, package: &DownloadPackage) -> Result<(), String> {
+    let mut input = tokio::fs::File::open(path)
+        .await
+        .map_err(|_| "无法打开安装包")?;
+    let mut buffer = vec![0; 64 * 1024];
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut size = 0;
+    loop {
+        let n = input
+            .read(&mut buffer)
+            .await
+            .map_err(|_| "读取安装包失败")?;
+        if n == 0 {
+            break;
+        }
+        size += n as u64;
+        if size > package.size {
+            return Err("安装包过大".into());
+        }
+        hash.update(&buffer[..n]);
+    }
+    verify_digest(size, hash.finish(), package)
+}
+async fn publish_apk(
+    temp: tempfile::TempPath,
+    path: &Path,
+    package: &DownloadPackage,
+) -> Result<(), String> {
+    verify_file(&temp, package).await?;
+    temp.persist_noclobber(path).map_err(|_| "无法发布安装包")?;
+    Ok(())
+}
+async fn write_apk_chunk(
+    file: &mut (impl tokio::io::AsyncWrite + Unpin),
+    chunk: &[u8],
+) -> Result<(), String> {
+    for part in chunk.chunks(64 * 1024) {
+        file.write_all(part)
+            .await
+            .map_err(|_| "安装包写入失败，请检查可用空间")?;
+    }
+    Ok(())
+}
+
 async fn download_apk(
     package: &DownloadPackage,
     on_progress: &Channel<Progress>,
-) -> Result<Vec<u8>, String> {
+    path: &Path,
+) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
@@ -253,37 +306,36 @@ async fn download_apk(
             {
                 return Err("下载源返回了错误的文件".to_owned());
             }
-            let mut data = Vec::new();
+            let (file, temp) =
+                tempfile::NamedTempFile::new_in(path.parent().ok_or("更新目录无效")?)
+                    .map_err(|_| "无法创建安装包临时文件")?
+                    .into_parts();
+            let mut file = tokio::fs::File::from_std(file);
+            let mut received = 0u64;
             let mut last_progress = std::time::Instant::now();
             while let Some(chunk) = response.chunk().await.map_err(|_| "安装包下载中断")? {
-                if data.len() as u64 + chunk.len() as u64 > package.size {
+                if received.saturating_add(chunk.len() as u64) > package.size {
                     return Err("下载文件大小异常".into());
                 }
-                data.extend_from_slice(&chunk);
-                if last_progress.elapsed() >= Duration::from_millis(100)
-                    || data.len() as u64 == package.size
+                write_apk_chunk(&mut file, &chunk).await?;
+                received += chunk.len() as u64;
+                if last_progress.elapsed() >= Duration::from_millis(100) || received == package.size
                 {
-                    Progress::send(
-                        on_progress,
-                        "downloading",
-                        data.len() as u64,
-                        Some(package.size),
-                    );
+                    Progress::send(on_progress, "downloading", received, Some(package.size));
                     last_progress = std::time::Instant::now();
                 }
             }
-            Progress::send(
-                on_progress,
-                "verifying",
-                data.len() as u64,
-                Some(package.size),
-            );
-            verify_download(&data, package)?;
-            Ok(data)
+            Progress::send(on_progress, "verifying", received, Some(package.size));
+            file.sync_all()
+                .await
+                .map_err(|_| "安装包写入失败，请检查可用空间")?;
+            drop(file);
+            publish_apk(temp, path, package).await?;
+            Ok(())
         }
         .await;
         match attempt {
-            Ok(data) => return Ok(data),
+            Ok(()) => return Ok(()),
             Err(error) => last = error,
         }
     }
@@ -311,7 +363,6 @@ pub async fn app_download_update(
     let plan = session.plan.as_ref().ok_or("当前版本需前往官网下载")?;
     match plan {
         Plan::Android(package) => {
-            let data = download_apk(package, &on_progress).await?;
             let cache_dir = app
                 .path()
                 .app_cache_dir()
@@ -322,16 +373,7 @@ pub async fn app_download_update(
                 .await
                 .map_err(|_| "无法创建更新缓存")?;
             let path = folder.join(format!("{request_id}.apk"));
-            let mut file = tokio::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&path)
-                .await
-                .map_err(|_| "无法创建安装包文件")?;
-            file.write_all(&data)
-                .await
-                .map_err(|_| "无法保存安装包，请检查可用空间")?;
-            file.flush().await.map_err(|_| "无法完成安装包写入")?;
+            download_apk(package, &on_progress, &path).await?;
             // Statistics are best effort and include successful app downloads only.
             let package = package.clone();
             tauri::async_runtime::spawn(record_download(
@@ -425,10 +467,7 @@ pub async fn app_install_update(
             #[cfg(target_os = "android")]
             {
                 let path = session.path.as_ref().ok_or("请先完成下载")?;
-                let data = tokio::fs::read(path)
-                    .await
-                    .map_err(|_| "安装包已清理，请重启应用后重新下载")?;
-                verify_download(&data, package)?;
+                verify_file(path, package).await?;
                 let code = updates::android_version_code(&package.version, package.build);
                 return tauri_plugin_android_player::install_update(
                     &app,
@@ -532,8 +571,8 @@ mod tests {
         assert_eq!(fs::read_to_string(installer).unwrap(), "private");
     }
 
-    #[test]
-    fn corrupt_or_truncated_apk_never_reaches_installer() {
+    #[tokio::test]
+    async fn corrupt_or_truncated_apk_never_reaches_installer() {
         let bytes = b"test apk";
         let hash = ring::digest::digest(&ring::digest::SHA256, bytes)
             .as_ref()
@@ -549,6 +588,39 @@ mod tests {
             sha256: hash,
             channels: vec![],
         };
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("upgrade.apk");
+        let stage = |data: &[u8]| {
+            let tmp = tempfile::NamedTempFile::new_in(dir.path())
+                .unwrap()
+                .into_temp_path();
+            fs::write(&tmp, data).unwrap();
+            tmp
+        };
+        // Exhaust a fixed-size writer across the second chunk, never the host volume.
+        let mut storage = vec![0; 65537];
+        let mut limited = std::io::Cursor::new(storage.as_mut_slice());
+        assert!(
+            write_apk_chunk(&mut limited, &vec![1; 131072])
+                .await
+                .unwrap_err()
+                .contains("空间")
+        );
+        assert_eq!(limited.position(), 65537);
+        assert!(!target.exists());
+        let cancelled = stage(bytes);
+        let name = cancelled.to_path_buf();
+        drop(publish_apk(cancelled, &target, &package));
+        assert!(!name.exists());
+        for bad in [b"test".as_slice(), b"test apx", b"test apk!"] {
+            assert!(publish_apk(stage(bad), &target, &package).await.is_err());
+            assert!(!target.exists());
+        }
+        publish_apk(stage(bytes), &target, &package).await.unwrap();
+        fs::write(&target, b"test apx").unwrap();
+        assert!(verify_file(&target, &package).await.is_err());
+        assert!(publish_apk(stage(bytes), &target, &package).await.is_err());
+        assert_eq!(fs::read(target).unwrap(), b"test apx");
         assert!(verify_download(bytes, &package).is_ok());
         assert!(verify_download(b"test apx", &package).is_err());
         assert!(verify_download(b"test", &package).is_err());

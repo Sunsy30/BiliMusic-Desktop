@@ -1,3 +1,4 @@
+import {resources} from './listResources'
 import {StageVisible} from './useListMotion'
 import {useContext, Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer, type Range, type VirtualItem, type Virtualizer} from '@tanstack/react-virtual'
@@ -159,7 +160,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     measureElement: measure,
     observeElementRect: observeRect,
     getItemKey,
-    overscan: 8,
+    overscan: resources.overscan,
     rangeExtractor,
     scrollMargin: margin,
     gap

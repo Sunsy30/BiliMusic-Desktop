@@ -19,7 +19,8 @@ class PluginSurfaceBridge(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun releasePackages() {
-        host?.post { host?.evaluateJavascript("window.dispatchEvent(new Event('memorypressure'))", null) }
+        val view = host ?: return
+        view.post { if (host === view) view.evaluateJavascript("window.dispatchEvent(new Event('memorypressure'))", null) }
     }
     private external fun setPrivateWebViewSupported(supported: Boolean)
 
@@ -30,12 +31,14 @@ class PluginSurfaceBridge(private val activity: Activity) : Plugin(activity) {
         setPrivateWebViewSupported(supported)
         if (!supported) return
         activity.runOnUiThread {
+            if (host !== webView) return@runOnUiThread
             container?.close()
             container = PluginSurfaceContainer(activity, webView)
         }
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
+        if (activity !== this.activity) return
         if (host != null) activity.application.unregisterComponentCallbacks(pressure)
         host = null
         container?.close()
