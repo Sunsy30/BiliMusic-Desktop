@@ -125,7 +125,7 @@ class Run:
 def subscriptions(run, label):
     """Tauri 2.12.7 JS callback IDs. Missing documents are not zero counts."""
     return run.js("""(() => {
-        const table=window.__internal_unstable_listeners_object_id__, live=window.__TAURI_INTERNALS__?.callbacks
+        const table=window.__internal_unstable_listeners_object_id__, live=window.__TAURI_INTERNALS__?.callbacks;
         return table && live ? Object.fromEntries(Object.getOwnPropertyNames(table)
           .map(k=>[k,Object.getOwnPropertyNames(table[k]).filter(id=>live.has(table[k][id].handlerId)).length])) : null
     })()""", label)

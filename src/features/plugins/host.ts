@@ -1,6 +1,7 @@
 import {artworkQueue} from '../../shared/artworkQueue'
 import {invoke, isTauri} from '@tauri-apps/api/core'
-import {emit, listen} from '@tauri-apps/api/event'
+import {emit} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {create} from 'zustand'
 import * as contractModule from '../../../packages/plugin-sdk/contract.mjs'
 import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, HOST_CONTRACTS, PROTOCOL_VERSIONS, permissionsForCall, validateRequest} from '../../../packages/plugin-sdk/contract.mjs'
