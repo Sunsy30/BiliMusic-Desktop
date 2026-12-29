@@ -1,5 +1,5 @@
 .queue-switch-notice {
-  position: fixed; bottom: calc(var(--safe-area-bottom, 0px) + 100px); left: 50%;
+  position: fixed; bottom: calc(var(--ui-overlay-bottom, 0px) + 100px); left: 50%;
   z-index: calc(var(--layer-standard-dialog) + 1);
   box-shadow: 0 4px 18px var(--line);
   display: flex; align-items: center; max-width: 300px; width: max-content;
