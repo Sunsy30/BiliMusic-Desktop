@@ -259,6 +259,18 @@ async fn publish_apk(
     temp.persist_noclobber(path).map_err(|_| "无法发布安装包")?;
     Ok(())
 }
+async fn write_apk_chunk(
+    file: &mut (impl tokio::io::AsyncWrite + Unpin),
+    chunk: &[u8],
+) -> Result<(), String> {
+    for part in chunk.chunks(64 * 1024) {
+        file.write_all(part)
+            .await
+            .map_err(|_| "安装包写入失败，请检查可用空间")?;
+    }
+    Ok(())
+}
+
 async fn download_apk(
     package: &DownloadPackage,
     on_progress: &Channel<Progress>,
@@ -305,11 +317,7 @@ async fn download_apk(
                 if received.saturating_add(chunk.len() as u64) > package.size {
                     return Err("下载文件大小异常".into());
                 }
-                for part in chunk.chunks(64 * 1024) {
-                    file.write_all(part)
-                        .await
-                        .map_err(|_| "安装包写入失败，请检查可用空间")?;
-                }
+                write_apk_chunk(&mut file, &chunk).await?;
                 received += chunk.len() as u64;
                 if last_progress.elapsed() >= Duration::from_millis(100) || received == package.size
                 {
@@ -589,6 +597,17 @@ mod tests {
             fs::write(&tmp, data).unwrap();
             tmp
         };
+        // Exhaust a fixed-size writer across the second chunk, never the host volume.
+        let mut storage = vec![0; 65537];
+        let mut limited = std::io::Cursor::new(storage.as_mut_slice());
+        assert!(
+            write_apk_chunk(&mut limited, &vec![1; 131072])
+                .await
+                .unwrap_err()
+                .contains("空间")
+        );
+        assert_eq!(limited.position(), 65537);
+        assert!(!target.exists());
         let cancelled = stage(bytes);
         let name = cancelled.to_path_buf();
         drop(publish_apk(cancelled, &target, &package));
