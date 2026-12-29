@@ -68,12 +68,17 @@ export function LinkedMatchStatus({folderId, large = false, refreshPause}: {read
   }, [folderId, epoch])
   const job = status?.job
   const retryAt = job?.state === 'paused' ? job.retryAt : undefined
-  const wait = Math.max(0, (retryAt ?? 0) - now)
   useEffect(() => {
-    if (!retryAt) return
-    const remaining = Math.max(0, retryAt - Date.now())
-    if (!remaining) return
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining, 2_147_483_647))
+    if (retryAt === undefined) return
+    let timer: number | undefined
+    const checkDeadline = () => {
+      // A saved pause may already have expired by the time the job loads.
+      const current = Date.now()
+      const remaining = retryAt - current
+      setNow(current)
+      if (remaining > 0) timer = window.setTimeout(checkDeadline, Math.min(remaining, 2_147_483_647))
+    }
+    checkDeadline()
     return () => window.clearTimeout(timer)
   }, [retryAt])
 
@@ -83,7 +88,8 @@ export function LinkedMatchStatus({folderId, large = false, refreshPause}: {read
   const reason = job?.reason
   const stage = !job ? (working ? '正在准备匹配…' : '') : working ? '匹配中' : paused ? '匹配已暂停' : job.state === 'cancelled' ? '匹配已取消' : '匹配完成'
   const duplicatePause = refreshPause && refreshPause.reason === reason && refreshPause.retryAt === job?.retryAt
-  const detail = reason === 'rateLimited' || reason === 'verificationRequired' || reason === 'authRequired' ? biliPauseMessage({reason, retryAt: job?.retryAt}) : reason === 'network' ? '网络连接中断' : ''
+  const waiting = retryAt !== undefined && retryAt > now
+  const detail = reason === 'rateLimited' || reason === 'verificationRequired' || reason === 'authRequired' ? biliPauseMessage({reason, retryAt}, now) : reason === 'network' ? '网络连接中断' : ''
   const finished = job?.state === 'completed' || job?.state === 'cancelled'
   const skipped = job ? job.skipped - job.protected - job.unmatched - job.conflicts : 0
   const feedback = [
@@ -129,7 +135,7 @@ export function LinkedMatchStatus({folderId, large = false, refreshPause}: {read
           )}
           <button
             type="button"
-            disabled={Boolean(status.working || offline || wait)}
+            disabled={Boolean(status.working || offline || waiting)}
             onClick={() => {
               setOpenerError('')
               void runLinkedMatch(folderId, linkedMatchCallbacks(client))

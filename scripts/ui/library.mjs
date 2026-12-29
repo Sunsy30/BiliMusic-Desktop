@@ -114,22 +114,25 @@ async function lyrics(page) {
   for (const group of positions) assert.ok(group.length >= 2 && Math.max(...group) - Math.min(...group) <= 1, JSON.stringify(positions))
   return positions
 }
+async function checkButtonRow(page, locator, expected) {
+  const buttons = await locator.evaluateAll(nodes =>
+    nodes.map(node => {
+      const {left, right, top, width, height} = node.getBoundingClientRect()
+      return {left, right, top, width, height}
+    })
+  )
+  assert.equal(buttons.length, expected)
+  for (const [i, button] of buttons.entries()) {
+    assert.ok(button.width >= 44 && button.height >= 44 && Math.abs(button.top - buttons[0].top) <= 1, JSON.stringify(buttons))
+    assert.ok(button.left >= (buttons[i - 1]?.right ?? 0) - 0.5 && button.right <= page.viewportSize().width, JSON.stringify(buttons))
+  }
+}
 async function library(page, name, out, id) {
   const bar = page.locator('.playlist-sticky-toolbar,.downloads-toolbar,.large-sticky-list-toolbar').first()
   await bar.waitFor()
   await settled(page)
   if (name === 'playlist' || name === 'liked') {
-    const buttons = await bar.locator('.library-list-toolbar button:visible').evaluateAll(nodes =>
-      nodes.map(node => {
-        const {left, right, top, width, height} = node.getBoundingClientRect()
-        return {left, right, top, width, height}
-      })
-    )
-    assert.equal(buttons.length, 7)
-    for (const [i, button] of buttons.entries()) {
-      assert.ok(button.width >= 44 && button.height >= 44 && Math.abs(button.top - buttons[0].top) <= 1, JSON.stringify(buttons))
-      assert.ok(button.left >= (buttons[i - 1]?.right ?? 0) - 0.5 && button.right <= page.viewportSize().width, JSON.stringify(buttons))
-    }
+    await checkButtonRow(page, bar.locator('.library-list-toolbar button:visible'), 7)
   }
   if (['playlist', 'liked', 'history', 'linked'].includes(name)) {
     const first = page.locator('.track-number').first()
@@ -190,6 +193,17 @@ async function library(page, name, out, id) {
   }
   if (await select.isVisible()) {
     await select.click()
+    if (name === 'playlist' || name === 'liked') {
+      await bar.getByRole('button', {name: '全选', exact: true}).click()
+      const group = page.getByRole('group', {name: '曲目批量操作'})
+      await group.waitFor()
+      await scroll(bar)
+      const last = await page.locator('.track-select:checked').last().boundingBox()
+      const bounds = await group.boundingBox()
+      assert.ok(last && bounds && last.y + last.height <= bounds.y, JSON.stringify({last, bounds}))
+      await checkButtonRow(page, group.locator('button:visible'), 6)
+      await page.screenshot({path: join(out, id + '-selection.png')})
+    }
     await bar.getByRole('button', {name: '完成', exact: true}).click()
   }
   return positions

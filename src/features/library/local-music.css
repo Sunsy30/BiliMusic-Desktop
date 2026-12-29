@@ -203,6 +203,22 @@
   min-height: var(--local-target);
   min-width: var(--local-target);
 }
+.local-music[data-large] .local-toolbar[data-search-open] .collection-actions {
+  flex: none;
+}
+.local-music[data-large] .local-toolbar[data-search-open] .library-toolbar-icons {
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 340px;
+}
+.local-music[data-large] .list-search.open {
+  flex: 1;
+  flex-wrap: nowrap;
+  margin: 0;
+}
+.local-music[data-large] .list-search-field {
+  height: var(--local-target);
+}
 .local-music[data-large] .local-heading > button,
 .local-music[data-large] .local-song {
   font-size: var(--text-18);
