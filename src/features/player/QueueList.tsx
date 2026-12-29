@@ -28,13 +28,16 @@ type StartDrag = ReturnType<typeof useQueueDrag>['start']
 type QueueListProps = {readonly open: boolean; readonly visible: boolean; readonly sorting: boolean; readonly locateHost: HTMLElement | null}
 
 export function QueueList(props: QueueListProps) {
-  const occurrences = usePlayerStore(state => state.occurrences)
+  const restored = useRestoringRows()
+  const preview = !props.sorting && !Array.isArray(restored) ? restored : undefined
+  const active = usePlayerStore(state => state.occurrences)
+  const occurrences = active ?? preview
   const source = usePlayerStore(state => state.queueSource)
   const key = source ? JSON.stringify([source.kind, source.collectionRef, source.creatorMid, source.creatorKeyword, source.title]) : ''
   if (occurrences)
     return props.visible ? (
-      <div className="queue-list" data-virtual-scroll="">
-        <EntryList key={occurrences.queueId} queue={occurrences} sorting={props.sorting} locateHost={props.locateHost} themeVariant="toolbar" />
+      <div inert={!active} className="queue-list" data-virtual-scroll="">
+        <EntryList key={occurrences.queueId} queue={occurrences} preview={!active} sorting={props.sorting} locateHost={active ? props.locateHost : null} themeVariant="toolbar" />
       </div>
     ) : null
   return <QueueListLifetime key={key} {...props} />
@@ -48,15 +51,15 @@ function QueueListLifetime({open, visible, sorting, locateHost}: QueueListProps)
 function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps, 'visible'> & {readonly memory: QueueViewMemory}) {
   const restored = useRestoringRows()
   const committed = usePlayerStore(state => state.queue)
-  const queue = committed.length || sorting ? committed : restored
+  const queue = committed.length || sorting || !Array.isArray(restored) ? committed : restored
   const client = useQueryClient()
   useEffect(() => {
-    if (open && queue.length)
+    if (open && queue.length && queue !== restored)
       void hydrateSourceTitles(
         queue.map(track => track.id),
         client
       )
-  }, [open, queue, client])
+  }, [open, queue, client, restored])
   const source = usePlayerStore(state => state.queueSource)
   const currentId = usePlayerStore(state => state.current?.id)
   const {structured, groups, partsOnly} = useMemo(() => presentQueue(queue, source?.kind), [queue, source?.kind])

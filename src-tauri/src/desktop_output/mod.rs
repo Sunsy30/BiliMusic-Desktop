@@ -1,5 +1,6 @@
 //! In-process transport. The window never receives samples or owns the device.
 mod advance;
+mod decode;
 mod device;
 mod owner;
 mod projection;
@@ -10,7 +11,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
 pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    if !device::available() || std::env::var_os("BILIMUSIC_HTML_AUDIO").is_some() {
+    if std::env::var("BILIMUSIC_RUST_AUDIO").as_deref() != Ok("1")
+        || !device::available()
+        || std::env::var_os("BILIMUSIC_HTML_AUDIO").is_some()
+    {
         return builder;
     }
     builder.manage(Mutex::new(Service::default())).plugin(
@@ -22,6 +26,10 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
 
 #[derive(Default)]
 struct Service {
+    queued_steps: i32,
+    authority: Option<crate::interface::queue_resolution::ResolutionFence>,
+    output: device::Output,
+    exchange_id: u64,
     queue: queue::Queue,
     expansions: std::collections::BTreeMap<String, Vec<Value>>,
     structure: u64,
@@ -54,16 +62,28 @@ struct Service {
     state: Value,
     url: String,
     upgrade: Option<String>,
-    swap: Option<(String, tokio::sync::oneshot::Sender<bool>)>,
+    swap: Option<Exchange>,
+}
+struct Exchange {
+    session: String,
+    operation: u64,
+    revision: u64,
+    id: u64,
+    url: String,
+    done: tokio::sync::oneshot::Sender<bool>,
 }
 fn live(app: &AppHandle, scope: &str) -> bool {
     crate::interface::account::account_session(app.state()).is_ok_and(|s| s == scope)
 }
 impl Service {
     fn finish_swap(&mut self, app: &AppHandle, accepted: bool) {
-        if let Some((url, done)) = self.swap.take() {
-            app.state::<MediaProxy>().decide_playback(&url, accepted);
+        self.output.cancel();
+        if let Some(Exchange { url, done, .. }) = self.swap.take() {
+            if !accepted {
+                app.state::<MediaProxy>().decide_playback(&url, false);
+            }
             if accepted {
+                app.state::<MediaProxy>().adopt_output_route(&url);
                 self.revision += 1;
                 self.url = url;
             }
@@ -81,8 +101,16 @@ impl Service {
         }
         self.upgrade = None;
         self.finish_swap(app, false);
+        self.exchange_id += 1;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.swap = Some((url.clone(), tx));
+        self.swap = Some(Exchange {
+            session: self.session.clone(),
+            operation: self.seek,
+            revision: self.revision,
+            id: self.exchange_id,
+            url: url.clone(),
+            done: tx,
+        });
         self.update(
             app,
             &json!({"action":"upgrade","url":url,"loudnessGainDb":gain}),
@@ -90,8 +118,57 @@ impl Service {
         .await?;
         Ok(rx)
     }
+    fn may_output(&self, action: &str) -> bool {
+        !self.paused
+            && action != "pause"
+            && self.pending.as_ref().is_none_or(|p| p.warm)
+            && !self.finished
+            && !self.timer.expired
+    }
     async fn update(&mut self, app: &AppHandle, request: &Value) -> Result<Value, String> {
-        let mut value = device::call(app, request).await?;
+        let proxy = app.state::<MediaProxy>();
+
+        let mut plan;
+        let mut request = request;
+        if request["action"] == "play" {
+            plan = request.clone();
+            plan["position"] = device::call(app, &plan).await?["position"].take();
+            request = &plan;
+        }
+        let eligible = if let Some(e) = &self.swap {
+            e.session == self.session
+                && e.operation == self.seek
+                && e.revision == self.revision
+                && e.id == self.exchange_id
+                && proxy.owns_audio_route(&e.url).await
+        } else {
+            true
+        };
+        if self.authority.as_ref().is_some_and(|a| a.revoked())
+            || !proxy.owns_audio_route(&self.url).await
+            || !live(app, &self.account)
+        {
+            self.output.stop();
+            self.pending = None;
+            self.finish_swap(app, false);
+            self.paused = true;
+            self.queued_steps = 0;
+            self.sequence += 1;
+            self.state["status"] = json!("error");
+            self.state["advancing"] = json!(false);
+            self.state["error"] = json!("播放授权已过期");
+            self.state["sequence"] = json!(self.sequence);
+            let _ = app.emit_to("main", "desktop-audio-state", &self.state);
+            return Err("播放授权已过期".into());
+        }
+        if self.timer.due(owner::now(), false) {
+            self.paused = true;
+            self.pending = None;
+        }
+        let playing = self.may_output(request["action"].as_str().unwrap_or_default());
+        let mut value = self
+            .output
+            .run(request, playing, self.exchange_id, eligible)?;
         if let Some(exchange) = value["exchange"].as_str() {
             self.finish_swap(app, exchange == "accepted");
         }
@@ -121,7 +198,8 @@ impl Service {
         let p = value["position"].as_f64().unwrap_or_default();
         self.meter.sample(&value, request["action"] == "seek");
         if !self.confirmed && value["advancing"] == true && p > 0. && !self.commit(app, p) {
-            device::call(app, &json!({"action":"pause"})).await?;
+            self.output.stop();
+            self.paused = true;
             value["status"] = json!("error");
             value["error"] = json!("播放队列或账号已更新");
         }
@@ -160,11 +238,13 @@ impl Service {
         self.flush(app);
         self.pending = None;
         self.confirmed = false;
+        self.authority = None;
+        self.queued_steps = 0;
         self.timer = owner::Timer::default();
         self.queue = queue::Queue::default();
         self.expansions.clear();
         self.structure += 1;
-        device::call(app, &json!({"action":"stop"})).await?;
+        self.output.stop();
         self.finish_swap(app, false);
         self.upgrade = None;
         self.request_id = Value::Null;
@@ -180,7 +260,7 @@ impl Service {
 }
 
 async fn watch(app: AppHandle, mut session: String) {
-    let mut interval = 30;
+    let mut interval = 12;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
         let service = app.state::<Mutex<Service>>();
@@ -192,6 +272,26 @@ async fn watch(app: AppHandle, mut session: String) {
             let _ = service.stop(&app).await;
             return;
         }
+        if service.timer.due(owner::now(), false) {
+            service.paused = true;
+            service.pending = None;
+            service.queued_steps = 0;
+            let _ = service.update(&app, &json!({"action":"pause"})).await;
+            continue;
+        }
+        if service.authority.as_ref().is_some_and(|a| a.revoked()) {
+            let _ = service.update(&app, &json!({"action":"pause"})).await;
+            return;
+        }
+        if service.confirmed
+            && service.queued_steps != 0
+            && service.pending.is_none()
+            && !service.paused
+        {
+            let direction = service.queued_steps.signum();
+            service.queued_steps -= direction;
+            let _ = service.advance(&app, direction, false, false).await;
+        }
         if service.state["renew"] == true && !service.retried {
             service.retried = true;
             service.pending = None;
@@ -200,6 +300,8 @@ async fn watch(app: AppHandle, mut session: String) {
             service.paused = paused;
         }
         if service.complete(&app).await.is_err() {
+            service.queued_steps = 0;
+            service.paused = true;
             service.state["status"] = json!("error");
             service.state["error"] = json!("未能取得下一首音源");
             service.sequence += 1;
@@ -253,12 +355,19 @@ async fn watch(app: AppHandle, mut session: String) {
         {
             let _ = service.switch(&app, url, &Value::Null).await;
         }
-        if service.swap.is_some()
+        if (service.output.disconnected() && !service.paused)
+            || service.swap.is_some()
             || (service.state["status"] != "paused" && service.state["status"] != "error")
         {
             let _ = service.update(&app, &json!({"action":"sample"})).await;
         }
     }
+}
+
+fn accept_command(session: &str, r: &Value) -> bool {
+    // A prepared play consumes its own one-shot diagnostic ticket below.
+    (r["action"] == "play" && r["seamless"] != true)
+        || r["expectedSession"].as_str().is_none_or(|id| id == session)
 }
 
 pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, String> {
@@ -268,15 +377,12 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
     }
-    if let Some(id) = request["expectedSession"].as_str()
-        && id != s.session
-        && !matches!(action, "stop" | "play")
-    {
+    if !accept_command(&s.session, &request) {
         return Err("播放已切换".into());
     }
     match action {
         "supports" => {
-            if !device::available() {
+            if std::env::var("BILIMUSIC_RUST_AUDIO").as_deref() != Ok("1") || !device::available() {
                 return Ok(json!(false));
             }
             let Some(ids) = request["locals"].as_array() else {
@@ -301,9 +407,19 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             {
                 s.queue = queue::Queue::default()
             }
-            if s.queue.page(page.clone())? {
-                // Any in-flight proposal was computed against the previous ordering.
-                s.pending = None;
+            if s.queue.page_for(page.clone(), |id| {
+                crate::interface::drawing_budget::document_matches("main", id)
+            })? {
+                if let Some((direction, natural)) = s.refresh_intent() {
+                    let paused = s.paused;
+                    s.advance(&app, direction, natural, false).await?;
+                    s.paused |= paused;
+                    if let Some(next) = s.pending.as_mut() {
+                        next.retry = true;
+                    } else if !s.paused && !s.finished {
+                        s.update(&app, &json!({"action":"resume"})).await?;
+                    }
+                }
                 s.warmed = false;
                 s.structure += 1;
                 s.expansions.clear();
@@ -325,9 +441,13 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             }
             return Ok(Value::Null);
         }
-        "pause" => s.paused = true,
+        "pause" => {
+            s.paused = true;
+            s.queued_steps = 0;
+        }
         "resume" | "resume-user" => {
             s.paused = false;
+            s.timer.expired = false;
             if s.pending.as_ref().is_some_and(|p| !p.warm) {
                 return Ok(Value::Null);
             }
@@ -406,12 +526,15 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             if !s.request_id.is_string() || s.request_id != request["diagnosticId"] {
                 return Err("起播操作已更新".into());
             }
+            s.timer.expired = false;
             s.request_id = Value::Null;
             s.start(&app, &request).await?;
             tauri::async_runtime::spawn(watch(app.clone(), s.session.clone()));
         }
+        "rate" => s.finish_swap(&app, false),
         "seek" => {
             s.pending = None;
+            s.queued_steps = 0;
             s.finished = false;
             s.warmed = false;
             if s.end

@@ -1,4 +1,5 @@
-import {desktopOutput} from './desktopOutput'
+import type {NativeAudioState} from './contracts'
+import {desktopOutput, receive} from './desktopOutput'
 import type {Resolved} from './queueSchedule'
 import type {Occurrence} from '../../domain/playbackQueue'
 import {requireRandomUuid} from '../../shared/randomUuid'
@@ -15,26 +16,39 @@ type Draft = QueueDraft & {progressSeconds?: number; durationSeconds?: number; q
 type Stored = Omit<EntryQueue, 'sources'> & Pick<Draft, 'queueReversed' | 'queueSource' | 'queueOrigins'> & {sources?: unknown}
 type Checkpoint = Pick<Draft, 'progressSeconds' | 'durationSeconds' | 'shuffleState'> & {current?: string; detached?: Track; nativeSession?: string}
 type Result = {session: string; stamp?: string; document?: Stored; checkpoint?: Checkpoint; legacy?: StorageValue<Draft>}
-type Page = Result & {structure?: string; length?: number; offset?: number; playback?: {id?: string; sequence?: number; engineInstanceId?: string}}
-export async function readQueuePages(read: (offset: number) => Promise<Page>, valid: () => boolean, preview: (rows: Track[]) => void) {
+type Page = Result & {structure?: string; length?: number; offset?: number; playback?: NativeAudioState}
+function checkContinuation(first: Page, page: Page, offset: number) {
+  const previous = first.playback
+  if (previous && (page.playback?.engineInstanceId !== previous.engineInstanceId || (page.playback?.sequence ?? -1) < (previous.sequence ?? -1))) throw Error('播放快照已失效')
+  if (page.session !== first.session || page.structure !== first.structure || page.offset !== offset || page.length !== first.length || !page.document?.entries.length) throw Error('队列分页已失效')
+  return page.document.entries
+}
+export async function readQueuePages(read: (offset: number) => Promise<Page>, valid: () => boolean, preview: (rows: Track[] | EntryQueue) => void, project: (state: NativeAudioState) => void = () => {}) {
   const first = await read(0)
   if (!first.document || first.length === undefined) return first
   if (!valid() || first.offset !== 0 || !first.structure) throw Error('队列读取已失效')
   const entries = first.document.entries
   if (entries.length < first.length && entries.length === 0) throw Error('缺少队列首页')
-  if (entries.length < first.length && !first.document.managed) preview(entries.flatMap(r => (!r.hidden && r.track ? [r.track] : [])))
+  if (first.playback) project(first.playback)
+  if (entries.length < first.length) {
+    const doc = first.document
+    preview(doc.managed ? {...doc, entries: entries.slice(), current: first.checkpoint?.current, sources: normalizeQueueSources(doc.sources)} : entries.flatMap(r => (!r.hidden && r.track ? [r.track] : [])))
+  }
   const seen = new Set(entries.map(r => r.queueEntryId))
   while (entries.length < first.length) {
     const page = await read(entries.length)
-    if (!valid() || page.session !== first.session || page.structure !== first.structure || page.offset !== entries.length || page.length !== first.length || !page.document?.entries.length || (first.playback && page.playback?.engineInstanceId !== first.playback.engineInstanceId)) throw Error('队列分页已失效')
-    for (const entry of page.document.entries) {
+    if (!valid()) throw Error('队列读取已失效')
+    for (const entry of checkContinuation(first, page, entries.length)) {
       if (seen.has(entry.queueEntryId)) throw Error('队列分页重复')
       seen.add(entry.queueEntryId)
       entries.push(entry)
     }
     first.checkpoint = page.checkpoint
     first.stamp = page.stamp
-    first.playback = page.playback
+    if (page.playback && (page.playback.sequence ?? 0) > (first.playback?.sequence ?? -1)) {
+      first.playback = page.playback
+      project(page.playback)
+    }
   }
   if (entries.length !== first.length || seen.size !== entries.length) throw Error('队列不完整')
   return first
@@ -142,7 +156,7 @@ function hasQueueSnapshot(state: Draft | undefined) {
 // Only the main window owns persistence. Writes are serialized within the
 // session and compare the previous transaction stamp under the SQLite lock.
 export class QueueJournal {
-  preview?: (rows: Track[]) => void
+  preview?: (rows: Track[] | EntryQueue) => void
   private session?: string
   private stamp?: string
   private nativeSession?: string
@@ -191,14 +205,23 @@ export class QueueJournal {
   }
   private async load(key: string, legacy: StorageValue<Draft> | null, gen: number, epoch: number) {
     await this.chain
+    const pages = () =>
+      readQueuePages(
+        offset => this.transport<Page>('desktop_audio', {request: {action: 'queuePage', offset}}),
+        () => this.live(gen, epoch),
+        rows => this.preview?.(rows),
+        receive
+      )
     const result = desktopOutput
-      ? await readQueuePages(
-          offset => this.transport<Page>('desktop_audio', {request: {action: 'queuePage', offset}}),
-          () => this.live(gen, epoch),
-          rows => this.preview?.(rows)
-        ).finally(() => {
-          if (this.live(gen, epoch)) this.preview?.([])
-        })
+      ? await pages()
+          .catch(error => {
+            if (!this.live(gen, epoch)) throw error
+            this.preview?.([])
+            return pages()
+          })
+          .finally(() => {
+            if (this.live(gen, epoch)) this.preview?.([])
+          })
       : await this.transport<Result>('playback_queue_read')
     if (gen !== this.generation || epoch !== accountEpoch() || this.epoch !== epoch) return null
     this.session = result.session

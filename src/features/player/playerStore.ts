@@ -791,7 +791,7 @@ type PlayerSnapshotDraft = Pick<
 > & {offlineQueue?: boolean}
 
 // A read-only paint hint. Never used as a queue by actions, persistence or mirroring.
-export const useRestoringRows = create<Track[]>(() => [])
+export const useRestoringRows = create<Track[] | EntryQueue>(() => [])
 const {storage: playerStorage, flush: flushPlayerSnapshot, journal: queueJournal, ready: queueReady} = createPlayerSnapshotStorage<PlayerSnapshotDraft>()
 if (desktopOutput && queueJournal) queueJournal.preview = rows => useRestoringRows.setState(rows, true)
 window.addEventListener('pagehide', () => {
