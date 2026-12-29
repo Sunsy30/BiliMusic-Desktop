@@ -83,7 +83,14 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default().on_page_load(|view, payload| {
+        if view.label() == "main" {
+            interface::drawing_budget::page_event(view, None, payload.event());
+        }
+    });
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let builder = builder.on_web_content_process_terminate(interface::drawing_budget::terminated);
+    let builder = builder
         .manage(infrastructure::update_install::UpdateState::default())
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("song-recognition")
@@ -458,6 +465,7 @@ pub fn run() {
             interface::diagnostics::operation_timeline_snapshot,
             interface::diagnostics::operation_timeline_clear,
             interface::diagnostics::diagnostics_ready,
+            interface::drawing_budget::drawing_document_closed,
             interface::drawing_budget::drawing_budget_lease,
             #[cfg(desktop)]
             interface::diagnostics::diagnostics_save_report,
@@ -751,7 +759,10 @@ pub fn run() {
                 {
                     host.cancel_prompts();
                 }
-                interface::drawing_budget::release_window(window.label());
+                // Auxiliary teardown is bound to its native incarnation.
+                if window.label() == "main" {
+                    interface::drawing_budget::release_window(window.label());
+                }
             }
             #[cfg(desktop)]
             if window.label() == "main"
