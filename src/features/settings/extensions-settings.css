@@ -628,3 +628,14 @@
 @media (max-width: 465px) {
   .plugin-icon-theme-preview { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
+
+.plugin-history {
+  padding-block: 14px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--text-13);
+}
+.plugin-history > strong { margin-inline-end: auto; }
+.plugin-history > .ui-select { min-width: 108px; max-width: min(55%, 168px); }

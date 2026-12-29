@@ -843,7 +843,10 @@ impl PluginRegistry {
         } else {
             previous.map(|old| old.active.clone())
         };
-        let pinned = repairing && previous.is_some_and(|installed| installed.pinned);
+        let pinned = previous.is_some_and(|old| {
+            (repairing && old.pinned)
+                || (old.active.version > release.version && !enable_dependency)
+        });
         let storage = self.persist_private(data)?;
         let package_path = self.desktop_blob(&release.sha256)?;
         if write_atomic(&package_path, bytes).is_err() {
