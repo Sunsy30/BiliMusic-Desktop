@@ -396,6 +396,57 @@ test('Harmony backup commands report unavailable folder selection through the na
   }
 })
 
+test('Harmony backup accepts a direct folder or one unambiguous child, never partial or linked backups', async () => {
+  const h = setup()
+  const original = globalThis.canIUse
+  globalThis.canIUse = () => true
+  const name = 'BiliMusic-Backup-20261202-121502-1'
+  const path = '/docs/' + name
+  let selected = 'file:///docs'
+  let names = ['other', name]
+  let directory = true
+  h.mock.select = async () => [selected]
+  h.mock.util.TextDecoder.create = () => ({decodeToString: bytes => new TextDecoder().decode(bytes)})
+  const files = new Map([
+    ['file://' + path + '/manifest.json', 'manifest'],
+    ['file://' + path + '/library-backup.json', 'payload']
+  ])
+  Object.assign(h.mock.fileIo, {
+    OpenMode: {READ_ONLY: 1, NOFOLLOW: 2, NONBLOCK: 4},
+    listFile: async folder => (folder === '/docs' ? names : []),
+    lstat: async () => ({isDirectory: () => directory}),
+    open: async uri => {
+      if (!files.has(uri)) throw new Error('not found')
+      return {fd: {value: files.get(uri)}}
+    },
+    stat: async fd => ({isFile: () => true, size: fd.value.length}),
+    read: async (fd, target) => {
+      const bytes = new TextEncoder().encode(fd.value)
+      new Uint8Array(target).set(bytes)
+      fd.value = ''
+      return bytes.length
+    },
+    close: async () => {}
+  })
+  const pick = () => h.command('pickLocalBackupFromDirectory')
+  try {
+    assert.deepEqual((await pick()).value, {manifestJson: 'manifest', backupJson: 'payload'})
+    names = [name, 'BiliMusic-Backup-20261202-1215']
+    assert.equal((await pick()).ok, false)
+    names = [name, 'library-backup.json']
+    assert.equal((await pick()).ok, false)
+    names = [name]
+    directory = false
+    assert.equal((await pick()).ok, false)
+    selected += '/' + name
+    assert.deepEqual((await pick()).value, {manifestJson: 'manifest', backupJson: 'payload'})
+  } finally {
+    await h.plugin.destroy()
+    if (original === undefined) delete globalThis.canIUse
+    else globalThis.canIUse = original
+  }
+})
+
 test('Harmony local music uses separate file and folder pickers and reports cancellation', async () => {
   const h = setup()
   const original = globalThis.canIUse

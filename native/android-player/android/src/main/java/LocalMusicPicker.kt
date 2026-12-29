@@ -66,11 +66,9 @@ internal class LocalMusicPicker(
         directory: Boolean,
     ): JSObject {
         check(staging.isDirectory)
-        val clip = intent.clipData
+        val clip = if (directory) null else intent.clipData
         if (directory) {
-            val tree = requireNotNull(intent.data)
-            require(tree.scheme == "content" && DocumentsContract.isTreeUri(tree))
-            importFolder(tree)
+            importFolder(intent.selectedDirectoryUri())
         } else if (clip != null && clip.itemCount > 0) {
             for (index in 0 until clip.itemCount) importFile(clip.getItemAt(index).uri)
         } else {

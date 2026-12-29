@@ -196,9 +196,10 @@ class PlayerPlugin(
 
     @Command
     fun pick_local_music(invoke: Invoke) {
-        val args = invoke.parseArgs(LocalMusicArgs::class.java)
         activity.runOnUiThread {
             try {
+                check(!activity.isFinishing && !activity.isDestroyed)
+                val args = invoke.parseArgs(LocalMusicArgs::class.java)
                 chooseLocalMusic(args.directory) { startActivityForResult(invoke, it, "localMusicChosen") }
             } catch (_: Exception) {
                 invoke.reject("无法打开系统选择器，请安装或启用文件管理器后重试")
@@ -211,19 +212,25 @@ class PlayerPlugin(
         invoke: Invoke,
         result: ActivityResult,
     ) {
-        val data = result.data
-        if (result.resultCode != Activity.RESULT_OK || data == null) {
-            invoke.resolve(JSObject().put("cancelled", true).put("copied", 0).put("failed", 0))
-            return
-        }
-        val args = invoke.parseArgs(LocalMusicArgs::class.java)
-        kotlin.concurrent.thread(name = "local-music-import") {
-            try {
-                val picker = LocalMusicPicker(activity.contentResolver, java.io.File(args.staging), args.reserveBytes)
-                invoke.resolve(picker.importSelection(data, args.directory))
-            } catch (_: Exception) {
-                invoke.reject("无法读取所选音乐，请检查文件权限和剩余空间")
+        // The activity callback runs on the main thread. Some providers return only
+        // ClipData for a tree or a result that fails to unparcel when first accessed.
+        try {
+            if (result.resultCode != Activity.RESULT_OK) {
+                invoke.resolve(JSObject().put("cancelled", true).put("copied", 0).put("failed", 0))
+                return
             }
+            kotlin.concurrent.thread(name = "local-music-import") {
+                try {
+                    val data = requireNotNull(result.data)
+                    val args = invoke.parseArgs(LocalMusicArgs::class.java)
+                    val picker = LocalMusicPicker(activity.contentResolver, java.io.File(args.staging), args.reserveBytes)
+                    invoke.resolve(picker.importSelection(data, args.directory))
+                } catch (_: Exception) {
+                    invoke.reject("无法读取所选音乐，请检查文件权限和剩余空间")
+                }
+            }
+        } catch (_: Exception) {
+            invoke.reject("无法处理选择结果，请重新选择文件夹")
         }
     }
 
@@ -242,6 +249,7 @@ class PlayerPlugin(
     ) {
         activity.runOnUiThread {
             try {
+                if (activity.isFinishing || activity.isDestroyed) throw IllegalStateException("无法打开系统文件夹选择器")
                 localBackupStorage.launchPicker(export) { startActivityForResult(invoke, it, callback) }
             } catch (error: IllegalStateException) {
                 invoke.reject(error.message ?: "无法打开系统文件夹选择器")
@@ -274,21 +282,26 @@ class PlayerPlugin(
         result: ActivityResult,
         operation: (DocumentFile) -> JSObject,
     ) {
-        val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+        if (result.resultCode == Activity.RESULT_CANCELED) {
             invoke.resolve(JSObject().put("cancelled", true))
             return
         }
-        downloadWorker.execute {
-            try {
-                val directory = DocumentFile.fromTreeUri(activity, uri)
-                check(directory != null && directory.isDirectory) { "无法访问选中的文件夹" }
-                invoke.resolve(operation(directory))
-            } catch (error: IllegalStateException) {
-                invoke.reject(error.message ?: "无法使用选中的文件夹")
-            } catch (_: Exception) {
-                invoke.reject("无法读写备份，请检查文件夹权限和文件格式")
+        try {
+            downloadWorker.execute {
+                try {
+                    check(result.resultCode == Activity.RESULT_OK) { "文件夹选择失败，请重新选择" }
+                    val uri = requireNotNull(result.data).selectedDirectoryUri()
+                    val directory = DocumentFile.fromTreeUri(activity, uri)
+                    check(directory != null && directory.isDirectory) { "无法访问选中的文件夹" }
+                    invoke.resolve(operation(directory))
+                } catch (error: IllegalStateException) {
+                    invoke.reject(error.message ?: "无法使用选中的文件夹")
+                } catch (_: Exception) {
+                    invoke.reject("无法读写备份，请检查文件夹权限和文件格式")
+                }
             }
+        } catch (_: Exception) {
+            invoke.reject("无法处理选择结果，请重新选择文件夹")
         }
     }
 

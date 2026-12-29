@@ -248,7 +248,7 @@ class FloatingLyricsRendererTest {
             arrange(rows, ((if (name == "light") 288 else 520) * density).toInt())
             val languageButton = toolbar.getChildAt(0) as LinearLayout
             val languageLabel = languageButton.getChildAt(1) as TextView
-            for (label in listOf("原文", "译文", "双语")) {
+            for (label in listOf("原文", "译文", "双语", "音译")) {
                 toolbar.displayLanguage(language)
                 assertEquals(label, languageLabel.text.toString())
                 assertTrue(languageButton.performClick())
@@ -287,6 +287,8 @@ class FloatingLyricsRendererTest {
         assertEquals("bilingual", configure("""{"action":"configure","language":"bilingual"}"""))
         assertEquals("bilingual", configure("""{"action":"configure","initialLanguage":"original"}"""))
         assertEquals("bilingual", configure("""{"action":"status"}"""))
+        assertEquals("romanization", configure("""{"action":"configure","language":"romanization"}"""))
+        assertEquals("romanization", configure("""{"action":"status"}"""))
     }
 
     @Test fun centeredFlowPacksWholeShortSentencesAndKeepsLongRowsScrolling() {
@@ -453,6 +455,22 @@ class FloatingLyricsRendererTest {
         assertEquals("无译文", result.getJSONObject(1).getString("text"))
         assertTrue("missing translations keep the original line", result.getJSONObject(1).has("words"))
         assertEquals(1000.0, result.getJSONObject(1).getDouble("timeMs"), 0.0)
+    }
+
+    @Test fun readingsStayOnTheirOriginalLineAndClearWithTheTimeline() {
+        val rows =
+            JSONArray()
+                .put(JSONObject().put("timeMs", 0).put("text", "A"))
+                .put(JSONObject().put("timeMs", 500).put("text", "風").put("romanization", " kaze "))
+        FloatingLyricsOverlay.setTimeline(JSONObject().put("lines", rows))
+        try {
+            assertEquals(null, FloatingLyricsOverlay.readingAt(0))
+            assertEquals("kaze", FloatingLyricsOverlay.readingAt(1)?.getString("text"))
+            assertEquals(500L, FloatingLyricsOverlay.readingAt(1)?.getLong("timeMs"))
+        } finally {
+            FloatingLyricsOverlay.setTimeline(JSONObject())
+        }
+        assertEquals(null, FloatingLyricsOverlay.readingAt(1))
     }
 
     @Test fun centeredTranslationsAreReusedUntilTimelineReplacementOrClear() {

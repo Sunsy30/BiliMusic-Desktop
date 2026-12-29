@@ -60,17 +60,7 @@
 .queue-parts-toggle .rotated { transform: rotate(180deg); }
 .queue-tree .queue-row-main > .queue-row-duration { color: var(--muted); font-variant-numeric: tabular-nums; }
 
-
 .player-dock { position: relative; }
-.queue-switch-notice {
-  position: absolute; bottom: calc(100% + 12px); left: 50%; z-index: 10;
-  display: flex; align-items: center; gap: 8px; max-width: min(300px, 85vw); width: max-content;
-  padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-group);
-  background: var(--panel-raised); color: var(--ink); font-size: var(--text-12);
-  pointer-events: none; transform: translateX(-50%);
-}
-.queue-switch-notice svg { flex-shrink: 0; color: var(--cyan); }
-.queue-switch-notice span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 
 .queue-drawer:not(.queue-sheet) { width:var(--queue-width,300px);max-width:calc(100vw - 48px); }

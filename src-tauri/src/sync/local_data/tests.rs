@@ -181,7 +181,12 @@ fn exports_two_files_with_sha256_and_rejects_tampering() {
     seed_user(&db, "原始歌单");
     let bundle = build(&db, &session).unwrap();
     let first = files::write_bundle(&root.0, &bundle).unwrap();
+    assert_eq!(
+        files::read_directory(&root.0),
+        files::read_directory(&first)
+    );
     let second = files::write_bundle(&root.0, &bundle).unwrap();
+    assert!(files::read_directory(&root.0).is_err());
     assert_ne!(first, second);
     assert_eq!(first.file_name().unwrap(), bundle.folder_name.as_str());
     let mut entries: Vec<_> = fs::read_dir(&first)

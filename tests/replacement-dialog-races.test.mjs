@@ -131,6 +131,7 @@ async function ready(props) {
 test('manual results remain visible even when unrelated to the original song, and submitted text is sent unchanged', async () => {
   const h = await ready()
   assert.ok(h.text().includes(item.title))
+  assert.equal(h.all(node => node.props?.className === 'video-result-duration')[0].props.children, '4:00')
   let query
   globalThis.panelApi.search = async value => {
     query = value
@@ -197,7 +198,7 @@ test('late preview failures after a new search cannot overwrite the new panel st
     new Promise((_resolve, reject) => {
       fail = reject
     })
-  const pending = h.get(`试听 ${item.title}`).props.onClick()
+  const pending = h.get(`试听 ${item.title}，时长 4:00`).props.onClick()
   await tick()
   h.get('搜索替换视频').props.onChange({target: {value: '新查询'}})
   h.render()
@@ -275,4 +276,17 @@ test('favorites replacement clears the old heart and sets the new heart after sa
     [currentTrack.id, false],
     [choice.track.id, true]
   ])
+})
+
+test('bound video is disabled but remains available for listening and changing parts', async () => {
+  const h = await ready({entry: {...entry, trackId: choice.track.id}})
+  assert.equal(h.get(`已选择 ${item.title}`).props.disabled, true)
+  assert.equal(h.get(`试听 ${item.title}，时长 4:00`).props.disabled, false)
+  const other = {...choice.track, id: 'bilibili:BV1GJ411x7h7:2', source: {...choice.track.source, cid: 2}}
+  globalThis.panelApi.resolve = async () => [choice, {...choice, track: other}]
+  await h.get(`查看分 P ${item.title}`).props.onClick()
+  await tick()
+  h.render()
+  const buttons = h.all(node => node.props?.['data-focus']?.startsWith('replacement-part-use-'))
+  assert.deepEqual(buttons.map(b => b.props.disabled), [true, false])
 })

@@ -52,6 +52,7 @@ test('preview and palette precede language, alignment and size, with lock contro
   assert.equal(preview.querySelectorAll('.floating-lyric-viewport').length, 2)
   assert(within(top).getByRole('group', {name: '歌词配色'}))
   assert(within(bottom.firstElementChild).getByRole('group', {name: '悬浮歌词语言'}))
+  assert(view.getByRole('button', {name: '音译'}))
   assert(within(bottom.firstElementChild).getByRole('group', {name: '歌词对齐'}))
   assert.equal(within(bottom.lastElementChild).getByRole('slider', {name: '悬浮歌词字号'}).value, '48')
   const lock = view.getByRole('checkbox', {name: '锁定悬浮歌词位置'})

@@ -263,7 +263,7 @@ pub async fn bili_linked_create(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn bili_linked_folder(
+pub async fn bili_linked_folder(
     database: State<'_, Database>,
     folder_id: i64,
     expected_account_session: String,
@@ -326,7 +326,7 @@ fn matched_covers(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn bili_linked_matched_covers(
+pub async fn bili_linked_matched_covers(
     database: State<'_, Database>,
     bvids: Vec<String>,
     expected_account_session: String,
@@ -341,10 +341,12 @@ async fn pull_videos(
     active: &FolderSession,
     provider: &BilibiliProvider,
     folder_id: i64,
+    expected: i64,
     priority: RequestPriority,
     progress: impl FnMut(usize),
 ) -> Result<Vec<FavoriteVideo>, CommandError> {
     pull_video_pages(
+        expected,
         |page| async move {
             check_folder_session(database, active)?;
             provider
@@ -358,6 +360,7 @@ async fn pull_videos(
 }
 
 async fn pull_video_pages<Fut>(
+    expected: i64,
     mut request: impl FnMut(u32) -> Fut,
     mut progress: impl FnMut(usize),
 ) -> Result<Vec<FavoriteVideo>, CommandError>
@@ -366,16 +369,24 @@ where
 {
     let mut videos = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut unavailable = 0usize;
     for page in 1..=500 {
         let result = request(page).await?;
         let items = result.medias.unwrap_or_default();
-        if items.is_empty() && result.has_more {
-            return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
-        }
+        let before = videos.len();
         for video in items {
-            if super::commands::valid_bvid(&video.bvid) && seen.insert(video.bvid.clone()) {
+            // Removed/private entries can still count towards the reported total.
+            if !super::commands::valid_bvid(&video.bvid) {
+                unavailable += 1;
+            } else if seen.insert(video.bvid.clone()) {
                 videos.push(video);
             }
+        }
+        // A stale provider cursor can keep returning the same page. Never commit a partial list.
+        let stalled = videos.len() == before && (page > 1 || result.has_more || expected > 0);
+        let truncated = !result.has_more && videos.len() + unavailable < expected.max(0) as usize;
+        if stalled || truncated {
+            return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
         }
         progress(videos.len());
         if !result.has_more {
@@ -496,6 +507,7 @@ async fn refresh_folder(
         &active,
         &provider,
         folder_id,
+        folder.media_count,
         continued_priority(priority),
         progress,
     )
@@ -528,8 +540,35 @@ fn read_link_order(connection: &Connection, folder_id: i64) -> Result<Option<f64
         .map_err(CommandError::database)
 }
 
-// A newly synced link initially has no Bilibili cache. Hydrate a bounded batch
-// after sync; failed/offline folders remain linked and can be retried on opening.
+// Cloud sync carries folder identities only. Recheck stale local Bilibili snapshots
+// in the existing bounded hydration pass, even when the folder ID did not change.
+fn pending_folders(c: &Connection) -> rusqlite::Result<Vec<i64>> {
+    // Per-connection backoff only. Manual refresh and the snapshot timestamp stay independent.
+    c.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS hydration_retry(
+        folder_id INTEGER PRIMARY KEY, retry_after INTEGER NOT NULL);
+        DELETE FROM hydration_retry WHERE folder_id NOT IN (SELECT folder_id FROM linked_bili_folders)",
+    )?;
+    let mut query = c.prepare(
+        "SELECT folder_id FROM linked_bili_folders
+         WHERE (refreshed_at=0 OR refreshed_at<=unixepoch()-?1 OR refreshed_at>unixepoch())
+           AND folder_id NOT IN (SELECT folder_id FROM hydration_retry WHERE retry_after>unixepoch())
+         ORDER BY (SELECT retry_after FROM hydration_retry r WHERE r.folder_id=linked_bili_folders.folder_id),
+             refreshed_at,folder_id LIMIT 5",
+    )?;
+    query
+        .query_map([FOLDER_FRESH_SECONDS], |row| row.get(0))?
+        .collect()
+}
+
+fn defer_hydration(c: &Connection, id: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO hydration_retry(folder_id,retry_after) VALUES(?1,unixepoch()+?2)",
+        params![id, FOLDER_FRESH_SECONDS],
+    )?;
+    Ok(())
+}
+
 pub(crate) async fn hydrate_synced_links(
     database: &Database,
     expected_account_session: &str,
@@ -538,17 +577,20 @@ pub(crate) async fn hydrate_synced_links(
         let c = database.0.lock().map_err(|_| "数据库正忙")?;
         super::account::check_account_session(&c, expected_account_session)
             .map_err(|e| e.message)?;
-        let mut q=c.prepare("SELECT folder_id FROM linked_bili_folders WHERE refreshed_at=0 ORDER BY folder_id LIMIT 5").map_err(|e|e.to_string())?;
-        q.query_map([], |r| r.get::<_, i64>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| e.to_string())?
+        pending_folders(&c).map_err(|e| e.to_string())?
     };
     let mut count = 0;
     for id in folders {
         // Do not start a new request against an account selected mid-hydration.
         match refresh_folder(database, id, false, expected_account_session, true, |_| {}).await {
-            Ok(_) => count += 1,
+            Ok(_) => {
+                let c = database.0.lock().map_err(|_| "数据库正忙")?;
+                super::account::check_account_session(&c, expected_account_session)
+                    .map_err(|e| e.message)?;
+                c.execute("DELETE FROM hydration_retry WHERE folder_id=?1", [id])
+                    .map_err(|e| e.to_string())?;
+                count += 1;
+            }
             Err(error)
                 if matches!(
                     error.code,
@@ -557,7 +599,12 @@ pub(crate) async fn hydrate_synced_links(
             {
                 break;
             }
-            Err(_) => {}
+            Err(_) => {
+                let c = database.0.lock().map_err(|_| "数据库正忙")?;
+                super::account::check_account_session(&c, expected_account_session)
+                    .map_err(|e| e.message)?;
+                defer_hydration(&c, id).map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(count)
@@ -618,12 +665,20 @@ pub async fn bili_linked_change(
         if attempt > 0 {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
-        let videos = pull_videos(&database, &active, &provider, folder_id, priority, |_| {})
-            .await
-            .map_err(|mut cause| {
-                cause.message = format!("B 站已接受操作，刷新列表失败：{}", cause.message);
-                cause
-            })?;
+        let videos = pull_videos(
+            &database,
+            &active,
+            &provider,
+            folder_id,
+            folder.media_count.saturating_sub(i64::from(!add)),
+            priority,
+            |_| {},
+        )
+        .await
+        .map_err(|mut cause| {
+            cause.message = format!("B 站已接受操作，刷新列表失败：{}", cause.message);
+            cause
+        })?;
         if videos.iter().any(|video| video.bvid == bvid) == add {
             let connection = database.0.lock().map_err(CommandError::database)?;
             ensure_active(&connection, &active, folder_id, uid)?;
@@ -721,9 +776,17 @@ pub async fn bili_linked_remove_selected(
         None
     } else {
         // Refresh once. Membership reads can lag behind a successful mutation.
-        pull_videos(&database, &active, &provider, folder_id, priority, |_| {})
-            .await
-            .ok()
+        pull_videos(
+            &database,
+            &active,
+            &provider,
+            folder_id,
+            folder.media_count.saturating_sub(removed.len() as i64),
+            priority,
+            |_| {},
+        )
+        .await
+        .ok()
     };
     let connection = database.0.lock().map_err(CommandError::database)?;
     super::account::check_account_session(&connection, &expected_account_session)?;
@@ -856,7 +919,118 @@ mod tests {
     }
 
     #[test]
-    fn failed_refresh_cleanup_rolls_back_snapshot_and_personalization() {
+    fn hydration_includes_stale_existing_links_and_skips_fresh_ones() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE linked_bili_folders(folder_id INTEGER, refreshed_at INTEGER);
+            INSERT INTO linked_bili_folders VALUES(9,unixepoch()),(5000000001,unixepoch()-301),(1,0);").unwrap();
+        assert_eq!(pending_folders(&c).unwrap(), [1, 5000000001]);
+    }
+
+    #[test]
+    fn failed_hydrations_yield_to_later_folders_without_marking_snapshots_fresh() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE linked_bili_folders(folder_id INTEGER, refreshed_at INTEGER);
+            INSERT INTO linked_bili_folders VALUES(1,0),(2,0),(3,0),(4,0),(5,0),(6,0);",
+        )
+        .unwrap();
+        let first = pending_folders(&c).unwrap();
+        assert_eq!(first, [1, 2, 3, 4, 5]);
+        for id in first {
+            defer_hydration(&c, id).unwrap();
+        }
+        assert_eq!(pending_folders(&c).unwrap(), [6]);
+        c.execute_batch("UPDATE hydration_retry SET retry_after=0")
+            .unwrap();
+        assert_eq!(pending_folders(&c).unwrap(), [6, 1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn truncated_terminal_pages_never_replace_a_snapshot() {
+        let page = |start: usize, count: usize, has_more: bool| FavoritePage {
+            has_more,
+            medias: Some(
+                (start..start + count)
+                    .map(|n| {
+                        favorite_page(&format!("BV{n:010}"), false)
+                            .medias
+                            .unwrap()
+                            .remove(0)
+                    })
+                    .collect(),
+            ),
+        };
+        for last in [
+            FavoritePage {
+                medias: None,
+                has_more: false,
+            },
+            page(20, 0, false),
+            page(0, 20, false),
+            page(19, 15, false),
+            page(20, 1, false),
+        ] {
+            let result = pull_video_pages(
+                35,
+                |n| {
+                    std::future::ready(Ok(if n == 1 {
+                        page(0, 20, true)
+                    } else {
+                        last.clone()
+                    }))
+                },
+                |_| {},
+            )
+            .await;
+            assert!(result.is_err());
+        }
+        let complete = pull_video_pages(
+            35,
+            |n| {
+                std::future::ready(Ok(if n == 1 {
+                    page(0, 20, true)
+                } else {
+                    page(20, 15, false)
+                }))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(complete.len(), 35);
+        let mut with_private = page(0, 35, false);
+        with_private.medias.as_mut().unwrap()[0].bvid.clear();
+        assert_eq!(
+            pull_video_pages(35, |_| std::future::ready(Ok(with_private.clone())), |_| {})
+                .await
+                .unwrap()
+                .len(),
+            34
+        );
+        assert!(
+            pull_video_pages(0, |_| std::future::ready(Ok(page(0, 0, false))), |_| {})
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_non_terminal_page_stops_before_saving() {
+        let result = pull_video_pages(
+            2,
+            |page| {
+                assert!(page <= 2);
+                std::future::ready(Ok(favorite_page("BV1GJ411x7h7", true)))
+            },
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_refresh_cleanup_rolls_back_snapshot_and_personalization() {
         let c = Connection::open_in_memory().unwrap();
         crate::infrastructure::migrations::migrate(&c).unwrap();
         let folder = FavoriteFolder {
@@ -885,6 +1059,16 @@ mod tests {
         };
         assert_eq!(count(), 1);
         c.execute_batch("DROP TRIGGER fail_cleanup").unwrap();
+        let truncated = pull_video_pages(
+            2,
+            |page| std::future::ready(Ok(favorite_page("BV1v5wyzBESJ", page == 1))),
+            |_| {},
+        )
+        .await
+        .and_then(|videos| save_folder(&c, folder.clone(), 42, videos));
+        assert!(truncated.is_err());
+        assert_eq!(read(&c, 7).unwrap().unwrap().videos[0].bvid, "BV1GJ411x7h7");
+        assert_eq!(count(), 1);
         save_folder(&c, folder, 42, vec![]).unwrap();
         assert_eq!(count(), 0);
     }
@@ -906,6 +1090,7 @@ mod tests {
         let requests = RefCell::new(Vec::new());
         let progress = RefCell::new(Vec::new());
         let failed = pull_video_pages(
+            2,
             |page| {
                 requests.borrow_mut().push(page);
                 std::future::ready(match page {
@@ -924,6 +1109,7 @@ mod tests {
         assert_eq!(cached.videos[0].bvid, "BV1GJ411x7h7");
 
         let resumed = pull_video_pages(
+            2,
             |page| {
                 requests.borrow_mut().push(page);
                 let bvid = match page {

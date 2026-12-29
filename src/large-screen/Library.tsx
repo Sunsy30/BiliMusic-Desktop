@@ -373,6 +373,8 @@ function TrackRowArt({track, cover, videoEntry}: {readonly track: Track; readonl
   )
 }
 
+// Match WindowedRows' initial render budget for image-heavy remote favorites.
+const linkedWindowThreshold = 20
 const trackIdentity = (track: Track) => track.id
 
 export function TrackRows({
@@ -433,7 +435,7 @@ export function TrackRows({
     onPlayed?.()
   }
   return (
-    <WindowedRows rows={tracks} identity={trackIdentity} estimate={89} enabled={tracks.length > 60 && !organizer?.editing} className="large-tracks" container={listRef} attributes={{...organizer?.listProps, ...(selection && selection.ids.size > 0 ? {'data-track-selecting': true} : {})}} spatialNavigation>
+    <WindowedRows rows={tracks} identity={trackIdentity} estimate={89} enabled={tracks.length > (source?.origin === 'linked-favorite' ? linkedWindowThreshold : 60) && !organizer?.editing} className="large-tracks" container={listRef} attributes={{...organizer?.listProps, ...(selection && selection.ids.size > 0 ? {'data-track-selecting': true} : {})}} spatialNavigation>
       {(track, index, measure) => {
         const unavailable = offlineUnavailable(track, offline) || (!offline.offline && track.sourceExpired)
         const origin = track.titleOverridden ? undefined : origins.get(track.id)
@@ -554,11 +556,10 @@ export function LargePlaylist({
   const videos = Array.isArray(query.data) ? undefined : query.data?.videos
   const videoIds = useMemo(() => videos?.map(video => video.bvid) ?? [], [videos])
   const {byVideo} = useLinkedMatchedCovers(videoIds)
-  const raw = Array.isArray(query.data)
-    ? query.data
-    : (videos?.map(video => {
-        return applyLinkedTrackOverrides(favoriteVideoTrack(video), byVideo.get(video.bvid))
-      }) ?? [])
+  const raw = useMemo(
+    () => Array.isArray(query.data) ? query.data : (videos?.map(video => applyLinkedTrackOverrides(favoriteVideoTrack(video), byVideo.get(video.bvid))) ?? []),
+    [query.data, videos, byVideo]
+  )
   useEffect(() => {
     if (linked || offline.offline || !Array.isArray(query.data)) return
     void hydrateVisibleTracks(query.data, client).catch(() => undefined)
@@ -745,7 +746,7 @@ export function LargePlaylist({
         </p>
       )}
       {linked && selection.selecting ? (
-        <WindowedRows rows={tracks} identity={trackIdentity} spatialNavigation estimate={89} enabled={tracks.length > 60} className="large-tracks large-linked-tracks" attributes={selection.selected.length ? {'data-track-selecting': true} : undefined}>
+        <WindowedRows rows={tracks} identity={trackIdentity} spatialNavigation estimate={89} enabled={tracks.length > linkedWindowThreshold} className="large-tracks large-linked-tracks" attributes={selection.selected.length ? {'data-track-selecting': true} : undefined}>
           {(track, _index, measure) => (
             <div {...measure} data-theme-part="track-row" data-current-row={track.id === currentRowId ? track.id : undefined} data-selected={selection.ids.has(track.id) ? 'true' : undefined} className="large-track" key={track.id} data-offline-unavailable={offlineUnavailable(track, offline) || undefined}>
               <button type="button" className="large-track-main" role="checkbox" data-focus={`track-${track.id}`} aria-checked={selection.ids.has(track.id)} onClick={() => selection.toggle(track.id)}>

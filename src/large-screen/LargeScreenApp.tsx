@@ -50,6 +50,7 @@ import {ExtensionsSettings, PluginPageHeader} from '../features/settings/Extensi
 import {ExtensionTools} from '../features/plugins/Contributions'
 import {StandardOutlet} from '../features/plugins/StandardView'
 import {EmbeddedExtensionPage} from '../features/plugins/EmbeddedExtensionPage'
+import {QueueSwitchNotice} from '../features/player/QueueSwitchNotice'
 import {PluginPermissionDialog} from '../features/plugins/PluginPermissionDialog'
 import {backEmbeddedView, dismissEmbeddedView, useEmbeddedExtensionView} from '../features/plugins/embeddedView'
 import type {TrackActionRowPrimary} from '../features/library/trackActionModel'
@@ -419,6 +420,7 @@ export function LargeScreenApp() {
           <ExtensionTools />
           <PluginPermissionDialog />
           <LargeKeyboardBar />
+          <QueueSwitchNotice playerOpen={route.kind === 'player' && !embeddedView} />
           <LargeSleep open={sleep} onClose={() => setSleep(false)} />
           {route.kind !== 'player' && playbackError ? (
             <div className="large-toast large-playback-error" role="alert">
