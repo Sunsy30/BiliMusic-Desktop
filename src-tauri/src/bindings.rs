@@ -119,6 +119,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::playback::collection_progress,
             crate::interface::playback::playback_checkpoint,
             crate::interface::playback::playback_position,
+            crate::interface::playback::playback_route_decision,
             crate::interface::playback::track_playback_plan,
             crate::interface::playback::track_playback_url,
             crate::interface::playback_cache::offline_playable_tracks,
