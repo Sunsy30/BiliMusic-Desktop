@@ -1,3 +1,4 @@
+import {TrackNumber} from './TrackNumber'
 import {playbackClick} from '../../shared/playbackClick'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
 import {useListRows} from '../../shared/useListRows'
@@ -231,6 +232,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             key={video.bvid}
             folderId={folderId}
             video={video}
+            index={index}
             entry={visibleTracks[index]}
             partOverrides={matchedCovers.byPart}
             queue={queue}
@@ -252,6 +254,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
 }
 
 function LinkedVideoRow({
+  index,
   folderId,
   video,
   entry,
@@ -265,6 +268,7 @@ function LinkedVideoRow({
   onRemove
 }: {
   readonly folderId: number
+  readonly index: number
   readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>
   readonly entry: Track
   readonly queue: Track[]
@@ -326,6 +330,7 @@ function LinkedVideoRow({
           aria-expanded={!selecting && multiple ? expanded : undefined}
           onClick={selecting ? () => selection.toggle(entry.id) : openOrPlay}
         >
+          <TrackNumber index={index} />
           <span
             className="result-cover"
             role="presentation"

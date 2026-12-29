@@ -524,6 +524,7 @@
       "src/features/library/SubscribedSeasonImport.tsx": "component",
       "src/features/library/TrackActions.tsx": "overlay",
       "src/features/library/TrackMenuButton.tsx": "component",
+      "src/features/library/TrackNumber.tsx": "component",
       "src/features/library/TrackSelectionToolbar.tsx": "component",
       "src/features/library/VideoPartsList.tsx": "component",
       "src/features/library/useTrackSelection.tsx": "overlay"

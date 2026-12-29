@@ -118,7 +118,7 @@
   border-radius: 8px;
   background: var(--panel-raised);
 }
-.local-song span:not(.artwork) {
+.local-song span:not(.artwork):not(.track-number) {
   min-width: 0;
   flex: 1;
 }
@@ -232,7 +232,7 @@
 .local-toolbar .collection-actions button + button {
   margin-left: 6px;
 }
-.local-song > * + *,
+.local-song > :not(.track-number) + *,
 .local-options .ui-btn > svg + span {
   margin-left: 12px;
 }

@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "linux-arm64-deb", "linux-arm64-appimage"],
+  "summary": "宽窗口下的音乐库歌曲列表增加序号。",
+  "detail": "歌单、收藏夹、最近播放和本地音乐按当前显示顺序编号，窄窗口保留原有歌名空间。"
+}

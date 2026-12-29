@@ -131,6 +131,12 @@ async function library(page, name, out, id) {
       assert.ok(button.left >= (buttons[i - 1]?.right ?? 0) - 0.5 && button.right <= page.viewportSize().width, JSON.stringify(buttons))
     }
   }
+  if (['playlist', 'liked', 'history', 'linked'].includes(name)) {
+    const first = page.locator('.track-number').first()
+    const trackIndex = await first.evaluate(el => el.closest('[data-row-id]')?.getAttribute('data-row-id')?.replace('row-', ''))
+    assert.equal(await first.textContent(), String(Number(trackIndex ?? 0) + 1).padStart(2, '0'))
+    assert.equal(await first.isVisible(), page.viewportSize().width > 960)
+  }
   if (name === 'playlist' && page.viewportSize().width === 375) {
     await bar.getByRole('button', {name: '列表排序'}).click()
     const sheet = page.locator('.list-sort-menu[data-touch-sheet]')
@@ -155,6 +161,7 @@ async function library(page, name, out, id) {
     JSON.stringify(positions)
   )
   await page.getByText(/· 80$/).first().waitFor({state: 'attached'})
+  if (['playlist', 'liked', 'history', 'linked'].includes(name)) assert.equal(await page.locator('.track-number').last().textContent(), '80')
   const select = bar.getByRole('button', {name: '多选', exact: true})
   assert.equal(await select.count(), 1)
   const search = bar.locator('.list-search button').first()
@@ -272,6 +279,8 @@ const matrix = [
   ['liked', 360, 760, 'light', 1.3],
   ['linked', 393, 852, 'plugin'],
   ['history', 784, 680, 'light'],
+  ['history', 1080, 640, 'dark'],
+  ['linked', 1024, 768, 'plugin'],
   ['parts', 393, 852, 'dark'],
   ['collection', 850, 600, 'dark'],
   ['downloads', 393, 852, 'dark'],

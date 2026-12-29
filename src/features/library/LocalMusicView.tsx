@@ -1,3 +1,4 @@
+import {TrackNumber} from './TrackNumber'
 import {useQuery} from '@tanstack/react-query'
 import {useMemo, useState, useRef, useEffect} from 'react'
 import type {Track} from '../../domain/track'
@@ -225,7 +226,7 @@ function Songs({playlist, large, active, fill}: SongProps) {
       {result.data && !rows.length && <p className="collection-empty">没有匹配的音乐</p>}
       <div data-virtual-scroll={fill || undefined}>
         <WindowedRows rows={rows} identity={identity} estimate={large ? 86 : 66} className="local-rows" spatialNavigation={large} rowGroup>
-          {(track, _, measure) => (
+          {(track, index, measure) => (
             <article
               key={track.id}
               {...measure}
@@ -241,6 +242,7 @@ function Songs({playlist, large, active, fill}: SongProps) {
             >
               <button type="button" className="local-song" data-row-primary data-playback-space-pointer={!selection || undefined} data-focus={'local-track-' + track.id} aria-pressed={selection?.has(track.id)} onClick={selection || large ? () => activate(track) : playbackClick(() => play(track), '.artwork')}>
                 {selection && (selection.has(track.id) ? <SquareCheck /> : <Square />)}
+                {!large && !selection && <TrackNumber index={index} />}
                 <Artwork variant="thumbnail" src={track.coverUrl} />
                 <span>
                   <strong>{track.title}</strong>
