@@ -14,13 +14,13 @@ export function PluginPermissionDialog() {
   const request = usePluginStore(state => state.permissionConsent)
   const [selection, setSelection] = useState<{request: PluginPermissionConsent; omitted: string[]}>()
   if (!request) return null
-  const copy = consentCopy[request.action]
+  const copy = request.device ?? consentCopy[request.action]
   const omitted = selection?.request === request ? selection.omitted : []
   const canChoose = request.action !== 'grant' && request.permissions.some(permission => permission.required === false)
   return (
     <CollectionDialog
       trusted
-      title="授权插件"
+      title={request.device?.title ?? '授权插件'}
       stacked
       className="plugin-permission-consent"
       onClose={() => request.finish(false)}
@@ -44,7 +44,7 @@ export function PluginPermissionDialog() {
         </span>
         <div className="plugin-consent-copy">
           <strong title={request.name}>{request.name}</strong>
-          <p>{canChoose ? '可选权限默认勾选，可按需关闭。' : copy.description}</p>
+          <p>{!request.device && canChoose ? '可选权限默认勾选，可按需关闭。' : copy.description}</p>
         </div>
       </div>
       <ul className="plugin-consent-list">

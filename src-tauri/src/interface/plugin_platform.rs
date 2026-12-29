@@ -56,14 +56,8 @@ fn timeline_subject(method: &str) -> &'static str {
 pub(super) fn timeline_code(failure: &PluginFailure) -> &'static str {
     match failure.code.as_str() {
         "cancelled" | "user_cancelled" => "cancelled",
-        "timeout" => "timeout",
-        "stale_context" => "stale_context",
-        "permission_denied" => "permission_denied",
-        "limit_exceeded" => "limit_exceeded",
-        "busy" => "busy",
         "plugin_worker_exit" => "worker_exit",
-        "invalid_argument" => "invalid_argument",
-        _ => "failed",
+        code => crate::plugin_runtime::error_codes::known(code).unwrap_or("failed"),
     }
 }
 
@@ -1021,11 +1015,20 @@ impl FrontendBridge {
         }
         let request = uuid::Uuid::new_v4().to_string();
         let (reply, mut receiver) = oneshot::channel();
-        let context = call
+        let mut context = call
             .context
             .get("context")
             .cloned()
             .unwrap_or_else(|| json!({}));
+        // A paired developer can request the declared view, never confer
+        // gesture privileges on the command's other SDK calls.
+        if call.method == "views.open"
+            && call.invocation == "command"
+            && context.get("deviceOpen") == Some(&Value::Bool(true))
+            && super::plugin_device::capture(app, &owner.id).is_some()
+        {
+            context["userInitiated"] = Value::Bool(true);
+        }
         let may_show_prompt = may_show_user_prompt(
             &call.method,
             context.get("userInitiated").and_then(Value::as_bool) == Some(true),
@@ -1414,6 +1417,12 @@ impl PluginHost {
         self.generation.subscribe()
     }
 
+    pub(super) async fn reload_device(&self, app: &AppHandle, id: &str) {
+        if let Some(instance) = self.instances.lock().await.remove(id) {
+            self.stop_instance(app, &instance, StopReason::Updated);
+        }
+        super::plugins::release_plugin_windows(app, id);
+    }
     fn record_fault(&self, id: &str, digest: &str) {
         if let Ok(mut faults) = self.faults.lock() {
             faults.record(id, digest, Instant::now());
@@ -2106,7 +2115,17 @@ impl PluginHost {
                 if generation != *host.generation.borrow() {
                     return Err(cancelled());
                 }
-                bridge.call(&app, &owner, call).await
+                let capture = super::plugin_device::capture(&app, &owner.id);
+                let started = capture.as_ref().map(|_| Instant::now());
+                let request=capture.as_ref().map(|_|json!({"method":call.method,"args":call.args,"operation":call.operation,"digest":owner.digest}));
+                let result = bridge.call(&app, &owner, call).await;
+                if let (Some(sink), Some(mut event)) = (capture, request) {
+                    event["kind"] = json!("sdk");
+                    event["durationMs"] = json!(started.map(|t| t.elapsed().as_millis()));
+                    event["result"] = json!(result);
+                    sink(event);
+                }
+                result
             })
         });
         let diagnostics_app = app.clone();
@@ -2146,7 +2165,7 @@ impl PluginHost {
             tokio::select! {
                 biased;
                 _ = changes.changed() => Err(cancelled()),
-                runtime = PluginRuntime::start_observed(source, activation, callback, observer, inspect_hooks) => runtime,
+                runtime = PluginRuntime::start_observed(source, activation, callback, observer, inspect_hooks,super::plugin_device::capture(app,&owner.id)) => runtime,
             }
         };
         let verified = if runtime.is_ok() {
@@ -2577,6 +2596,7 @@ pub async fn extension_set_safe_mode(
         *cached = Some(enabled);
     }
     if enabled {
+        window.state::<super::plugin_device::Device>().close();
         host.stop_instances(window.app_handle(), StopReason::SafeMode)
             .await;
     }

@@ -1,8 +1,8 @@
-use super::PluginRegistry;
 use super::executable_package::{
     DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog, verify_local_package,
 };
 use super::schema::Revocation;
+use super::{LocalSource, PluginRegistry};
 use semver::Version;
 use std::collections::BTreeMap;
 
@@ -34,7 +34,6 @@ struct LocalPackage {
 
 #[derive(Default)]
 pub(super) struct TestbedOverlay {
-    enabled: bool,
     revision: u64,
     expires_at: u64,
     packages: BTreeMap<(String, Version), LocalPackage>,
@@ -43,24 +42,11 @@ pub(super) struct TestbedOverlay {
 }
 
 impl TestbedOverlay {
-    pub(super) fn enable(&mut self) {
-        if self.enabled {
-            return;
-        }
-        self.enabled = true;
-        self.revision = 1;
-        self.expires_at = MAX_SAFE_INTEGER;
-        self.rebuild();
-    }
-
     pub(super) fn catalog(&self) -> Option<DesktopCatalog> {
-        self.enabled.then(|| self.catalog.clone()).flatten()
+        self.catalog.clone()
     }
 
     pub(super) fn bytes_for(&self, id: &str, release: &DesktopRelease) -> Option<Vec<u8>> {
-        if !self.enabled {
-            return None;
-        }
         self.packages
             .get(&(id.to_owned(), release.version.clone()))
             .filter(|package| package.release == *release)
@@ -73,14 +59,12 @@ impl TestbedOverlay {
         bytes: &[u8],
         expected_id: Option<&str>,
     ) -> Result<LocalPackageInfo, TestbedOverlayError> {
-        if !self.enabled {
-            return Err(TestbedOverlayError::Disabled);
-        }
-        let (id, release) =
+        let (package, release) =
             verify_local_package(bytes, expected_id).map_err(|error| match error {
                 LocalPackageError::Invalid => TestbedOverlayError::Invalid,
                 LocalPackageError::IdMismatch => TestbedOverlayError::IdMismatch,
             })?;
+        let id = package.manifest.id;
         let version = release.version.clone();
         let key = (id.clone(), version.clone());
         if !self.packages.contains_key(&key) && self.packages.len() >= MAX_PACKAGES {
@@ -127,9 +111,6 @@ impl TestbedOverlay {
 
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn expire(&mut self) -> Result<(), TestbedOverlayError> {
-        if !self.enabled {
-            return Err(TestbedOverlayError::Disabled);
-        }
         self.expires_at = 1;
         self.rebuild();
         Ok(())
@@ -141,9 +122,6 @@ impl TestbedOverlay {
         id: &str,
         version: &Version,
     ) -> Result<(), TestbedOverlayError> {
-        if !self.enabled {
-            return Err(TestbedOverlayError::Disabled);
-        }
         if !super::schema::valid_id(id) || !super::schema::stable_version(version) {
             return Err(TestbedOverlayError::Invalid);
         }
@@ -182,33 +160,26 @@ impl TestbedOverlay {
 impl PluginRegistry {
     /// Enables the testbed-only local package overlay. Only constructed in
     /// the isolated Windows testbed profile (D-37).
-    pub(crate) fn with_testbed_overlay(self) -> Self {
-        if let Ok(mut overlay) = self.testbed_overlay.lock() {
-            overlay.enable();
-        }
+    pub(crate) fn with_testbed_overlay(mut self) -> Self {
+        self.local_source = LocalSource::Testbed(Box::new(std::sync::Mutex::new(TestbedOverlay {
+            revision: 1,
+            expires_at: MAX_SAFE_INTEGER,
+            ..Default::default()
+        })));
+        self.origins.clear();
+        self.statistics_origin = None;
+        self.development = true;
         self
-    }
-
-    pub(super) fn testbed_overlay_catalog(&self) -> Option<DesktopCatalog> {
-        self.testbed_overlay.lock().ok()?.catalog()
-    }
-
-    pub(super) fn testbed_overlay_bytes(
-        &self,
-        id: &str,
-        release: &DesktopRelease,
-    ) -> Option<Vec<u8>> {
-        self.testbed_overlay.lock().ok()?.bytes_for(id, release)
     }
 
     fn testbed_overlay_mut<R>(
         &self,
         update: impl FnOnce(&mut TestbedOverlay) -> Result<R, TestbedOverlayError>,
     ) -> Result<R, TestbedOverlayError> {
-        let mut overlay = self
-            .testbed_overlay
-            .lock()
-            .map_err(|_| TestbedOverlayError::Storage)?;
+        let LocalSource::Testbed(overlay) = &self.local_source else {
+            return Err(TestbedOverlayError::Disabled);
+        };
+        let mut overlay = overlay.lock().map_err(|_| TestbedOverlayError::Storage)?;
         update(&mut overlay)
     }
 

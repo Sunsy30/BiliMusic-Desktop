@@ -1,5 +1,6 @@
+import {deviceTask, unlockDevice, useDevice} from './pluginDevice'
 import {ArrowRight, ArrowUpCircle, Download, ExternalLink, LoaderCircle, RefreshCw} from '../../shared/icons'
-import {useRef, useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import {checkUpdates, confirmUpdate, installUpdate, openUpdateReleaseNotes, useUpdateStore, type UpdateCheck} from '../../services/updates'
 import {prepareForApplicationUpdate} from '../player/playerStore'
 import {SharedDialog} from '../../shared/SharedDialog'
@@ -9,6 +10,16 @@ import './update-settings.css'
 export function UpdateSettings() {
   const {phase, result, error, notice, received, total} = useUpdateStore()
   const [confirmation, setConfirmation] = useState<UpdateCheck>()
+  const taps = useRef({last: 0, count: 0})
+  useEffect(() => {
+    const reset = () => {
+      taps.current.count = 0
+    }
+    document.addEventListener('visibilitychange', reset)
+    return () => document.removeEventListener('visibilitychange', reset)
+  }, [])
+  const [attempted, attempt] = useState(false)
+  const {notice: deviceNotice, error: deviceError} = useDevice()
   const confirming = useRef(false)
   const busy = phase !== 'idle' && phase !== 'ready'
   const ready = phase === 'ready'
@@ -60,7 +71,33 @@ export function UpdateSettings() {
         </div>
         <div>
           <strong>应用更新</strong>
-          <small>当前版本 {currentDisplayVersion}</small>
+          <small>
+            <button
+              type="button"
+              className="device-version"
+              data-focus="settings-version"
+              onBlur={() => {
+                taps.current.count = 0
+              }}
+              onKeyDown={event => {
+                if (event.repeat) event.preventDefault()
+              }}
+              onClick={() => {
+                const now = performance.now()
+                const state = taps.current
+                state.count = now - state.last > 2000 ? 1 : state.count + 1
+                state.last = now
+                if (state.count === 7) {
+                  state.count = 0
+                  attempt(true)
+                  void deviceTask(unlockDevice)
+                }
+              }}
+            >
+              当前版本 {currentDisplayVersion}
+            </button>
+          </small>
+          {attempted && (deviceNotice || deviceError) && <small role="status">{deviceNotice || deviceError}</small>}
         </div>
         <button className="ui-btn ui-btn-secondary" type="button" aria-disabled={busy || ready} onClick={() => void checkUpdates()}>
           {phase === 'checking' ? <LoaderCircle className="spin" /> : <RefreshCw />}

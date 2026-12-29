@@ -1,4 +1,5 @@
 import {invoke, isTauri} from '@tauri-apps/api/core'
+import {ERROR_CODES} from '../../packages/plugin-sdk/contract.mjs'
 import {accountEpoch} from './accountScope'
 import {requireRandomUuid} from '../shared/randomUuid'
 
@@ -145,7 +146,41 @@ const SUBJECTS = new Set(['plugin', 'page', 'queue', 'storage', 'player', 'conte
 const OUTCOMES = new Set(['started', 'succeeded', 'failed', 'cancelled', 'timeout', 'unknown'])
 const HITS = new Set(['cache', 'memory', 'network', 'shared', 'local', 'miss', 'unknown'])
 const UNITS = new Set(['ms', 'bytes', 'count', 'items', 'requests', 'round-trips'])
-const CODES = new Set(['cancelled', 'timeout', 'stale_context', 'permission_denied', 'limit_exceeded', 'busy', 'worker_exit', 'invalid_argument', 'failed', 'unknown'])
+const CODES = new Set<string>([
+  ...ERROR_CODES,
+  'standard_runtime_hooks_owner',
+  'standard_runtime_options',
+  'standard_runtime_hooks_mixed',
+  'standard_runtime_sentinel',
+  'standard_runtime_contaminated',
+  'entry_marker_invalid',
+  'entry_marker_outside',
+  'plugin_safe_mode',
+  'plugin_cooldown',
+  'disconnected',
+  'invalid_state',
+  'port_in_use',
+  'storage_unavailable',
+  'storage_unsupported',
+  'unavailable',
+  'worker_exit',
+  'failed',
+  'unknown'
+])
+
+export function pluginTimelineCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  if (code === 'user_cancelled') return 'cancelled'
+  if (code === 'plugin_worker_exit') return 'worker_exit'
+  return typeof code === 'string' && CODES.has(code) ? code : 'failed'
+}
+
+export function pluginTimelineOutcome(error: unknown): TimelineOutcome {
+  const code = pluginTimelineCode(error)
+  if (code === 'cancelled' || code === 'timeout') return code
+  return 'failed'
+}
+
 const MAX_AGE_MS = 5 * 60 * 1000
 const MAX_TIME_MS = 24 * 60 * 60 * 1000
 const MAX_TIMELINES = 48

@@ -1,5 +1,5 @@
 use super::{
-    plugin_io::{main_window, open_authorized_url, protected_client},
+    plugin_io::{main_window, open_authorized_url, protected_client, transport_failure},
     plugin_platform::{Instance, PluginHost},
 };
 use crate::{
@@ -118,7 +118,7 @@ fn auth_required() -> PluginFailure {
     err("auth_required", "请重新连接对应服务")
 }
 fn storage_error() -> PluginFailure {
-    err("internal", "无法访问系统凭据库")
+    err("internal", "无法访问系统凭据库").with_cause("credential_store")
 }
 fn timed_out() -> PluginFailure {
     err("timeout", "连接服务超时，请重试")
@@ -597,7 +597,7 @@ pub async fn extension_account_request(
     if latest.authority_digest() != target.authority {
         return Err(stale());
     }
-    let response = request.send().await.map_err(|_| upstream())?;
+    let response = request.send().await.map_err(transport_failure)?;
     let status = response.status().as_u16();
     let raw = checked_json(response, RESPONSE_LIMIT).await?;
     let (latest, _) = registry
@@ -716,9 +716,9 @@ async fn token_exchange(
         .form(payload)
         .send()
         .await
-        .map_err(|_| upstream())?;
+        .map_err(transport_failure)?;
     if response.status().is_client_error() && response.status().as_u16() != 429 {
-        return Err(auth_required());
+        return Err(auth_required().with_cause(format!("http:{}", response.status().as_u16())));
     }
     let value = checked_json(response, 32_768).await?;
     parse_tokens(&value, refresh)
@@ -761,7 +761,7 @@ async fn checked_json(
 ) -> Result<Value, PluginFailure> {
     let status = response.status().as_u16();
     if status == 429 {
-        let mut failure = err("rate_limited", "服务暂时限制请求");
+        let mut failure = err("rate_limited", "服务暂时限制请求").with_cause("http:429");
         failure.retry_at_ms = response
             .headers()
             .get("retry-after")
@@ -771,13 +771,13 @@ async fn checked_json(
         return Err(failure);
     }
     if matches!(status, 401 | 403) {
-        return Err(auth_required());
+        return Err(auth_required().with_cause(format!("http:{status}")));
     }
     if !(200..300).contains(&status) {
-        return Err(upstream());
+        return Err(upstream().with_cause(format!("http:{status}")));
     }
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| upstream())? {
+    while let Some(chunk) = response.chunk().await.map_err(transport_failure)? {
         if data.len() + chunk.len() > limit {
             return Err(err("limit_exceeded", "服务响应过大"));
         }
@@ -786,7 +786,7 @@ async fn checked_json(
     if data.is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_slice(&data).map_err(|_| upstream())
+    serde_json::from_slice(&data).map_err(|_| upstream().with_cause("invalid_response"))
 }
 
 async fn callback(listener: TcpListener, state: &str) -> Result<String, PluginFailure> {
@@ -872,6 +872,30 @@ fn parse_callback(path: &str, expected: &str) -> Option<Result<String, PluginFai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn service_errors_keep_the_class_and_safe_cause_but_not_the_response_body() {
+        for (status, code, cause) in [
+            (401, "auth_required", "http:401"),
+            (403, "auth_required", "http:403"),
+            (429, "rate_limited", "http:429"),
+            (503, "upstream_error", "http:503"),
+            (200, "upstream_error", "invalid_response"),
+        ] {
+            let response = axum::http::Response::builder()
+                .status(status)
+                .body("private-body")
+                .unwrap();
+            let error = checked_json(response.into(), 100).await.unwrap_err();
+            assert_eq!(error.code, code);
+            assert_eq!(error.diagnostic_cause.as_deref(), Some(cause));
+            assert!(
+                !serde_json::to_string(&error)
+                    .unwrap()
+                    .contains("private-body")
+            );
+        }
+    }
 
     #[test]
     fn loopback_callback_requires_matching_nonduplicated_state_and_exact_path() {

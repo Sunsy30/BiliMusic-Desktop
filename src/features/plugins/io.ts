@@ -14,7 +14,7 @@ import {rememberExternalSongs} from './externalEvidence'
 import {applicationRoutes, dataAt, localReadArguments, projectReadOnlyData, validateRemoteRead} from './serviceRoutes'
 import {requestNeteaseLogin, requestPluginFiles, requestServiceSecret, showAudioSampling} from './workspace'
 import {fileExtensions, matchesExtension} from './fileTypes'
-import {operationTimelineForContext, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
+import {operationTimelineForContext, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 
 type Bytes = {$bytes: string}
 type FileRef = {mode: 'read'; name: string; read(offset: number, length: number, signal: AbortSignal): Promise<Bytes>} | {mode: 'write'; path: string; chunks: string[]; size: number; committing?: boolean; committed?: boolean}
@@ -391,25 +391,6 @@ type StorageOperation = {kind: 'get'; keys: unknown} | {kind: 'scan'; prefix: un
 
 const blobWriteLimit = 1024 * 1024
 
-function storageCode(error: unknown): string {
-  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
-  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  if (code === 'stale_context') return 'stale_context'
-  if (code === 'permission_denied') return 'permission_denied'
-  if (code === 'limit_exceeded') return 'limit_exceeded'
-  if (code === 'busy') return 'busy'
-  if (code === 'invalid_argument') return 'invalid_argument'
-  return 'failed'
-}
-
-function storageOutcome(error: unknown): TimelineOutcome {
-  const code = storageCode(error)
-  if (code === 'cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  return 'failed'
-}
-
 function storageFailureEvent(outcome: TimelineOutcome): 'storage' | 'timeout' | 'cancel' {
   if (outcome === 'timeout') return 'timeout'
   if (outcome === 'cancelled') return 'cancel'
@@ -458,8 +439,8 @@ async function blobOperation(session: PluginSession, call: Call, operation: Reco
     return result
   } catch (error) {
     if (timeline && !native) {
-      const outcome = storageOutcome(error)
-      storageEvent(timeline, 'storage', storageFailureEvent(outcome), outcome, started, bytes, storageCode(error), true)
+      const outcome = pluginTimelineOutcome(error)
+      storageEvent(timeline, 'storage', storageFailureEvent(outcome), outcome, started, bytes, pluginTimelineCode(error), true)
     }
     throw error
   }
@@ -486,8 +467,8 @@ async function storageOperation(session: PluginSession, call: Call, rawPartition
     storageEvent(timeline, 'storage', 'storage', 'succeeded', started, operationBytes(result) ?? requestBytes, undefined, true)
     return result
   } catch (error) {
-    const outcome = storageOutcome(error)
-    storageEvent(timeline, 'storage', storageFailureEvent(outcome), outcome, started, requestBytes, storageCode(error), true)
+    const outcome = pluginTimelineOutcome(error)
+    storageEvent(timeline, 'storage', storageFailureEvent(outcome), outcome, started, requestBytes, pluginTimelineCode(error), true)
     throw error
   }
 }

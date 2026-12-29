@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {setImmediate as tick} from 'node:timers/promises'
 import {build} from 'esbuild'
+import {ERROR_CODES} from '../packages/plugin-sdk/contract.mjs'
+import {feedbackDiagnostic} from '../website/validation.mjs'
 import {entries} from './fixtures/ui-plugin/content.mjs'
 
 const invocations = []
@@ -71,6 +73,19 @@ const {
   summarizeTimeline,
   timelineNow
 } = timeline
+
+test('SDK error codes survive the plugin timeline and feedback allowlists', () => {
+  const operation = crypto.randomUUID()
+  for (const code of [...ERROR_CODES, 'standard_runtime_options', 'plugin_safe_mode', 'plugin_worker_exit']) {
+    const safe = timeline.pluginTimelineCode({code})
+    const aliases = {user_cancelled: 'cancelled', plugin_worker_exit: 'worker_exit'}
+    assert.equal(safe, aliases[code] ?? code)
+    const event = {operation, area: 'plugin', step: 'plugin-capability', outcome: 'failed', pluginId: 'demo.test', pluginVersion: '1.0.0', code}
+    const report = {schemaVersion: 1, operation, records: [{at: 1795000000000, build: '0.6.5.1', event}]}
+    assert.deepEqual(feedbackDiagnostic(report), report)
+  }
+  assert.equal(timeline.pluginTimelineCode({code: 'private/token'}), 'failed')
+})
 
 function resetFixture() {
   invocations.length = 0

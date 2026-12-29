@@ -1,7 +1,7 @@
 use super::{record_timeline, timeline_code, timeline_outcome};
 use crate::infrastructure::diagnostics::{Area, Diagnostics, Input, Outcome, Step};
 use crate::infrastructure::operation_timeline::TimelineRecord;
-use crate::plugin_runtime::PluginFailure;
+use crate::plugin_runtime::{PluginFailure, error_codes};
 use std::{
     collections::{HashMap, VecDeque},
     time::{Duration, Instant},
@@ -76,7 +76,7 @@ impl Faults {
 pub(super) struct DiagnosticSamples {
     since: Instant,
     total: [u16; 2],
-    by_plugin: HashMap<(String, Step, bool), u8>,
+    by_plugin: HashMap<(String, Step, Option<String>), u8>,
 }
 
 impl Default for DiagnosticSamples {
@@ -90,19 +90,25 @@ impl Default for DiagnosticSamples {
 }
 
 impl DiagnosticSamples {
-    pub(super) fn allow(&mut self, plugin: &str, step: Step, failed: bool, now: Instant) -> bool {
+    pub(super) fn allow(
+        &mut self,
+        plugin: &str,
+        step: Step,
+        failure: Option<String>,
+        now: Instant,
+    ) -> bool {
         if now.saturating_duration_since(self.since) >= SAMPLE_WINDOW {
             self.since = now;
             self.total = [0; 2];
             self.by_plugin.clear();
         }
-        let total = &mut self.total[usize::from(failed)];
+        let total = &mut self.total[usize::from(failure.is_some())];
         if *total == SAMPLES_PER_WINDOW {
             return false;
         }
         let count = self
             .by_plugin
-            .entry((plugin.into(), step, failed))
+            .entry((plugin.into(), step, failure))
             .or_default();
         if *count == SAMPLES_PER_STAGE {
             return false;
@@ -173,30 +179,39 @@ pub(super) fn diagnostic_event(
         Some("cancelled" | "user_cancelled" | "stale_context") => Outcome::Cancelled,
         Some(_) => Outcome::Failed,
     };
+    if let Some(sink) = crate::interface::plugin_device::capture(app, id) {
+        sink(
+            serde_json::json!({"kind":"runtime","operation":operation,"stage":timeline_event(step).0,"version":version,"durationMs":elapsed.as_millis(),"error":failure}),
+        );
+    }
     record_plugin_timeline(app, operation, id, step, elapsed, failure);
+    let code = failure.map(|error| error_codes::diagnostic(&error.code));
+    let cause = failure
+        .and_then(|error| error.diagnostic_cause.as_deref())
+        .filter(|cause| error_codes::safe_cause(cause));
+    // Distinguish two upstream failures (e.g. DNS and HTTP 503) without
+    // indexing user-controlled strings or increasing the global budget.
+    let sample = code.filter(|_| outcome == Outcome::Failed).map(|code| {
+        if let Some(cause) = cause {
+            format!("{code}/{cause}")
+        } else {
+            code.to_owned()
+        }
+    });
     let host = app.state::<super::PluginHost>();
-    if !host.samples.lock().is_ok_and(|mut samples| {
-        samples.allow(id, step, outcome == Outcome::Failed, Instant::now())
-    }) {
+    if !host
+        .samples
+        .lock()
+        .is_ok_and(|mut samples| samples.allow(id, step, sample, Instant::now()))
+    {
         return;
     }
     let mut event = Input::new(operation, Area::Plugin, step, outcome);
     event.plugin_id = Some(id.into());
     event.plugin_version = Some(version.into());
     event.elapsed_ms = Some(elapsed.as_millis() as u64);
-    if outcome == Outcome::Failed {
-        event.code = failure.map(|error| {
-            match error.code.as_str() {
-                "timeout" => "plugin_timeout",
-                "limit_exceeded" => "plugin_limit_exceeded",
-                "busy" => "plugin_busy",
-                "plugin_worker_exit" => "plugin_worker_exit",
-                "permission_denied" => "permission_denied",
-                _ => "plugin_failed",
-            }
-            .into()
-        });
-    }
+    event.code = code.map(str::to_owned);
+    event.initial_code = cause.map(str::to_owned);
     app.state::<Diagnostics>().record(None, event);
 }
 
@@ -220,18 +235,56 @@ mod tests {
     }
 
     #[test]
+    fn repeated_failures_do_not_hide_a_different_error_or_bypass_the_window_cap() {
+        let mut samples = DiagnosticSamples::default();
+        let now = samples.since;
+        for _ in 0..SAMPLES_PER_STAGE {
+            assert!(samples.allow(
+                "author.tool",
+                Step::PluginExecute,
+                Some("auth_required".into()),
+                now
+            ));
+        }
+        assert!(!samples.allow(
+            "author.tool",
+            Step::PluginExecute,
+            Some("auth_required".into()),
+            now
+        ));
+        assert!(samples.allow(
+            "author.tool",
+            Step::PluginExecute,
+            Some("rate_limited".into()),
+            now
+        ));
+        samples.total[1] = SAMPLES_PER_WINDOW;
+        assert!(!samples.allow(
+            "author.tool",
+            Step::PluginExecute,
+            Some("offline".into()),
+            now
+        ));
+    }
+
+    #[test]
     fn routine_traffic_does_not_spend_failure_samples() {
         let mut samples = DiagnosticSamples::default();
         let time = samples.since;
         for _ in 0..SAMPLES_PER_STAGE {
-            assert!(samples.allow("author.tool", Step::PluginExecute, false, time));
+            assert!(samples.allow("author.tool", Step::PluginExecute, None, time));
         }
-        assert!(!samples.allow("author.tool", Step::PluginExecute, false, time));
-        assert!(samples.allow("author.tool", Step::PluginExecute, true, time));
+        assert!(!samples.allow("author.tool", Step::PluginExecute, None, time));
         assert!(samples.allow(
             "author.tool",
             Step::PluginExecute,
-            false,
+            Some("auth_required".into()),
+            time
+        ));
+        assert!(samples.allow(
+            "author.tool",
+            Step::PluginExecute,
+            None,
             time + SAMPLE_WINDOW
         ));
     }

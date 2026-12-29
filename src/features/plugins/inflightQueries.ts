@@ -1,6 +1,6 @@
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
 import {deriveCallContext, remainingBudgetMs, type PluginCallContext} from './callContext'
-import {operationTimelineForId, timelineNow, type TimelineOutcome} from '../../services/operationTimeline'
+import {operationTimelineForId, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineOutcome} from '../../services/operationTimeline'
 
 export type InflightRunOptions = {
   key: string
@@ -37,25 +37,6 @@ type InflightEntry = {
 }
 
 const MAX_TIMEOUT_DELAY_MS = 2_147_483_647
-
-function poolCode(error: unknown): string {
-  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
-  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  if (code === 'stale_context') return 'stale_context'
-  if (code === 'permission_denied') return 'permission_denied'
-  if (code === 'limit_exceeded') return 'limit_exceeded'
-  if (code === 'busy') return 'busy'
-  if (code === 'invalid_argument') return 'invalid_argument'
-  return 'failed'
-}
-
-function poolOutcome(error: unknown): TimelineOutcome {
-  const code = poolCode(error)
-  if (code === 'cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  return 'failed'
-}
 
 function poolFailureEvent(outcome: TimelineOutcome): 'content' | 'timeout' | 'cancel' {
   if (outcome === 'timeout') return 'timeout'
@@ -215,9 +196,9 @@ export class InflightQueryPool {
     timeline.record({event: 'content', subject: 'content', outcome: 'started', hit})
     const finish = (error?: unknown) => {
       const durationMs = Math.max(0, timelineNow() - started)
-      const outcome = error === undefined ? 'succeeded' : poolOutcome(error)
+      const outcome = error === undefined ? 'succeeded' : pluginTimelineOutcome(error)
       const event = error === undefined ? 'content' : poolFailureEvent(outcome)
-      const failure = error === undefined ? {} : {code: poolCode(error), cancelled: outcome === 'cancelled'}
+      const failure = error === undefined ? {} : {code: pluginTimelineCode(error), cancelled: outcome === 'cancelled'}
       timeline.record({event, subject: 'content', outcome, hit, durationMs, ...failure})
       timeline.record({event: 'queue', subject: 'queue', outcome, durationMs, depth, peak, ...failure})
     }

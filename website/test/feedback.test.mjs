@@ -54,7 +54,31 @@ test('plugin diagnostics expose only the host profiling fields', () => {
   const event = {operation, area: 'plugin', step: 'plugin-deactivate', outcome: 'failed', pluginId: 'outside.chapter-editor', pluginVersion: '2.0.1', elapsedMs: 500, code: 'plugin_timeout'}
   const report = fields => ({schemaVersion: 1, operation, records: [{at: 1_795_000_000_000, build: '0.4.8.50', event: {...event, ...fields}}]})
   assert.deepEqual(validateFeedback({...input, diagnostic: report({})}, input.policyVersion).diagnostic, report({}))
-  for (const fields of [{pluginId: 'outside/injected'}, {pluginVersion: '02.1.0'}, {area: 'playback'}, {step: 'start'}, {cookie: 'private'}, {bvid: 'BV1uU3v62ENe'}]) {
+  for (const step of [
+    'plugin-activate',
+    'plugin-queue',
+    'plugin-execute',
+    'plugin-capability',
+    'plugin-render',
+    'plugin-package-check',
+    'plugin-page-skeleton',
+    'plugin-page-created',
+    'plugin-page-loaded',
+    'plugin-page-painted',
+    'plugin-page-visible',
+    'plugin-page-presented',
+    'plugin-page-reopened',
+    'plugin-page-restored',
+    'plugin-deactivate',
+    'plugin-exit'
+  ]) {
+    const diagnostic = report({step, code: 'upstream_error', initialCode: 'http:503'})
+    assert.deepEqual(validateFeedback({...input, diagnostic}, input.policyVersion).diagnostic, diagnostic)
+  }
+  for (const initialCode of ['http:099', 'http:600', 'http:401?token=secret', 'http:401\n', 'cookie', 403]) {
+    assert.throws(() => validateFeedback({...input, diagnostic: report({initialCode})}, input.policyVersion), {status: 400})
+  }
+  for (const fields of [{code: 'not_a_real_code'}, {initialCode: 'http:429', outcome: 'succeeded'}, {pluginId: 'outside/injected'}, {pluginVersion: '02.1.0'}, {area: 'playback'}, {step: 'start'}, {cookie: 'private'}, {bvid: 'BV1uU3v62ENe'}]) {
     assert.throws(() => validateFeedback({...input, diagnostic: report(fields)}, input.policyVersion), {status: 400})
   }
 })

@@ -29,7 +29,7 @@ import {isPureTheme, themeDeclarations} from './theme'
 import {holdSelection, type ExtensionSelection} from './selection'
 import {installDownloadEvents} from './downloadEvents'
 import {dismissEmbeddedView, forgetEmbeddedView} from './embeddedView'
-import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
+import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
 import {installVisualHost, invalidateVisualExtensions, invalidateVisualSession, refreshVisualExtensions} from '../visual/host'
 
 export type SlotAction = {command: string; args?: unknown}
@@ -309,26 +309,6 @@ function timelineSubject(method: string): TimelineSubject {
   return 'plugin'
 }
 
-function timelineCode(error: unknown): string {
-  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
-  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  if (code === 'stale_context') return 'stale_context'
-  if (code === 'permission_denied') return 'permission_denied'
-  if (code === 'limit_exceeded') return 'limit_exceeded'
-  if (code === 'busy') return 'busy'
-  if (code === 'plugin_worker_exit') return 'worker_exit'
-  if (code === 'invalid_argument') return 'invalid_argument'
-  return 'failed'
-}
-
-function timelineOutcome(error: unknown): TimelineOutcome {
-  const code = timelineCode(error)
-  if (code === 'cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  return 'failed'
-}
-
 function timelineFailureEvent(outcome: TimelineOutcome): 'reply' | 'timeout' | 'cancel' {
   if (outcome === 'timeout') return 'timeout'
   if (outcome === 'cancelled') return 'cancel'
@@ -357,8 +337,8 @@ function recordRequestReply(timeline: TimelineHandle | undefined, call: Call, su
 
 function recordRequestFailure(timeline: TimelineHandle | undefined, call: Call, subject: TimelineSubject, started: number, error: unknown) {
   if (!timeline) return
-  const outcome = timelineOutcome(error)
-  timeline.recordLocal({event: timelineFailureEvent(outcome), subject, outcome, code: timelineCode(error), cancelled: outcome === 'cancelled', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1, pluginId: call.plugin})
+  const outcome = pluginTimelineOutcome(error)
+  timeline.recordLocal({event: timelineFailureEvent(outcome), subject, outcome, code: pluginTimelineCode(error), cancelled: outcome === 'cancelled', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1, pluginId: call.plugin})
 }
 
 function sessionFor(call: Call) {
@@ -381,6 +361,20 @@ function finishRequestResult(call: Call, session: PluginSession, result: unknown
   return result ?? null
 }
 
+function capabilityFailure(error: unknown) {
+  const details = error && typeof error === 'object' ? (error as Record<string, unknown>) : {}
+  const code = typeof details.code === 'string' ? details.code : 'internal'
+  const fallback = code === 'rate_limited' ? '服务暂时限制了请求' : '插件操作失败'
+  const message = error instanceof PluginCallError ? error.message : fallback
+  const {retryAtMs, diagnosticCause} = details
+  return {
+    code,
+    message,
+    ...(typeof retryAtMs === 'number' && Number.isSafeInteger(retryAtMs) && retryAtMs >= 0 && {retryAtMs}),
+    ...(typeof diagnosticCause === 'string' && /^(?:http:[1-5]\d{2}|dns_failure|connect_failed|transport_error|invalid_response|response_schema|credential_store)$/.test(diagnosticCause) && {diagnosticCause})
+  }
+}
+
 async function request(call: Call) {
   checkCall(call)
   const timeline = operationTimelineForContext(call.context, call.request)
@@ -391,7 +385,7 @@ async function request(call: Call) {
   if (activeTimeline) activeTimeline.recordLocal({event: 'host-call', subject, outcome: 'started', pluginId: call.plugin})
   const handler = Object.hasOwn(handlers, call.method) && handlers[call.method]
   if (!handler) {
-    activeTimeline?.recordLocal({event: 'reply', subject, outcome: 'failed', code: 'failed', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1, pluginId: call.plugin})
+    activeTimeline?.recordLocal({event: 'reply', subject, outcome: 'failed', code: 'unsupported', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1, pluginId: call.plugin})
     return failure('unsupported', '当前环境未提供此插件接口')
   }
   const session = sessionFor(call)
@@ -441,7 +435,7 @@ function recordDispatchResult(timeline: TimelineHandle | undefined, plugin: stri
     event,
     subject: 'plugin',
     outcome,
-    ...(error !== undefined && {code: timelineCode(error)}),
+    ...(error !== undefined && {code: pluginTimelineCode(error)}),
     ...(outcome === 'cancelled' && {cancelled: true}),
     durationMs: Math.max(0, timelineNow() - started),
     ...(bytes !== undefined && {bytes}),
@@ -464,7 +458,7 @@ async function dispatchExtension(plugin: string, kind: string, payload: Data, ti
     if (useDesktopExtensions.getState().errors[plugin]) useDesktopExtensions.setState(state => ({errors: {...state.errors, [plugin]: undefined}}))
     return result
   } catch (error) {
-    recordDispatchResult(timeline, plugin, context?.requestId, started, timelineOutcome(error), error)
+    recordDispatchResult(timeline, plugin, context?.requestId, started, pluginTimelineOutcome(error), error)
     const details = error && typeof error === 'object' && 'message' in error ? String(error.message) : '插件运行失败'
     useDesktopExtensions.setState(state => ({errors: {...state.errors, [plugin]: details}}))
     return undefined
@@ -552,7 +546,9 @@ export function installExtensionHost() {
     const current = ++snapshot
     const sessionEpoch = accountEpoch()
     const pluginSnapshot = usePluginStore.getState().snapshot
-    const nextInstalled = new Map((pluginSnapshot?.installed ?? []).map(row => [row.package.id, JSON.stringify([row.enabled, row.revoked, row.compatible, row.trusted, row.package.version, row.authorityIssue ?? null, row.grants ?? null])]))
+    const nextInstalled = new Map(
+      (pluginSnapshot?.installed ?? []).map(row => [row.package.id, JSON.stringify([row.enabled, row.revoked, row.compatible, row.trusted, row.package.version, row.entry?.releases?.find(release => release.version === row.package.version)?.sha256, row.authorityIssue ?? null, row.grants ?? null])])
+    )
     const invalidated = new Set<string>()
     for (const id of installedSnapshot.keys()) {
       if (nextInstalled.get(id) === installedSnapshot.get(id)) continue
@@ -653,10 +649,8 @@ export function installExtensionHost() {
           if (controller.signal.aborted) return
           // A failed reply will never run the registered post-completion work.
           if (postComplete.length) controller.abort()
-          const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'internal'
-          const message = error instanceof PluginCallError ? error.message : code === 'rate_limited' ? '服务暂时限制了请求' : '插件操作失败'
           try {
-            await invoke('extension_complete', {request: payload.request, error: {code, message}})
+            await invoke('extension_complete', {request: payload.request, error: capabilityFailure(error)})
           } catch {
             // The plugin instance may already be gone.
           }

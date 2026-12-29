@@ -811,16 +811,18 @@ impl DesktopCatalog {
     }
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LocalPackageError {
     Invalid,
     IdMismatch,
 }
 
-fn read_executable_archive(
-    bytes: &[u8],
-) -> Option<(ExecutableManifest, BTreeMap<String, Vec<u8>>)> {
+type Archive = (ExecutableManifest, BTreeMap<String, Vec<u8>>);
+
+fn read_executable_archive(bytes: &[u8]) -> Option<Archive> {
+    if bytes.is_empty() || bytes.len() > limits_generated::ARCHIVE_BYTES {
+        return None;
+    }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     if archive.is_empty()
         || archive.len() > limits_generated::FILE_COUNT
@@ -987,17 +989,12 @@ pub(super) fn verify_executable(
     validate_executable_package(manifest, resources, id, release)
 }
 
-/// Testbed-only local development package validation. Only the catalog directory
-/// signature/trust chain is bypassed; archive structure, manifest/schema,
-/// permission, compatibility, size and resource path validation stay in force.
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+/// Both local sources validate the original identity before applying their own
+/// activation policy. The resulting release has no market signature or grants.
 pub(super) fn verify_local_package(
     bytes: &[u8],
     expected_id: Option<&str>,
-) -> Result<(String, DesktopRelease), LocalPackageError> {
-    if bytes.is_empty() || bytes.len() > limits_generated::ARCHIVE_BYTES {
-        return Err(LocalPackageError::Invalid);
-    }
+) -> Result<(ExecutablePlugin, DesktopRelease), LocalPackageError> {
     let (manifest, resources) = read_executable_archive(bytes).ok_or(LocalPackageError::Invalid)?;
     if let Some(expected) = expected_id
         && manifest.id != expected
@@ -1019,22 +1016,19 @@ pub(super) fn verify_local_package(
         min_web_view: manifest.min_web_view.clone(),
         permissions,
         dependencies: manifest.dependencies.clone(),
-        changelog: vec!["Local testbed package".into()],
+        changelog: vec!["本机开发包".into()],
         sha256: schema::sha256(bytes),
         size: bytes.len(),
     };
-    if !release.valid()
-        || local_catalog(&[(&id, &release)], 1, MAX_SAFE_INTEGER, Vec::new()).is_none()
-    {
+    if !release.executable() || !release.valid() {
         return Err(LocalPackageError::Invalid);
     }
-    validate_executable_package(manifest, resources, &id, &release)
+    let package = validate_executable_package(manifest, resources, &id, &release)
         .ok_or(LocalPackageError::Invalid)?;
-    Ok((id, release))
+    Ok((package, release))
 }
 
-/// Builds the synthetic catalog backing the testbed local package overlay.
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+/// Local metadata is never persisted as a signed publication.
 pub(super) fn local_catalog(
     packages: &[(&str, &DesktopRelease)],
     revision: u64,
@@ -1057,7 +1051,7 @@ pub(super) fn local_catalog(
             .map(|author| serde_json::json!({
                 "id": author,
                 "name": author,
-                "description": "Local testbed package",
+                "description": "本机开发包",
             }))
             .collect::<Vec<_>>(),
         "plugins": entries
@@ -1067,7 +1061,7 @@ pub(super) fn local_catalog(
                 serde_json::json!({
                     "id": id,
                     "name": id,
-                    "description": "Local testbed package",
+                    "description": "本机开发包",
                     "author": author,
                     "category": "local",
                     "keywords": [],

@@ -143,6 +143,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io, path::PathBuf};
 
+#[path = "device.rs"]
+mod device;
 #[path = "install_plan.rs"]
 mod install_plan;
 #[path = "style_preview.rs"]
@@ -170,6 +172,8 @@ fn rollback_revision(
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct DesktopState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    developer: Option<device::Developer>,
     plugins: BTreeMap<String, InstalledExecutable>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     detached: BTreeMap<String, DetachedStorage>,
@@ -744,8 +748,13 @@ impl PluginRegistry {
         id: &str,
         release: &DesktopRelease,
     ) -> Result<(Vec<u8>, ExecutablePlugin), PluginError> {
-        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-        if let Some(bytes) = self.testbed_overlay_bytes(id, release) {
+        #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+        if let super::LocalSource::Testbed(overlay) = &self.local_source {
+            let bytes = overlay
+                .lock()
+                .map_err(|_| PluginError::Storage)?
+                .bytes_for(id, release)
+                .ok_or(PluginError::InvalidPackage)?;
             let package =
                 verify_executable(&bytes, id, release).ok_or(PluginError::InvalidPackage)?;
             return Ok((bytes, package));
@@ -812,7 +821,11 @@ impl PluginRegistry {
         } = candidate;
         let id = &package.manifest.id;
         let previous = state.plugins.get(id);
-        let repairing = previous.is_some_and(|old| old.active.version == release.version);
+        let repairing = previous.is_some_and(|old| {
+            old.active.version == release.version
+                && (!state.developer.as_ref().is_some_and(|d| d.owns(id))
+                    || old.active.digest == release.sha256)
+        });
         let enabled = enable_dependency
             || previous
                 .map(|old| old.enabled)
@@ -933,9 +946,15 @@ impl PluginRegistry {
                 self.cleanup_private(state, digest);
             }
         }
-        if !self.development && staged.iter().any(|row| !row.repairing) {
+        let mut downloads = staged
+            .iter()
+            .filter(|row| {
+                !row.repairing && !state.developer.as_ref().is_some_and(|d| d.owns(&row.id))
+            })
+            .peekable();
+        if !self.development && downloads.peek().is_some() {
             let mut legacy = self.read_state();
-            for row in staged.iter().filter(|row| !row.repairing) {
+            for row in downloads {
                 legacy.record_download(&row.id, row.version.clone());
             }
             let _ = self.save_state(&legacy);
@@ -1368,6 +1387,12 @@ impl PluginRegistry {
         if let Some(catalog) = self.cached_desktop_catalog() {
             self.protect_dependents(&catalog, &state, id)?;
         }
+        // A discarded local principal can never be reinstalled under that alias.
+        let local = state.developer.as_ref().is_some_and(|d| d.owns(id));
+        if local {
+            state.developer = Some(Default::default());
+        }
+        let retain_private = retain_private && !local;
         let detached = if retain_private {
             None
         } else {
@@ -1453,6 +1478,12 @@ impl PluginRegistry {
         }
         let bytes = read_limited(&self.desktop_blob(&pointer.digest)?, release.size)
             .ok_or(PluginError::InvalidPackage)?;
+        if let Some(original) = self.device_original(id) {
+            let mut plugin =
+                verify_executable(&bytes, &original, release).ok_or(PluginError::InvalidPackage)?;
+            plugin.manifest.id = id.to_owned();
+            return Ok(plugin);
+        }
         verify_executable(&bytes, id, release).ok_or(PluginError::InvalidPackage)
     }
 
@@ -1510,6 +1541,7 @@ impl PluginRegistry {
         }
         write_atomic(&self.desktop_state_path(), &bytes).map_err(|_| PluginError::Storage)?;
         self.clear_verified_packages();
+        self.set_device_active(state.developer.is_some());
         Ok(())
     }
 

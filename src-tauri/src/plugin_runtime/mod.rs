@@ -1,5 +1,6 @@
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 mod call_context;
+pub(crate) mod error_codes;
 mod logging_gate;
 mod logging_generated;
 mod native_codec;
@@ -27,6 +28,7 @@ pub use page::{
     PageStageCallback, PluginPage,
 };
 pub use preparation::prepare_candidate;
+pub(crate) use preparation::prepare_debug_candidate;
 use schedule::{ExecutionQueue, PagePermit, PageQueue, QueuePushError};
 pub(crate) use standard_state::DIRTY_EVENT;
 use standard_state::{DirtySink, StandardState};
@@ -73,6 +75,9 @@ pub struct PluginFailure {
     pub retry_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    // Native <-> application bridge only. Removed before replying to the worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) diagnostic_cause: Option<String>,
 }
 
 impl PluginFailure {
@@ -82,7 +87,21 @@ impl PluginFailure {
             message: message.into(),
             retry_at_ms: None,
             field: None,
+            diagnostic_cause: None,
         }
+    }
+
+    pub(crate) fn with_cause(mut self, cause: impl Into<String>) -> Self {
+        let cause = cause.into();
+        if error_codes::safe_cause(&cause) {
+            self.diagnostic_cause = Some(cause);
+        }
+        self
+    }
+
+    fn for_worker(mut self) -> Self {
+        self.diagnostic_cause = None;
+        self
     }
 
     fn disconnected() -> Self {
@@ -116,6 +135,7 @@ pub struct PluginCall {
     pub(crate) budget: Option<Arc<CallBudget>>,
 }
 
+pub(crate) type DebugSink = Arc<dyn Fn(Value) + Send + Sync>;
 pub type HostCallback = Arc<
     dyn Fn(PluginCall) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send>>
         + Send
@@ -188,7 +208,7 @@ impl PluginRuntime {
         activation: Value,
         host: HostCallback,
     ) -> Result<Self, PluginFailure> {
-        Self::launch(source, activation, host, false, None, false).await
+        Self::launch(source, activation, host, false, None, false, None).await
     }
 
     #[cfg(desktop)]
@@ -207,6 +227,7 @@ impl PluginRuntime {
             false,
             None,
             false,
+            None,
         )
         .await
     }
@@ -217,6 +238,7 @@ impl PluginRuntime {
         host: HostCallback,
         observer: RuntimeObserver,
         inspect_hooks: bool,
+        debug: Option<DebugSink>,
     ) -> Result<Self, PluginFailure> {
         Self::launch(
             source,
@@ -225,6 +247,7 @@ impl PluginRuntime {
             false,
             Some(observer),
             inspect_hooks,
+            debug,
         )
         .await
     }
@@ -233,10 +256,11 @@ impl PluginRuntime {
         source: String,
         context: Value,
         host: HostCallback,
+        debug: Option<DebugSink>,
     ) -> Result<(), PluginFailure> {
         let runtime = tokio::time::timeout(
             PREPARATION_TIMEOUT,
-            Self::launch(source, context, host, true, None, false),
+            Self::launch(source, context, host, true, None, false, debug),
         )
         .await
         .map_err(|_| PluginFailure::new("timeout", "插件更新准备超时"))??;
@@ -251,6 +275,7 @@ impl PluginRuntime {
         preparing: bool,
         observer: Option<RuntimeObserver>,
         inspect_hooks: bool,
+        debug: Option<DebugSink>,
     ) -> Result<Self, PluginFailure> {
         Self::launch_with_transport(
             WorkerTransport::spawn()?,
@@ -260,6 +285,7 @@ impl PluginRuntime {
             preparing,
             observer,
             inspect_hooks,
+            debug,
         )
         .await
     }
@@ -278,10 +304,12 @@ impl PluginRuntime {
             false,
             None,
             false,
+            None,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn launch_with_transport(
         (mut transport, stdin, mut stdout, mut log_stdout): (
             WorkerTransport,
@@ -295,6 +323,7 @@ impl PluginRuntime {
         preparing: bool,
         observer: Option<RuntimeObserver>,
         inspect_hooks: bool,
+        debug: Option<DebugSink>,
     ) -> Result<Self, PluginFailure> {
         let activated_at = Instant::now();
         if source.is_empty() {
@@ -354,8 +383,7 @@ impl PluginRuntime {
                 .and_then(Value::as_bool)
                 == Some(true);
             let activation_id = uuid::Uuid::new_v4().to_string();
-            // Enhanced logging stays off until the diagnostics session wires its opt-in sink.
-            let logging = false;
+            let logging = debug.is_some();
             let mut connection = Connection {
                 stdin,
                 incoming,
@@ -364,7 +392,7 @@ impl PluginRuntime {
                 host,
                 last_call_id: 0,
                 observer: connection_observer,
-                log_gate: HostLogGate::new(logging),
+                log_gate: HostLogGate::new(logging).with_sink(debug),
             };
             let startup_budget = Arc::new(CallBudget::from_deadline(
                 tokio::time::Instant::now() + OPERATION_TIMEOUT,
@@ -1846,7 +1874,7 @@ async fn run_invocation(
                                 outcome.as_ref().err(),
                             );
                         }
-                        (call_id, outcome)
+                        (call_id, outcome.map_err(PluginFailure::for_worker))
                     });
                 }
                 Some(WorkerFrame::Cancel { id: call_id, .. }) => {
@@ -2216,7 +2244,7 @@ impl Connection {
                                     outcome.as_ref().err(),
                                 );
                             }
-                            (id, outcome)
+                            (id, outcome.map_err(PluginFailure::for_worker))
                         });
                     }
                     Some(WorkerFrame::Cancel { id, .. }) => {

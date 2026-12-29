@@ -8,6 +8,7 @@ mod desktop_trust;
 mod executable_package;
 mod icon_themes;
 pub(crate) mod limits_generated;
+
 mod permissions_generated;
 #[cfg(any(test, feature = "test-platform-adapter"))]
 mod platform_adapter;
@@ -18,7 +19,7 @@ mod schema;
 mod service;
 mod settings;
 mod statistics;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod testbed_overlay;
 mod visual_generated;
 mod webview;
@@ -39,6 +40,28 @@ use std::{
 };
 use tokio::sync::Mutex;
 use url::Url;
+
+// Fixed at profile creation. Even an empty or poisoned testbed cannot
+// fall through to the user's package source.
+enum LocalSource {
+    Device(OnceLock<std::sync::atomic::AtomicBool>),
+    #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+    Testbed(Box<std::sync::Mutex<testbed_overlay::TestbedOverlay>>),
+}
+
+impl PluginRegistry {
+    fn isolated(&self) -> bool {
+        !matches!(self.local_source, LocalSource::Device(_))
+    }
+
+    fn cached_desktop_catalog(&self) -> Option<executable_package::DesktopCatalog> {
+        match &self.local_source {
+            LocalSource::Device(_) => self.device_catalog(self.signed_desktop_catalog()),
+            #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+            LocalSource::Testbed(overlay) => overlay.lock().ok()?.catalog(),
+        }
+    }
+}
 
 const PRIMARY: &str = "https://bilimusic.cn/plugin-registry/";
 const MIRROR: &str =
@@ -198,8 +221,7 @@ pub struct PluginRegistry {
     preview_cache: std::sync::Mutex<desktop::PreviewCache>,
     #[cfg(test)]
     desktop_test_catalog: std::sync::Mutex<Option<executable_package::DesktopCatalog>>,
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-    testbed_overlay: std::sync::Mutex<testbed_overlay::TestbedOverlay>,
+    local_source: LocalSource,
     desktop_clock: desktop_trust::TrustClock,
     recovery_key: Option<[u8; 32]>,
     origins: Vec<Url>,
@@ -320,8 +342,7 @@ impl PluginRegistry {
             preview_cache: std::sync::Mutex::default(),
             #[cfg(test)]
             desktop_test_catalog: std::sync::Mutex::new(None),
-            #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-            testbed_overlay: std::sync::Mutex::default(),
+            local_source: LocalSource::Device(OnceLock::new()),
             desktop_clock: desktop_trust::TrustClock::default(),
             recovery_key: None,
             origins,
@@ -369,7 +390,14 @@ impl PluginRegistry {
 
     pub async fn snapshot(&self) -> Snapshot {
         let _guard = self.operations.lock().await;
-        self.snapshot_from(self.cached_catalog(), false)
+        self.snapshot_from(
+            if self.isolated() {
+                None
+            } else {
+                self.cached_catalog()
+            },
+            false,
+        )
     }
 
     pub(crate) async fn detect_web_view(
@@ -402,6 +430,9 @@ impl PluginRegistry {
 
     pub async fn refresh(&self) -> Result<Snapshot, PluginError> {
         let _guard = self.operations.lock().await;
+        if self.isolated() {
+            return Ok(self.snapshot_from(None, false));
+        }
         let (catalog, online) = self.refresh_publication().await?;
         Ok(self.snapshot_from(catalog, online))
     }
@@ -543,7 +574,14 @@ impl PluginRegistry {
                 self.save_state(&state)?;
             }
         }
-        Ok(self.snapshot_from(self.cached_catalog(), false))
+        Ok(self.snapshot_from(
+            if self.isolated() {
+                None
+            } else {
+                self.cached_catalog()
+            },
+            false,
+        ))
     }
 
     /// Deletes a plugin's private Blob data when it is uninstalled without
@@ -627,7 +665,11 @@ impl PluginRegistry {
             })
             .collect();
         let expires_at = catalog.as_ref().map(|catalog| catalog.expires_at);
-        let desktop_catalog = self.cached_desktop_catalog();
+        let desktop_catalog = if self.isolated() {
+            self.cached_desktop_catalog()
+        } else {
+            self.signed_desktop_catalog()
+        };
         let expires_at = expires_at.max(desktop_catalog.as_ref().map(|catalog| catalog.expires_at));
         let status = match expires_at {
             None if self.requires_executable_packages() && self.desktop_recovery_key.is_none() => {
@@ -665,7 +707,11 @@ impl PluginRegistry {
             },
             web_view_version: self.current_web_view_version().map(str::to_owned),
             development: self.development,
-            desktop_installed: self.snapshot_executables(desktop_catalog.as_ref()),
+            desktop_installed: if self.isolated() {
+                self.snapshot_executables(desktop_catalog.as_ref())
+            } else {
+                self.device_snapshot(desktop_catalog.as_ref())
+            },
             desktop_catalog,
             selected_icon_theme: self.icon_theme_selection(),
         }

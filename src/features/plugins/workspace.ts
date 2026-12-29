@@ -19,7 +19,7 @@ import {extensionAppearance} from './theme'
 import {createTaskScheduler} from './tasks'
 import {openStandard, findStandard, discardStandard} from './standardPages'
 import {beginEmbeddedView, closeNativeView, forgetEmbeddedView, markEmbeddedViewShown, skeletonTiming, useEmbeddedExtensionView} from './embeddedView'
-import {beginOperationTimeline, operationTimelineForContext, operationTimelineForLocal, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
+import {beginOperationTimeline, operationTimelineForContext, operationTimelineForLocal, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 
 type Prompt = {token: string; plugin: string; kind: string; title: string; detail: string; options?: Data; finish: (value: unknown) => void}
 type Progress = {token: string; plugin: string; title: string; detail: string; completed?: number; total?: number}
@@ -244,13 +244,6 @@ function openContent(session: PluginSession, id: string, initial: unknown, ports
   const directory = data.directory === undefined ? id : string(data.directory)
   return openStandard(session, {id, title: provider.title, directory, ranked: data.ranked === true}, {manifest: session.manifest}, ports.contentProviders, undefined)
 }
-function pageErrorOutcome(error: unknown): TimelineOutcome {
-  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
-  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
-  if (code === 'timeout') return 'timeout'
-  return 'failed'
-}
-
 function pageFailureEvent(outcome: TimelineOutcome): 'reply' | 'cancel' | 'timeout' {
   if (outcome === 'timeout') return 'timeout'
   if (outcome === 'cancelled') return 'cancel'
@@ -259,12 +252,12 @@ function pageFailureEvent(outcome: TimelineOutcome): 'reply' | 'cancel' | 'timeo
 
 function failPageTimeline(timeline: TimelineHandle | undefined, owned: boolean, pluginId: string, error: unknown, opened: number, ipc: boolean) {
   if (!timeline) return
-  const outcome = pageErrorOutcome(error)
+  const outcome = pluginTimelineOutcome(error)
   timeline.record({
     event: pageFailureEvent(outcome),
     subject: 'page',
     outcome,
-    code: outcome,
+    code: pluginTimelineCode(error),
     cancelled: outcome === 'cancelled',
     durationMs: Math.max(0, timelineNow() - opened),
     ...(ipc && {roundTrips: 1}),

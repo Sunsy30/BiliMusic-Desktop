@@ -203,3 +203,71 @@ fn testbed_overlay_catalog_expiry_and_revocation_are_enforced() {
         ));
     });
 }
+
+#[test]
+fn local_sources_validate_the_same_package_but_never_share_authority() {
+    run(async {
+        let device_dir = TemporaryRegistry::new();
+        let device = device_dir.client_for(Platform::Windows, &SigningKey::new(), vec![]);
+        let test_dir = TemporaryRegistry::new();
+        let isolated = overlay(&test_dir);
+        let id = "demo.shared";
+        let bytes = valid(id, "1.0.0");
+        device.device_mode(true).await.unwrap();
+        assert!(matches!(
+            isolated.device_mode(true).await,
+            Err(PluginError::PermissionRequired)
+        ));
+        assert!(isolated.device_preview(&bytes).is_err());
+        assert!(isolated.origins.is_empty());
+        assert!(isolated.refresh().await.unwrap().desktop_catalog.is_none());
+        let bad = package(id, "1.0.0", 99, json!([]), json!([]), "code/main.js");
+        for invalid in [bad.as_slice(), &b"broken"[..]] {
+            assert!(matches!(
+                device.device_preview(invalid),
+                Err(PluginError::InvalidPackage)
+            ));
+            assert_eq!(
+                isolated
+                    .testbed_add_local_package(invalid, Some(id))
+                    .unwrap_err(),
+                TestbedOverlayError::Invalid
+            );
+        }
+        let info = isolated
+            .testbed_add_local_package(&bytes, Some(id))
+            .unwrap();
+        let preview = device.device_preview(&bytes).unwrap();
+        assert_eq!(preview["sha256"], info.sha256);
+        assert_eq!(preview["id"], info.id);
+        assert!(device.cached_desktop_catalog().is_none());
+        device
+            .device_install(
+                bytes,
+                &info.sha256,
+                vec![],
+                |_, _, storage| async { Ok(storage) },
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        let status = device.device_status().await.unwrap();
+        let alias = status["active"]["alias"].as_str().unwrap();
+        assert_ne!(alias, id);
+        assert_eq!(
+            device.cached_desktop_catalog().unwrap().plugins[0].id,
+            alias
+        );
+        assert!(device.snapshot().await.desktop_catalog.is_none());
+        assert!(isolated.signed_desktop_catalog().is_none());
+        assert_eq!(isolated.cached_desktop_catalog().unwrap().plugins[0].id, id);
+        isolated.testbed_expire_catalog().unwrap();
+        assert!(device.active_executable(alias).await.is_some());
+        device.device_mode(false).await.unwrap();
+        assert!(device.cached_desktop_catalog().is_none());
+        assert!(matches!(
+            preview_plan(&isolated, id).await,
+            Err(PluginError::Expired)
+        ));
+    });
+}

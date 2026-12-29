@@ -203,6 +203,9 @@ pub struct SettingsSnapshot {
 }
 
 impl Settings {
+    pub(super) fn device_debug_values(&self, account: &str) -> Value {
+        json!({"device":self.0.get("device"),"account":self.0.get(account)})
+    }
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

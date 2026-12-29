@@ -282,10 +282,9 @@ impl PluginRegistry {
 }
 
 impl PluginRegistry {
-    pub(super) fn cached_desktop_catalog(&self) -> Option<DesktopCatalog> {
-        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-        if let Some(catalog) = self.testbed_overlay_catalog() {
-            return Some(catalog);
+    pub(super) fn signed_desktop_catalog(&self) -> Option<DesktopCatalog> {
+        if self.isolated() {
+            return None;
         }
         #[cfg(test)]
         if let Some(catalog) = self

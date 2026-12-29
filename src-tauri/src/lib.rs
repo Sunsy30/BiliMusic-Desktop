@@ -220,6 +220,8 @@ pub fn run() {
             };
             app.manage(registry);
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            app.manage(interface::plugin_device::Device::default());
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_platform::PluginHost::default());
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::mcp_host::McpHost::new(app.handle())?);
@@ -500,6 +502,8 @@ pub fn run() {
             interface::plugins::plugin_rate,
             interface::plugins::plugin_set_enabled,
             interface::plugins::plugin_uninstall,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_device::plugin_device,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugins::plugin_executable_install,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -845,6 +849,7 @@ pub fn run() {
                         && let Err(message) = testbed::mark_ready()
                     {
                         eprintln!("BiliMusic testbed: ready record failed: {message}");
+                        #[cfg(target_os = "windows")]
                         testbed::request_exit(4);
                         app.exit(4);
                     }
