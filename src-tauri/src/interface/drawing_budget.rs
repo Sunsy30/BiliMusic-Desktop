@@ -283,6 +283,14 @@ pub(crate) fn generation(label: &str) -> Option<u64> {
     budget_guard().generations.get(label).copied()
 }
 
+#[cfg(desktop)]
+pub(crate) fn document_matches(label: &str, document: &str) -> bool {
+    budget_guard()
+        .documents
+        .get(label)
+        .is_some_and(|id| id == document)
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn drawing_document_closed(window: WebviewWindow, session: String) {
