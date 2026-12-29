@@ -3,7 +3,7 @@ import {useState} from 'react'
 import {usePlayerStore} from '../features/player/playerStore'
 import {controlMobileAudio} from '../features/player/mobileAudio'
 import {commandErrorMessage} from '../services/desktopApi'
-import {useSleepLabel} from '../features/player/SleepStatus'
+import {useSleepLabel} from '../features/player/useSleepLabel'
 import {LargeDialog} from './LargeDialog'
 
 export function LargeSleep({open, onClose}: {readonly open: boolean; readonly onClose: () => void}) {

@@ -1,8 +1,21 @@
 import {useInfiniteQuery} from '@tanstack/react-query'
 import {accountEpoch} from '../../services/accountScope'
-import {getSubscribedSeasons} from '../../services/collections'
+import {getSubscribedSeasons, type SubscribedSeasonPage} from '../../services/collections'
 import {importAccountSession} from '../../services/importedEntries'
 import {accountKeyAt} from '../../services/queryKeys'
+
+// Stop eager loading on a stalled cursor, but leave the next page available by hand.
+// Either kind of subscription represents progress, even if the active tab filters it out.
+export function subscriptionPageAdvanced(pages: readonly SubscribedSeasonPage[] = []) {
+  const last = pages[pages.length - 1]
+  if (!last?.nextPage) return false
+  const keys = (page: SubscribedSeasonPage) => [...page.items.map(item => item.reference), ...(page.folders ?? []).map(folder => folder.id)]
+  const unseen = new Set(keys(last))
+  for (let i = pages.length - 2; i >= 0 && unseen.size; i--) {
+    for (const key of keys(pages[i])) unseen.delete(key)
+  }
+  return unseen.size > 0
+}
 
 // One paged subscription feed contains both public folders and video collections.
 export function useSubscribedFolders(epoch: number, enabled: boolean, staleTime: number) {

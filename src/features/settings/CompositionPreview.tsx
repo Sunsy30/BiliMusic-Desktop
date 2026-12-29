@@ -710,7 +710,8 @@ function resolvePreviewLyricsContent(surface: string, composition: VisualComposi
   return content
 }
 
-function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent: ReactNode, showSleep: boolean): VisualHostSlots {
+function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent: ReactNode, bindings: CompositionPreviewProps['buttonBindings']): VisualHostSlots {
+  const showSleep = Boolean(bindings?.occupiedByAction.has('sleepTimer'))
   if (builtinPage) return buildBuiltinSlots(surface, lyricsContent, showSleep)
   return {
     lyrics: lyricsContent,
@@ -726,6 +727,12 @@ function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent:
 
 function usePreviewPlayer(sampleQueue: readonly VisualPlaybackTrack[] | undefined, playing: boolean, snapshot: VisualSelectionSnapshot, surface: string) {
   return usePreviewVisualPlayback(sampleQueue, playing && !snapshot.reducedMotion && surface !== FLOATING_LAYOUT_SURFACE)
+}
+
+function usePreviewDimensions(device: CompositionPreviewProps['device'], surface: string, currentDevice?: boolean) {
+  const liveViewport = usesLiveViewport(device, surface, currentDevice)
+  const viewportKey = useSyncExternalStore(liveViewport ? subscribeWindowResize : noopSubscribe, liveViewport ? readWindowViewportKey : readEmptyViewportKey, readEmptyViewportKey)
+  return useMemo(() => previewDimensionsFor(device, surface, liveViewport ? parseViewportKey(viewportKey) : null), [device, liveViewport, surface, viewportKey])
 }
 
 export function CompositionPreview({
@@ -753,9 +760,7 @@ export function CompositionPreview({
   const frameRef = useRef<HTMLDivElement>(null)
   const surface = target.slice('layout:'.length)
   const playback = usePreviewPlayer(sampleQueue, demoPlaying, snapshot, surface)
-  const liveViewport = usesLiveViewport(device, surface, currentDevice)
-  const viewportKey = useSyncExternalStore(liveViewport ? subscribeWindowResize : noopSubscribe, liveViewport ? readWindowViewportKey : readEmptyViewportKey, readEmptyViewportKey)
-  const dimensions = useMemo(() => previewDimensionsFor(device, surface, liveViewport ? parseViewportKey(viewportKey) : null), [device, liveViewport, surface, viewportKey])
+  const dimensions = usePreviewDimensions(device, surface, currentDevice)
   useEffect(() => {
     onPreviewWidthChange?.(dimensions.width)
   }, [dimensions.width, onPreviewWidthChange])
@@ -828,7 +833,7 @@ export function CompositionPreview({
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
   const lyricsContent = resolvePreviewLyricsContent(surface, state.composition, {snapshot, catalog, lyrics, sampleQueue, page})
-  const slots = buildPreviewSlots(builtinPage, surface, lyricsContent, Boolean(buttonBindingEditing && buttonBindings?.occupiedByAction.has('sleepTimer')))
+  const slots = buildPreviewSlots(builtinPage, surface, lyricsContent, buttonBindingEditing ? buttonBindings : undefined)
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
   const nodeAttributes =
     builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window'

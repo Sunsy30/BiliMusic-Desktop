@@ -1,6 +1,7 @@
 use crate::infrastructure::database::{Database, account_session};
 use crate::infrastructure::providers::bilibili::{
     BilibiliProvider, FavoriteFolder, FavoritePage, FavoriteVideo, ProviderError, RequestPriority,
+    SubscribedSeasonPage,
 };
 use crate::infrastructure::repositories::{
     auth::AuthRepository,
@@ -133,6 +134,23 @@ enum FolderAccess {
     Write,
 }
 
+#[derive(Default)]
+struct SubscriptionProgress {
+    folders: std::collections::HashSet<i64>,
+    seasons: std::collections::HashSet<String>,
+}
+
+impl SubscriptionProgress {
+    fn advance(&mut self, page: &SubscribedSeasonPage) -> bool {
+        let before = self.folders.len() + self.seasons.len();
+        self.folders
+            .extend(page.folders.iter().map(|folder| folder.id));
+        self.seasons
+            .extend(page.items.iter().map(|season| season.reference.clone()));
+        self.folders.len() + self.seasons.len() > before
+    }
+}
+
 async fn resolve_folder(
     database: &Database,
     folder_id: i64,
@@ -167,6 +185,7 @@ async fn resolve_folder(
     }
     if matches!(access, FolderAccess::Read) {
         // Match the bounded read used for folder contents; skip pages containing only seasons.
+        let mut progress = SubscriptionProgress::default();
         for number in 1..=500 {
             check_folder_session(database, active)?;
             let result = provider
@@ -178,6 +197,9 @@ async fn resolve_folder(
             }
             if result.next_page.is_none() {
                 break;
+            }
+            if !progress.advance(&result) {
+                return Err(CommandError::validation("订阅列表返回不完整，请稍后刷新"));
             }
         }
     }
@@ -893,6 +915,33 @@ mod tests {
             "medias": [{ "bvid": bvid }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn subscription_progress_counts_both_kinds_and_rejects_replayed_pages() {
+        use crate::infrastructure::providers::bilibili::SubscribedSeason;
+        let mut seen = SubscriptionProgress::default();
+        let mut page = SubscribedSeasonPage {
+            items: vec![SubscribedSeason {
+                reference: "season:1:2".into(),
+                title: "test".into(),
+                cover_url: String::new(),
+                uploader_name: String::new(),
+                video_count: None,
+            }],
+            folders: vec![],
+            next_page: Some(2),
+        };
+        assert!(seen.advance(&page));
+        assert!(!seen.advance(&page));
+        page.folders.push(FavoriteFolder {
+            id: 2,
+            title: "folder".into(),
+            media_count: 0,
+        });
+        assert!(seen.advance(&page));
+        page.items.clear();
+        assert!(!seen.advance(&page));
     }
 
     #[test]

@@ -4,7 +4,7 @@ import {ArrowRight, BookmarkPlus, Check, Layers, LoaderCircle} from '../../share
 import {accountEpoch} from '../../services/accountScope'
 import {importSubscribedSeasons, listCollections} from '../../services/collections'
 import {commandErrorMessage, getAccountProfile} from '../../services/desktopApi'
-import {useSubscribedFolders} from './useSubscribedFolders'
+import {subscriptionPageAdvanced, useSubscribedFolders} from './useSubscribedFolders'
 import {accountKeyAt} from '../../services/queryKeys'
 import {Artwork} from '../../shared/Artwork'
 import {LoadMore} from '../../shared/LoadMore'
@@ -152,7 +152,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
                 )
               })}
             </div>
-            {seasons.hasNextPage && <LoadMore key={seasons.data?.pages.length} busy={busy || seasons.isFetchingNextPage} automatic={!manualPagination && !seasons.isFetchNextPageError} onLoad={() => void seasons.fetchNextPage()} label={seasons.isFetchNextPageError ? '重试加载更多' : '加载更多合集'} />}
+            {seasons.hasNextPage && <LoadMore key={seasons.data?.pages.length} busy={busy || seasons.isFetchingNextPage} automatic={!manualPagination && !seasons.isFetchNextPageError && subscriptionPageAdvanced(seasons.data?.pages)} onLoad={() => void seasons.fetchNextPage()} label={seasons.isFetchNextPageError ? '重试加载更多' : '加载更多合集'} />}
             {seasons.isSuccess && !seasons.hasNextPage && !rows.length && <p className="import-hint">还没有可导入的订阅合集。</p>}
           </>
         )}

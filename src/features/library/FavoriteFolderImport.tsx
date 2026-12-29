@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowRight, Check, FolderHeart, Link2, ListPlus, LoaderCircle, Square} from '../../shared/icons'
-import {useSubscribedFolders} from './useSubscribedFolders'
+import {subscriptionPageAdvanced, useSubscribedFolders} from './useSubscribedFolders'
 import {LoadMore} from '../../shared/LoadMore'
 import {accountEpoch} from '../../services/accountScope'
 import {importFavoriteFolders, type FolderImportResult} from '../../services/biliFavoriteImport'
@@ -279,7 +279,7 @@ export function FavoriteFolderImport({
                   )
                 })}
                 {collected && subscriptions.hasNextPage && (
-                  <LoadMore key={subscriptions.data?.pages.length} busy={busy || subscriptions.isFetchingNextPage} automatic={!manualPagination && !subscriptions.isFetchNextPageError} onLoad={() => void subscriptions.fetchNextPage()} label={subscriptions.isFetchNextPageError ? '重试加载更多' : '加载更多收藏夹'} />
+                  <LoadMore key={subscriptions.data?.pages.length} busy={busy || subscriptions.isFetchingNextPage} automatic={!manualPagination && !subscriptions.isFetchNextPageError && subscriptionPageAdvanced(subscriptions.data?.pages)} onLoad={() => void subscriptions.fetchNextPage()} label={subscriptions.isFetchNextPageError ? '重试加载更多' : '加载更多收藏夹'} />
                 )}
                 {!rows.length && (!collected || !subscriptions.hasNextPage) && <p className="import-hint">{collected ? '还没有收藏他人的收藏夹。' : '还没有可导入的收藏夹。'}</p>}
               </div>

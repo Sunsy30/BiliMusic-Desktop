@@ -158,7 +158,8 @@
 
 .import-detected-source{display:flex;align-items:center;gap:6px;margin:10px 2px 0;color:var(--cyan);font-size:var(--text-12)}
 
-.import-folder-source {display:inline-flex;gap:2px;padding:3px;border-radius:12px;background:var(--base);border:1px solid var(--line)}
+.import-folder-source .ui-btn + .ui-btn {margin-left:2px}
+.import-folder-source {display:inline-flex;padding:3px;border-radius:12px;background:var(--base);border:1px solid var(--line)}
 .import-folder-source .ui-btn {min-height:36px;padding:0 10px;color:var(--muted);font:inherit;border-radius:9px}
 .import-folder-source .ui-btn[aria-pressed=true] {color:var(--ink);background:var(--panel-raised);box-shadow:0 1px 4px var(--line)}
 :root[data-layout="large"] .import-folder-source .ui-btn {min-height:44px}

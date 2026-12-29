@@ -625,7 +625,7 @@
 .track-number { display: none; }
 @media (min-width: 961px) {
   :root[data-layout="desktop"] .library-grid .library-track {
-    grid-template-columns: auto 54px minmax(0, 1fr) auto auto;
+    grid-template-columns: auto 54px 1fr auto auto;
   }
   :root[data-layout="desktop"] .track-number {
     display: block;

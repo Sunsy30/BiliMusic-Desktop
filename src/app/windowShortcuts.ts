@@ -27,6 +27,13 @@ const textEditing = (target: HTMLElement) => {
   return field?.tagName === 'TEXTAREA' || (field?.tagName === 'INPUT' && textInputTypes.has((field as HTMLInputElement).type || 'text'))
 }
 
+function reservedForControl(event: KeyboardEvent, target: HTMLElement | null) {
+  if (document.querySelector(modal)) return true
+  if (event.key === ' ' && (target?.closest?.(menu) || target?.closest?.(playbackControl))) return true
+  if (event.metaKey || event.ctrlKey || event.altKey || !target?.closest?.(interactiveControl)) return false
+  return event.key === ' ' || (event.key === 'Enter' && !target.closest('.dock-controls,.mini-player-controls'))
+}
+
 export function installWindowShortcuts() {
   const shortcutFor = (event: KeyboardEvent) => (isMobile ? playerShortcut(event) : resolveShortcut(event, useShortcutStore.getState().bindings))
 
@@ -72,11 +79,7 @@ export function installWindowShortcuts() {
       event.preventDefault()
       return
     }
-    if (document.querySelector(modal) || (event.key === ' ' && (target?.closest?.(menu) || target?.closest?.(playbackControl)))) return
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && target?.closest?.(interactiveControl)) {
-      if (event.key === ' ') return
-      if (event.key === 'Enter' && !target.closest('.dock-controls,.mini-player-controls')) return
-    }
+    if (reservedForControl(event, target)) return
     const shortcut = shortcutFor(event)
     if (!shortcut) return
     if (event.repeat && discreteActions.has(shortcut)) {

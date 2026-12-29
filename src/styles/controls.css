@@ -933,11 +933,13 @@
   }
 }
 
+.sleep-timer-settings .sleep-timer-track > svg { margin-right: 7px; }
+.visual-sleep-status > svg { margin-right: 4px; }
+.lyrics-sleep-status > span > svg { margin-right: 5px; }
 .sleep-timer-settings .sleep-timer-track {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
   width: 100%;
   margin-top: 12px;
   background: var(--panel-raised);
@@ -946,14 +948,13 @@
 .visual-sleep-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   vertical-align: middle;
 }
 .visual-host-title .visual-sleep-status,
 .visual-host-progress .visual-sleep-status {
-  margin-inline-end: 0.6em;
+  margin-right: 0.6em;
 }
 .lyrics-sleep-status {
   display: inline-flex;
@@ -968,11 +969,10 @@
 .lyrics-sleep-status > span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   padding: 5px 10px;
   border: 1px solid var(--line);
   border-radius: 99px;
-  background: color-mix(in srgb, currentColor 7%, transparent);
+  background: var(--panel);
   font-size: var(--text-12);
   font-weight: 550;
   font-variant-numeric: tabular-nums;
@@ -986,5 +986,5 @@
   .sleep-timer-settings .sleep-timer-custom { flex-wrap: wrap; }
   .sleep-timer-settings .sleep-timer-custom > button { flex: 1 0 100%; }
   .sleep-timer-settings .sleep-timer-custom label { width: 100%; }
-  .sleep-timer-stepper .sleep-stepper-box { margin-inline-start: auto; }
+  .sleep-timer-stepper .sleep-stepper-box { margin-left: auto; }
 }
