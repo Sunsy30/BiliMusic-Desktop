@@ -288,5 +288,8 @@ test('bound video is disabled but remains available for listening and changing p
   await tick()
   h.render()
   const buttons = h.all(node => node.props?.['data-focus']?.startsWith('replacement-part-use-'))
-  assert.deepEqual(buttons.map(b => b.props.disabled), [true, false])
+  assert.deepEqual(
+    buttons.map(b => b.props.disabled),
+    [true, false]
+  )
 })

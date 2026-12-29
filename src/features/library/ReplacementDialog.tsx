@@ -313,7 +313,14 @@ export function ReplacementSearch(props: SearchProps) {
         {results.map(item => (
           <article className="import-match-result" key={item.bvid}>
             <div className="import-match-video">
-              <button data-focus={`replacement-preview-${item.bvid}`} className="import-match-cover" {...lock} disabled={saving || removed || Boolean(resolving)} aria-label={item.durationSeconds > 0 ? `试听 ${item.title}，时长 ${formatDuration(item.durationSeconds)}` : `试听 ${item.title}`} onClick={() => !locked && void resolve(item, true)}>
+              <button
+                data-focus={`replacement-preview-${item.bvid}`}
+                className="import-match-cover"
+                {...lock}
+                disabled={saving || removed || Boolean(resolving)}
+                aria-label={item.durationSeconds > 0 ? `试听 ${item.title}，时长 ${formatDuration(item.durationSeconds)}` : `试听 ${item.title}`}
+                onClick={() => !locked && void resolve(item, true)}
+              >
                 <Artwork src={item.coverUrl} adaptAspect />
                 {item.durationSeconds > 0 && <span className="video-result-duration">{formatDuration(item.durationSeconds)}</span>}
                 <span className="import-match-cover-overlay">
@@ -332,7 +339,16 @@ export function ReplacementSearch(props: SearchProps) {
                   分 P
                 </button>
               )}
-              <button data-primary-focus data-focus={`replacement-use-${item.bvid}`} className="import-match-use" {...lock} data-selected={boundVideo === item.bvid || undefined} disabled={boundVideo === item.bvid || saving || removed || Boolean(resolving)} onClick={() => !locked && void resolve(item)} aria-label={boundVideo === item.bvid ? `已选择 ${item.title}` : `选择视频 ${item.title}`}>
+              <button
+                data-primary-focus
+                data-focus={`replacement-use-${item.bvid}`}
+                className="import-match-use"
+                {...lock}
+                data-selected={boundVideo === item.bvid || undefined}
+                disabled={boundVideo === item.bvid || saving || removed || Boolean(resolving)}
+                onClick={() => !locked && void resolve(item)}
+                aria-label={boundVideo === item.bvid ? `已选择 ${item.title}` : `选择视频 ${item.title}`}
+              >
                 {resolving === item.bvid ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}
                 <span>{boundVideo === item.bvid ? '已选择' : '选择'}</span>
               </button>
