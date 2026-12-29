@@ -35,7 +35,8 @@ test('iOS native start policy compiles and executes the same shared cases', {ski
     const cases = [...rows, ...introRows].map(row => `precondition(try! playbackStartPosition(${row.position},duration:${row.duration},policy:${row.explicit ? 'nil' : decoded(row)}) == ${row.expected}, ${JSON.stringify(row.name)})`).join('\n')
     await writeFile(
       join(folder, 'main.swift'),
-      'import Foundation\n' + cases +
+      'import Foundation\n' +
+        cases +
         '\nprecondition(try! playbackStartPosition(.nan,duration:120,policy:nil)==0)\ndo { _ = try playbackStartPosition(85,duration:0,policy:AutomaticResumePolicy(enabled:true,thresholdSeconds:600,collection:false,durationSeconds:0)); preconditionFailure("missing duration must preserve checkpoint") } catch ResumePositionError.missingDuration {}\nprint("native resume cases passed")\n'
     )
     const dev = '/Applications/Xcode.app/Contents/Developer'
