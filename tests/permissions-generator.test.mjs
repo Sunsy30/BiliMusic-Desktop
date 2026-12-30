@@ -41,7 +41,7 @@ test('generated platform matrix matches the Rust rules', async () => {
 
 test('generated labels keep the 37 permission strings plus the legacy entry', async () => {
   const registry = read('../src/services/pluginRegistry.ts')
-  assert.match(registry, /import \{permissionLabels as generatedPermissionLabels\} from '\.\/permissionLabels\.generated'/)
+  assert.match(registry, /import \{[^}]*permissionLabels as generatedPermissionLabels[^}]*\} from '\.\/permissionLabels\.generated'/)
   assert.match(registry, /'recommendation-account': '读取已登录账号的推荐数据'/)
 
   const generated = read('../src/services/permissionLabels.generated.ts')
