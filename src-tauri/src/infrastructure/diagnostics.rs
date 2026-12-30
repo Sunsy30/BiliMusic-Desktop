@@ -28,6 +28,10 @@ pub enum Area {
     Plugin,
     /// Device-scoped check/download/install failures reported by the update flow.
     Update,
+    /// External/local playlist import and matching failures.
+    Import,
+    /// Bilibili catalog browsing (search, favorite folders, video detail, comments).
+    Catalog,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -79,6 +83,13 @@ pub enum Step {
     UpdateDownload,
     UpdateVerify,
     UpdateInstall,
+    ImportRead,
+    ImportMatch,
+    ImportCommit,
+    CatalogSearch,
+    CatalogFolder,
+    CatalogDetail,
+    CatalogComments,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +334,23 @@ impl Input {
                 ..Self::new(&self.operation, self.area, self.step, self.outcome)
             });
         }
+        let import_step = matches!(
+            self.step,
+            Step::ImportRead | Step::ImportMatch | Step::ImportCommit
+        );
+        if import_step != (self.area == Area::Import) {
+            return None;
+        }
+        let catalog_step = matches!(
+            self.step,
+            Step::CatalogSearch
+                | Step::CatalogFolder
+                | Step::CatalogDetail
+                | Step::CatalogComments
+        );
+        if catalog_step != (self.area == Area::Catalog) {
+            return None;
+        }
         self.plugin_id = None;
         self.plugin_version = None;
         Some(self)
@@ -346,6 +374,8 @@ fn safe_code(value: &str) -> bool {
             | "source_expired"
             | "invalid_source"
             | "offline_unavailable"
+            | "offline_only_blocked"
+            | "download_dir_unavailable"
             | "audio_stalled"
             | "video_stalled"
             | "audio_focus_denied"
@@ -355,7 +385,32 @@ fn safe_code(value: &str) -> bool {
             | "autoplay_blocked"
             | "provider_error"
             | "database_error"
+            | "storage_error"
             | "invalid_input"
+            | "unsupported"
+            | "auth_required"
+            | "verification_required"
+            | "network_unavailable"
+            | "upstream_unavailable"
+            | "upstream_unexpected"
+            | "internal_error"
+            | "bili_unexpected_response"
+            | "bili_api_error"
+            | "bili_rate_limited"
+            | "bili_verification_required"
+            | "bili_auth_required"
+            | "bili_access_restricted"
+            | "bili_preview_only"
+            | "bili_write_unconfirmed"
+            | "folder_incomplete"
+            | "netease_protocol_error"
+            | "netease_unavailable"
+            | "netease_rate_limited"
+            | "netease_auth_required"
+            | "netease_verification_required"
+            | "netease_risk_blocked"
+            | "sync_conflict"
+            | "sync_error"
             | "track_missing"
             | "cid_mismatch"
             | "proxy_unavailable"
@@ -602,6 +657,46 @@ impl Diagnostics {
                 },
             })));
         }
+    }
+
+    /// Records a strictly sanitized failure snapshot for an unexpected command
+    /// failure and returns the v4 UUID operation ID for feedback correlation.
+    /// Raw error messages, cookies, tokens, emails, passwords, search queries,
+    /// and credentialed URLs are never accepted into diagnostic storage.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_unexpected_operation(
+        &self,
+        profile: Option<String>,
+        area: Area,
+        step: Step,
+        source: Option<Source>,
+        code: &str,
+        http: Option<u16>,
+        upstream_code: Option<i64>,
+        bvid: Option<&str>,
+        existing_operation: Option<&str>,
+    ) -> String {
+        let operation = existing_operation
+            .filter(|id| {
+                id.len() == 36
+                    && Uuid::parse_str(id)
+                        .ok()
+                        .is_some_and(|parsed| parsed.get_version_num() == 4)
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let mut input = Input::new(&operation, area, step, Outcome::Failed);
+        input.source = source;
+        input.code = Some(code.to_owned());
+        input.http = http;
+        input.initial_code = upstream_code.map(|value| format!("bili_api:{value}"));
+        input.bvid = bvid.map(str::to_owned);
+        // Empty guest profile is stored as device-scoped (`None`) so a guest who
+        // logs in right after hitting an unexpected error can still attach the
+        // operation snapshot to feedback.
+        let owner = profile.filter(|value| !value.is_empty());
+        self.record(owner, input);
+        operation
     }
 
     pub fn flush_on_exit(&self) {
@@ -1342,5 +1437,117 @@ mod tests {
             .unwrap();
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].event.code.as_deref(), Some("track_missing"));
+    }
+
+    #[tokio::test]
+    async fn import_and_catalog_diagnostics_redact_credentials_tokens_and_emails() {
+        let directory = Temp::new();
+        let diagnostic = Diagnostics::open(directory.0.clone());
+
+        let credential_url = format!(
+            "{}://{}:{}@secret.test/video?SESSDATA=abc&token=xyz",
+            "https", "demo", "pw123"
+        );
+        let import_op = diagnostic.record_unexpected_operation(
+            Some(String::new()),
+            Area::Import,
+            Step::ImportMatch,
+            Some(Source::Imported),
+            "bili_unexpected_response",
+            Some(200),
+            Some(-400),
+            Some(&credential_url),
+            None,
+        );
+        let catalog_op = diagnostic.record_unexpected_operation(
+            Some("12345".into()),
+            Area::Catalog,
+            Step::CatalogFolder,
+            Some(Source::LinkedFavorite),
+            "folder_incomplete",
+            Some(200),
+            None,
+            Some("BV1GJ411x7h7"),
+            None,
+        );
+        // Secret payloads stuffed into code must be dropped completely.
+        let secret_op = diagnostic.record_unexpected_operation(
+            None,
+            Area::Catalog,
+            Step::CatalogSearch,
+            Some(Source::Online),
+            "Cookie: SESSDATA=secret; Authorization: Bearer tok123; user@example.com",
+            None,
+            None,
+            None,
+            None,
+        );
+
+        // Guest/empty-profile operation remains readable after signing in as account "12345".
+        let import_records = diagnostic
+            .snapshot_filtered("12345".into(), Some(import_op), Some(Area::Import))
+            .await
+            .unwrap();
+        assert_eq!(import_records.len(), 1);
+        assert_eq!(
+            import_records[0].event.code.as_deref(),
+            Some("bili_unexpected_response")
+        );
+        assert!(import_records[0].event.bvid.is_none());
+
+        let catalog_records = diagnostic
+            .snapshot_filtered("12345".into(), Some(catalog_op), Some(Area::Catalog))
+            .await
+            .unwrap();
+        assert_eq!(catalog_records.len(), 1);
+        assert_eq!(
+            catalog_records[0].event.code.as_deref(),
+            Some("folder_incomplete")
+        );
+        assert_eq!(
+            catalog_records[0].event.bvid.as_deref(),
+            Some("BV1GJ411x7h7")
+        );
+
+        let secret_records = diagnostic
+            .snapshot_filtered("".into(), Some(secret_op), Some(Area::Catalog))
+            .await
+            .unwrap();
+        assert_eq!(secret_records.len(), 1);
+        assert!(secret_records[0].event.code.is_none());
+
+        let serialized = serde_json::to_string(&[
+            import_records,
+            catalog_records,
+            secret_records,
+        ])
+        .unwrap();
+        for forbidden in [
+            "SESSDATA",
+            "Bearer",
+            "tok123",
+            "user@example.com",
+            "demo:pw123",
+            "secret.test",
+            "token=xyz",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "diagnostic payload leaked sensitive substring: {forbidden}"
+            );
+        }
+
+        // Mismatched area/step pairs are rejected.
+        assert!(
+            Input::new(&operation(), Area::Import, Step::CatalogSearch, Outcome::Failed)
+                .sanitized()
+                .is_none()
+        );
+        assert!(
+            Input::new(&operation(), Area::Catalog, Step::ImportRead, Outcome::Failed)
+                .sanitized()
+                .is_none()
+        );
+        diagnostic.flush_on_exit();
     }
 }

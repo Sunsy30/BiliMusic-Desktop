@@ -6,6 +6,7 @@ import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowLeft, ChevronDown, Heart, ListTree, LoaderCircle, MessageCircle, Send, Smile, Keyboard, X} from '../../shared/icons'
 import {createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent, type ReactNode} from 'react'
 import {LoadMore} from '../../shared/LoadMore'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {usePanelPresence} from '../../shared/usePanelPresence'
 import {usePanelReveal} from '../../shared/usePanelReveal'
 import {commentQuery, commentReplyPageQuery} from './commentQuery'
@@ -409,11 +410,7 @@ export const CommentsPanel = memo(function CommentsPanel({aid, bvid, trackId, op
                     })}
                     {!items.length && !comments.isError && <div className="comments-status">还没有评论</div>}
                     {comments.hasNextPage && <LoadMore busy={comments.isFetchingNextPage} automatic={!threadOpen && !comments.isFetchNextPageError} onLoad={() => void comments.fetchNextPage()} label={comments.isFetchNextPageError ? '重试加载评论' : '加载更多评论'} />}
-                    {comments.isError && !comments.isFetchNextPageError && (
-                      <button className="load-more" onClick={() => void comments.refetch()}>
-                        {commandErrorMessage(comments.error)} · 重试
-                      </button>
-                    )}
+                    {comments.isError && !comments.isFetchNextPageError && <ActionableErrorBanner compact error={comments.error} context={{feature: '读取视频评论', domain: 'catalog'}} onRetry={() => void comments.refetch()} />}
                   </>
                 )}
               </div>

@@ -327,6 +327,7 @@ export const commands = {
 	desktopMediaUpdate: (snapshot: MediaSnapshot_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("desktop_media_update", { snapshot }, options),
 	desktopAudio: (request: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("desktop_audio", { request }, options),
 	windowCloseBehavior: (behavior: WindowCloseBehavior | null, options?: InvokeOptions) => __TAURI_INVOKE<WindowCloseBehavior>("window_close_behavior", { behavior }, options),
+	hostCapabilities: (options?: InvokeOptions) => __TAURI_INVOKE<HostCapabilities>("host_capabilities", undefined, options),
 	globalShortcutsApply: (bindings: GlobalBinding[], enabled: boolean, suspended: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Registration>("global_shortcuts_apply", { bindings, enabled, suspended }, options),
 	globalShortcutsShow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("global_shortcuts_show", undefined, options),
 	contentVisibility: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("content_visibility", undefined, options),
@@ -454,7 +455,11 @@ export type Action = { action: "dismiss" } | { action: "show" } | { action: "qui
 
 export type Area = "playback" | "video" | "sync" | "download" | "startup" | "plugin" | 
 /**  Device-scoped check/download/install failures reported by the update flow. */
-"update";
+"update" | 
+/**  External/local playlist import and matching failures. */
+"import" | 
+/**  Bilibili catalog browsing (search, favorite folders, video detail, comments). */
+"catalog";
 
 export type ArtworkInput = {
 	instance: string,
@@ -919,6 +924,7 @@ export type CommandError_Deserialize = {
 	httpStatus?: number | null,
 	upstreamCode?: number | null,
 	stage?: string | null,
+	operation?: string | null,
 };
 
 export type CommandError_Serialize = {
@@ -929,6 +935,7 @@ export type CommandError_Serialize = {
 	httpStatus?: number,
 	upstreamCode?: number,
 	stage?: string,
+	operation?: string,
 };
 
 export type CommentItem = {
@@ -1777,6 +1784,23 @@ export type Hint = "tick" | "data" | "foreground" | "online" | "statistics" | "c
 
 export type HistoryPresence = {
 	canSync: boolean,
+};
+
+/**
+ *  Runtime platform capabilities dynamically assembled by the Rust host so UI
+ *  settings and feature gates rely on real host capabilities instead of UA
+ *  string heuristics.
+ */
+export type HostCapabilities = {
+	platform: string,
+	hasSystemTray: boolean,
+	supportsCloseToTray: boolean,
+	supportsCloseAsk: boolean,
+	supportsSystemTitleLyrics: boolean,
+	supportsDesktopSleep: boolean,
+	supportsMobileAudio: boolean,
+	supportsFloatingLyrics: boolean,
+	supportsGlobalShortcuts: boolean,
 };
 
 export type HotSearchBadge = "hot" | "new" | "viral" | "rising";
@@ -3239,7 +3263,7 @@ export type StartupRetryResult_Serialize = {
 	status: StartupBootStatus_Serialize,
 };
 
-export type Step = "resolve" | "source" | "media-ready" | "start" | "buffer" | "decode" | "quality-switch" | "control" | "recovery" | "track-record" | "audio-focus" | "media-key" | "export" | "transfer" | "convert" | "destination" | "exchange" | "backoff" | "database" | "media-proxy" | "native-ready" | "webview-ready" | "webview-process" | "process-exit" | "previous-startup" | "plugin-activate" | "plugin-queue" | "plugin-execute" | "plugin-capability" | "plugin-render" | "plugin-package-check" | "plugin-page-skeleton" | "plugin-page-created" | "plugin-page-loaded" | "plugin-page-painted" | "plugin-page-visible" | "plugin-page-reopened" | "plugin-page-presented" | "plugin-page-restored" | "plugin-deactivate" | "plugin-exit" | "update-check" | "update-download" | "update-verify" | "update-install";
+export type Step = "resolve" | "source" | "media-ready" | "start" | "buffer" | "decode" | "quality-switch" | "control" | "recovery" | "track-record" | "audio-focus" | "media-key" | "export" | "transfer" | "convert" | "destination" | "exchange" | "backoff" | "database" | "media-proxy" | "native-ready" | "webview-ready" | "webview-process" | "process-exit" | "previous-startup" | "plugin-activate" | "plugin-queue" | "plugin-execute" | "plugin-capability" | "plugin-render" | "plugin-package-check" | "plugin-page-skeleton" | "plugin-page-created" | "plugin-page-loaded" | "plugin-page-painted" | "plugin-page-visible" | "plugin-page-reopened" | "plugin-page-presented" | "plugin-page-restored" | "plugin-deactivate" | "plugin-exit" | "update-check" | "update-download" | "update-verify" | "update-install" | "import-read" | "import-match" | "import-commit" | "catalog-search" | "catalog-folder" | "catalog-detail" | "catalog-comments";
 
 /**
  *  These caches are disposable. Playback and diagnostics have separate commands

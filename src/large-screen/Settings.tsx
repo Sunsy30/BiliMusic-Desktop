@@ -8,6 +8,7 @@ import {LocalDataSettings} from '../features/settings/LocalDataSettings'
 import {SettingsDisclosure} from '../features/settings/SettingsDisclosure'
 import {AndroidDownloadDestinationField} from '../features/downloads/AndroidDownloadDestination'
 import {isAndroid, isMobile, isIOS} from '../services/platform'
+import {useHostCapabilities} from '../services/hostCapabilities'
 import {PluginSettingsEntry} from '../features/settings/PluginSettings'
 import {PluginBlobSettings} from '../features/settings/PluginBlobSettings'
 import {ExtensionSettingsEntry} from '../features/settings/ExtensionsSettings'
@@ -34,6 +35,7 @@ import {LargeDialog} from './LargeDialog'
 import {Failure} from './Library'
 
 export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequested}: {readonly onOpenExtensions: () => void; readonly onOpenPluginSettings: () => void; readonly loginRequested: boolean}) {
+  const capabilities = useHostCapabilities()
   const attention = useSyncAttention(s => s.library || s.statistics)
   const [size, setSize] = useState(() => Number(localStorage.getItem('large-ui-size')) || 1)
   const [lyrics, setLyrics] = useState(() => Number(localStorage.getItem('large-lyrics-size')) || 1)
@@ -70,7 +72,7 @@ export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequ
         <ResumeSettings large />
         <LoudnessSettings large />
         {isMobile && !isIOS && <AudioFocusSettings />}
-        <SystemTitleLyricsSettings />
+        {capabilities.supportsSystemTitleLyrics && <SystemTitleLyricsSettings />}
       </div>
       <details className="large-disclosure">
         <summary>

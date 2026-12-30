@@ -299,6 +299,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::desktop_media::desktop_media_update,
             crate::desktop_media::desktop_audio,
             crate::window_lifecycle::window_close_behavior,
+            crate::host_capabilities::host_capabilities,
             crate::global_shortcuts::global_shortcuts_apply,
             crate::global_shortcuts::global_shortcuts_show,
             crate::interface::visibility::content_visibility,

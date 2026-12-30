@@ -1,5 +1,6 @@
 use super::error::CommandError;
 use crate::infrastructure::database::Database;
+use crate::infrastructure::diagnostics::Diagnostics;
 use crate::infrastructure::providers::bilibili::{
     AccountProfile, BilibiliProvider, FavoriteFolder, FavoritePage, QrLogin, QrLoginStatus,
     SubscribedSeasonPage,
@@ -123,44 +124,76 @@ pub async fn bili_account_profile(
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_favorite_folders(
     provider: State<'_, BilibiliProvider>,
+    database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
 ) -> Result<Vec<FavoriteFolder>, CommandError> {
-    provider
-        .favorite_folders()
-        .await
-        .map_err(CommandError::bilibili)
+    let profile = crate::interface::diagnostics::active_profile_id(&database);
+    provider.favorite_folders().await.map_err(|err| {
+        CommandError::bilibili(err).attach_diagnostic(
+            &diagnostics,
+            profile,
+            crate::infrastructure::diagnostics::Area::Catalog,
+            crate::infrastructure::diagnostics::Step::CatalogFolder,
+            Some(crate::infrastructure::diagnostics::Source::LinkedFavorite),
+            None,
+        )
+    })
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_subscribed_seasons(
     database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     expected_account_session: String,
     page: u32,
 ) -> Result<SubscribedSeasonPage, CommandError> {
     if page == 0 {
         return Err(CommandError::validation("无效的订阅合集页码"));
     }
+    let profile = crate::interface::diagnostics::active_profile_id(&database);
     let provider = authenticated_provider(&database, &expected_account_session).await?;
     let result = provider.subscribed_seasons(page).await;
     let c = database.0.lock().map_err(CommandError::database)?;
     check_account_session(&c, &expected_account_session)?;
-    result.map_err(CommandError::bilibili)
+    result.map_err(|err| {
+        CommandError::bilibili(err).attach_diagnostic(
+            &diagnostics,
+            profile,
+            crate::infrastructure::diagnostics::Area::Catalog,
+            crate::infrastructure::diagnostics::Step::CatalogFolder,
+            Some(crate::infrastructure::diagnostics::Source::Collection),
+            None,
+        )
+    })
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_favorite_videos(
     provider: State<'_, BilibiliProvider>,
+    database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     folder_id: i64,
     page: u32,
 ) -> Result<FavoritePage, CommandError> {
     if folder_id <= 0 || page == 0 {
         return Err(CommandError::validation("无效的收藏夹或页码"));
     }
+    let profile = crate::interface::diagnostics::active_profile_id(&database);
     provider
         .favorite_videos(folder_id, page)
         .await
-        .map_err(CommandError::bilibili)
+        .map_err(|err| {
+            CommandError::bilibili(err).attach_diagnostic(
+                &diagnostics,
+                profile,
+                crate::infrastructure::diagnostics::Area::Catalog,
+                crate::infrastructure::diagnostics::Step::CatalogFolder,
+                Some(crate::infrastructure::diagnostics::Source::LinkedFavorite),
+                None,
+            )
+        })
 }
 
 #[tauri::command]

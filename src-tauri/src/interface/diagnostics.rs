@@ -226,6 +226,15 @@ pub fn operation_timeline_clear(
     Ok(())
 }
 
+pub(crate) fn active_profile_id(database: &Database) -> Option<String> {
+    match std::fs::read_to_string(database.1.join("active-profile")) {
+        Ok(profile) if !profile.is_empty() && profile.bytes().all(|byte| byte.is_ascii_digit()) => {
+            Some(profile)
+        }
+        _ => None,
+    }
+}
+
 fn checked_profile(database: &Database, expected: &str) -> Result<String, &'static str> {
     let conn = database.0.lock().map_err(|_| "诊断记录暂不可用")?;
     if account_session(&conn).map_err(|_| "诊断记录暂不可用")? != expected {
@@ -265,10 +274,13 @@ pub fn diagnostics_record(
             return Ok(());
         }
         Area::Startup | Area::Sync | Area::Download | Area::Plugin => return Err("诊断事件无效"),
-        _ => Some(checked_profile(
-            &database,
-            expected_account_session.as_deref().unwrap_or_default(),
-        )?),
+        Area::Playback | Area::Video | Area::Import | Area::Catalog => {
+            let id = checked_profile(
+                &database,
+                expected_account_session.as_deref().unwrap_or_default(),
+            )?;
+            (!id.is_empty()).then_some(id)
+        }
     };
     diagnostics.record(profile, event);
     Ok(())

@@ -4,6 +4,7 @@ import {useEffect, useRef, useState} from 'react'
 import {checkUpdates, confirmUpdate, installUpdate, openUpdateReleaseNotes, useUpdateStore, type UpdateCheck} from '../../services/updates'
 import {prepareForApplicationUpdate} from '../player/playerStore'
 import {SharedDialog} from '../../shared/SharedDialog'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {currentDisplayVersion, formatReleaseVersion} from '../../shared/version'
 import './update-settings.css'
 
@@ -103,16 +104,22 @@ export function UpdateSettings() {
           {phase === 'checking' ? <LoaderCircle className="spin" /> : <RefreshCw />}
           {phase === 'checking' ? '正在检查…' : '检查更新'}
         </button>
-        {(message || error) && (
-          <div className="update-status" role="status" aria-live="polite">
-            <span className={error ? 'update-error' : ''}>{error || notice || message}</span>
-            {result?.status === 'available' && (
-              <button className="ui-btn ui-btn-primary" type="button" disabled={busy} onClick={requestUpdate}>
-                {busy ? <LoaderCircle className="spin" /> : result.installable ? <Download /> : <ExternalLink />}
-                {busy ? (phase === 'installing' ? '正在安装…' : '正在准备…') : ready ? (desktopInstaller ? '安装并重启' : '安装更新') : '下载更新'}
-              </button>
-            )}
+        {error ? (
+          <div className="update-status">
+            <ActionableErrorBanner compact error={{code: 'update_check_failed', message: error}} context={{feature: '应用更新', domain: 'update'}} onRetry={!busy && !ready ? () => void checkUpdates() : undefined} retryLabel="重新检查" />
           </div>
+        ) : (
+          message && (
+            <div className="update-status" role="status" aria-live="polite">
+              <span>{notice || message}</span>
+              {result?.status === 'available' && (
+                <button className="ui-btn ui-btn-primary" type="button" disabled={busy} onClick={requestUpdate}>
+                  {busy ? <LoaderCircle className="spin" /> : result.installable ? <Download /> : <ExternalLink />}
+                  {busy ? (phase === 'installing' ? '正在安装…' : '正在准备…') : ready ? (desktopInstaller ? '安装并重启' : '安装更新') : '下载更新'}
+                </button>
+              )}
+            </div>
+          )
         )}
         {(phase === 'downloading' || phase === 'verifying') && (
           <div className="update-transfer">

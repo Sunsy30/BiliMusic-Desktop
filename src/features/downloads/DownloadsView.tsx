@@ -1,6 +1,7 @@
 import {WindowedRows} from '../../shared/WindowedRows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {MediaRow, RowGroup} from '../../shared/Rows'
 import {accountQueryKey} from '../../services/queryKeys'
 import {DiagnosticsViewer} from '../settings/DiagnosticsSettings'
@@ -361,24 +362,11 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
           {notice}
         </p>
       )}
-      {error && <p className="inline-error">{error}</p>}
-      {directories.error && <p className="inline-error">{commandErrorMessage(directories.error, '部分下载目录暂时无法读取')}</p>}
-      {downloads.isError && records.length > 0 && (
-        <p className="inline-error" role="alert">
-          {commandErrorMessage(downloads.error)}{' '}
-          <button type="button" className="collection-flat-button" disabled={downloads.isFetching} onClick={retryDownloadList}>
-            {downloads.isFetching ? '正在重试…' : '重试'}
-          </button>
-        </p>
-      )}
+      {error && <ActionableErrorBanner compact error={error} context={{feature: '离线下载', domain: 'download'}} onDismiss={() => setError('')} />}
+      {directories.error && <ActionableErrorBanner compact error={directories.error} context={{feature: '读取下载目录', domain: 'download', fallback: '部分下载目录暂时无法读取'}} />}
+      {downloads.isError && records.length > 0 && <ActionableErrorBanner compact error={downloads.error} context={{feature: '读取下载列表', domain: 'download'}} onRetry={retryDownloadList} retryLabel={downloads.isFetching ? '正在重试…' : '重试'} />}
       {downloads.isError && !records.length ? (
-        <div className="download-empty" role="alert">
-          <TriangleAlert aria-hidden="true" />
-          <h3>{commandErrorMessage(downloads.error, '下载列表读取失败，请稍后重试')}</h3>
-          <button type="button" className="ui-btn ui-btn-ghost" disabled={downloads.isFetching} onClick={retryDownloadList}>
-            {downloads.isFetching ? '正在重试…' : '重试'}
-          </button>
-        </div>
+        <ActionableErrorBanner error={downloads.error} context={{feature: '读取下载列表', domain: 'download', fallback: '下载列表读取失败，请稍后重试'}} onRetry={retryDownloadList} retryLabel={downloads.isFetching ? '正在重试…' : '重试'} />
       ) : loading ? (
         <ListSkeleton label="正在读取下载" />
       ) : visibleList.length ? (

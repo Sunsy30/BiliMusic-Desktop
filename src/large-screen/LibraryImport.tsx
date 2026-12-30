@@ -8,6 +8,7 @@ import {SubscribedSeasonImport} from '../features/library/SubscribedSeasonImport
 import {accountEpoch} from '../services/accountScope'
 import {commandErrorMessage, listPlaylists} from '../services/desktopApi'
 import {accountKeyAt} from '../services/queryKeys'
+import {ActionableErrorBanner} from '../shared/ActionableErrorBanner'
 import {LargeDialog} from './LargeDialog'
 import type {LibraryTab, Navigate} from './Library'
 
@@ -23,14 +24,14 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
   const [picker, setPicker] = useState(false)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<unknown>(null)
   const revision = useRef(0)
   const close = () => {
     revision.current++
     setPicker(false)
     setOpen(false)
     setBusy(false)
-    setError('')
+    setError(null)
   }
   useEffect(() => {
     const reset = () => {
@@ -47,7 +48,7 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
     const epoch = accountEpoch(),
       request = revision.current
     const current = () => epoch === accountEpoch() && request === revision.current
-    setError('')
+    setError(null)
     try {
       const playlists = await client.query({queryKey: accountKeyAt(epoch, 'playlists'), queryFn: listPlaylists, staleTime: 0})
       if (!current()) return
@@ -57,11 +58,10 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
       navigate({kind: 'playlist', playlist})
     } catch (cause) {
       if (!current()) return
-      const message = commandErrorMessage(cause)
       if (picker) {
         close()
-        onImported(message)
-      } else setError(message)
+        onImported(commandErrorMessage(cause))
+      } else setError(cause)
     }
   }
   const login = () => {
@@ -103,11 +103,7 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
             if (!busy || scope === 'playlists') close()
           }}
         >
-          {error && (
-            <p className="import-error" role="alert">
-              {error}
-            </p>
-          )}
+          {error != null && <ActionableErrorBanner compact error={error} context={{feature: title, domain: 'catalog'}} onLogin={login} />}
           {scope === 'playlists' && <FavoriteFolderImport manualPagination busy={busy} onBusyChange={setBusy} onStop={close} onLogin={login} onImported={id => void openPlaylist(id)} />}
           {scope === 'collections' && (
             <SubscribedSeasonImport

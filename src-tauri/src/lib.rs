@@ -13,6 +13,7 @@ mod domain;
 #[cfg(desktop)]
 mod floating_lyrics;
 mod global_shortcuts;
+mod host_capabilities;
 mod infrastructure;
 mod interface;
 #[cfg(target_os = "ios")]
@@ -778,6 +779,7 @@ pub fn run() {
             #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
             interface::downloads::mobile_export_download,
             window_lifecycle::window_close_behavior,
+            host_capabilities::host_capabilities,
             interface::downloads::downloads_list,
             interface::downloads::download_remove_many,
             interface::downloads::download_track_v2,
