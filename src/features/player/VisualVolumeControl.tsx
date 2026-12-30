@@ -56,7 +56,9 @@ function createWidgetBridge(target: string): WidgetBridge {
 
 export function VisualVolumeControl({surface, region, compact, disabled, showSlider, onAction, onAvailable}: VisualVolumeControlProps) {
   const volume = usePlayerStore(state => state.volume)
+  const muted = usePlayerStore(state => state.muted)
   const setVolume = usePlayerStore(state => state.setVolume)
+  const displayVolume = muted ? 0 : volume
   const artwork = usePlayerStore(state => state.current?.coverUrl)
   const target = resolveTarget(region)
   const [bridge, setBridge] = useState<WidgetBridge | null>(null)
@@ -97,7 +99,8 @@ export function VisualVolumeControl({surface, region, compact, disabled, showSli
       widget={compiled}
       manifest={extension.manifest}
       platforms={[snapshot.platform]}
-      volume={volume}
+      volume={displayVolume}
+      muted={muted}
       onVolume={value => setVolume(value)}
       onAvailable={onAvailable}
       onAction={onAction}

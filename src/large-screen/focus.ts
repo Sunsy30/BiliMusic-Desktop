@@ -59,6 +59,10 @@ export function focusable(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(focusSelector)].filter(el => el.tabIndex >= 0 && focusVisible(el))
 }
 
+function activeMain(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.large-main:not([hidden])')
+}
+
 function inContent(el: HTMLElement, main: HTMLElement | null) {
   return Boolean(main?.contains(el) || el.closest('.large-shell > .floating-list-actions'))
 }
@@ -70,7 +74,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
   const playerControlRow = '.large-player-info>.large-progress,.large-player-info>.large-controls,.large-player-footer'
   const remember = (event: FocusEvent) => {
     const el = event.target as HTMLElement
-    if (inContent(el, el.closest('.large-main')) && !el.closest('[aria-modal="true"]')) {
+    if (inContent(el, el.closest<HTMLElement>('.large-main:not([hidden])')) && !el.closest('[aria-modal="true"]')) {
       lastMain = el
     }
     if (el.closest('.large-player-info,.large-lyrics') && !el.closest('[aria-modal="true"]')) {
@@ -146,7 +150,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
         return
       }
     }
-    const main = document.querySelector<HTMLElement>('.large-main'),
+    const main = activeMain(),
       nav = document.querySelector<HTMLElement>('.large-nav'),
       dock = document.querySelector<HTMLElement>('.large-dock')
     const modal = scope !== document.querySelector('.large-shell')

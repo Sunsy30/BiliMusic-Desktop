@@ -20,9 +20,12 @@ const STATE_LABELS: Record<string, string> = {
 const PORT_MIN = 1024
 const PORT_MAX = 65535
 
-function summary(state: string | undefined, endpoint: string | null | undefined) {
+function summary(state: string | undefined, endpoint: string | null | undefined, tokenInvalidated = false) {
   if (!state) return '仅本机回环，默认关闭'
-  if (state === 'listening') return endpoint ? `仅本机回环 · ${endpoint.replace('http://', '')}` : '仅本机回环'
+  if (state === 'listening') {
+    if (tokenInvalidated) return '令牌已失效 · 请重新生成'
+    return endpoint ? `仅本机回环 · ${endpoint.replace('http://', '')}` : '仅本机回环'
+  }
   return STATE_LABELS[state] ?? state
 }
 
@@ -50,6 +53,8 @@ export function McpSettings() {
   const statusState = restore.status === 'failed' ? 'stopped' : status.data?.state
   const endpoint = statusState === 'listening' ? status.data?.endpoint : undefined
   const listening = statusState === 'listening'
+  const tokenInvalidated = listening && status.data?.tokenState === 'account_changed'
+  const accountChangedAlert = tokenInvalidated ? '账号会话已切换，原有 MCP 访问令牌已失效。请点击“轮换令牌”为当前账号重新生成访问令牌。' : ''
   const busy = status.isPending || statusState === 'enabling' || statusState === 'draining'
   const refresh = () => client.invalidateQueries({queryKey: ['mcp-status']})
   const fail = (cause: unknown) => {
@@ -92,6 +97,21 @@ export function McpSettings() {
     tokenGeneration.current++
     setToken(null)
   }
+
+  useEffect(() => {
+    if (!inDesktopShell) return
+    const onAccountChanged = () => {
+      hideToken()
+      setMessage('')
+      void client.invalidateQueries({queryKey: ['mcp-status']})
+    }
+    window.addEventListener('bilimusic-account-changing', onAccountChanged)
+    window.addEventListener('bilimusic-account-changed', onAccountChanged)
+    return () => {
+      window.removeEventListener('bilimusic-account-changing', onAccountChanged)
+      window.removeEventListener('bilimusic-account-changed', onAccountChanged)
+    }
+  }, [client])
 
   useEffect(
     () => () => {
@@ -137,7 +157,7 @@ export function McpSettings() {
   const portNumber = Number(port)
   const portValid = Number.isInteger(portNumber) && portNumber >= PORT_MIN && portNumber <= PORT_MAX
   const portError = mode === 'fixed' && portTouched && !portValid ? `端口需在 ${PORT_MIN}–${PORT_MAX} 之间` : ''
-  const alert = portError || error || restoreFailure
+  const alert = portError || error || restoreFailure || accountChangedAlert
 
   function savePort(nextMode: 'auto' | 'fixed', nextPort: string) {
     const value = Number(nextPort)
@@ -167,7 +187,7 @@ export function McpSettings() {
       icon={<Link2 aria-hidden="true" />}
       summaryFocus="settings-mcp"
       title="MCP 服务"
-      description={summary(statusState, endpoint)}
+      description={summary(statusState, endpoint, tokenInvalidated)}
     >
       <div className="mcp-settings">
         <div className="mcp-toggle">
@@ -183,7 +203,7 @@ export function McpSettings() {
         <dl className="mcp-facts">
           <div>
             <dt>状态</dt>
-            <dd>{STATE_LABELS[statusState ?? 'disabled'] ?? statusState}</dd>
+            <dd>{tokenInvalidated ? '监听中（令牌已失效，请重新生成）' : (STATE_LABELS[statusState ?? 'disabled'] ?? statusState)}</dd>
           </div>
           {endpoint && (
             <div>
@@ -269,10 +289,15 @@ export function McpSettings() {
             {alert}
           </p>
         )}
-        <p className="mcp-note">局域网与公网访问不在当前版本范围；关闭服务或退出应用会同时撤销令牌。</p>
-        {restore.status === 'restored' && restore.tokenHidden && listening && !token && (
+        <p className="mcp-note">局域网与公网访问不在当前版本范围；访问令牌按账号持久化保存，重启后可继续使用，关闭服务、切换账号或轮换令牌会使旧令牌失效。</p>
+        {restore.status === 'restored' && restore.tokenHidden && listening && !token && !tokenInvalidated && (
           <p className="mcp-note" role="status">
             服务已随应用启动自动恢复；本次未显示令牌，需要连接时请轮换令牌。
+          </p>
+        )}
+        {restore.status === 'restored' && !restore.tokenHidden && listening && !token && !tokenInvalidated && (
+          <p className="mcp-note" role="status">
+            服务已随应用启动自动恢复，已继续使用当前账号的持久化访问令牌。
           </p>
         )}
         {message && (

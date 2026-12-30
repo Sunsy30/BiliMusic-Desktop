@@ -53,7 +53,7 @@ function fixture(run, {wide = false, fullStage = false} = {}) {
   let elements = [back, video, queue, progress, play, first, last, tools],
     scopes = []
   const shell = {querySelectorAll: () => elements}
-  globalThis.document = {activeElement: null, querySelectorAll: () => scopes, querySelector: selector => (selector === '.large-shell' ? shell : selector === '.large-main' ? main : null), addEventListener: (name, fn) => handlers.set(name, fn), removeEventListener() {}}
+  globalThis.document = {activeElement: null, querySelectorAll: () => scopes, querySelector: selector => (selector === '.large-shell' ? shell : selector.startsWith('.large-main') ? main : null), addEventListener: (name, fn) => handlers.set(name, fn), removeEventListener() {}}
   globalThis.window = {addEventListener() {}, removeEventListener() {}}
   globalThis.getComputedStyle = () => ({visibility: 'visible'})
   const cleanup = installDirectionalFocus()

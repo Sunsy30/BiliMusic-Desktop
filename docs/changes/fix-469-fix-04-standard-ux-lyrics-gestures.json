@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "修复标准版输入框 Escape 穿透、多选与排序模式返回栈、弹窗关闭锁、右键菜单二次定位与焦点陷阱、列表防抢滚、大字号布局与虚拟列表缓存、歌词浏览与双语合唱解析及 iOS 左边缘侧滑误退页。",
+  "detail": "1) 非弹窗输入框按 Escape 优先收起建议/清空或失焦，不再穿透触发全局退页，并补齐搜索框 IME 组合态保护（U-01）；2) 曲目多选、分 P 多选、列表拖拽整理与队列排序接入返回栈，Escape/返回键优先退出编辑态（U-02）；3) CollectionDialog、FeedbackSettings 与 MobilePage 严格校验 dismissible 与 closeLocked，在提交反馈/本地导入等锁定态阻断遮罩点击、关闭按钮、返回键、侧滑及动画中关闭（U-04）；4) .track-menu-scrim 支持二次右键重定位目标行菜单，菜单内拦截 Tab 焦点并补齐 Home/End 导航（U-05）；5) 回到顶部、定位当前曲目、列表搜索与拖动滚动条前主动取消 StageScrollPreserver 恢复循环（U-06）；6) 125%–150% 字号下修复迷你播放器与移动端底栏文字重叠进度条，WindowedRows/GalleryRows 通过模块级 bilimusic-text-scale 版本号在 React Activity 后台恢复时可靠重测行高与列数（U-07）；7) 歌词页滚动条拖动与键盘滚动进入浏览态、窗口歌词切窗位移不再误触发浏览态、syncSpacers 在浏览态不回跳、biasOpen 暂停 6 秒自动归位、触屏按停惯性滚动不误触 seekLine，并修复双语 LRC 同时间戳多行合唱译文分配（U-09、L-12）；8) iOS 侧滑兜底 fallbackBack 排除横向滚动容器（U-13）。关联 #469。"
+}

@@ -110,11 +110,13 @@ test('R14 cross-scenario: changing lyrics and switching account during sync retr
     removeItem: key => storage.delete(key)
   }
   const win = Object.assign(new EventTarget(), {
-    setInterval(fn) {
+    setTimeout(fn) {
       fixture.tick = fn
       return 1
     },
-    clearInterval() {},
+    clearTimeout() {
+      fixture.tick = null
+    },
     __TAURI_INTERNALS__: {}
   })
   globalThis.window = win
@@ -184,9 +186,9 @@ test('R14 cross-scenario: changing lyrics and switching account during sync retr
     delete globalThis.r14Cross
   })
 
-  // 1) First background sync fails transiently -> enters retry on next tick/data hint.
+  // 1) First background sync fails transiently -> enters retry on scheduled single-shot wake.
   const epochA = mod.accountEpoch()
-  syncAttempt1.resolve({statistics: false, libraryError: '503 service unavailable'})
+  syncAttempt1.resolve({statistics: false, libraryError: '503 service unavailable', nextDueMs: 2_000})
   await flush()
   assert.equal(mod.useSyncAttention.getState().library, '同步待处理')
   assert.notEqual(mod.useSyncAttention.getState().libraryIssue, null)

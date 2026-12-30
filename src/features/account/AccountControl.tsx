@@ -4,16 +4,16 @@ import {TrustedSurface} from '../../shared/trustedSurface'
 import {useModalFocus} from '../../shared/useModalFocus'
 import {OverlayRoot} from '../../shared/Frames'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
-import {accountQueryKey, accountQueryFilter, resetAccountQueries} from '../../services/queryKeys'
+import {accountQueryKey} from '../../services/queryKeys'
 import {ProfileBadges} from './ProfileBadges'
 import {isMobile} from '../../services/platform'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {Check, Copy, LoaderCircle, LogOut, QrCode, RefreshCw, UserRound, X} from '../../shared/icons'
 import {QRCodeSVG} from 'qrcode.react'
-import {resetPlayerForAccount} from '../player/playerStore'
 import {useEffect, useRef, useState} from 'react'
-import {commandErrorMessage, generateLoginQr, getAccountProfile, inDesktopShell, logoutBilibili, pollLoginQr} from '../../services/desktopApi'
+import {commandErrorMessage, generateLoginQr, getAccountProfile, inDesktopShell, pollLoginQr} from '../../services/desktopApi'
 import {resolveVipBadge, type QrLogin} from '../../domain/account'
+import {completeAuthenticatedAccountSwitch, logoutAccountSession} from './accountSession'
 
 export function AccountControl({expanded = false, openRequest = 0}: {readonly expanded?: boolean; readonly openRequest?: number}) {
   const client = useQueryClient()
@@ -58,11 +58,7 @@ export function AccountControl({expanded = false, openRequest = 0}: {readonly ex
             if (result.status === 'authenticated') {
               // The native command has switched the library even if the dialog was closed during this poll.
               if (!cancelled) setOpen(false)
-              await resetPlayerForAccount()
-              await client.cancelQueries(accountQueryFilter)
-              await resetAccountQueries(client)
-              window.dispatchEvent(new Event('bilimusic-account-changed'))
-              window.dispatchEvent(new Event('bilimusic-sync-configured'))
+              await completeAuthenticatedAccountSwitch(client)
               return
             }
             if (cancelled) return
@@ -107,18 +103,13 @@ export function AccountControl({expanded = false, openRequest = 0}: {readonly ex
   const logout = async () => {
     if (loggingOut) return
     setLoggingOut(true)
+    setStatus('')
     try {
-      await client.cancelQueries(accountQueryFilter)
-      await resetPlayerForAccount()
-      await logoutBilibili()
-      await client.cancelQueries(accountQueryFilter)
-      await resetAccountQueries(client)
-      window.dispatchEvent(new Event('bilimusic-sync-configured'))
+      await logoutAccountSession(client)
       setOpen(false)
     } catch (cause) {
       setStatus(commandErrorMessage(cause))
     } finally {
-      window.dispatchEvent(new Event('bilimusic-account-changed'))
       setLoggingOut(false)
     }
   }

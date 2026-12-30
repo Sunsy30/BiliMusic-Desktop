@@ -292,6 +292,19 @@ impl ToolRegistry {
         held
     }
 
+    /// Returns true if `plugin_id`'s specific `instance` generation currently
+    /// owns at least one registered MCP tool.
+    pub(crate) fn has_instance_tools(&self, plugin_id: &str, instance: &str) -> bool {
+        let tools = self.tools.read().unwrap_or_else(|error| error.into_inner());
+        tools.values().any(|tool| {
+            matches!(
+                tool.owner(),
+                ToolOwner::Plugin { id, instance: current }
+                    if id == plugin_id && current == instance
+            )
+        })
+    }
+
     /// Removes every tool one plugin instance registered (disable, uninstall,
     /// update, permission revocation or account switch) and returns how many
     /// were removed. A replacement instance keeps its own tools.

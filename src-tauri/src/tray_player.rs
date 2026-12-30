@@ -52,7 +52,14 @@ fn char_width(ch: char) -> usize {
 }
 
 fn track_label(title: &str, artist: &str) -> String {
-    format!("{title} · {artist}").replace(['\r', '\n', '\0'], " ")
+    let clean_title = title.replace(['\r', '\n', '\0'], " ");
+    let clean_artist = artist.replace(['\r', '\n', '\0'], " ");
+    let artist_display = if clean_artist.trim().is_empty() {
+        "歌手未知"
+    } else {
+        clean_artist.trim()
+    };
+    format!("{clean_title} · {artist_display}")
 }
 
 fn truncate_title(full: &str, limit: usize, measure: fn(char) -> usize) -> String {
@@ -988,5 +995,18 @@ mod title_tests {
         snapshot.title = "A&B\nC".into();
         snapshot.artist = "歌\0手".into();
         assert_eq!(track_tooltip(&snapshot), "A&B C · 歌 手");
+    }
+
+    #[test]
+    fn empty_artist_does_not_leave_dangling_separator_in_tray_menu_or_tooltip() {
+        assert_eq!(fit_track_title("Lemon", ""), "Lemon · 歌手未知");
+        assert_eq!(fit_track_title("Lemon", "   \n "), "Lemon · 歌手未知");
+        let snapshot = Snapshot {
+            id: Some("1".into()),
+            title: "Solo Track".into(),
+            artist: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(track_tooltip(&snapshot), "Solo Track · 歌手未知");
     }
 }

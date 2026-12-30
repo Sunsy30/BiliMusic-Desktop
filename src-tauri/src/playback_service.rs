@@ -25,6 +25,7 @@ use tauri::Manager;
 pub(crate) mod lyrics;
 #[path = "native_playback/occurrence.rs"]
 mod occurrence;
+pub(crate) use crate::mobile_plan;
 
 #[cfg(any(
     target_os = "android",
@@ -41,16 +42,17 @@ pub fn save_position(
     collection_ref: Option<&str>,
 ) {
     let db = app.state::<Database>();
-    let references = {
-        let Ok(connection) = db.0.lock() else { return };
+    let Ok(references) = db.write_high(|connection| {
         save_checkpoint(
-            &connection,
+            connection,
             expected_session,
             id,
             seconds,
             observed_at,
             collection_ref,
         )
+    }) else {
+        return;
     };
     if let Ok(references) = references {
         crate::interface::playback::emit_collection_progress(app, references);
@@ -154,10 +156,16 @@ fn resolved_title(
     {
         stored.title.clone()
     } else {
-        track["displayTitle"]
-            .as_str()
-            .unwrap_or(&stored.title)
-            .to_owned()
+        let source_display = if track["titleOverridden"].as_bool() != Some(true)
+            && track["importedSourceMetadata"].is_object()
+        {
+            track["importedSourceMetadata"]["displayTitle"]
+                .as_str()
+                .or_else(|| track["importedSourceMetadata"]["title"].as_str())
+        } else {
+            track["displayTitle"].as_str()
+        };
+        source_display.unwrap_or(&stored.title).to_owned()
     }
 }
 
@@ -273,11 +281,7 @@ fn validate_scope(
     }
     if let Some(expected) = expected_session {
         let db = app.state::<Database>();
-        let c =
-            db.0.lock()
-                .map_err(|_| CommandError::database("数据库正忙"))?;
-        let session =
-            crate::infrastructure::database::account_session(&c).map_err(CommandError::database)?;
+        let session = db.account_session().map_err(CommandError::database)?;
         if expected != session {
             return Err(changed());
         }
@@ -294,7 +298,7 @@ pub(crate) fn cancel_handoff() {
 
 pub(crate) fn confirm_handoff(app: &tauri::AppHandle, scope: &str, id: &str, receipt: &Value) {
     let db = app.state::<Database>();
-    let Ok(mut c) = db.0.lock() else { return };
+    let Ok(mut c) = db.lock_high() else { return };
     let mut slot = HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
     let (url, upgrade_url) = slot
         .as_ref()
@@ -552,16 +556,18 @@ async fn resolve_inner(
                 let _gate = sync.account_gate.lock().await;
                 validate_scope(app, Some(&profile), expected_session, &current)?;
                 let db = app.state::<Database>();
-                let c =
-                    db.0.lock()
-                        .map_err(|_| CommandError::database("数据库正忙"))?;
-                let mut selected = None;
-                for part in &parts {
-                    if visibility_allowed(&c, &payload, part).map_err(CommandError::database)? {
-                        selected = Some(part.clone());
-                        break;
-                    }
-                }
+                let selected = db
+                    .read(|c| -> Result<Option<Value>, CommandError> {
+                        for part in &parts {
+                            if visibility_allowed(c, &payload, part)
+                                .map_err(CommandError::database)?
+                            {
+                                return Ok(Some(part.clone()));
+                            }
+                        }
+                        Ok(None)
+                    })
+                    .map_err(CommandError::database)??;
                 if let Some(first) = selected {
                     track = first
                 } else {
@@ -579,10 +585,11 @@ async fn resolve_inner(
     }
     {
         let db = app.state::<Database>();
-        let c =
-            db.0.lock()
-                .map_err(|_| CommandError::database("数据库正忙"))?;
-        if !visibility_allowed(&c, &payload, &track).map_err(CommandError::database)? {
+        if !db
+            .read(|c| visibility_allowed(c, &payload, &track))
+            .map_err(CommandError::database)?
+            .map_err(CommandError::database)?
+        {
             return Ok(visibility_skip(&entry_id));
         }
     }
@@ -590,8 +597,9 @@ async fn resolve_inner(
     let offline = payload["offlineOnly"].as_bool();
     let stored = if local {
         let db = app.state::<Database>();
-        let connection = db.0.lock().map_err(CommandError::database)?;
-        let Some(record) = LibraryRepository::get_playable(&connection, &entry_id)
+        let Some(record) = db
+            .read(|connection| LibraryRepository::get_playable(connection, &entry_id))
+            .map_err(CommandError::database)?
             .map_err(CommandError::database)?
         else {
             return Ok(visibility_skip(&entry_id));
@@ -600,12 +608,10 @@ async fn resolve_inner(
         record
     } else if refresh {
         let db = app.state::<Database>();
-        let existing = {
-            let connection =
-                db.0.lock()
-                    .map_err(|_| CommandError::database("数据库正忙"))?;
-            LibraryRepository::get(&connection, &entry_id).map_err(CommandError::database)?
-        };
+        let existing = db
+            .read(|connection| LibraryRepository::get(connection, &entry_id))
+            .map_err(CommandError::database)?
+            .map_err(CommandError::database)?;
         drop(gate);
         if let Some(record) = existing {
             record
@@ -642,23 +648,42 @@ async fn resolve_inner(
             if part.duration_seconds > 0 {
                 source.duration_seconds = part.duration_seconds.min(i64::MAX as u64) as i64;
             }
-            let mut connection = db.0.lock().map_err(CommandError::database)?;
-            if !visibility_allowed(&connection, &payload, &track).map_err(CommandError::database)? {
+            let maybe_record = db
+                .write_high(
+                    |connection| -> Result<
+                        Option<crate::infrastructure::repositories::library::TrackRecord>,
+                        CommandError,
+                    > {
+                        if !visibility_allowed(connection, &payload, &track)
+                            .map_err(CommandError::database)?
+                        {
+                            return Ok(None);
+                        }
+                        // A concurrent sync may already have restored this record and its overrides.
+                        let record = match LibraryRepository::get(connection, &entry_id)
+                            .map_err(CommandError::database)?
+                        {
+                            Some(record) => record,
+                            None => LibraryRepository::upsert(connection, &source)
+                                .map_err(CommandError::database)?,
+                        };
+                        Ok(Some(record))
+                    },
+                )
+                .map_err(CommandError::database)??;
+            let Some(record) = maybe_record else {
                 return Ok(visibility_skip(&entry_id));
-            }
-            // A concurrent sync may already have restored this record and its overrides.
-            match LibraryRepository::get(&connection, &entry_id).map_err(CommandError::database)? {
-                Some(record) => record,
-                None => LibraryRepository::upsert(&mut connection, &source)
-                    .map_err(CommandError::database)?,
-            }
+            };
+            record
         }
     } else {
         let source = input(&track).map_err(CommandError::validation)?;
         validate_track(&source)?;
         let db = app.state::<Database>();
-        let mut c = db.0.lock().map_err(CommandError::database)?;
-        let record = LibraryRepository::upsert(&mut c, &source).map_err(CommandError::database)?;
+        let record = db
+            .write_high(|c| LibraryRepository::upsert(c, &source))
+            .map_err(CommandError::database)?
+            .map_err(CommandError::database)?;
         drop(gate);
         record
     };
@@ -703,10 +728,11 @@ async fn resolve_inner(
     trace.emit(Step::Source, Outcome::Succeeded, None);
     {
         let db = app.state::<Database>();
-        let c =
-            db.0.lock()
-                .map_err(|_| CommandError::database("数据库正忙"))?;
-        if !visibility_allowed(&c, &payload, &track).map_err(CommandError::database)? {
+        if !db
+            .read(|c| visibility_allowed(c, &payload, &track))
+            .map_err(CommandError::database)?
+            .map_err(CommandError::database)?
+        {
             return Ok(visibility_skip(&entry_id));
         }
     }
@@ -728,13 +754,20 @@ async fn resolve_inner(
     track["liked"] = json!(stored.liked);
     if !local {
         let db = app.state::<Database>();
-        let c =
-            db.0.lock()
-                .map_err(|_| CommandError::database("数据库正忙"))?;
-        imported_presentation(&c, &mut track).map_err(CommandError::database)?;
+        db.read(|c| imported_presentation(c, &mut track))
+            .map_err(CommandError::database)?
+            .map_err(CommandError::database)?;
     }
+    let bounds_plan = mobile_plan::apply_resolution_bounds(
+        &mut track,
+        payload["track"].get("bounds"),
+        stored.duration_seconds as f64,
+    );
+    let intro_seconds = bounds_plan
+        .as_ref()
+        .map_or(0.0, |bounds| bounds.intro_seconds);
     // Select the saved checkpoint here, but apply duration policy only after
-    // AVPlayer has read this video's real media duration. No cloud read is needed.
+    // AVPlayer/ExoPlayer has read this video's real media duration. No cloud read is needed.
     let explicit = payload["position"]
         .as_f64()
         .filter(|p| refresh && p.is_finite() && *p >= 0.0);
@@ -742,46 +775,52 @@ async fn resolve_inner(
     let position = if let Some(position) = explicit {
         position
     } else if restart || local {
-        0.0
+        intro_seconds
     } else {
         let db = app.state::<Database>();
-        let connection =
-            db.0.lock()
-                .map_err(|_| CommandError::database("数据库正忙"))?;
-        LibraryRepository::playback_position(&connection, &stored.id)
+        db.read(|connection| LibraryRepository::playback_position(connection, &stored.id))
+            .map_err(CommandError::database)?
             .map_err(CommandError::database)?
     };
     let automatic_resume = if explicit.is_some() || restart || local {
         Value::Null
     } else {
-        json!({
+        let mut policy = json!({
             "enabled": payload["autoResume"].as_bool() != Some(false),
             "thresholdSeconds": payload["resumeThresholdSeconds"].as_f64().unwrap_or_default(),
             "collection": payload["collectionPlayback"].as_bool() == Some(true)
                 || track["partCount"].as_u64().unwrap_or_default() > 1
                 || track["source"]["page"].as_u64().unwrap_or_default() > 1,
             "durationSeconds": stored.duration_seconds,
-        })
+            "introSeconds": intro_seconds,
+        });
+        if let Some(end_seconds) = bounds_plan.as_ref().and_then(|bounds| bounds.end_seconds) {
+            policy["endSeconds"] = json!(end_seconds);
+        }
+        policy
     };
     #[cfg(not(target_os = "android"))]
     let lyrics = {
         let db = app.state::<Database>();
-        let connection =
-            db.0.lock()
-                .map_err(|_| CommandError::database("数据库正忙"))?;
-        crate::infrastructure::repositories::lyrics::LyricsRepository::get(&connection, &stored.id)
-            .ok()
-            .flatten()
+        db.read_with_session(|connection, session| {
+            crate::infrastructure::repositories::lyrics::LyricsRepository::get_with_session(
+                connection, &stored.id, session,
+            )
+        })
+        .map_err(CommandError::database)?
+        .ok()
+        .flatten()
     };
     #[cfg(not(target_os = "android"))]
     let lyrics = lyrics.as_ref().and_then(lyrics::saved_timeline);
-    let result = json!({"url":plan.url, "source":plan.source, "upgradeUrl":plan.upgrade_url, "loudnessGainDb":plan.loudness_gain_db, "track":track, "position":position, "automaticResume":automatic_resume, "entryId":entry_id, "parts":parts});
+    let mut result = json!({"url":plan.url, "source":plan.source, "upgradeUrl":plan.upgrade_url, "loudnessGainDb":plan.loudness_gain_db, "track":track, "position":position, "automaticResume":automatic_resume, "entryId":entry_id, "parts":parts});
+    if let Some(bounds) = bounds_plan.as_ref() {
+        result["bounds"] = bounds.to_wire_json();
+    }
     #[cfg(not(target_os = "android"))]
-    let result = {
-        let mut result = result;
+    {
         result["lyrics"] = json!(lyrics);
-        result
-    };
+    }
     Ok(result)
 }
 
@@ -966,6 +1005,23 @@ mod tests {
         imported_presentation(&c, &mut removed).unwrap();
         assert!(removed.get("importedEntry").is_none());
         assert_eq!(removed["title"], source.title);
+
+        // Catalog displayTitle must not overwrite source metadata during background re-resolution (D-02).
+        let stored = LibraryRepository::get(&c, &source.id).unwrap().unwrap();
+        let mirrored_catalog = json!({
+            "id": source.id,
+            "title": "呓语",
+            "displayTitle": "呓语",
+            "artist": "毛不易",
+            "coverUrl": "https://music.test/album",
+            "titleOverridden": false,
+            "importedSourceMetadata": {
+                "title": source.title,
+                "displayTitle": source.title,
+                "coverUrl": source.cover_url
+            }
+        });
+        assert_eq!(resolved_title(&mirrored_catalog, &stored), source.title);
     }
     #[test]
     fn old_native_queue_titles_cannot_replace_cached_chapters_or_manual_names() {

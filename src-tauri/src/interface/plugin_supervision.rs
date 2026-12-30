@@ -23,6 +23,7 @@ pub(super) enum StopReason {
     PermissionChanged,
     AccountChanged,
     SafeMode,
+    Idle,
     Shutdown,
 }
 
@@ -36,6 +37,7 @@ impl StopReason {
             Self::PermissionChanged => "permissionChanged",
             Self::AccountChanged => "accountChanged",
             Self::SafeMode => "safeMode",
+            Self::Idle => "idle",
             Self::Shutdown => "shutdown",
         }
     }

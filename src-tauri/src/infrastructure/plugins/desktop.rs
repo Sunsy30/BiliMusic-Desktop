@@ -481,6 +481,25 @@ impl PluginRegistry {
             .map(|_| guard)
     }
 
+    /// Resolves an application service route strictly in order:
+    /// 1. Built-in host routes (`applicationServiceRoutes.json`) FIRST — immutable,
+    ///    never overridable by untrusted plugins.
+    /// 2. Calling plugin's own validated public `contributes.serviceRoutes` ONLY —
+    ///    strictly caller-scoped to prevent cross-plugin hijacking.
+    /// 3. `None`.
+    pub async fn resolve_application_service_route(
+        &self,
+        caller_plugin_id: &str,
+        route_id: &str,
+    ) -> Option<super::service::ApplicationServiceRoute> {
+        if let Some(builtin) = super::service::application_service_route(route_id) {
+            return Some(builtin.clone());
+        }
+        let caller = self.active_executable(caller_plugin_id).await?;
+        let own_routes = caller.declarative_service_routes();
+        super::service::resolve_application_service_route(route_id, Some(&own_routes))
+    }
+
     pub async fn authorized_service(
         &self,
         plugin: &str,
@@ -1156,7 +1175,8 @@ impl PluginRegistry {
             .cached_desktop_catalog()
             .ok_or(PluginError::Unavailable)?;
         let package = self.load_executable(&catalog, id, &installed.active)?;
-        if !catalog.supports_service_scope(&grant)
+        let own_routes = package.declarative_service_routes();
+        if !catalog.supports_service_scope_for(&grant, Some(&own_routes))
             || !package.manifest.permissions.iter().any(|permission| {
                 permission.supported(self.platform)
                     && permission.applies(self.platform)
@@ -1606,12 +1626,13 @@ fn candidate_grants(
     can_open_page: bool,
 ) -> Result<Vec<Grant>, PluginError> {
     let permissions = &package.manifest.permissions;
+    let own_routes = package.declarative_service_routes();
     let mut grants = previous.map_or_else(Vec::new, |old| {
         effective_grants(permissions, platform, &old.active.grants, can_open_page)
     });
-    grants.retain(|grant| catalog.supports_service_scope(grant));
+    grants.retain(|grant| catalog.supports_service_scope_for(grant, Some(&own_routes)));
     for grant in requested {
-        if !catalog.supports_service_scope(grant)
+        if !catalog.supports_service_scope_for(grant, Some(&own_routes))
             || !permissions.iter().any(|permission| {
                 permission.supported(platform)
                     && permission.applies(platform)

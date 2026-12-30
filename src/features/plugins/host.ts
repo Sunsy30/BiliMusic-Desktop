@@ -21,6 +21,7 @@ import {usePlayerStore} from '../player/playerStore'
 import {musicHandlers, playerSnapshot, trackInfo, type Handler} from './music'
 import {downloadInfo, libraryHandlers} from './library'
 import {audioCaptureAvailable, disconnectedAccountView, ioHandlers} from './io'
+import {clearPluginServiceRoutes, syncPluginServiceRoutes} from './serviceRoutes'
 import {appearance, createApplicationHandlers, disposeHostedState, reconcileScheduledTasks, suspendScheduledTasks} from './workspace'
 import {declaredProviderRecords, invalidateDeclaredPlugin, invalidateProviderScope, providerBinding, providerScope} from './providerGenerations'
 import {notificationHandlers} from './notifications'
@@ -31,6 +32,7 @@ import {isPureTheme, themeDeclarations} from './theme'
 import {holdSelection, type ExtensionSelection} from './selection'
 import {installDownloadEvents} from './downloadEvents'
 import {dismissEmbeddedView, forgetEmbeddedView} from './embeddedView'
+import {discardAllStandard} from './standardPages'
 import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
 import {installVisualHost, invalidateVisualExtensions, invalidateVisualSession, refreshVisualExtensions} from '../visual/host'
 
@@ -60,7 +62,9 @@ export const slotKey = (plugin: string, slot: string) => `${plugin}:${slot}`
 
 const REQUEST_EVENT = 'bilimusic-extension-request'
 const REQUEST_CANCELLED_EVENT = 'bilimusic-extension-request-cancelled'
+const HANDLE_RELEASED_EVENT = 'bilimusic-extension-handle-released'
 const STOPPED_EVENT = 'bilimusic-extension-stopped'
+const HIBERNATED_EVENT = 'bilimusic-extension-hibernated'
 const BLOB_CHANGED_EVENT = 'plugin-blob-changed'
 const RECOVERED_EVENT = 'bilimusic-extension-recovered'
 const WINDOW_PLATFORMS = new Set(['macos', 'windows', 'linux'])
@@ -99,7 +103,7 @@ export function publishSlot(session: PluginSession, id: string, model: SlotModel
   useDesktopExtensions.setState(state => ({slots: {...state.slots, [slotKey(session.manifest.id, id)]: model}}))
 }
 
-function dispose(instance: string) {
+function dispose(instance: string, options?: {preserveUiState?: boolean}) {
   const session = sessions.get(instance)
   if (!session) return
   forgetEmbeddedView(instance)
@@ -108,8 +112,14 @@ function dispose(instance: string) {
   subscriptions.delete(instance)
   pendingStorage.delete(session)
   sequence.delete(instance)
+  if (options?.preserveUiState) {
+    disposeHostedState(session, ports, {preserveDeclared: true})
+    return
+  }
   disposeHostedState(session, ports)
-  useDesktopExtensions.setState(state => ({slots: Object.fromEntries(Object.entries(state.slots).filter(([key]) => !key.startsWith(`${session.manifest.id}:`)))}))
+  const pluginId = session.manifest.id
+  if ([...sessions.values()].some(other => other.manifest.id === pluginId)) return
+  useDesktopExtensions.setState(state => ({slots: Object.fromEntries(Object.entries(state.slots).filter(([key]) => !key.startsWith(`${pluginId}:`)))}))
 }
 
 export const platformHandlers: Record<string, Handler> = {
@@ -393,6 +403,7 @@ async function request(call: Call) {
   const session = sessionFor(call)
   try {
     session.check()
+    session.hydrateHandles(call.resolvedHandles)
     if (!call.method.startsWith('$')) {
       validateRequest(call.method, call.args)
       checkPermissions(session, call)
@@ -494,6 +505,14 @@ export function pluginEvent(name: string, value: (session: PluginSession) => unk
   }
 }
 
+function clearSafeModeBootThemeCache() {
+  try {
+    localStorage.removeItem('bilimusic-extension-theme-boot')
+  } catch {
+    // Restricted WebViews may block storage removal.
+  }
+}
+
 export function installExtensionHost() {
   if (!hasExtensionHost) return () => undefined
   const physical = ++epoch
@@ -571,8 +590,15 @@ export function installExtensionHost() {
       .then(extensions => {
         if (current !== snapshot || epoch !== physical || accountChanging || sessionEpoch !== accountEpoch()) return
         const previous = useDesktopExtensions.getState().extensions
-        if (!accountChanging) contentProviders.reconcile(extensions)
-        useDesktopExtensions.setState({extensions})
+        if (!accountChanging) {
+          contentProviders.reconcile(extensions)
+          syncPluginServiceRoutes(extensions)
+        }
+        const activeIds = new Set(extensions.map(item => item.manifest.id))
+        useDesktopExtensions.setState(state => ({
+          extensions,
+          slots: Object.fromEntries(Object.entries(state.slots).filter(([key]) => activeIds.has(key.slice(0, key.indexOf(':')))))
+        }))
         if (accountChanging) invalidateProviderScope(providerScope(ports))
         else declaredProviderRecords(providerScope(ports), extensions)
         appearanceReady = true
@@ -617,6 +643,12 @@ export function installExtensionHost() {
     for (const pending of inFlight.values()) if (pending.instance === instance) pending.controller.abort()
     dispose(instance)
   }
+  const hibernateInstance = (instance: string) => {
+    stopped.add(instance)
+    trim(stopped, 256)
+    for (const pending of inFlight.values()) if (pending.instance === instance) pending.controller.abort()
+    dispose(instance, {preserveUiState: true})
+  }
   const listeners = Promise.all([
     listen<RequestIdentity>(REQUEST_CANCELLED_EVENT, ({payload}) => cancel(payload)),
     listen<IncomingRequest>(REQUEST_EVENT, ({payload}) => {
@@ -660,7 +692,16 @@ export function installExtensionHost() {
         .finally(() => inFlight.delete(payload.request))
     }),
     listen<string>(STOPPED_EVENT, ({payload}) => stopInstance(payload)),
-    listen<{plugin: string; kind: 'gc' | 'migration'}>(BLOB_CHANGED_EVENT, ({payload}) => {
+    listen<string>(HIBERNATED_EVENT, ({payload}) => hibernateInstance(payload)),
+    listen<{instance: string; handle: string}>(HANDLE_RELEASED_EVENT, ({payload}) => {
+      if (typeof payload?.instance !== 'string' || typeof payload?.handle !== 'string') return
+      try {
+        sessions.get(payload.instance)?.release(payload.handle)
+      } catch {
+        // Handle may already have been released or belong to a stopped session.
+      }
+    }),
+    listen<{plugin: string; kind: StorageChange}>(BLOB_CHANGED_EVENT, ({payload}) => {
       for (const session of sessions.values()) if (session.manifest.id === payload.plugin) void notifyStorageChanged(session, payload.kind)
     }),
     listen<{plugin: string; version: string}>(RECOVERED_EVENT, ({payload}) => {
@@ -681,10 +722,12 @@ export function installExtensionHost() {
   const closeSessions = (reason: 'accountChanged' | 'shutdown') => {
     clearOperationTimelines()
     contentProviders.clear()
+    clearPluginServiceRoutes()
     dismissEmbeddedView(false)
     suspendScheduledTasks()
     for (const pending of inFlight.values()) pending.controller.abort()
     for (const id of sessions.keys()) stopInstance(id)
+    useDesktopExtensions.setState({slots: {}})
     invalidateProviderScope(providerScope(ports))
     cancelled.clear()
     if (reason === 'accountChanged') invalidateVisualSession('account_changed')
@@ -722,6 +765,10 @@ export function installExtensionHost() {
   document.addEventListener('visibilitychange', visibility)
   const refreshSafeMode = () => {
     contentProviders.clear()
+    clearPluginServiceRoutes()
+    dismissEmbeddedView(false)
+    discardAllStandard()
+    clearSafeModeBootThemeCache()
     invalidateProviderScope(providerScope(ports))
     invalidateVisualSession('safe_mode')
     icons.refresh()

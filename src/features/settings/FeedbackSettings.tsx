@@ -34,10 +34,12 @@ type FeedbackDraft = FeedbackEntry & {epoch: number}
 
 export function FeedbackProvider({children, onLogin}: {readonly children: ReactNode; readonly onLogin: () => void}) {
   const [draft, setDraft] = useState<FeedbackDraft>()
+  const [sending, setSending] = useState(false)
   const afterLogin = useRef<FeedbackEntry | undefined>(undefined)
   const open = useCallback((entry: FeedbackEntry = {}) => {
     if (!isTauri()) return
     afterLogin.current = undefined
+    setSending(false)
     setDraft({...entry, epoch: accountEpoch()})
   }, [])
   useEffect(() => {
@@ -58,12 +60,16 @@ export function FeedbackProvider({children, onLogin}: {readonly children: ReactN
     window.addEventListener('bilimusic-account-changed', onAccountChanged)
     return () => window.removeEventListener('bilimusic-account-changed', onAccountChanged)
   }, [])
-  const close = () => setDraft(undefined)
+  const close = () => {
+    if (sending) return
+    setDraft(undefined)
+  }
   const title = '意见反馈'
   const form = draft && (
     <FeedbackForm
       draft={draft}
       onClose={close}
+      onSendingChange={setSending}
       onLogin={currentDraft => {
         afterLogin.current = {
           title: currentDraft.title,
@@ -72,7 +78,8 @@ export function FeedbackProvider({children, onLogin}: {readonly children: ReactN
           operation: currentDraft.operation,
           view: currentDraft.view
         }
-        close()
+        setSending(false)
+        setDraft(undefined)
         onLogin()
       }}
     />
@@ -82,11 +89,11 @@ export function FeedbackProvider({children, onLogin}: {readonly children: ReactN
       {children}
       {draft &&
         (!isLargeScreen && isMobile ? (
-          <MobilePage title={title} onBack={close} className="feedback-mobile-page">
+          <MobilePage title={title} onBack={close} dismissible={!sending} closeLocked={sending} className="feedback-mobile-page">
             {form}
           </MobilePage>
         ) : (
-          <SharedDialog title={title} onClose={close} className="feedback-dialog">
+          <SharedDialog title={title} onClose={close} dismissible={!sending} closeLocked={sending} className="feedback-dialog">
             {form}
           </SharedDialog>
         ))}
@@ -116,7 +123,7 @@ export function FeedbackSettings() {
   )
 }
 
-function FeedbackForm({draft, onClose, onLogin}: {readonly draft: FeedbackDraft; readonly onClose: () => void; readonly onLogin: (currentDraft: FeedbackDraft) => void}) {
+function FeedbackForm({draft, onClose, onLogin, onSendingChange}: {readonly draft: FeedbackDraft; readonly onClose: () => void; readonly onLogin: (currentDraft: FeedbackDraft) => void; readonly onSendingChange?: (sending: boolean) => void}) {
   const id = useId()
   const form = useRef<HTMLFormElement>(null)
   const attachmentRead = useRef<symbol | undefined>(undefined)
@@ -164,6 +171,10 @@ function FeedbackForm({draft, onClose, onLogin}: {readonly draft: FeedbackDraft;
   const [policyReload, setPolicyReload] = useState(0)
   const [consent, setConsent] = useState(false)
   const [sending, setSending] = useState(false)
+  useEffect(() => {
+    onSendingChange?.(sending)
+    return () => onSendingChange?.(false)
+  }, [sending, onSendingChange])
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState<{id: string; anonymous: boolean}>()
   const [openInHistory, setOpenInHistory] = useState<string>()

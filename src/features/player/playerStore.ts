@@ -25,8 +25,7 @@ import {alignAudioSource, prepareAudioSource} from './sourceSwitch'
 import {accountEpoch, advanceAccountEpoch} from '../../services/accountScope'
 import {isMobile, isIOS, isAndroid, isOHOS} from '../../services/platform'
 import * as mobileTransport from './mobileAudio'
-import {desktopAvailable, selectDesktopOutput, audioCommand, desktopOutput, desktopTransport} from './desktopOutput'
-import {writeNativeQueue} from './nativeQueue'
+import {desktopAvailable, selectDesktopOutput, audioCommand, desktopOutput, desktopTransport, writeDesktopQueue} from './desktopOutput'
 import {playbackIndex} from './queueJournal'
 import {syncAndroidQueue} from './androidAudio'
 import {iosListenerAge, restartIOSAudioObservation, syncIOSQueue, type IOSAudioState} from './iosAudio'
@@ -42,7 +41,7 @@ import {createPlayerSnapshotStorage} from './playerSnapshot'
 import {playbackPositionScope, readPlaybackCheckpoint, readPlaybackPosition, usablePlaybackPosition, writePlaybackPosition, type PlaybackCheckpoint} from './playbackPosition'
 import {clearPlaylistProgress, recordPlaylistProgress} from '../../services/playlistProgress'
 import {trackMetadataVersion} from '../../services/trackMetadataCommands'
-import {effectiveTrackBounds, getTrackTrim} from '../../services/trackTrim'
+import {effectiveTrackBounds, getTrackTrim, useTrackTrim} from '../../services/trackTrim'
 import {automaticResumePolicy, automaticResumePosition, isCollectionPlayback, normalizeResumeThreshold, shouldResumeVideo, withIntroBound, type ResumeThreshold} from './resumePolicy'
 import {preparePlaybackStart} from './playbackStart'
 import {moveQueueTracks, reorderQueueTracks, type QueueReorderScope} from './queueGroups'
@@ -813,7 +812,7 @@ if (typeof document !== 'undefined')
 function bindAudioEvents(element: HTMLAudioElement) {
   const on = (event: string, handler: () => void) =>
     element.addEventListener(event, () => {
-      if (audio === element) handler()
+      if (audio === element && !nativeOutput) handler()
     })
   let stallTimer: ReturnType<typeof setTimeout> | undefined
   const clearStall = () => {
@@ -826,6 +825,7 @@ function bindAudioEvents(element: HTMLAudioElement) {
       position = audio?.currentTime || 0
     stallTimer = setTimeout(() => {
       stallTimer = undefined
+      if (nativeOutput) return
       if (id && id === loadedTrackId && usePlayerStore.getState().status === 'buffering' && (audio?.currentTime || 0) < position + 0.1) {
         if (!recoverPlayback('Network error')) usePlayerStore.setState({status: 'error', error: playbackIssue('audio-buffer', null, '音频缓冲停滞，请重新播放', 'audio_stalled')})
       }
@@ -1197,23 +1197,42 @@ export const usePlayerStore = create<PlayerState>()(
           }
           if (desktopAvailable && !refreshing) {
             // A queue containing unsupported files stays on the legacy driver.
-            // Switch at explicit session boundaries only. Stop the former owner first.
+            // Switch at explicit session boundaries only. Stop the former owner first
+            // and migrate active sleep timer & loudness settings across the handoff (`L-09`).
             const locals = get()
               .queue.filter(isLocalTrack)
               .map(t => t.id)
             if (isLocalTrack(track)) locals.push(track.id)
             const supported = await audioCommand<boolean>({action: 'supports', locals})
             if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
-            if (supported !== desktopOutput && !previous.sleep.deadline && !previous.sleep.afterTrack) {
-              if (!supported) await audioCommand({action: 'stop', handoffToWeb: true})
-              if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
-              nativeOutput = supported
-              nativeAutonomousQueue = false
-              nativeSession = undefined
-              selectDesktopOutput(supported)
+            if (supported !== desktopOutput) {
+              const activeSleep = get().sleep
               if (!supported) {
+                await audioCommand({action: 'stop', handoffToWeb: true})
+                if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
+                nativeOutput = false
+                nativeAutonomousQueue = false
+                nativeSession = undefined
+                selectDesktopOutput(false)
                 queueJournal?.handoffToWeb()
                 positionScope = playbackPositionScope()
+                if (desktopSleep.restore(activeSleep)) return
+              } else {
+                if (desktopSleep.check()) return
+                desktopSleep.detach()
+                nativeOutput = true
+                nativeAutonomousQueue = false
+                nativeSession = undefined
+                selectDesktopOutput(true)
+                const loudnessSetting = useLoudnessSettings.getState()
+                await audioCommand({action: 'loudness', value: loudnessSetting.enabled ? 1 : 0, settingsRevision: loudnessSetting.revision}).catch(() => undefined)
+                if (activeSleep.afterTrack) {
+                  await audioCommand({action: 'sleepAfterTrack'}).catch(() => undefined)
+                } else if (activeSleep.deadline > 0) {
+                  const durationSeconds = activeSleep.duration || Math.max(1, Math.ceil((activeSleep.deadline - Date.now()) / 1000))
+                  await audioCommand({action: 'sleepStart', value: durationSeconds, deadline: activeSleep.deadline}).catch(() => undefined)
+                }
+                if (request !== playRequest || visibilityEpoch !== accountEpoch()) return
               }
             }
           }
@@ -2540,16 +2559,17 @@ if (nativeOutput)
     }
   }, 250)
 
-const nativeQueueWriter: typeof syncAndroidQueue = desktopOutput
+const nativeQueueWriter: typeof syncAndroidQueue = desktopAvailable
   ? (tracks, mode, shuffled, threshold = 0, source) => {
       const model = playbackIndex.read(usePlayerStore.getState())
       const rows = new Map(model.entries.map(row => [row.track?.id, row]))
+      const resolveBounds = (track: Track) => effectiveTrackBounds(getTrackTrim(track.id), track.durationSeconds)
       const mirror = tracks.map(t => {
         const row = rows.get(t.id)
-        const bounds = effectiveTrackBounds(getTrackTrim(t.id), t.durationSeconds)
+        const bounds = resolveBounds(t)
         return {...t, bounds, checkpointBinding: row && {queueId: model.queueId, queueRevision: model.revision, queueEntryId: row.queueEntryId, bindingVersion: row.bindingVersion}}
       })
-      return writeNativeQueue('desktop-output', mirror, mode, shuffled, threshold, source)
+      return writeDesktopQueue(mirror, mode, shuffled, threshold, source ? {...source, resolveBounds} : undefined)
     }
   : isOHOS
     ? syncOHOSQueue
@@ -2675,6 +2695,12 @@ useOfflinePlayback.subscribe((state, previous) => {
 useContentVisibility.subscribe((state, previous) => {
   if (state.rules !== previous.rules && state.session) reprojectVisibility()
 })
+if (desktopAvailable) {
+  useTrackTrim.subscribe((state, previous) => {
+    if (!desktopOutput || state.entries === previous.entries) return
+    mirrorQueue()
+  })
+}
 if (nativeOutput)
   usePlayerStore.subscribe((state, previous) => {
     if (!nativeOutput) return
@@ -2684,6 +2710,24 @@ if (nativeOutput)
     if (isAndroid && track && track.id === previous.current?.id && track.liked !== previous.current.liked && !state.queue.some(item => item.id === track.id)) {
       const session = nativeLyricPlaybackSession(track.id)
       if (session) void controlMobileAudio('liked', track.liked ? 1 : 0, undefined, {id: track.id, session}).catch(() => undefined)
+    }
+    if (
+      desktopOutput &&
+      track &&
+      track.id === previous.current?.id &&
+      (track.title !== previous.current.title || track.displayTitle !== previous.current.displayTitle || track.artist !== previous.current.artist || track.album !== previous.current.album || track.coverUrl !== previous.current.coverUrl || track.titleOverridden !== previous.current.titleOverridden)
+    ) {
+      void audioCommand({
+        action: 'metadata',
+        id: track.id,
+        title: track.title,
+        displayTitle: track.displayTitle,
+        artist: track.artist,
+        album: track.album,
+        coverUrl: track.coverUrl,
+        titleOverridden: track.titleOverridden,
+        importedSourceMetadata: track.importedSourceMetadata
+      }).catch(() => undefined)
     }
     if (
       state.occurrences?.current !== previous.occurrences?.current ||

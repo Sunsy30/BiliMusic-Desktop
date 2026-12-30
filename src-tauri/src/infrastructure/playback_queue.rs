@@ -29,12 +29,27 @@ fn key<'a>(value: &'a Value, field: &str) -> rusqlite::Result<&'a str> {
         .ok_or_else(invalid)
 }
 
+fn table_exists(c: &Connection, table: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |r| r.get(0),
+    )
+}
+
+#[cfg(test)]
 pub fn read(c: &Connection, backup: bool) -> rusqlite::Result<Value> {
     read_range(c, backup, None)
 }
 
-// A page and its head are read under the same database lock. A progress-only
+/// Read-only playback queue snapshot safe on `PRAGMA query_only = ON` WAL read connections.
+pub fn read_with_session(c: &Connection, session: &str, backup: bool) -> rusqlite::Result<Value> {
+    read_range_with_session(c, session, backup, None)
+}
+
+// A page and its head are read under the same database snapshot. A progress-only
 // stamp can advance without invalidating row identities.
+#[cfg(test)]
 pub(crate) fn read_range(
     c: &Connection,
     backup: bool,
@@ -42,7 +57,21 @@ pub(crate) fn read_range(
 ) -> rusqlite::Result<Value> {
     c.execute_batch(SCHEMA)?;
     let session = account_session(c)?;
+    read_range_with_session(c, &session, backup, range)
+}
+
+/// Read-only paged queue lookup safe on `PRAGMA query_only = ON` WAL connections
+/// (never executes `CREATE TABLE` DDL or mutates temporary tables).
+pub(crate) fn read_range_with_session(
+    c: &Connection,
+    session: &str,
+    backup: bool,
+    range: Option<(usize, usize)>,
+) -> rusqlite::Result<Value> {
     if backup {
+        if !table_exists(c, "local_queue_legacy")? {
+            return Ok(json!({"session":session,"legacy":Value::Null}));
+        }
         let row: Option<String> = c
             .query_row(
                 "SELECT saved FROM local_queue_legacy WHERE singleton=1",
@@ -51,6 +80,9 @@ pub(crate) fn read_range(
             )
             .optional()?;
         return Ok(json!({"session":session,"legacy":row.map(parse).transpose()?}));
+    }
+    if !table_exists(c, "local_queue_head")? {
+        return Ok(json!({"session":session}));
     }
     let Some((stamp, head, checkpoint)) = c
         .query_row(
@@ -103,14 +135,28 @@ pub(crate) fn read_range(
 // Only a binding may be filled in place by a native resolver. A structural
 // edit invalidates positional hints, even if every song id stayed the same.
 #[cfg(any(bm_output, test))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn binding_changes(c: &Connection, request: &Value) -> rusqlite::Result<Value> {
     let session = account_session(c)?;
+    binding_changes_with_session(c, &session, request)
+}
+
+/// Read-only binding diff safe on `PRAGMA query_only = ON` WAL connections.
+#[cfg(any(bm_output, test))]
+pub(crate) fn binding_changes_with_session(
+    c: &Connection,
+    session: &str,
+    request: &Value,
+) -> rusqlite::Result<Value> {
     let known = request["known"]
         .as_array()
         .filter(|v| v.len() <= 512)
         .ok_or_else(invalid)?;
     if request["session"] != session {
         return Err(invalid());
+    }
+    if !table_exists(c, "local_queue_head")? {
+        return Ok(Value::Null);
     }
     let header = c.query_row("SELECT queue_id,stamp,(SELECT count(*) FROM local_queue_entries) FROM local_queue_head WHERE singleton=1", [], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,u64>(2)?))).optional()?;
     let Some((id, stamp, len)) = header else {

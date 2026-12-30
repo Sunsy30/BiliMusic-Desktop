@@ -18,6 +18,7 @@ import {parseSeasonReference} from '../../services/mediaSources'
 import {isMobile} from '../../services/platform'
 import {ListSort, useListSort} from '../../shared/ListSort'
 import {useCompactLayout} from '../../shared/useCompactLayout'
+import {useListSearchInput} from '../../shared/listSearchController'
 import {useOrganizer} from '../../shared/useOrganizer'
 import {StickyListToolbar} from '../../shared/StickyListToolbar'
 import {LibraryArtworkEntry} from '../library/LibraryArtworkEntry'
@@ -208,6 +209,10 @@ export function CollectionsView({
       }}
     </GalleryRows>
   )
+  const collectionsSearchInputProps = useListSearchInput({
+    preventEnterSubmit: true,
+    onEscape: () => closeSearch(true)
+  })
   if (sidebar)
     return (
       <section className="collections-sidebar sidebar-section">
@@ -282,25 +287,7 @@ export function CollectionsView({
     <div className={`collections-search-row${inHeader ? ' collections-header-search-row' : ''}`}>
       <label className="collections-search detail-search">
         <Search size={16} aria-hidden="true" />
-        <input
-          ref={filterInput}
-          aria-label="搜索收藏合集"
-          placeholder="搜索合集或收藏夹"
-          value={filter}
-          readOnly={organizer.editing}
-          onChange={event => updateSearch({filter: event.target.value})}
-          onKeyDown={event => {
-            if (event.key === 'Enter') {
-              event.preventDefault()
-              event.stopPropagation()
-              return
-            }
-            if (event.key !== 'Escape') return
-            event.preventDefault()
-            event.stopPropagation()
-            closeSearch(true)
-          }}
-        />
+        <input ref={filterInput} aria-label="搜索收藏合集" placeholder="搜索合集或收藏夹" value={filter} readOnly={organizer.editing} onChange={event => updateSearch({filter: event.target.value})} {...collectionsSearchInputProps} />
         {filter && (
           <button
             type="button"

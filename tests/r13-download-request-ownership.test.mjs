@@ -98,6 +98,23 @@ function installInvoke() {
         liked: false
       }
     }
+    if (command === 'download_batch_enqueue') {
+      const enqueuedIds = []
+      for (const item of args.request.items) {
+        downloads.push({
+          trackId: item.track.id,
+          targetDirectory: item.options.directory,
+          audioId: item.options.audioId,
+          exportFormat: item.options.exportFormat,
+          skipExisting: item.options.skipExisting
+        })
+        enqueuedIds.push(item.downloadId || 'dl-1')
+      }
+      return {busy: false, activeId: null, queuedCount: 0, pausedCount: 0, batch: {total: enqueuedIds.length, completed: enqueuedIds.length, skipped: 0, failures: []}, enqueuedIds}
+    }
+    if (command === 'download_queue_status') {
+      return {busy: false, activeId: null, queuedCount: 0, pausedCount: 0, batch: null, enqueuedIds: []}
+    }
     if (command === 'download_run') {
       downloads.push(args.request)
       return 'completed'

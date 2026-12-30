@@ -73,6 +73,66 @@ pub async fn plugin_tool(
     )
 }
 
+pub(super) fn execute_direct(
+    host: &PluginHost,
+    owner: &super::plugin_platform::Owner,
+    method: &str,
+    args: &[Value],
+) -> Result<Value, PluginFailure> {
+    let granted: Vec<String> = owner
+        .grants()
+        .iter()
+        .map(|grant| grant.name.clone())
+        .collect();
+    if !granted.iter().any(|name| name == "mcp.serve") {
+        return Err(PluginFailure::new(
+            "permission_denied",
+            "插件没有 mcp.serve 授权，不能注册工具",
+        ));
+    }
+    let operation = match method {
+        "mcp.registerTool" => {
+            if args.len() != 1 {
+                return Err(PluginFailure::new(
+                    "invalid_argument",
+                    "Invalid number of SDK arguments",
+                ));
+            }
+            let descriptor: ToolDescriptor = serde_json::from_value(args[0].clone())
+                .map_err(|_| PluginFailure::new("invalid_argument", "工具声明格式无效"))?;
+            ToolOperation::Register { descriptor }
+        }
+        "mcp.unregisterTool" => {
+            if args.len() != 1 {
+                return Err(PluginFailure::new(
+                    "invalid_argument",
+                    "Invalid number of SDK arguments",
+                ));
+            }
+            let name = args[0]
+                .as_str()
+                .filter(|name| !name.is_empty() && name.len() <= 128)
+                .ok_or_else(|| PluginFailure::new("invalid_argument", "工具名称无效"))?
+                .to_owned();
+            ToolOperation::Unregister { name }
+        }
+        _ => {
+            return Err(PluginFailure::new(
+                "unsupported",
+                "当前环境未提供此插件接口",
+            ));
+        }
+    };
+    apply(
+        &host.tools(),
+        &owner.id,
+        &owner.instance,
+        || owner.is_active(),
+        &granted,
+        operation,
+    )
+}
+
 /// Applies one registration operation for one instance generation. Split from
 /// the command so the permission and ownership rules are unit-tested without a
 /// window.

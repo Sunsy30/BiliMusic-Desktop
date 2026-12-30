@@ -22,7 +22,7 @@ export function LayoutPresentationBoundary({presentation, styleOverrides, childr
   if (!hasPresentation && !hasOverrides) return <>{children}</>
   return (
     <PresentationBoundaryContext.Provider value={contextValue}>
-      <div ref={boundaryRef} id={'visual-layout-' + id} className="presentation-boundary" data-presentation={id}>
+      <div ref={boundaryRef} id={'visual-layout-' + id} className="presentation-boundary" data-presentation={id} data-visual-slot="presentation.boundary">
         {children}
         <style>{sheet}</style>
       </div>

@@ -5,7 +5,7 @@ import {installAuxiliaryIconTheme} from './services/extensionIconTheme'
 import {installTextScale} from './services/textScale'
 import {installListDivider} from './services/listDivider'
 import {RecoveryShell} from './runtime/RecoveryShell'
-import {fetchStartupBootStatus, resetExtensionThemeStorage, resolveBootMode} from './runtime/recovery'
+import {clearExtensionThemeBootCache, fetchStartupBootStatus, resetExtensionThemeStorage, resolveBootMode} from './runtime/recovery'
 import {StrictMode, useEffect, type ReactNode} from 'react'
 import {installStartupDiagnostics} from './services/diagnostics'
 import {createRoot} from 'react-dom/client'
@@ -91,6 +91,7 @@ async function mount() {
     )
     return
   }
+  if (status?.safeMode) clearExtensionThemeBootCache()
   stopAuxiliaryIcons = mode === 'background' ? installAuxiliaryIconTheme() : undefined
   let windowContent: ReactNode
   if (mode === 'background') {

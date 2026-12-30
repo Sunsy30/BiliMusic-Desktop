@@ -521,6 +521,8 @@ function CompositionCategoryPanel({
   hiddenRegions: readonly CompositionRegion[]
 }>) {
   const draft = editor.draft
+  const optionsPending = editor.hasDeclaredOptions && !editor.previewFresh
+  const lyricOptionPending = !editor.previewFresh && editor.declaredOptions.some(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM)
   return (
     <div id={panelId} className="composition-category-panel" hidden={!open}>
       {(open || category.id === 'layout') && (
@@ -563,7 +565,9 @@ function CompositionCategoryPanel({
               />
             </>
           )}
-          {category.id === 'lyrics' && <CompositionLyricsPanel scalePercent={scalePercent} disabled={locked} resetAvailable={resetLyricScaleAvailable} onChange={changeLyricScale} onReset={resetLyricScale} />}
+          {category.id === 'lyrics' && (
+            <CompositionLyricsPanel scalePercent={scalePercent} disabled={locked || lyricOptionPending} resetAvailable={resetLyricScaleAvailable} gestureKey={editor.lyricScaleGestureKey} onChange={changeLyricScale} onReset={resetLyricScale} onGestureStart={editor.beginGesture} onGestureEnd={editor.endGesture} />
+          )}
           {category.id === 'widgets' && (
             <CompositionLayoutPanel
               mode="widgets"
@@ -611,8 +615,11 @@ function CompositionCategoryPanel({
               paramsTitle={editor.hasDeclaredOptions ? '可调选项' : '精细参数'}
               values={editor.paramValues}
               overridden={editor.paramOverrides}
+              optionsPending={optionsPending}
               onChangeParam={editor.changeParam}
               onRestoreComposition={() => editor.restoreComposition()}
+              onGestureStart={editor.beginGesture}
+              onGestureEnd={editor.endGesture}
               diffs={editor.diffs}
               locked={locked}
               onResetDefaults={() => editor.resetDefaults()}
@@ -759,8 +766,11 @@ function CompositionEditorBodyPanel({
         params={editor.editorParams}
         values={editor.paramValues}
         overridden={editor.paramOverrides}
+        optionsPending={editor.hasDeclaredOptions && !editor.previewFresh}
         onChangeParam={editor.changeParam}
         onRestoreComposition={() => editor.restoreComposition()}
+        onGestureStart={editor.beginGesture}
+        onGestureEnd={editor.endGesture}
         work={work}
         onSelectDefault={() => editor.useBuiltinDefault()}
         onSelectMine={() => editor.selectPreset('__inherit')}
@@ -906,7 +916,7 @@ function CompositionEditorView({
     }
     openAdvancedMode('composition-continue-editing', work.suggestedPanel)
   }
-  const undoDisabled = locked || !editor.past.length || editor.diffs.length === 0
+  const undoDisabled = locked || !editor.past.length
   return (
     <section
       ref={containerRef}

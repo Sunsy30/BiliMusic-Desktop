@@ -4,7 +4,7 @@ import {commands} from '../../services/bindings.gen'
 import {accountEpoch} from '../../services/accountScope'
 import {describePluginPermissionScope} from '../plugins/pluginPermissionScope'
 import {commandErrorMessage} from '../../services/userErrors'
-import {pluginPermissionLabel, usePluginStore, type PluginInstallPlan as InstallPlan} from '../../services/pluginRegistry'
+import {pluginPermissionLabel, pluginPermissionRisk, usePluginStore, type PluginInstallPlan as InstallPlan} from '../../services/pluginRegistry'
 
 export function PluginInstallPlan({target, version, install, onClose, downgradeFrom}: Readonly<{downgradeFrom?: string; target: string; version: string; install: (version: string, action: () => Promise<boolean>) => Promise<boolean>; onClose: () => void}>) {
   const [omitted, setOmitted] = useState<string[]>([])
@@ -118,15 +118,21 @@ export function PluginInstallPlan({target, version, install, onClose, downgradeF
                   <ul className="plugin-permission-list">
                     {row.permissions.map(permission => {
                       const key = `${row.id}:${permission.name}`
+                      const highRisk = pluginPermissionRisk(permission) === 'high'
                       return (
                         <li key={key}>
                           <label>
                             <input type="checkbox" checked={permission.required !== false || !grantsOff.includes(key)} disabled={Boolean(busy) || permission.required !== false} onChange={event => togglePermission(key, event.currentTarget.checked)} />
                             {pluginPermissionLabel(permission)}
                           </label>
+                          {highRisk && (
+                            <span className="plugin-permission-risk" data-risk="high">
+                              高风险
+                            </span>
+                          )}
                           {permission.required !== false && <small>运行所需</small>}
-                          {describePluginPermissionScope(permission.scope).map(({label, value}, index) => (
-                            <small className="plugin-plan-scope" key={`${label}:${index}`}>
+                          {describePluginPermissionScope(permission.scope, permission.name, row.id).map(({label, value, unrestricted}, index) => (
+                            <small className="plugin-plan-scope" data-unrestricted={unrestricted ? 'true' : undefined} key={`${label}:${index}`}>
                               {label} · {value}
                             </small>
                           ))}

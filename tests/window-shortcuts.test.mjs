@@ -29,7 +29,7 @@ const app = await build({
           shortcuts: 'export const useShortcutStore={getState:()=>({bindings:globalThis.windowShortcutBindings,globalEnabled:false,spaceIntercept:globalThis.windowShortcutSpaceIntercept}),subscribe:()=>()=>{}}',
           installMouseShortcuts: 'export const installMouseShortcuts=()=>()=>{}',
           nativeTextEditing: 'export const suppressBrowserContextMenu=()=>{}',
-          overlayStack: 'export const dispatchBack=()=>false'
+          overlayStack: 'export const dispatchBack=()=>globalThis.windowShortcutBack?.()??false'
         }
         // eslint-disable-next-line security/detect-non-literal-regexp -- the mock module name comes from the local mocks map
         for (const [name, contents] of Object.entries(mocks)) builder.onLoad({filter: new RegExp(name + '$'), namespace: 'mock'}, () => ({contents}))
@@ -55,11 +55,16 @@ function fakeTarget({role = '', native = '', pointer = false, range = false, ins
     tagName: native ? native.toUpperCase() : 'DIV',
     type: type ?? (range ? 'range' : native === 'input' ? 'text' : ''),
     isContentEditable: editable,
+    blurred: false,
+    blur() {
+      this.blurred = true
+    },
     matches(selector) {
       return selector.split(', ').some(part => part === native || part === `[role="${role}"]` || (part === pointerMarker && pointer) || (part === rangeMarker && range))
     },
     closest(selector) {
       if (selector === '[data-shortcut-editor]') return editor ? this : null
+      if (selector === '[aria-modal="true"]') return null
       if (selector.includes('[role="menu"]')) return insideMenu ? this : null
       if (selector === '.dock-controls,.mini-player-controls') return null
       if (selector === playbackControl) return playback || native === 'audio' || native === 'video' ? this : null
@@ -113,6 +118,10 @@ function install(t, {modal = false, bindings = defaultShortcuts(false), spaceInt
   globalThis.windowShortcutBindings = bindings
   globalThis.windowShortcutSpaceIntercept = spaceIntercept
   globalThis.windowShortcutMobile = mobile
+  globalThis.windowShortcutBack = () => {
+    actions.push('back')
+    return true
+  }
   globalThis.windowShortcutPlayer = {progressSeconds: 0, volume: 0.5, toggle: () => actions.push('toggle'), previous: () => actions.push('previous'), next: () => actions.push('next'), seek: () => actions.push('seek'), setVolume: () => actions.push('volume')}
   const stop = instantiate(app).installWindowShortcuts()
   t.after(() => {
@@ -377,4 +386,35 @@ test('shared comboboxes keep Space and arrow keys even when playback interceptio
     assert.equal(press(key).defaultPrevented, false)
   }
   assert.deepEqual(actions, [])
+})
+
+test('Escape inside non-dialog form inputs blurs the input instead of dispatching back navigation', t => {
+  const {actions, focus, press} = install(t)
+  for (const target of [fakeTarget({native: 'input'}), fakeTarget({native: 'textarea'}), fakeTarget({native: 'select'}), fakeTarget({editable: true}), fakeTarget({native: 'button', role: 'combobox'}), fakeTarget({role: 'searchbox'})]) {
+    focus(target)
+    const event = press('Escape')
+    assert.equal(event.defaultPrevented, true)
+    assert.equal(target.blurred, true)
+  }
+  assert.deepEqual(actions, [])
+
+  const range = fakeTarget({native: 'input', range: true})
+  focus(range)
+  assert.equal(press('Escape').defaultPrevented, true)
+  assert.equal(range.blurred, false)
+  assert.deepEqual(actions, ['back'])
+
+  const input = fakeTarget({native: 'input'})
+  focus(input)
+  assert.equal(press('BrowserBack').defaultPrevented, true)
+  assert.deepEqual(actions, ['back', 'back'])
+})
+
+test('Escape inside a modal dialog still dispatches back even when focus is in an input', t => {
+  const {actions, focus, press} = install(t, {modal: true})
+  const input = fakeTarget({native: 'input'})
+  focus(input)
+  assert.equal(press('Escape').defaultPrevented, true)
+  assert.equal(input.blurred, false)
+  assert.deepEqual(actions, ['back'])
 })

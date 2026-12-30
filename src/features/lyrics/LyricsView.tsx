@@ -372,9 +372,14 @@ export function LyricsView({
   }
   const [biasOpen, setBiasOpen] = useState(false)
   const [browsingLyrics, setBrowsingLyrics] = useState(false)
+  const browsingLyricsRef = useRef(browsingLyrics)
+  browsingLyricsRef.current = browsingLyrics
+  const biasOpenRef = useRef(biasOpen)
+  biasOpenRef.current = biasOpen
   const [browseIndex, setBrowseIndex] = useState(-1)
-  const lyricTouch = useRef<{x: number; y: number; direction: TouchDirection} | null>(null)
+  const lyricTouch = useRef<{x: number; y: number; direction: TouchDirection; scrollTop: number} | null>(null)
   const lyricDragged = useRef(false)
+  const lastScrollMotionRef = useRef<{at: number; top: number}>({at: 0, top: 0})
   const [foregroundRevision, setForegroundRevision] = useState(0)
   const instantCenter = useRef(false)
   const seekCenter = useRef(false)
@@ -382,7 +387,7 @@ export function LyricsView({
   useEffect(() => {
     const resume = () => {
       instantCenter.current = true
-      if (Date.now() - browseActivityRef.current > 6000) setBrowsingLyrics(false)
+      if (!biasOpenRef.current && Date.now() - browseActivityRef.current > 6000) setBrowsingLyrics(false)
       setForegroundRevision(value => value + 1)
     }
     window.addEventListener('bilimusic-playback-reconciled', resume)
@@ -391,6 +396,7 @@ export function LyricsView({
   const springRef = useRef<ReturnType<typeof createLyricSpringController> | null>(null)
   if (!springRef.current) springRef.current = createLyricSpringController()
   const releaseFollowMotion = useCallback(() => springRef.current?.releaseForUserScroll(), [])
+  const noteProgrammaticScroll = useCallback((top: number) => springRef.current?.noteScrollTop(top), [])
   const prevActiveRef = useRef(-1)
   const anchorRatio = lyricAnchorRatio(compact)
   const anchorRatioRef = useRef(anchorRatio)
@@ -852,7 +858,7 @@ export function LyricsView({
   useLayoutEffect(() => {
     anchorRatioRef.current = effectiveAnchorRatio
   }, [effectiveAnchorRatio])
-  const lyricRange = useLyricWindow(displayLines, timingPreview ? (hoveredLine ?? activeIndex) : activeIndex, browsingLyrics, scrollRef, compact ? 60 : 72, effectiveAnchorRatio, releaseFollowMotion)
+  const lyricRange = useLyricWindow(displayLines, timingPreview ? (hoveredLine ?? activeIndex) : activeIndex, browsingLyrics, scrollRef, compact ? 60 : 72, effectiveAnchorRatio, releaseFollowMotion, noteProgrammaticScroll)
   useLayoutEffect(() => {
     if (!open || !stageActive) return
     // A paused seek or virtual-window remount has no animation frame to
@@ -889,6 +895,8 @@ export function LyricsView({
     setBrowsingLyrics(true)
     updateBrowseLine()
   }
+  const browseLyricsRef = useRef(browseLyrics)
+  browseLyricsRef.current = browseLyrics
   const interludeBefore = usePlayerStore(state => (open && clickableLyrics && !browsingLyrics ? lyricInterludeState(displayLines, timeline.timeMsAt(state.progressSeconds))?.beforeIndex : undefined))
 
   useLayoutEffect(() => {
@@ -897,15 +905,17 @@ export function LyricsView({
     prevActiveRef.current = -1
     instantCenter.current = true
     seekCenter.current = false
+    lastScrollMotionRef.current = {at: 0, top: 0}
     springRef.current?.stop()
   }, [current?.id, displayLines])
   useEffect(() => {
-    if (!browsingLyrics) return
+    if (!browsingLyrics || biasOpen) return
+    browseActivityRef.current = Math.max(browseActivityRef.current, Date.now())
     const timer = window.setInterval(() => {
       if (Date.now() - browseActivityRef.current > 6000) setBrowsingLyrics(false)
     }, 500)
     return () => window.clearInterval(timer)
-  }, [browsingLyrics])
+  }, [browsingLyrics, biasOpen])
 
   useEffect(() => {
     const scroll = scrollRef.current
@@ -923,7 +933,7 @@ export function LyricsView({
       scroll.style.setProperty('--lyric-spacer-bottom', bottomPad)
       const content = scrollContentRef.current
       const active = content?.querySelector<HTMLParagraphElement>('p.active')
-      if (content && active && !scroll.matches('.lyrics-timing-preview:hover')) {
+      if (!browsingLyricsRef.current && content && active && !scroll.matches('.lyrics-timing-preview:hover')) {
         const target = lyricScrollTarget(content.offsetTop + active.offsetTop, active.offsetHeight, scroll.clientHeight, ratio)
         springRef.current?.animate(scroll, content, target, getLine, -1, -1, true)
       }
@@ -937,6 +947,17 @@ export function LyricsView({
       if (!observer) window.removeEventListener('resize', syncSpacers)
     }
   }, [current?.id, anchorRatio, effectiveAnchorRatio])
+  useEffect(() => {
+    const scroll = scrollRef.current
+    if (!scroll || !open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
+        browseLyricsRef.current()
+      }
+    }
+    scroll.addEventListener('keydown', onKeyDown)
+    return () => scroll.removeEventListener('keydown', onKeyDown)
+  }, [current?.id, open])
   useLayoutEffect(() => {
     if (!open || browsingLyrics || (timingPreview && hoveredLine !== null)) return
     const scroll = scrollRef.current,
@@ -1634,8 +1655,15 @@ export function LyricsView({
       ref={scrollRef}
       onWheel={browseLyrics}
       onPointerDown={event => {
-        lyricDragged.current = false
-        lyricTouch.current = {x: event.clientX, y: event.clientY, direction: 'pending'}
+        const scroll = scrollRef.current
+        const now = Date.now()
+        const momentumActive = event.pointerType === 'touch' && browsingLyricsRef.current && now - lastScrollMotionRef.current.at < 140
+        lyricDragged.current = momentumActive
+        if (momentumActive) browseActivityRef.current = now
+        if (scroll && event.target === scroll && scroll.clientWidth > 0 && event.clientX >= scroll.getBoundingClientRect().left + scroll.clientWidth) {
+          browseLyrics()
+        }
+        lyricTouch.current = {x: event.clientX, y: event.clientY, direction: 'pending', scrollTop: scroll?.scrollTop ?? 0}
       }}
       onPointerMove={event => {
         const touch = lyricTouch.current
@@ -1650,6 +1678,11 @@ export function LyricsView({
         touch.direction = direction
       }}
       onPointerUp={() => {
+        const touch = lyricTouch.current
+        const scroll = scrollRef.current
+        if (touch && scroll && Math.abs(scroll.scrollTop - touch.scrollTop) > 2) {
+          lyricDragged.current = true
+        }
         lyricTouch.current = null
       }}
       onPointerCancel={event => {
@@ -1657,7 +1690,21 @@ export function LyricsView({
         lyricDragged.current = true
         lyricTouch.current = null
       }}
-      onScroll={open && browsingLyrics ? updateBrowseLine : undefined}
+      onScroll={() => {
+        if (!open) return
+        const scroll = scrollRef.current
+        if (!scroll) return
+        const top = scroll.scrollTop
+        if (Math.abs(top - lastScrollMotionRef.current.top) >= 0.5) {
+          lastScrollMotionRef.current = {at: Date.now(), top}
+        }
+        if (browsingLyricsRef.current) {
+          updateBrowseLine()
+          return
+        }
+        if (springRef.current?.isProgrammaticScroll(top)) return
+        browseLyrics()
+      }}
       onPointerLeave={() => setHoveredLine(null)}
       className={`lyrics-scroll${timingPreview ? ' lyrics-timing-preview' : ''}`}
       data-lyric-stage={stageTextState}

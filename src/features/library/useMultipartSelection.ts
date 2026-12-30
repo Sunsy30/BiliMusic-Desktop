@@ -1,4 +1,7 @@
+import {useContext, useEffect, useRef} from 'react'
+import {registerBackMode} from '../../shared/overlayStack'
 import {useStageState, type StageRestore} from '../../shared/stageRestore'
+import {ListActivity, StageVisible} from '../../shared/useListMotion'
 
 import type {Track} from '../../domain/track'
 
@@ -28,6 +31,23 @@ export function useMultipartSelection(videos: Track[], knownParts?: PartsByVideo
   const parents = videos.filter(video => choices.has(video.id))
   const allSelected = videos.length > 0 && videos.every(video => choices.get(video.id) === null)
   const selected = parents.flatMap(video => choices.get(video.id) ?? knownParts?.get(video.source.bvid) ?? [video])
+  const exit = () => {
+    setSelecting(false)
+    setChoices(new Map())
+  }
+  const stageVisible = useContext(StageVisible)
+  const listActive = useContext(ListActivity)
+  const visibleRef = useRef(stageVisible && listActive)
+  visibleRef.current = stageVisible && listActive
+  const exitRef = useRef(exit)
+  exitRef.current = exit
+  useEffect(() => {
+    if (!selecting) return
+    return registerBackMode(
+      () => visibleRef.current,
+      () => exitRef.current()
+    )
+  }, [selecting])
   return {
     selecting,
     selected,
@@ -70,10 +90,7 @@ export function useMultipartSelection(videos: Track[], knownParts?: PartsByVideo
       })
     },
     enter: () => setSelecting(true),
-    exit: () => {
-      setSelecting(false)
-      setChoices(new Map())
-    }
+    exit
   }
 }
 

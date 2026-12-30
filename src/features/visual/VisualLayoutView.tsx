@@ -33,6 +33,7 @@ import {VISUAL_BUTTON_BINDING_WILDCARD_REF, buttonActionHostControlId, makeRegio
 import {hasVisualLayoutAdjustmentLayers, visualAdjustmentScopeChain, type VisualAdjustmentContext} from './layoutAdjustments'
 import {resolveVisualDeviceContext} from './device'
 import {VisualButtonBoundAction, VisualButtonEmptySlot, VisualButtonPreviewSlot} from './buttonControlRender'
+import {hasExplicitVisualLayoutTokens, visualSlotForNodeId, visualSurfaceContractAttributes} from './slotContract'
 
 // Compatibility re-export for existing R33 imports; layout.ts and visual/index.ts remain the primary entry points.
 // eslint-disable-next-line react-refresh/only-export-components
@@ -839,7 +840,7 @@ function renderButtonExtensionSlot(pos: ResolvedButtonPosition, nodeKey: string,
   const extResult = renderBoundPositionContent(pos, context, extKey, {region: nodeId})
   if (extResult.empty) return null
   return (
-    <div key={extKey} className={classNames('visual-layout-node', 'visual-layout-region', 'visual-button-extension-region', pos.effectiveAction === null && 'visual-button-extension-empty')} data-region={pos.id} data-button-extension="true" data-mount-key={extKey}>
+    <div key={extKey} className={classNames('visual-layout-node', 'visual-layout-region', 'visual-button-extension-region', pos.effectiveAction === null && 'visual-button-extension-empty')} data-region={pos.id} data-visual-slot="button.extension" data-button-extension="true" data-mount-key={extKey}>
       {extResult.content}
     </div>
   )
@@ -872,6 +873,7 @@ function renderRegionElement(node: VisualLayoutNode, nodeKey: string, result: Re
       data-region={node.id}
       data-accept={accept}
       data-layout-id={node.id}
+      data-visual-slot={visualSlotForNodeId(node.id)}
       data-mount-key={nodeKey}
       style={nodeStyle(node)}
       {...attributes}
@@ -904,7 +906,7 @@ function wrapBuiltinActionsContent(content: ReactNode, beforeNodes: readonly Rea
       {leading.map((item, index) => (
         <Fragment key={index}>{item}</Fragment>
       ))}
-      <div className="visual-button-actions-group">
+      <div className="visual-button-actions-group" data-visual-slot="topbar.actions-group">
         {beforeNodes}
         {trailing}
         {afterNodes}
@@ -1040,7 +1042,7 @@ function renderComponent(node: VisualLayoutNode, nodeKey: string, context: Rende
   const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
   const resetKey = `${context.layoutRef}:${nodeKey}:${context.snapshot.revision}`
   return (
-    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip', extraClass)} data-ref={node.ref} data-layout-id={node.id} data-mount-key={nodeKey} style={nodeStyle(node)} {...attributes}>
+    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip', extraClass)} data-ref={node.ref} data-layout-id={node.id} data-visual-slot={visualSlotForNodeId(node.id)} data-mount-key={nodeKey} style={nodeStyle(node)} {...attributes}>
       <LayoutRegionBoundary resetKey={resetKey}>{result.content}</LayoutRegionBoundary>
     </div>
   )
@@ -1053,7 +1055,7 @@ function layoutTreePolicies(context: RenderContext): LayoutTreePolicies {
       const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
       const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
       return (
-        <div key={key} ref={hostRef} className={classNames(className, extraClass)} data-anchor={node.anchor} data-layout-id={node.id} style={style} {...attributes}>
+        <div key={key} ref={hostRef} className={classNames(className, extraClass)} data-anchor={node.anchor} data-layout-id={node.id} data-visual-slot={visualSlotForNodeId(node.id)} style={style} {...attributes}>
           <NavigationInput id={node.id}>{children}</NavigationInput>
         </div>
       )
@@ -1188,7 +1190,7 @@ function VisualRecoveryControls({surface, callbacks, onRestore, showPlay, showBa
   const active = recoveryActiveStatus(status)
   const back = callbacks?.onBack ?? callbacks?.onExpand
   return (
-    <div className="visual-layout-recovery visual-layout-safety-controls" role="group" aria-label="播放恢复控制" data-recovery-surface={surface}>
+    <div className="visual-layout-recovery visual-layout-safety-controls" data-visual-slot="recovery.controls" role="group" aria-label="播放恢复控制" data-recovery-surface={surface}>
       {showPlay && (
         <button type="button" className="ui-btn ui-btn-ghost visual-host-control visual-host-play visual-layout-recovery-play" data-focus="visual:recovery-play" data-primary-focus aria-label={active ? '暂停' : '播放'} title={active ? '暂停' : '播放'} disabled={!current} onClick={() => playback.actions.toggle()}>
           {active ? '暂停' : '播放'}
@@ -1393,7 +1395,8 @@ function VisualLayoutViewBody({
       return undefined
     }
   }, [override, activeLayoutRef, activeLayout.surface, selected, activeAppearance, layoutTarget, preserveRegionOptions])
-  const tokens = useMemo(() => visualLayoutTokens(effectiveParams, activeLayout.presentation), [effectiveParams, activeLayout.presentation])
+  const hasExplicitTokens = useMemo(() => hasExplicitVisualLayoutTokens(effectiveParams), [effectiveParams])
+  const tokens = useMemo(() => (activeLayout.presentation || hasExplicitTokens ? visualLayoutTokens(effectiveParams, activeLayout.presentation) : {}), [effectiveParams, hasExplicitTokens, activeLayout.presentation])
   const explicitPalette = useMemo(() => visualLayoutExplicitPalette(effectiveParams), [effectiveParams])
   const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
   const snapshotProvided = snapshot !== undefined
@@ -1622,6 +1625,10 @@ function VisualLayoutViewBody({
   for (const check of layoutChecks) {
     if (check.capability && !check.declaredAvailable && check.declaredReason && ['no_track', 'no_duration', 'not_applicable', 'missing_callback'].includes(check.declaredReason)) stateUnavailableCapabilities.add(check.capability)
   }
+  // When a host intentionally withholds the favorite callback (for example
+  // local tracks that cannot be favorited on Bilibili), never materialize a
+  // disabled safety-rail favorite button even if the host slot is also null.
+  if (!localPreview && !mergedCallbacks.onFavorite) stateUnavailableCapabilities.add('favorite')
   const rawSafetyStatus = safetyStatus(layoutCapabilitySet, requiredCapabilities)
   const missingSafetyControls = rawSafetyStatus.missingControls.filter(item => !stateUnavailableCapabilities.has(item.capability))
   const missingSafetySeek = rawSafetyStatus.missingSeek && !stateUnavailableCapabilities.has('seek')
@@ -1633,7 +1640,7 @@ function VisualLayoutViewBody({
   const surfaceInert = activeAuditState?.surfaceInert === true
   const showSafetyControls = !inactive && !surfaceInert && (missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume)
   const safetyContent = showSafetyControls ? (
-    <div className="visual-layout-safety-controls" role="toolbar" aria-label="安全播放控制">
+    <div className="visual-layout-safety-controls" data-visual-slot="safety.controls" role="toolbar" aria-label="安全播放控制">
       {missingSafetyControls.map(item => (
         <Fragment key={item.capability}>{controlResult(item.control, context, 'safety', `safety:${item.capability}`, {region: 'safety'}).content}</Fragment>
       ))}
@@ -1694,9 +1701,11 @@ function VisualLayoutViewBody({
       const runtime = runtimeRef.current
       if (runtime.fatal) return
       const surface = surfaceRef.current
-      // A moving player can be entirely outside the viewport. Keep declared
-      // fallbacks until the mount observer sees the host clear its motion flag.
+      // A moving player or swiping dock track can be clipped or transiently at
+      // opacity 0. Keep declared fallbacks until the mount observer sees the
+      // host clear its motion flag or return to dock-swipe-idle.
       if (surface?.closest('.mobile-player-surface[data-player-moving]')) return
+      if (surface?.querySelector('.dock-swipe-dragging, .dock-swipe-enter-left, .dock-swipe-enter-right')) return
       const surfaceInert = layoutSurfaceInert(surface)
       const next = evaluateAuditCycle(auditCycleRef.current, runtime, surface, source)
       if (!next) return
@@ -1762,6 +1771,20 @@ function VisualLayoutViewBody({
     '--layout-safe-left': `${safeArea.left}px`
   } as CSSProperties
   const dynamicDock = buttonEditing || buttonBindings?.positions.some(pos => pos.swapped && pos.instancePath.split('/').includes('player.dock_controls'))
+  const isBuiltinOrigin = activeLayoutEntry?.kind === 'builtin' || activeOrigin === 'builtin-fallback' || activeLayoutRef.startsWith('builtin/')
+  const surfaceContract = visualSurfaceContractAttributes({
+    surface: activeLayout.surface,
+    isBuiltin: isBuiltinOrigin,
+    surfaceActive,
+    hasLayoutOverride,
+    hasUserAdjustments,
+    hasButtonBindingOverrides,
+    hasPresentation: Boolean(activeLayout.presentation),
+    hasStyleOverrides: styleOverrides.length > 0,
+    hasExplicitTokens,
+    ...(explicitPalette ? {explicitPalette} : {}),
+    dynamicDock: Boolean(dynamicDock)
+  })
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
   if (fatal || !root) {
     if (inactive) return null
@@ -1776,6 +1799,7 @@ function VisualLayoutViewBody({
       data-layout-preview={localPreview || undefined}
       data-layout-recovery={activeRecovery || undefined}
       data-layout-palette={surfaceActive ? explicitPalette : undefined}
+      {...surfaceContract}
       style={surfaceStyle}
     >
       {layoutAuthorized && !inactive && (activeLayout.presentation || styleOverrides.length > 0) ? (
@@ -1792,11 +1816,11 @@ function VisualLayoutViewBody({
         content
       )}
       {!inactive && !(standalonePluginPage && !showSafetyControls) && (
-        <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
+        <div className="visual-layout-safety" data-visual-slot="safety.rail" role="group" aria-label="播放页安全控条">
           {safetyContent}
           {activeRecovery && !localPreview && <VisualRecoveryControls surface={surface} callbacks={mergedCallbacks} onRestore={restoreBuiltin} showPlay={false} showBack={false} showRestore />}
           {(onCustomize || onReset) && !activeRecovery && (
-            <div className="visual-layout-safety-actions">
+            <div className="visual-layout-safety-actions" data-visual-slot="safety.actions">
               {onCustomize && (
                 <button type="button" className="ui-btn ui-btn-ghost visual-layout-customize" data-focus="visual:customize" aria-label="自定义播放搭配" title="自定义播放搭配" onClick={onCustomize}>
                   <SlidersHorizontal size={16} aria-hidden="true" />

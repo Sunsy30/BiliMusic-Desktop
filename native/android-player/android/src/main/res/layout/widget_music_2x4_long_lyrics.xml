@@ -97,7 +97,8 @@
         <LinearLayout
             android:id="@+id/widget_lyric_row"
             android:layout_width="match_parent"
-            android:layout_height="@dimen/widget_lyric_area_height"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/widget_lyric_area_height"
             android:layout_marginTop="@dimen/widget_long_lyric_margin_top"
             android:layout_marginBottom="@dimen/widget_long_lyric_margin_bottom"
             android:gravity="start|center_vertical"

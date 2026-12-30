@@ -260,10 +260,17 @@ ${arms}
 
 export function renderLabels(entries) {
   const labels = entries.map(entry => `  ${quote(entry.name)}: ${quote(entry.label.zh)}`).join(',\n')
+  const risks = entries.map(entry => `  ${quote(entry.name)}: ${quote(entry.risk)}`).join(',\n')
   return `${HEADER}
+
+export type PluginPermissionRisk = 'low' | 'medium' | 'high'
 
 export const permissionLabels: Record<string, string> = {
 ${labels}
+}
+
+export const permissionRisks: Record<string, PluginPermissionRisk> = {
+${risks}
 }
 `
 }

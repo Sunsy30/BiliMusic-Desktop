@@ -12,7 +12,7 @@ use super::{
 };
 use crate::interface::error::CommandError;
 use rusqlite::Connection;
-use std::{future::Future, sync::MutexGuard, sync::atomic::Ordering, time::Duration};
+use std::{future::Future, sync::atomic::Ordering, time::Duration};
 use tauri::{AppHandle, Manager};
 
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -54,7 +54,7 @@ impl SubtitleRequest {
     pub fn connection<'a>(
         &self,
         database: &'a Database,
-    ) -> Result<MutexGuard<'a, Connection>, CommandError> {
+    ) -> Result<crate::infrastructure::database::WriterGuard<'a>, CommandError> {
         let c = database.0.lock().map_err(CommandError::database)?;
         if account_session(&c).map_err(CommandError::database)? != self.session {
             return Err(expired());
@@ -307,7 +307,7 @@ pub(crate) fn prune_in_background(app: &AppHandle) {
 mod tests {
     use super::*;
     use crate::infrastructure::{migrations, playback_cache::Variant};
-    use std::{path::PathBuf, sync::Mutex};
+    use std::path::PathBuf;
 
     const BVID: &str = "BV1test12345";
     const TRACK: &str = "bilibili:BV1test12345:42";
@@ -319,7 +319,7 @@ mod tests {
             "INSERT INTO source_items(id,provider,bvid,cid) VALUES('s','bilibili','BV1test12345',42);
              INSERT INTO tracks(id,source_item_id,title) VALUES('bilibili:BV1test12345:42','s','离线样本');",
         ).unwrap();
-        Database(Mutex::new(c), PathBuf::new())
+        Database::from_connection(c, PathBuf::new())
     }
 
     fn choice(tag: &str) -> SubtitleChoice {

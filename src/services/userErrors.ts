@@ -218,6 +218,7 @@ function resolveSelfService(structured: StructuredCommandError, context: UserErr
   }
 
   if (code === 'bili_verification_required' || code === 'verification_required') {
+    const actions: UserErrorActionKind[] = context?.domain === 'import' ? ['open_bili_verification', 'retry', 'skip_item'] : ['open_bili_verification', 'retry']
     return finalizeResolved(
       {
         tier: 'self_service',
@@ -226,13 +227,14 @@ function resolveSelfService(structured: StructuredCommandError, context: UserErr
         message: 'B 站触发了安全验证，完成网页验证后即可继续当前操作。',
         retryable: true,
         ...meta,
-        actions: ['open_bili_verification', 'retry']
+        actions
       },
       context,
       now
     )
   }
   if (code === 'bili_auth_required' || code === 'auth_required' || code === 'feedback_login_required') {
+    const actions: UserErrorActionKind[] = context?.domain === 'import' ? ['login_bilibili', 'retry', 'skip_item'] : ['login_bilibili', 'retry']
     return finalizeResolved(
       {
         tier: 'self_service',
@@ -241,7 +243,7 @@ function resolveSelfService(structured: StructuredCommandError, context: UserErr
         message: '当前账号未登录或登录状态已过期，重新登录后可继续。',
         retryable: true,
         ...meta,
-        actions: ['login_bilibili', 'retry']
+        actions
       },
       context,
       now
@@ -323,6 +325,7 @@ function resolveGuided(structured: StructuredCommandError, raw: unknown, context
 
   if (code === 'bili_rate_limited' || code === 'rate_limited' || code === 'netease_rate_limited' || code === 'feedback_rate_limited' || /\b(?:412|429)\b|-352|-412|-509|-799/.test(message)) {
     const resumeText = structured.retryAt && structured.retryAt > now ? `预计 ${formatRetryTime(structured.retryAt, now)} 后可恢复。` : '请等待片刻后再试。'
+    const actions: UserErrorActionKind[] = context?.domain === 'import' ? ['retry', 'skip_item'] : ['retry']
     return finalizeResolved(
       {
         tier: 'guided',
@@ -332,7 +335,7 @@ function resolveGuided(structured: StructuredCommandError, raw: unknown, context
         guidance: '已保存的进度不会丢失，可先收起窗口或等待冷却后重试。',
         retryable: true,
         ...meta,
-        actions: ['retry']
+        actions
       },
       context,
       now
@@ -355,6 +358,7 @@ function resolveGuided(structured: StructuredCommandError, raw: unknown, context
     )
   }
   if (code === 'network_unavailable' || code === 'source_timeout' || code === 'feedback_network' || code === 'update_offline' || /timed?\s*out|timeout|超时/i.test(message) || isConnectionError(raw)) {
+    const actions: UserErrorActionKind[] = context?.domain === 'import' ? ['retry', 'skip_item'] : ['retry']
     return finalizeResolved(
       {
         tier: 'guided',
@@ -363,13 +367,14 @@ function resolveGuided(structured: StructuredCommandError, raw: unknown, context
         message: '无法连接到服务器，请检查当前网络连接、防火墙或系统代理/VPN 设置。',
         retryable: true,
         ...meta,
-        actions: ['retry']
+        actions
       },
       context,
       now
     )
   }
   if (code === 'upstream_unavailable' || code === 'netease_unavailable' || code === 'feedback_unavailable' || /\b(?:502|503|504)\b/.test(message)) {
+    const actions: UserErrorActionKind[] = context?.domain === 'import' ? ['retry', 'skip_item'] : ['retry']
     return finalizeResolved(
       {
         tier: 'guided',
@@ -378,7 +383,7 @@ function resolveGuided(structured: StructuredCommandError, raw: unknown, context
         message: '上游服务暂时繁忙或维护中，本机数据未受影响，建议等待片刻后再试。',
         retryable: true,
         ...meta,
-        actions: ['retry']
+        actions
       },
       context,
       now

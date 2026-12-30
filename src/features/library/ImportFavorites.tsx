@@ -13,7 +13,7 @@ import {inDesktopShell} from '../../services/desktopApi'
 import {isMobile} from '../../services/platform'
 import type {Playlist} from '../../domain/library'
 import {isSpotifyPlaylistLink, parseSongList, playlistLinkPlatform, type ImportPlaylist} from '../../services/playlistImportModel'
-import {applyImportedReplacementSnapshot, bootPlaylistImport, clearPlaylistImport, newPlaylistImport, pausePlaylistImport, runPlaylistImport, usePlaylistImport} from '../../services/playlistImport'
+import {applyImportedReplacementSnapshot, bootPlaylistImport, clearPlaylistImport, pausePlaylistImport, runPlaylistImport, skipCurrentPlaylistImport, startNewPlaylistImport, usePlaylistImport, type ImportJob} from '../../services/playlistImport'
 import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {Artwork} from '../../shared/Artwork'
 import {Select} from '../../shared/Select'
@@ -34,7 +34,16 @@ const sources: {id: Source; title: string; description: string; Icon: LucideIcon
   ...(inDesktopShell && !isMobile ? [{id: 'local' as const, title: '本地音乐文件夹', description: '读取歌曲信息，匹配 B 站音源', Icon: FolderOpen}] : [])
 ]
 
-function pausedJobError(job: {biliPause?: {reason: string; retryAt?: number}; message: string}) {
+const importRowStatusLabel: Record<'pending' | 'matched' | 'missing' | 'failed' | 'saved', string> = {
+  saved: '已导入',
+  matched: '已匹配',
+  failed: '匹配异常',
+  missing: '未匹配',
+  pending: '等待'
+}
+
+function pausedJobError(job: Pick<ImportJob, 'error' | 'biliPause' | 'message'>) {
+  if (job.error) return job.error
   if (job.biliPause?.reason === 'verificationRequired') return {code: 'bili_verification_required', message: job.message}
   if (job.biliPause?.reason === 'authRequired') return {code: 'bili_auth_required', message: job.message}
   if (job.biliPause?.reason === 'rateLimited') return {code: 'bili_rate_limited', retryAt: job.biliPause.retryAt, message: job.message}
@@ -225,14 +234,15 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLogin, o
       if (!playlist.songs.length) throw new Error('这份歌单没有可导入的歌曲')
       await bootPlaylistImport()
       if (cancelled.current || epoch !== accountEpoch()) return
-      newPlaylistImport(playlist, name || playlist.name)
+      await startNewPlaylistImport(playlist, name || playlist.name)
+      if (cancelled.current || epoch !== accountEpoch()) return
       setFilePlaylists([])
       setFileIndex(-1)
       setLocalPlaylist(undefined)
       setInput('')
       setPage('progress')
       if (playlist.unavailableCount) setNotice(playlist.source === 'spotify' ? `已跳过 ${playlist.unavailableCount} 个无法导入的条目` : `${playlist.unavailableCount} 首来源歌曲暂不可读取，已继续处理其他歌曲`)
-      void runPlaylistImport().then(() => refresh())
+      void refresh()
     } catch (cause) {
       if (!cancelled.current) setError(cause)
     } finally {
@@ -252,12 +262,16 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLogin, o
         .filter(Boolean)
     ).size,
     missing = job?.rows.filter(row => row.status === 'missing').length || 0,
+    failed = job?.rows.filter(row => row.status === 'failed').length || 0,
+    unmatched = missing + failed,
+    hasPending = Boolean(job?.rows.some(row => row.status === 'pending')),
+    firstFailedError = job?.rows.find(row => row.status === 'failed' && row.error)?.error,
     processed = job?.rows.filter(row => row.status !== 'pending').length || 0
   const query = resultQuery.trim().toLocaleLowerCase()
   const results = []
   if (job)
     for (const [index, row] of job.rows.entries()) {
-      if (filter === 'missing' && row.status !== 'missing') continue
+      if (filter === 'missing' && row.status !== 'missing' && row.status !== 'failed') continue
       if (query && !`${row.song.title} ${row.song.artists.join(' ')}`.toLocaleLowerCase().includes(query)) continue
       results.push({row, index})
       if (results.length > visible) break
@@ -480,15 +494,25 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLogin, o
                         </span>
                         <div>
                           <h3>{job.name}</h3>
-                          <p>{`共 ${job.rows.length} 首 · 已保存 ${saved} 首${missing ? ' · 未匹配 ' + missing + ' 首' : ''}`}</p>
+                          <p>{`共 ${job.rows.length} 首 · 已保存 ${saved} 首${missing ? ' · 未匹配 ' + missing + ' 首' : ''}${failed ? ' · 异常 ' + failed + ' 首' : ''}`}</p>
                         </div>
                         {running ? <LoaderCircle size={20} className="spin" /> : job.state === 'done' ? <Check size={22} /> : <Pause size={20} />}
                       </div>
                       <progress max={job.rows.length} value={processed} />
                       <p role="status">{job.message}</p>
-                      {job.state === 'paused' && (job.biliPause || (job.message && job.message !== '已暂停导入')) && (
-                        <ActionableErrorBanner compact error={pausedJobError(job)} context={{feature: '歌单导入匹配', domain: 'import'}} onLogin={onLogin} onRetry={() => void runPlaylistImport().then(() => refresh())} retryLabel="继续导入" />
+                      {job.state === 'paused' && (job.error || job.biliPause || (job.message && job.message !== '已暂停导入' && job.message !== '已暂停，进度已保留' && job.message !== '上次进度已保留，可以继续导入')) && (
+                        <ActionableErrorBanner
+                          compact
+                          error={pausedJobError(job)}
+                          context={{feature: '歌单导入匹配', domain: 'import'}}
+                          onLogin={onLogin}
+                          onSkip={hasPending ? () => void skipCurrentPlaylistImport().then(() => refresh()) : undefined}
+                          skipLabel="跳过此首继续"
+                          onRetry={() => void runPlaylistImport().then(() => refresh())}
+                          retryLabel="继续导入"
+                        />
                       )}
+                      {job.state === 'done' && firstFailedError && <ActionableErrorBanner compact error={firstFailedError} context={{feature: '歌单导入单曲匹配', domain: 'import'}} onRetry={() => void runPlaylistImport(true).then(() => refresh())} retryLabel="重试异常歌曲" />}
                       {job.state !== 'done' && <small>收起后可继续导入；结束导入会保留已经保存的歌曲。</small>}
                     </div>
                     <div className="import-result-tools">
@@ -510,7 +534,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLogin, o
                               setVisible(40)
                             }}
                           >
-                            未匹配{missing ? ` ${missing}` : ''}
+                            未匹配{unmatched ? ` ${unmatched}` : ''}
                           </button>
                         </div>
                       }
@@ -555,10 +579,12 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLogin, o
                                 {row.song.durationSeconds ? ` · ${formatDuration(row.song.durationSeconds)}` : ''}
                               </small>
                             </div>
-                            {<span className={`import-result-status status-${row.status}`}>{row.status === 'saved' ? '已导入' : row.status === 'matched' ? '已匹配' : row.status === 'missing' ? '未匹配' : '等待'}</span>}
+                            <span className={`import-result-status status-${row.status}`} title={row.message}>
+                              {importRowStatusLabel[row.status]}
+                            </span>
                             <button className="import-edit-choice" disabled={running || !row.entry || !job.session} onClick={() => setReplacement(row.entry)}>
                               <Search size={13} />
-                              <span>{row.status === 'missing' ? '查找' : '更换'}</span>
+                              <span>{row.status === 'missing' || row.status === 'failed' ? '查找' : '更换'}</span>
                             </button>
                           </div>
                         </div>
@@ -606,7 +632,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLogin, o
                           继续导入
                         </button>
                       )}
-                      {job.state === 'done' && missing > 0 && (
+                      {job.state === 'done' && unmatched > 0 && (
                         <button className="import-secondary" onClick={() => void runPlaylistImport(true).then(() => refresh())}>
                           <RefreshCw size={15} />
                           重试未匹配

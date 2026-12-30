@@ -1147,11 +1147,23 @@ mod tests {
         assert_eq!(retried.file_name().unwrap().to_string_lossy(), name(1));
         assert_eq!(std::fs::read(&orphan).unwrap(), b"complete-bytes");
         assert_eq!(std::fs::read(&retried).unwrap(), b"retry-bytes");
+        // L-06: once the retry succeeds in the same directory, the superseded
+        // failed row and its download_options are cleaned up automatically.
         assert_eq!(
             DownloadRepository::status(&connection, "first")
                 .unwrap()
                 .as_deref(),
-            Some("failed")
+            None
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM download_options WHERE download_id='first'",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
         );
         assert_eq!(
             DownloadRepository::status(&connection, "second")
@@ -1261,11 +1273,23 @@ mod tests {
         drop(attempt);
         assert_eq!(target.file_name().unwrap().to_string_lossy(), name(0));
         assert_eq!(std::fs::read(&target).unwrap(), b"recovered-bytes");
+        // L-06: successful retry in the same output directory clears the
+        // historical failed record and its download_options.
         assert_eq!(
             DownloadRepository::status(&connection, "first")
                 .unwrap()
                 .as_deref(),
-            Some("failed")
+            None
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM download_options WHERE download_id='first'",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
         );
         assert_eq!(
             DownloadRepository::status(&connection, "retry")
@@ -1434,13 +1458,13 @@ mod tests {
     #[tokio::test]
     async fn control_download_signals_the_active_job_and_reports_the_paused_state() {
         use super::super::{Database, control_download};
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
 
         let dir = temp_dir("control");
         let connection = database();
         let session = account_session(&connection).unwrap();
         start_download(&connection, "job", &dir);
-        let database = Arc::new(Database(Mutex::new(connection), dir.clone()));
+        let database = Arc::new(Database::from_connection(connection, dir.clone()));
         let active = Arc::new(ActiveDownloads::default());
         let (mut job, _sender) = active_job(&active, &session, "job");
         let paused = async {

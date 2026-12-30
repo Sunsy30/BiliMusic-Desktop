@@ -2,6 +2,7 @@ import {popupOrigin} from '../../shared/popupOrigin'
 import {PanelTransition} from '../../shared/PanelTransition'
 import {HistoryDeleteDialog} from './HistoryDeleteDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
+import {isTopOverlay} from '../../shared/overlayStack'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
 import {offlineUnavailable, useOfflinePlayback} from '../player/offlinePlayback'
 import {trackHidden, visibilityChange} from '../../domain/contentVisibility'
@@ -84,6 +85,22 @@ function actionIcon(action: TrackAction): ReactNode {
   }
 }
 
+function nextMenuIndex(currentIndex: number, length: number, step: number) {
+  if (currentIndex < 0) return step < 0 ? length - 1 : 0
+  return (currentIndex + step + length) % length
+}
+
+function focusRelativeMenuButton(panel: HTMLElement | null, step: number) {
+  if (!panel) return
+  const buttons = [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+  if (!buttons.length) {
+    panel.focus({preventScroll: true})
+    return
+  }
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  buttons[nextMenuIndex(index, buttons.length, step)]?.focus({preventScroll: true})
+}
+
 export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly onOpenUploader?: (item: Collection) => void; readonly onOpenDownloads?: () => void} = {}) {
   const offlineState = useOfflinePlayback()
   const {menu, adding} = useTrackActions()
@@ -139,6 +156,19 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
     }
   })
   useOverlayDismiss(menuLayer, Boolean(menu), closeMenu, true)
+  useEffect(() => {
+    if (!menu) return
+    const trapTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.defaultPrevented || !menuLayer.current || !isTopOverlay(menuLayer.current)) return
+      const panel = element.current
+      if (!panel) return
+      event.preventDefault()
+      event.stopPropagation()
+      focusRelativeMenuButton(panel, event.shiftKey ? -1 : 1)
+    }
+    window.addEventListener('keydown', trapTab, true)
+    return () => window.removeEventListener('keydown', trapTab, true)
+  }, [menu])
   useLayoutEffect(() => {
     const panel = element.current
     if (!panel || !menu) return
@@ -271,14 +301,14 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
         const epoch = accountEpoch()
         closeMenu()
         if (epoch !== accountEpoch()) return
-        chooseDownload([track], undefined, record.status === 'failed' ? {[record.trackId]: record.targetPath.replace(/[\\/][^\\/]+$/, '')} : undefined)
+        chooseDownload([track], undefined, record.status === 'failed' ? {[record.trackId]: record.options?.directory || record.targetPath.replace(/[\\/][^\\/]+$/, '')} : undefined)
       },
       cancelDownload: records => {
         const epoch = accountEpoch()
         const target = records[0]
         if (!target) return
         const latestBatch = useDownloadBatch.getState()
-        if (latestBatch.queued.some(item => item.id === target.id)) removeQueuedTrack(target.id)
+        if (latestBatch.queued.some(item => item.id === target.id)) void removeQueuedTrack(target.id, client)
         else void cancelDownload(target, client).catch(cause => (epoch === accountEpoch() ? setError(commandErrorMessage(cause)) : undefined))
         closeMenu()
       },
@@ -476,6 +506,43 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
                 event.stopPropagation()
                 closeMenu()
               }}
+              onContextMenu={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                const layer = menuLayer.current
+                const {clientX, clientY, screenX, screenY} = event
+                let underlying: Element | null = null
+                if (layer && typeof document.elementsFromPoint === 'function') {
+                  underlying = document.elementsFromPoint(clientX, clientY).find(node => !layer.contains(node)) ?? null
+                } else if (layer && typeof document.elementFromPoint === 'function') {
+                  const scrim = event.currentTarget
+                  const prevLayerPointerEvents = layer.style.pointerEvents
+                  const prevScrimPointerEvents = scrim.style.pointerEvents
+                  layer.style.pointerEvents = 'none'
+                  scrim.style.pointerEvents = 'none'
+                  try {
+                    underlying = document.elementFromPoint(clientX, clientY)
+                  } finally {
+                    layer.style.pointerEvents = prevLayerPointerEvents
+                    scrim.style.pointerEvents = prevScrimPointerEvents
+                  }
+                }
+                closeMenu()
+                if (underlying && (!layer || !layer.contains(underlying))) {
+                  underlying.dispatchEvent(
+                    new MouseEvent('contextmenu', {
+                      bubbles: true,
+                      cancelable: true,
+                      clientX,
+                      clientY,
+                      screenX,
+                      screenY,
+                      button: 2,
+                      buttons: 2
+                    })
+                  )
+                }
+              }}
             />
             <div
               ref={element}
@@ -485,13 +552,29 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
               tabIndex={-1}
               onContextMenu={event => event.preventDefault()}
               onKeyDown={event => {
+                if (event.defaultPrevented) return
+                if (event.key === 'Tab') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  focusRelativeMenuButton(element.current, event.shiftKey ? -1 : 1)
+                  return
+                }
+                const buttons = [...(element.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
+                if (event.key === 'Home') {
+                  event.preventDefault()
+                  buttons[0]?.focus({preventScroll: true})
+                  return
+                }
+                if (event.key === 'End') {
+                  event.preventDefault()
+                  buttons.at(-1)?.focus({preventScroll: true})
+                  return
+                }
                 if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {
                   return
                 }
                 event.preventDefault()
-                const buttons = [...element.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
-                const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-                buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus()
+                focusRelativeMenuButton(element.current, event.key === 'ArrowDown' ? 1 : -1)
               }}
             >
               <small>{menu.track.title}</small>

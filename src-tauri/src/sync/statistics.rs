@@ -993,7 +993,9 @@ pub async fn listening_sync_configure(
     }
     let _guard = state.statistics_gate.lock().await;
     let _account = state.account_gate.lock().await;
-    pause_account_sync(&database, &uid, !enabled)
+    let result = pause_account_sync(&database, &uid, !enabled);
+    state.reset_caches();
+    result
 }
 
 async fn account_credentials(
@@ -1453,7 +1455,7 @@ mod tests {
     fn device(uid: &str) -> Database {
         let (c, dir) = setup();
         std::fs::write(dir.join("active-profile"), uid).unwrap();
-        let db = Database(Mutex::new(c), dir);
+        let db = Database::from_connection(c, dir);
         // A connected account before the library's first merge, with the old flag still false.
         let cfg = super::super::Config {
             uid: uid.into(),

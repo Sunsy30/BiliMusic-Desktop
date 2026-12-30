@@ -64,7 +64,6 @@ mod tests {
     use crate::interface::batch_matching::{self, MatchGuard, MatchSnapshot};
     use rusqlite::Connection;
     use std::path::PathBuf;
-    use std::sync::Mutex;
 
     const TRACK: &str = "bilibili:BV1GJ411x7h7:1";
 
@@ -81,7 +80,7 @@ mod tests {
             [TRACK],
         )
         .unwrap();
-        Database(Mutex::new(c), PathBuf::from("."))
+        Database::from_connection(c, PathBuf::from("."))
     }
 
     fn metadata(title: &str) -> MetadataPatch {
@@ -396,7 +395,7 @@ mod tests {
             let c = db.0.lock().unwrap();
             version(&c)
         };
-        assert_eq!(before, (22, 22));
+        assert_eq!(before, (23, 23));
         run_scoped_write_tx(&db, &session, |tx| {
             LibraryRepository::update_metadata(tx, TRACK, &metadata("我的名称"))
                 .map_err(CommandError::database)

@@ -208,37 +208,57 @@ export function startFloatingLyrics() {
       timer = undefined
     }
   }
+  const shouldEnrichLines = (saved: StoredLyrics | null, loadedLines: LyricLine[]) => {
+    if (!saved || !loadedLines.length) return false
+    if (!loadedLines.some(line => line.words?.length)) return true
+    const wantsReading = isAndroid || !isMobile
+    const missingRomanization = !loadedLines.some(line => line.romanization?.trim())
+    const prefersReading = useFloatingPreferences.getState().language === 'romanization' || !loadedLines.some(line => line.translation)
+    return wantsReading && missingRomanization && prefersReading
+  }
+  const isLoadCurrent = (request: number, key: string) => request === revision && key === currentKey()
+  const finishQuery = (request: number, key: string, published: boolean) => {
+    if (!isLoadCurrent(request, key) || !querying) return
+    querying = false
+    if (desktopOutput) timelineRevision++
+    if (!published) void publish()
+  }
   const load = async () => {
     if (disposed) return
     const key = currentKey(),
       request = ++revision
-    querying = true
     trackKey = key
     sessionKey = currentSession()
     stored = null
     lines = []
-    void publish()
     const id = getPlayerReadonlyState().current?.id
-    if (!id) return
+    if (!id) {
+      querying = false
+      void publish()
+      return
+    }
+    querying = true
+    void publish()
+    let published = false
     try {
       const saved = await getStoredLyrics(id)
-      if (request !== revision || key !== currentKey()) return
+      if (!isLoadCurrent(request, key)) return
       querying = false
       if (desktopOutput) timelineRevision++
       stored = saved
       lines = saved && parseLrc(saved.rawText).length ? storedLyricLines(saved) : []
+      published = true
       void publish()
-      const needsReading = (isAndroid || !isMobile) && !lines.some(line => line.romanization?.trim()) && (useFloatingPreferences.getState().language === 'romanization' || !lines.some(line => line.translation))
-      if (saved && lines.length && (!lines.some(line => line.words?.length) || needsReading)) {
-        const enriched = await enrichStoredLyricLines(saved)
-        if (request !== revision || key !== currentKey()) return
-        if (enriched) {
-          lines = enriched
-          void publish()
-        }
+      if (!shouldEnrichLines(saved, lines)) return
+      const enriched = await enrichStoredLyricLines(saved!)
+      if (isLoadCurrent(request, key) && enriched) {
+        lines = enriched
+        void publish()
       }
     } catch {
       /* A lyric lookup must never interrupt music. */
+    } finally {
+      finishQuery(request, key, published)
     }
   }
   const updated = (event: Event) => {
@@ -359,6 +379,7 @@ export function startFloatingLyrics() {
   })
   onWindow('bilimusic-account-changing', () => {
     ++revision
+    querying = false
     stored = null
     lines = []
     lastNative = ''

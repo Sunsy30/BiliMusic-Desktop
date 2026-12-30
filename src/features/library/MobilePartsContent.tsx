@@ -4,6 +4,7 @@ import type {Track} from '../../domain/track'
 import {toTrack} from '../../services/collectionTrack'
 import type {BiliVideoParts} from '../../domain/bilibili'
 import {Artwork} from '../../shared/Artwork'
+import {useListSearchInput} from '../../shared/listSearchController'
 import {CollectionDialog} from '../../shared/CollectionDialog'
 import {MobilePage} from '../../shared/MobilePage'
 import {PublishedDate} from '../../shared/PublishedDate'
@@ -31,6 +32,7 @@ export function MobilePartsContent({
   readonly onOpenSeason?: () => void
 }) {
   const [query, setQuery] = useState('')
+  const searchInputProps = useListSearchInput({value: query, onChange: setQuery})
   const [descriptionOpen, setDescriptionOpen] = useState(false)
   const tracks = useMemo(() => detail.parts.map(part => toTrack(detail, part)), [detail])
   const needle = query.trim().toLocaleLowerCase()
@@ -75,7 +77,7 @@ export function MobilePartsContent({
           tracks.length > 0 && (
             <label className="mobile-page-search">
               <Search size={18} />
-              <input type="search" aria-label="搜索分 P" placeholder="搜索分 P" value={query} onChange={event => setQuery(event.target.value)} />
+              <input type="search" aria-label="搜索分 P" placeholder="搜索分 P" value={query} onChange={event => setQuery(event.target.value)} {...searchInputProps} />
             </label>
           )
         }

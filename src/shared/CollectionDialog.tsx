@@ -139,20 +139,24 @@ export function CollectionDialog({
   const onCloseRef = useRef(onClose)
   const onRequestCloseRef = useRef(onRequestClose)
   const canCloseRef = useRef(canClose)
+  const dismissibleRef = useRef(dismissible)
+  const closeLockedRef = useRef(Boolean(closeLocked))
   useLayoutEffect(() => {
     onCloseRef.current = onClose
     onRequestCloseRef.current = onRequestClose
     canCloseRef.current = canClose
+    dismissibleRef.current = dismissible
+    closeLockedRef.current = Boolean(closeLocked)
   })
   const [ids] = useState(nextDialogIds)
+  const canDismiss = () => dismissibleRef.current && !closeLockedRef.current && (!canCloseRef.current || canCloseRef.current())
   const requestClose = useCallback(() => {
+    if (!canDismiss()) return
     if (onRequestCloseRef.current) {
-      if (canCloseRef.current && !canCloseRef.current()) return
       onRequestCloseRef.current()
       return
     }
     if (closeTimer.current !== undefined || recoveryFrame.current !== undefined) return
-    if (canCloseRef.current && !canCloseRef.current()) return
     const notifyClose = () => {
       recoveryFrame.current = requestAnimationFrame(() => {
         recoveryFrame.current = undefined
@@ -170,7 +174,7 @@ export function CollectionDialog({
       closeTimer.current = undefined
       // A dialog can become busy while the closing animation runs; staying mounted is better than
       // unmounting after the task is already running and cannot report its result.
-      if (canCloseRef.current && !canCloseRef.current()) {
+      if (!canDismiss()) {
         setClosing(false)
         return
       }

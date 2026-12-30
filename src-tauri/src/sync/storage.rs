@@ -143,16 +143,36 @@ pub(super) fn clear_track_checkpoints_before(
     Ok(())
 }
 
+fn record_fields<const N: usize>(
+    entries: [(&str, Value); N],
+) -> std::collections::BTreeMap<String, Value> {
+    let mut fields = std::collections::BTreeMap::new();
+    for (key, value) in entries {
+        fields.insert(key.to_owned(), value);
+    }
+    fields
+}
+
 pub fn export(c: &Connection, uid: &str, history: bool) -> Result<Snapshot, String> {
-    crate::infrastructure::repositories::imported_entries::init(c).map_err(|e| e.to_string())?;
+    export_with_bytes(c, uid, history).map(|(snapshot, _)| snapshot)
+}
+
+/// Pure read-only bulk snapshot export (safe on `PRAGMA query_only = ON` WAL pooled readers).
+/// Eliminates `2N+1` per-track SQL queries via single-pass `json_each` bulk joins and returns
+/// the validated compact JSON byte count without double full-snapshot serialization.
+pub(super) fn export_with_bytes(
+    c: &Connection,
+    uid: &str,
+    history: bool,
+) -> Result<(Snapshot, usize), String> {
     // Downloads, playback bytes and offline subtitle tracks are device-local.
     let mut s = Snapshot::empty(uid);
-    let mut add = |key: String, kind: &str, value: Value| {
+    let mut add = |key: String, kind: &str, fields: std::collections::BTreeMap<String, Value>| {
         s.records.insert(
             key,
             Record {
                 kind: kind.into(),
-                fields: serde_json::from_value(value).unwrap(),
+                fields,
             },
         );
     };
@@ -166,24 +186,21 @@ pub fn export(c: &Connection, uid: &str, history: bool) -> Result<Snapshot, Stri
             ))
         })? {
             let (id, name, scope) = row?;
-            add(
-                format!("collectionFolder:{id}"),
-                "collectionFolder",
-                if scope == "creators" {
-                    json!({"id":id,"name":name,"scope":scope})
-                } else {
-                    json!({"id":id,"name":name})
-                },
-            );
+            let key = format!("collectionFolder:{id}");
+            let mut fields = record_fields([("id", Value::from(id)), ("name", Value::from(name))]);
+            if scope == "creators" {
+                fields.insert("scope".into(), Value::from(scope));
+            }
+            add(key, "collectionFolder", fields);
         }
         // Bilibili owns the videos. Sync only which folders this account linked.
-        let mut q=c.prepare("SELECT folder_id,name FROM linked_bili_folders WHERE CAST(owner_uid AS TEXT)=?1 ORDER BY folder_id LIMIT 501")?;
+        let mut q = c.prepare("SELECT folder_id,name FROM linked_bili_folders WHERE CAST(owner_uid AS TEXT)=?1 ORDER BY folder_id LIMIT 501")?;
         for row in q.query_map([uid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
             let (id, name) = row?;
             add(
                 format!("linkedFolder:{id}"),
                 "linkedFolder",
-                json!({"folderId":id,"name":name}),
+                record_fields([("folderId", Value::from(id)), ("name", Value::from(name))]),
             );
         }
         let mut q = c.prepare("SELECT bvid,folder_id FROM collections LIMIT 2001")?;
@@ -192,7 +209,10 @@ pub fn export(c: &Connection, uid: &str, history: bool) -> Result<Snapshot, Stri
             add(
                 format!("collection:{bvid}"),
                 "collection",
-                json!({"bvid":bvid,"folderId":folder}),
+                record_fields([
+                    ("bvid", Value::from(bvid)),
+                    ("folderId", Value::from(folder)),
+                ]),
             );
         }
         if history {
@@ -218,7 +238,13 @@ pub fn export(c: &Connection, uid: &str, history: bool) -> Result<Snapshot, Stri
                 add(
                     format!("collectionProgress:{reference}"),
                     "collectionProgress",
-                    json!({"reference":reference,"checkpoint":format!("{time}:{bvid}:{cid}:{position}")}),
+                    record_fields([
+                        ("reference", Value::from(reference)),
+                        (
+                            "checkpoint",
+                            Value::from(format!("{time}:{bvid}:{cid}:{position}")),
+                        ),
+                    ]),
                 );
             }
         }
@@ -236,11 +262,20 @@ pub fn export(c: &Connection, uid: &str, history: bool) -> Result<Snapshot, Stri
             add(
                 format!("playlist:{id}"),
                 "playlist",
-                json!({"id":id,"name":name,"description":description,"coverUrl":cover.filter(|s|safe_cover(s))}),
+                record_fields([
+                    ("id", Value::from(id)),
+                    ("name", Value::from(name)),
+                    ("description", Value::from(description)),
+                    (
+                        "coverUrl",
+                        cover
+                            .filter(|s| safe_cover(s))
+                            .map_or(Value::Null, Value::from),
+                    ),
+                ]),
             );
         }
-        let mut q =
-            c.prepare("SELECT playlist_id,track_id,position FROM playlist_items WHERE track_id NOT IN (SELECT track_id FROM local_audio) LIMIT 10001")?;
+        let mut q = c.prepare("SELECT playlist_id,track_id,position FROM playlist_items WHERE track_id NOT IN (SELECT track_id FROM local_audio) LIMIT 10001")?;
         for row in q.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -252,13 +287,21 @@ pub fn export(c: &Connection, uid: &str, history: bool) -> Result<Snapshot, Stri
             add(
                 format!("item:{p}|{t}"),
                 "item",
-                json!({"playlistId":p,"trackId":t,"position":pos}),
+                record_fields([
+                    ("playlistId", Value::from(p)),
+                    ("trackId", Value::from(t)),
+                    ("position", Value::from(pos)),
+                ]),
             );
         }
         let mut q = c.prepare("SELECT track_id FROM favorites WHERE track_id NOT IN (SELECT track_id FROM local_audio) LIMIT 5001")?;
         for row in q.query_map([], |r| r.get::<_, String>(0))? {
             let t = row?;
-            add(format!("favorite:{t}"), "favorite", json!({"trackId":t}));
+            add(
+                format!("favorite:{t}"),
+                "favorite",
+                record_fields([("trackId", Value::from(t))]),
+            );
         }
         if history {
             let mut q = c.prepare(
@@ -277,100 +320,169 @@ pub fn export(c: &Connection, uid: &str, history: bool) -> Result<Snapshot, Stri
                 ))
             })? {
                 let (t, time, seconds, observed) = row?;
-                let mut fields = json!({"trackId":t,"playedAt":time});
+                let key = format!("history:{t}");
+                let mut fields =
+                    record_fields([("trackId", Value::from(t)), ("playedAt", Value::from(time))]);
                 if let (Some(seconds), Some(observed)) = (seconds, observed)
                     && (0.0..=604800.0).contains(&seconds)
                 {
-                    fields["resume"] =
-                        json!(format!("{observed}:{}", (seconds * 1000.0).round() as i64));
+                    fields.insert(
+                        "resume".into(),
+                        Value::from(format!("{observed}:{}", (seconds * 1000.0).round() as i64)),
+                    );
                 }
-                add(format!("history:{t}"), "history", fields);
+                add(key, "history", fields);
             }
         }
         Ok(())
     })();
     result.map_err(|e| e.to_string())?;
-    let refs: std::collections::BTreeSet<_> = s
+
+    let refs: std::collections::BTreeSet<&str> = s
         .records
         .values()
         .filter_map(|r| r.fields.get("trackId").and_then(Value::as_str))
-        .map(str::to_owned)
         .collect();
-    for id in refs {
-        let record=c.query_row("SELECT s.bvid,s.cid,m.title,m.artist,m.album,m.cover_url FROM tracks t JOIN source_items s ON s.id=t.source_item_id LEFT JOIN metadata_overrides m ON m.track_id=t.id WHERE t.id=?1",[&id],|r|Ok(json!({"id":id,"bvid":r.get::<_,String>(0)?,"cid":r.get::<_,i64>(1)?,"overrideTitle":r.get::<_,Option<String>>(2)?,"overrideArtist":r.get::<_,Option<String>>(3)?,"overrideAlbum":r.get::<_,Option<String>>(4)?,"overrideCover":r.get::<_,Option<String>>(5)?.filter(|s|safe_cover(s))}))).optional().map_err(|e|e.to_string())?;
-        if let Some(record) = record {
-            s.records.insert(
-                format!("track:{id}"),
-                Record {
-                    kind: "track".into(),
-                    fields: serde_json::from_value(record).unwrap(),
-                },
-            );
-        }
-        let lyric = c.query_row(
-            "SELECT provider,provider_lyric_id,bias_ms,selected_manually,bias_source FROM lyrics WHERE track_id=?1",
-            [&id],
-            |r| {
-                let bias_ms: i64 = r.get(2)?;
-                let bias_source: LyricBiasSource = r.get(4)?;
-                let mut fields = json!({
-                    "id": id, "provider": r.get::<_,String>(0)?, "providerLyricId": r.get::<_,Option<String>>(1)?,
-                    "biasMs": bias_ms, "manual": r.get::<_,bool>(3)?,
-                });
+    if !refs.is_empty() {
+        let refs_json = serde_json::to_string(&refs).map_err(|e| e.to_string())?;
+        let bulk_result = (|| -> rusqlite::Result<()> {
+            let mut track_stmt = c.prepare(
+                "SELECT t.id,s.bvid,s.cid,m.title,m.artist,m.album,m.cover_url
+                 FROM json_each(?1) ref
+                 JOIN tracks t ON t.id=ref.value
+                 JOIN source_items s ON s.id=t.source_item_id
+                 LEFT JOIN metadata_overrides m ON m.track_id=t.id",
+            )?;
+            let mut track_rows = track_stmt.query([&refs_json])?;
+            while let Some(r) = track_rows.next()? {
+                let id: String = r.get(0)?;
+                let bvid: String = r.get(1)?;
+                let cid: i64 = r.get(2)?;
+                let override_title: Option<String> = r.get(3)?;
+                let override_artist: Option<String> = r.get(4)?;
+                let override_album: Option<String> = r.get(5)?;
+                let override_cover: Option<String> =
+                    r.get::<_, Option<String>>(6)?.filter(|v| safe_cover(v));
+                let key = format!("track:{id}");
+                s.records.insert(
+                    key,
+                    Record {
+                        kind: "track".into(),
+                        fields: record_fields([
+                            ("id", Value::from(id)),
+                            ("bvid", Value::from(bvid)),
+                            ("cid", Value::from(cid)),
+                            (
+                                "overrideTitle",
+                                override_title.map_or(Value::Null, Value::from),
+                            ),
+                            (
+                                "overrideArtist",
+                                override_artist.map_or(Value::Null, Value::from),
+                            ),
+                            (
+                                "overrideAlbum",
+                                override_album.map_or(Value::Null, Value::from),
+                            ),
+                            (
+                                "overrideCover",
+                                override_cover.map_or(Value::Null, Value::from),
+                            ),
+                        ]),
+                    },
+                );
+            }
+
+            let mut lyric_stmt = c.prepare(
+                "SELECT l.track_id,l.provider,l.provider_lyric_id,l.bias_ms,l.selected_manually,l.bias_source
+                 FROM json_each(?1) ref
+                 JOIN lyrics l ON l.track_id=ref.value
+                 WHERE l.provider<>'bilibili'",
+            )?;
+            let mut lyric_rows = lyric_stmt.query([&refs_json])?;
+            while let Some(r) = lyric_rows.next()? {
+                let id: String = r.get(0)?;
+                let provider: String = r.get(1)?;
+                let provider_lyric_id: Option<String> = r.get(2)?;
+                let bias_ms: i64 = r.get(3)?;
+                let manual: bool = r.get(4)?;
+                let bias_source: LyricBiasSource = r.get(5)?;
+                let key = format!("lyric:{id}");
+                let mut fields = record_fields([
+                    ("id", Value::from(id)),
+                    ("provider", Value::from(provider)),
+                    (
+                        "providerLyricId",
+                        provider_lyric_id.map_or(Value::Null, Value::from),
+                    ),
+                    ("biasMs", Value::from(bias_ms)),
+                    ("manual", Value::from(manual)),
+                ]);
                 // Existing snapshots already represent these two cases through biasMs.
                 if bias_source != LyricBiasSource::from_legacy(bias_ms) {
-                    fields["biasSource"] = json!(bias_source);
+                    fields.insert("biasSource".into(), json!(bias_source));
                 }
-                Ok(fields)
-            },
-        ).optional().map_err(|e|e.to_string())?;
-        if let Some(lyric) = lyric.filter(|v| v["provider"] != "bilibili") {
-            s.records.insert(
-                format!("lyric:{id}"),
-                Record {
-                    kind: "lyric".into(),
-                    fields: serde_json::from_value(lyric).unwrap(),
-                },
-            );
-        }
+                s.records.insert(
+                    key,
+                    Record {
+                        kind: "lyric".into(),
+                        fields,
+                    },
+                );
+            }
+            Ok(())
+        })();
+        bulk_result.map_err(|e| e.to_string())?;
     }
+
     crate::infrastructure::repositories::list_preferences::export(c, &mut s)?;
     s.compact(history);
-    for key in s.restore_missing_tracks() {
-        let r = s.records.get_mut(&key).unwrap();
-        let id = text(r, "id");
-        let overrides = c
-            .query_row(
-                "SELECT title,artist,album,cover_url FROM metadata_overrides WHERE track_id=?1",
-                [id],
-                |r| {
-                    Ok([
-                        r.get::<_, Option<String>>(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get::<_, Option<String>>(3)?.filter(|v| safe_cover(v)),
-                    ])
-                },
+    let restored = s.restore_missing_tracks();
+    if !restored.is_empty() {
+        let restored_ids: Vec<&str> = restored
+            .iter()
+            .filter_map(|key| s.records.get(key).map(|r| text(r, "id")))
+            .collect();
+        let restored_json = serde_json::to_string(&restored_ids).map_err(|e| e.to_string())?;
+        let mut stmt = c
+            .prepare(
+                "SELECT m.track_id,m.title,m.artist,m.album,m.cover_url
+                 FROM json_each(?1) ref
+                 JOIN metadata_overrides m ON m.track_id=ref.value",
             )
-            .optional()
             .map_err(|e| e.to_string())?;
-        if let Some(overrides) = overrides {
-            for (field, value) in [
-                "overrideTitle",
-                "overrideArtist",
-                "overrideAlbum",
-                "overrideCover",
-            ]
-            .into_iter()
-            .zip(overrides)
-            {
-                r.fields.insert(field.into(), json!(value));
+        let mut rows = stmt.query([&restored_json]).map_err(|e| e.to_string())?;
+        while let Some(r) = rows.next().map_err(|e| e.to_string())? {
+            let id: String = r.get(0).map_err(|e| e.to_string())?;
+            let overrides = [
+                r.get::<_, Option<String>>(1).map_err(|e| e.to_string())?,
+                r.get::<_, Option<String>>(2).map_err(|e| e.to_string())?,
+                r.get::<_, Option<String>>(3).map_err(|e| e.to_string())?,
+                r.get::<_, Option<String>>(4)
+                    .map_err(|e| e.to_string())?
+                    .filter(|v| safe_cover(v)),
+            ];
+            if let Some(record) = s.records.get_mut(&format!("track:{id}")) {
+                for (field, value) in [
+                    "overrideTitle",
+                    "overrideArtist",
+                    "overrideAlbum",
+                    "overrideCover",
+                ]
+                .into_iter()
+                .zip(overrides)
+                {
+                    record
+                        .fields
+                        .insert(field.into(), value.map_or(Value::Null, Value::from));
+                }
             }
         }
     }
-    s.validate(uid)
+    let bytes = s
+        .validate_with_size(uid)
         .map_err(|e| format!("本机同步资料校验失败：{e}"))?;
-    Ok(s)
+    Ok((s, bytes))
 }
 fn optional<'a>(r: &'a Record, k: &str) -> Option<&'a str> {
     r.fields.get(k).and_then(Value::as_str)
@@ -1551,5 +1663,253 @@ mod tests {
         let data = collections::list(&d).unwrap();
         assert_eq!(data.folders.len(), 1);
         assert_eq!(data.folders[0].scope, "creators");
+    }
+
+    #[test]
+    fn bulk_export_5000_tracks_on_wal_read_pool_preserves_parity_and_single_pass_byte_size() {
+        let dir = std::env::temp_dir().join(format!("sync-bulk-5000-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("active-profile"), "42").unwrap();
+        let db = crate::infrastructure::database::Database::open_at(dir.clone()).unwrap();
+        let playlist_id = "8076ad4b-2861-4be1-8b08-a6a0fb0b0579";
+
+        db.write_high(|c| {
+            let tx = c.unchecked_transaction().unwrap();
+            {
+                tx.execute(
+                    "INSERT INTO playlists(id,name,description,cover_url) VALUES(?1,'Big List','desc','https://example.com/list.jpg')",
+                    [playlist_id],
+                )
+                .unwrap();
+                let mut ins_src = tx
+                    .prepare("INSERT INTO source_items(id,provider,bvid,cid) VALUES(?1,'bilibili',?2,?3)")
+                    .unwrap();
+                let mut ins_track = tx
+                    .prepare("INSERT INTO tracks(id,source_item_id,title) VALUES(?1,?1,?2)")
+                    .unwrap();
+                let mut ins_fav = tx
+                    .prepare("INSERT INTO favorites(track_id) VALUES(?1)")
+                    .unwrap();
+                let mut ins_item = tx
+                    .prepare("INSERT INTO playlist_items(playlist_id,track_id,position) VALUES(?1,?2,?3)")
+                    .unwrap();
+                let mut ins_override = tx
+                    .prepare("INSERT INTO metadata_overrides(track_id,title,artist,album,cover_url,source) VALUES(?1,?2,?3,?4,?5,'manual')")
+                    .unwrap();
+                let mut ins_lyric = tx
+                    .prepare("INSERT INTO lyrics(track_id,provider,provider_lyric_id,raw_text,parsed_json,bias_ms,selected_manually,bias_source) VALUES(?1,?2,?3,'','[]',?4,?5,?6)")
+                    .unwrap();
+                let mut ins_history = tx
+                    .prepare("INSERT INTO play_history(track_id,played_at) VALUES(?1,?2)")
+                    .unwrap();
+                let mut ins_pos = tx
+                    .prepare("INSERT INTO playback_positions(track_id,seconds,observed_at) VALUES(?1,?2,?3)")
+                    .unwrap();
+
+                for i in 1..=5_000_i64 {
+                    let bvid = format!("BV1bulk{i:05}");
+                    let id = format!("bilibili:{bvid}:{i}");
+                    ins_src.execute(params![&id, &bvid, i]).unwrap();
+                    ins_track
+                        .execute(params![&id, format!("Track {i}")])
+                        .unwrap();
+                    ins_fav.execute([&id]).unwrap();
+                    if i <= 500 {
+                        ins_item.execute(params![playlist_id, &id, i - 1]).unwrap();
+                    }
+                    if i % 5 == 0 {
+                        let cover = if i % 10 == 0 {
+                            "https://img.example.com/ok.jpg"
+                        } else {
+                            "http://insecure.example.com/drop.jpg"
+                        };
+                        ins_override
+                            .execute(params![
+                                &id,
+                                format!("Override {i}"),
+                                "Artist",
+                                "Album",
+                                cover
+                            ])
+                            .unwrap();
+                    }
+                    if i % 4 == 0 {
+                        let (provider, bias_ms, bias_source) = if i % 8 == 0 {
+                            ("bilibili", 0, "none")
+                        } else {
+                            ("lrclib", 0, "manual")
+                        };
+                        ins_lyric
+                            .execute(params![
+                                &id,
+                                provider,
+                                format!("lyr-{i}"),
+                                bias_ms,
+                                true,
+                                bias_source
+                            ])
+                            .unwrap();
+                    }
+                    if i <= 250 {
+                        let sec = i % 60;
+                        let min = (i / 60) % 60;
+                        let played_at = format!("2025-01-01 00:{min:02}:{sec:02}");
+                        ins_history.execute(params![&id, played_at]).unwrap();
+                        ins_pos.execute(params![&id, 12.5_f64, 1_000 + i]).unwrap();
+                    }
+                }
+            }
+            tx.commit().unwrap();
+        })
+        .unwrap();
+
+        let started = std::time::Instant::now();
+        let (snapshot, measured_bytes) = db
+            .read(|c| {
+                // Confirm we are genuinely running on a PRAGMA query_only = ON WAL reader.
+                let query_only: i64 = c.query_row("PRAGMA query_only", [], |r| r.get(0)).unwrap();
+                assert_eq!(query_only, 1);
+                export_with_bytes(c, "42", true)
+            })
+            .unwrap()
+            .unwrap();
+        let elapsed = started.elapsed();
+
+        let exact_bytes = serde_json::to_vec(&snapshot).unwrap().len();
+        assert_eq!(measured_bytes, exact_bytes);
+        assert!(
+            elapsed < std::time::Duration::from_secs(3),
+            "5,000-track bulk export took {elapsed:?}"
+        );
+
+        let track_count = snapshot
+            .records
+            .values()
+            .filter(|r| r.kind == "track")
+            .count();
+        let favorite_count = snapshot
+            .records
+            .values()
+            .filter(|r| r.kind == "favorite")
+            .count();
+        let item_count = snapshot
+            .records
+            .values()
+            .filter(|r| r.kind == "item")
+            .count();
+        let history_count = snapshot
+            .records
+            .values()
+            .filter(|r| r.kind == "history")
+            .count();
+        let lyric_count = snapshot
+            .records
+            .values()
+            .filter(|r| r.kind == "lyric")
+            .count();
+        assert_eq!(track_count, 5_000);
+        assert_eq!(favorite_count, 5_000);
+        assert_eq!(item_count, 500);
+        assert_eq!(history_count, HISTORY_LIMIT);
+        // Half of i % 4 == 0 rows are 'bilibili' (excluded), half are 'lrclib' (625).
+        assert_eq!(lyric_count, 625);
+
+        // Safe https override cover kept; insecure http override cover stripped to null.
+        let safe_track = &snapshot.records["track:bilibili:BV1bulk00010:10"];
+        assert_eq!(safe_track.fields["overrideTitle"], json!("Override 10"));
+        assert_eq!(
+            safe_track.fields["overrideCover"],
+            json!("https://img.example.com/ok.jpg")
+        );
+        let unsafe_track = &snapshot.records["track:bilibili:BV1bulk00005:5"];
+        assert_eq!(unsafe_track.fields["overrideCover"], Value::Null);
+        let lyric = &snapshot.records["lyric:bilibili:BV1bulk00004:4"];
+        assert_eq!(lyric.fields["biasSource"], json!("manual"));
+        assert!(
+            !snapshot
+                .records
+                .contains_key("lyric:bilibili:BV1bulk00008:8")
+        );
+
+        // status_for_database uses WAL read pool + single-pass byte measurement.
+        db.write_high(|c| {
+            let cfg = super::super::Config {
+                uid: "42".into(),
+                history: true,
+                ..Default::default()
+            };
+            c.execute(
+                "INSERT OR REPLACE INTO sync_settings(id,json) VALUES(1,?1)",
+                [serde_json::to_string(&cfg).unwrap()],
+            )
+            .unwrap();
+        })
+        .unwrap();
+        let status = super::super::status_for_database(&db).unwrap();
+        assert_eq!(status.records, snapshot.records.len());
+        assert_eq!(status.bytes, exact_bytes);
+        assert!(status.local_error.is_none());
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bulk_restore_missing_tracks_attaches_overrides_and_repair_preview_matches_wal_session() {
+        let dir = std::env::temp_dir().join(format!("sync-repair-wal-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("active-profile"), "42").unwrap();
+        let db = crate::infrastructure::database::Database::open_at(dir.clone()).unwrap();
+
+        db.write_high(|c| {
+            c.execute_batch(
+                "PRAGMA foreign_keys=OFF;
+                 INSERT INTO favorites(track_id) VALUES('bilibili:BV1rest0001:9');
+                 INSERT INTO metadata_overrides(track_id,title,cover_url,source)
+                   VALUES('bilibili:BV1rest0001:9','Restored','https://img.example.com/r.jpg','manual');
+                 PRAGMA foreign_keys=ON;",
+            )
+            .unwrap();
+        })
+        .unwrap();
+
+        let (snapshot, bytes) = db
+            .read(|c| export_with_bytes(c, "42", false))
+            .unwrap()
+            .unwrap();
+        assert_eq!(bytes, serde_json::to_vec(&snapshot).unwrap().len());
+        let restored = &snapshot.records["track:bilibili:BV1rest0001:9"];
+        assert_eq!(restored.fields["overrideTitle"], json!("Restored"));
+        assert_eq!(
+            restored.fields["overrideCover"],
+            json!("https://img.example.com/r.jpg")
+        );
+
+        // Now insert an unidentifiable reference and verify status_for_database on the WAL read
+        // pool computes a repair preview revision that passes archive verification on the writer.
+        db.write_high(|c| {
+            c.execute_batch(
+                "PRAGMA foreign_keys=OFF;
+                 INSERT INTO favorites(track_id) VALUES('legacy-broken-id');
+                 PRAGMA foreign_keys=ON;",
+            )
+            .unwrap();
+        })
+        .unwrap();
+        let status = super::super::status_for_database(&db).unwrap();
+        let preview = status.track_repair.expect("repair preview present");
+        assert!(status.local_error.is_none());
+        let revision = serde_json::to_value(&preview).unwrap()["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let archived = db
+            .write_high(|c| super::super::repair::archive(c, &dir, "42", false, &revision))
+            .unwrap()
+            .unwrap();
+        assert!(std::path::Path::new(&archived).is_file());
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

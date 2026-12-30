@@ -31,6 +31,9 @@ export type StartupRetryResult = {
 
 const EXTENSION_THEME_KEY = 'bilimusic-extension-theme'
 const EXTENSION_THEME_BOOT_KEY = 'bilimusic-extension-theme-boot'
+const VISUAL_STATE_STORAGE_KEYS = ['bilimusic.visual.state.v2', 'bilimusic.visual.state.v2.lock', 'bilimusic.visual.intents.v1', 'bilimusic.visual.composition.v1'] as const
+const SAFE_AREA_PROVIDERS_KEY = 'bilimusic-safe-area-providers'
+const EXTENSION_THEME_DATA_ATTRS = ['extensionTheme', 'extensionThemeBackgrounds', 'extensionThemeIcons', 'extensionThemeFonts', 'themePaint', 'themeMaterial', 'themeTabFill', 'wallpaper'] as const
 const EXTENSION_THEME_TOKENS = [
   '--base',
   '--panel',
@@ -161,6 +164,33 @@ function browserStorage(): Pick<Storage, 'removeItem' | 'setItem'> | undefined {
   }
 }
 
+function clearExtensionThemeDom(root: HTMLElement | undefined) {
+  if (!root) return
+  if (root.dataset) {
+    for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
+  }
+  if (root.style && typeof root.style.removeProperty === 'function') {
+    for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  }
+  if (typeof root.ownerDocument?.querySelectorAll === 'function') {
+    for (const node of root.ownerDocument.querySelectorAll('style[data-extension-theme-styles]')) node.remove()
+  }
+}
+
+export function clearExtensionThemeBootCache(storage: Pick<Storage, 'removeItem'> | undefined = browserStorage(), root: HTMLElement | undefined = typeof document !== 'undefined' ? document.documentElement : undefined) {
+  let cacheCleared = false
+  if (storage) {
+    try {
+      storage.removeItem(EXTENSION_THEME_BOOT_KEY)
+      cacheCleared = true
+    } catch {
+      // Restricted WebViews may block removal. Still restore the current page.
+    }
+  }
+  clearExtensionThemeDom(root)
+  return {cacheCleared}
+}
+
 export function resetExtensionThemeStorage(storage: Pick<Storage, 'removeItem' | 'setItem'> | undefined = browserStorage(), root: HTMLElement | undefined = typeof document !== 'undefined' ? document.documentElement : undefined) {
   let preferenceSaved = false
   let cacheCleared = false
@@ -178,17 +208,66 @@ export function resetExtensionThemeStorage(storage: Pick<Storage, 'removeItem' |
       // Restricted WebViews may block removal. Still restore the current page.
     }
   }
-  if (root) {
-    delete root.dataset.extensionTheme
-    for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
-  }
+  clearExtensionThemeDom(root)
   return {preferenceSaved, cacheCleared}
 }
 
-export async function enablePluginSafeMode(callInvoke: typeof invoke = invoke, desktop: boolean = isTauri()): Promise<boolean> {
+export type PlaybackAppearanceResetResult = {
+  readonly compositionCleared: boolean
+  readonly preferenceSaved: boolean
+  readonly cacheCleared: boolean
+  readonly iconThemeStatus: 'reset' | 'skipped' | 'failed'
+}
+
+export async function resetPlaybackAppearanceStorage(
+  options: {
+    readonly storage?: Pick<Storage, 'removeItem' | 'setItem'>
+    readonly root?: HTMLElement
+    readonly callInvoke?: typeof invoke
+    readonly desktop?: boolean
+  } = {}
+): Promise<PlaybackAppearanceResetResult> {
+  const storage = options.storage ?? browserStorage()
+  const root = options.root ?? (typeof document !== 'undefined' ? document.documentElement : undefined)
+  const callInvoke = options.callInvoke ?? invoke
+  const desktop = options.desktop ?? isTauri()
+  let compositionCleared = false
+  if (storage) {
+    let allRemoved = true
+    for (const key of VISUAL_STATE_STORAGE_KEYS) {
+      try {
+        storage.removeItem(key)
+      } catch {
+        allRemoved = false
+      }
+    }
+    try {
+      storage.removeItem(SAFE_AREA_PROVIDERS_KEY)
+    } catch {
+      // Best-effort cleanup of safe-area plugin provider cache.
+    }
+    compositionCleared = allRemoved
+  }
+  const {preferenceSaved, cacheCleared} = resetExtensionThemeStorage(storage, root)
+  let iconThemeStatus: PlaybackAppearanceResetResult['iconThemeStatus'] = 'skipped'
+  if (desktop) {
+    try {
+      await callInvoke('plugin_select_icon_theme', {selection: null})
+      iconThemeStatus = 'reset'
+    } catch {
+      iconThemeStatus = 'failed'
+    }
+  }
+  return {compositionCleared, preferenceSaved, cacheCleared, iconThemeStatus}
+}
+
+export async function enablePluginSafeMode(callInvoke: typeof invoke = invoke, desktop: boolean = isTauri(), storage: Pick<Storage, 'removeItem'> | undefined = browserStorage(), root: HTMLElement | undefined = typeof document !== 'undefined' ? document.documentElement : undefined): Promise<boolean> {
   if (!desktop) return false
   await callInvoke('extension_set_safe_mode', {enabled: true})
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event('bilimusic-plugin-safe-mode-changed'))
+  clearExtensionThemeBootCache(storage, root)
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+    window.dispatchEvent(new Event('bilimusic-plugin-safe-mode-changed'))
+  }
   return true
 }
 
@@ -198,7 +277,7 @@ function currentRecoveryWindowLabel(): string {
 }
 
 export function isDesktopRecoveryEnvironment(): boolean {
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset) {
     const platform = document.documentElement.dataset.platform
     if (platform === 'android' || platform === 'ios' || platform === 'ohos') return false
     if (platform === 'desktop') return true

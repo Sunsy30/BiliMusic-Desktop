@@ -166,12 +166,25 @@ fn activation_wait_record<'a>(
 const RPC_EVENT: &str = "bilimusic-extension-request";
 const RPC_CANCELLED_EVENT: &str = "bilimusic-extension-request-cancelled";
 const STOPPED_EVENT: &str = "bilimusic-extension-stopped";
+const HIBERNATED_EVENT: &str = "bilimusic-extension-hibernated";
 const RECOVERED_EVENT: &str = "bilimusic-extension-recovered";
 const MAX_PENDING: usize = 32;
 const SDK_CALL_TIMEOUT: Duration = Duration::from_secs(90);
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(8);
 const DISPATCH_MAX_TIMEOUT: Duration = Duration::from_secs(60);
 const CLOCK_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const MIN_IDLE_TIMEOUT_SECS: u64 = 5;
+const MAX_IDLE_TIMEOUT_SECS: u64 = 3600;
+const IDLE_TIMEOUT_ENV: &str = "BILIMUSIC_PLUGIN_IDLE_TIMEOUT_SECS";
+
+fn configured_idle_timeout() -> Duration {
+    std::env::var(IDLE_TIMEOUT_ENV)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|secs| Duration::from_secs(secs.clamp(MIN_IDLE_TIMEOUT_SECS, MAX_IDLE_TIMEOUT_SECS)))
+        .unwrap_or(DEFAULT_IDLE_TIMEOUT)
+}
 /// Host capabilities that may show a user-facing confirmation, prompt, picker
 /// or OS dialog while `userInitiated` is set. Membership only permits the
 /// request to report a real user-wait window and focus the main window; the
@@ -618,6 +631,19 @@ impl DispatchCancellation {
         }
     }
 
+    fn active_for_plugin(&self, plugin: &str) -> usize {
+        self.state
+            .lock()
+            .map(|state| {
+                state
+                    .active
+                    .values()
+                    .filter(|entry| entry.plugin.as_deref() == Some(plugin))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     #[cfg(test)]
     fn active_count(&self) -> usize {
         self.state
@@ -802,7 +828,7 @@ impl DirectAdapter {
         Self { methods, handler }
     }
 
-    fn handles(&self, method: &str) -> bool {
+    pub(super) fn handles(&self, method: &str) -> bool {
         self.methods.contains(&method)
     }
 
@@ -817,39 +843,8 @@ impl DirectAdapter {
     }
 }
 
-struct DirectRegistry {
-    adapters: Vec<DirectAdapter>,
-}
-
-impl Default for DirectRegistry {
-    fn default() -> Self {
-        Self {
-            adapters: {
-                #[cfg(desktop)]
-                {
-                    vec![
-                        super::plugin_blob::direct_adapter(),
-                        super::plugin_window::direct_adapter(),
-                    ]
-                }
-                #[cfg(not(desktop))]
-                {
-                    vec![super::plugin_blob::direct_adapter()]
-                }
-            },
-        }
-    }
-}
-
-impl DirectRegistry {
-    fn find(&self, method: &str) -> Option<&DirectAdapter> {
-        self.adapters.iter().find(|adapter| adapter.handles(method))
-    }
-}
-
-/// Host-only debug switch for the Blob direct path. It is read from the host
-/// process at startup, defaults to off, and is sampled once per new request;
-/// plugins and frontend payloads cannot modify it.
+/// Host-only debug switch kept for diagnostics compatibility; headless
+/// capabilities now route directly through [`HostCapabilityRouter`] by default.
 const BLOB_DIRECT_DEBUG_ENV: &str = "BILIMUSIC_DEBUG_BLOB_DIRECT";
 
 fn blob_direct_debug_from_env() -> bool {
@@ -858,7 +853,7 @@ fn blob_direct_debug_from_env() -> bool {
 
 pub(super) struct FrontendBridge {
     pending: Arc<Mutex<PendingState>>,
-    direct: DirectRegistry,
+    router: super::plugin_capability_router::HostCapabilityRouter,
     blob_direct_debug: AtomicBool,
 }
 
@@ -866,7 +861,7 @@ impl Default for FrontendBridge {
     fn default() -> Self {
         Self {
             pending: Arc::new(Mutex::new(PendingState::default())),
-            direct: DirectRegistry::default(),
+            router: super::plugin_capability_router::HostCapabilityRouter::default(),
             blob_direct_debug: AtomicBool::new(blob_direct_debug_from_env()),
         }
     }
@@ -878,20 +873,13 @@ impl FrontendBridge {
         self.blob_direct_debug.store(enabled, Ordering::Release);
     }
 
+    #[allow(dead_code)]
     pub(super) fn blob_direct_debug(&self) -> bool {
         self.blob_direct_debug.load(Ordering::Acquire)
     }
 
     fn direct_adapter(&self, call: &PluginCall) -> Option<&DirectAdapter> {
-        if !normal_logical_context(call) {
-            return None;
-        }
-        if call.method.starts_with("window.") {
-            return self.direct.find(&call.method);
-        }
-        self.blob_direct_debug()
-            .then(|| self.direct.find(&call.method))
-            .flatten()
+        self.router.find_adapter(call)
     }
 
     fn reserve_direct(&self, instance: &str) -> Result<DirectLease, PluginFailure> {
@@ -904,12 +892,20 @@ impl FrontendBridge {
         })
     }
 
+    pub(super) fn in_flight(&self, instance: &str) -> usize {
+        self.pending
+            .lock()
+            .map(|state| state.in_flight(instance))
+            .unwrap_or(0)
+    }
+
     pub(super) async fn call(
         &self,
         app: &AppHandle,
         owner: &Arc<Owner>,
         mut call: PluginCall,
     ) -> Reply {
+        owner.touch_activity();
         if *call.cancelled.borrow() || !owner.is_current(app).await? {
             return Err(cancelled());
         }
@@ -945,34 +941,7 @@ impl FrontendBridge {
             }
             return super::plugin_storage::queue_read(app, owner, call).await;
         }
-        if call.method == "statistics.query" {
-            let registry = app.state::<PluginRegistry>();
-            super::plugin_statistics::authorize(
-                &owner.grants,
-                registry.plugin_statistics_available(),
-            )?;
-            if !statistics_dispatch_valid(owner) || !owner.is_current(app).await? {
-                return Err(stale_context());
-            }
-            let application = app.clone();
-            let account = owner.account().to_owned();
-            let args = call.args;
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                super::plugin_statistics::query(&application, &account, args)
-            })
-            .await
-            .map_err(|_| internal())?;
-            if *call.cancelled.borrow() {
-                return Err(cancelled());
-            }
-            if !statistics_dispatch_valid(owner) || !owner.is_current(app).await? {
-                return Err(stale_context());
-            }
-            return result;
-        }
-        // Sample the host-only debug switch once per new request. Once a
-        // direct adapter is selected, its error is returned to the worker
-        // unchanged; a failed direct call is never replayed over the bridge.
+        // 1. Registered direct adapters (`blob.*`, `window.*`).
         if let Some(adapter) = self.direct_adapter(&call) {
             let lease = self.reserve_direct(&owner.instance)?;
             let started = timeline_enabled(app).then(Instant::now);
@@ -993,6 +962,7 @@ impl FrontendBridge {
                 );
             }
             let result = adapter.call(app.clone(), owner.clone(), call, lease).await;
+            owner.touch_activity();
             if let Some(started) = started {
                 let bytes = result.as_ref().ok().and_then(timeline_reply_bytes);
                 record_timeline(
@@ -1013,6 +983,97 @@ impl FrontendBridge {
             }
             return result;
         }
+        // 2. Headless Rust HostCapabilityRouter (`http.request`, `files.*`, `storage.*`,
+        //    `mcp.*`, `statistics.query`, `settings.read`, `library.*`, `catalog.*`,
+        //    `metadata.read`, `lyrics.read`, `downloads.list`, `player.*`).
+        if self.router.classify(&call) == super::plugin_capability_router::RouteDecision::DirectRust
+        {
+            if call.method == "statistics.query" && !statistics_dispatch_valid(owner) {
+                return Err(stale_context());
+            }
+            let lease = self.reserve_direct(&owner.instance)?;
+            let started = timeline_enabled(app).then(Instant::now);
+            let key = call.operation.clone();
+            let subject = timeline_subject(&call.method);
+            let plugin_id = owner.id.clone();
+            if started.is_some() {
+                record_timeline(
+                    app,
+                    TimelineRecord {
+                        key: &key,
+                        event: "host-call",
+                        subject,
+                        outcome: "started",
+                        plugin_id: Some(&plugin_id),
+                        ..Default::default()
+                    },
+                );
+            }
+            let executed = self.router.execute(app, owner, &mut call).await;
+            drop(lease);
+            owner.touch_activity();
+            match executed {
+                Ok(Some(value)) => {
+                    if call.method == "statistics.query" && !statistics_dispatch_valid(owner) {
+                        return Err(stale_context());
+                    }
+                    if let Some(started) = started {
+                        let bytes = timeline_reply_bytes(&value);
+                        record_timeline(
+                            app,
+                            TimelineRecord {
+                                key: &key,
+                                event: "reply",
+                                subject,
+                                outcome: "succeeded",
+                                duration: Some(started.elapsed()),
+                                bytes,
+                                round_trips: Some(1),
+                                plugin_id: Some(&plugin_id),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    return Ok(value);
+                }
+                Err(error) => {
+                    if let Some(started) = started {
+                        record_timeline(
+                            app,
+                            TimelineRecord {
+                                key: &key,
+                                event: "reply",
+                                subject,
+                                outcome: timeline_outcome(Some(&error)),
+                                code: Some(timeline_code(&error)),
+                                duration: Some(started.elapsed()),
+                                round_trips: Some(1),
+                                plugin_id: Some(&plugin_id),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    return Err(error);
+                }
+                Ok(None) => {
+                    // Dynamic fallback to frontend bridge (e.g. linked remote playlist
+                    // or inactive desktop output).
+                }
+            }
+        }
+        // 3. UI-interactive / view-mounting fallback to the `"main"` window.
+        // Fail fast with a structured error if `"main"` window is not alive so
+        // headless callers never hang waiting for SDK_CALL_TIMEOUT.
+        if app.get_webview_window("main").is_none() {
+            return Err(PluginFailure::new(
+                "unavailable",
+                "主窗口当前不可用，无法执行界面操作",
+            ));
+        }
+        let resolved_handles =
+            self.router
+                .handles()
+                .extract_for_args(&owner.instance, owner.account(), &call.args);
         let request = uuid::Uuid::new_v4().to_string();
         let (reply, mut receiver) = oneshot::channel();
         let mut context = call
@@ -1099,22 +1160,24 @@ impl FrontendBridge {
             request: &request,
             instance: &owner.instance,
         };
-        app.emit_to(
-            "main",
-            RPC_EVENT,
-            json!({
-                "request": request,
-                "plugin": &owner.id,
-                "version": &owner.version,
-                "instance": &owner.instance,
-                "method": call.method,
-                "args": call.args,
-                "context": context,
-                "manifest": &owner.manifest,
-                "grants": &owner.grants,
-            }),
-        )
-        .map_err(|_| internal())?;
+        let mut rpc_payload = json!({
+            "request": request,
+            "plugin": &owner.id,
+            "version": &owner.version,
+            "instance": &owner.instance,
+            "method": call.method,
+            "args": call.args,
+            "context": context,
+            "manifest": &owner.manifest,
+            "grants": &owner.grants,
+        });
+        if !resolved_handles.is_empty()
+            && let Some(map) = rpc_payload.as_object_mut()
+        {
+            map.insert("resolvedHandles".into(), Value::Object(resolved_handles));
+        }
+        app.emit_to("main", RPC_EVENT, rpc_payload)
+            .map_err(|_| internal())?;
         // The budget starts unpaused. Only an explicit wait window from the
         // frontend (confirmation/prompt visible) pauses it; the rest of the
         // RPC and its local SDK limit keep counting normally.
@@ -1154,6 +1217,41 @@ impl FrontendBridge {
         } else {
             Err(cancelled())
         };
+        owner.touch_activity();
+        if finished.is_ok() {
+            if call.method == "$subscribe"
+                && let Some(event) = call.args.first().and_then(Value::as_str)
+            {
+                owner.record_subscription(event);
+            } else if call.method == "$unsubscribe"
+                && let Some(event) = call.args.first().and_then(Value::as_str)
+            {
+                owner.remove_subscription(event);
+            } else if ((call.method == "$register"
+                && call.args.first().and_then(Value::as_str) == Some("extension"))
+                || call.method == "$registerExtension")
+                && let Some(descriptor) = call.args.get(2).and_then(Value::as_object)
+                && let Some(contract) = descriptor.get("contract").and_then(Value::as_str)
+                && let Some(version) = descriptor.get("version").and_then(Value::as_u64)
+            {
+                let id = descriptor.get("id").and_then(Value::as_str);
+                if !owner.is_declared_provider(contract, version, id) {
+                    owner.record_dynamic_provider(&format!("{contract}@{version}"), id);
+                }
+            } else if (call.method == "$unregister"
+                && call.args.first().and_then(Value::as_str) == Some("extension"))
+                || call.method == "$unregisterExtension"
+            {
+                let raw = if call.args.first().and_then(Value::as_str) == Some("extension") {
+                    call.args.get(1)
+                } else {
+                    call.args.first()
+                };
+                if let Some(target) = raw.and_then(Value::as_str) {
+                    owner.remove_dynamic_provider(target);
+                }
+            }
+        }
         if let (Some(started), Some(subject)) = (timeline_started, subject) {
             let bytes = finished.as_ref().ok().and_then(timeline_reply_bytes);
             record_timeline(
@@ -1206,6 +1304,7 @@ impl FrontendBridge {
                 .calls
                 .retain(|_, call| call.owner.instance != instance);
         }
+        self.router.handles().clear_instance(instance);
     }
 }
 
@@ -1225,6 +1324,9 @@ pub(super) struct Owner {
     pub(super) version: String,
     digest: String,
     pub(super) instance: String,
+    /// Logical permission & registration generation preserved across idle
+    /// cold-shrink -> cold-restart cycles while identity & grants stay unchanged.
+    pub(super) instance_generation: u64,
     account: String,
     manifest: Value,
     grants: Vec<Grant>,
@@ -1232,12 +1334,101 @@ pub(super) struct Owner {
     pub(super) active: AtomicBool,
     authority_expires_at: AtomicU64,
     authority_epoch: u64,
+    last_activity: Mutex<Instant>,
+    active_subscriptions: Mutex<std::collections::HashSet<String>>,
+    /// Dynamic-only (undeclared / legacy v1) extension providers bound to this
+    /// live runtime instance. Declared v2 providers cold-wake transparently on
+    /// demand and therefore do not pin the worker in memory.
+    active_dynamic_providers: Mutex<HashMap<String, Option<String>>>,
 }
 
 pub(super) struct Instance {
     pub(super) owner: Arc<Owner>,
     pub(super) runtime: PluginRuntime,
     pub(super) opened_pages: Mutex<std::collections::HashSet<String>>,
+}
+
+impl Instance {
+    pub(super) fn last_activity(&self) -> Instant {
+        self.owner.last_activity().max(self.runtime.last_activity())
+    }
+
+    pub(super) fn touch_activity(&self) {
+        self.owner.touch_activity();
+        self.runtime.touch_activity();
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HibernatedInstance {
+    pub(super) id: String,
+    pub(super) version: String,
+    pub(super) digest: String,
+    pub(super) instance_generation: u64,
+    pub(super) account: String,
+    pub(super) grants: Vec<Grant>,
+    pub(super) authority_epoch: u64,
+    pub(super) hibernated_at: Instant,
+}
+
+impl HibernatedInstance {
+    fn from_owner(owner: &Owner, hibernated_at: Instant) -> Self {
+        Self {
+            id: owner.id.clone(),
+            version: owner.version.clone(),
+            digest: owner.digest.clone(),
+            instance_generation: owner.instance_generation,
+            account: owner.account.clone(),
+            grants: owner.grants.clone(),
+            authority_epoch: owner.authority_epoch,
+            hibernated_at,
+        }
+    }
+
+    fn matches_activation(
+        &self,
+        id: &str,
+        version: &str,
+        digest: &str,
+        grants: &[Grant],
+        account: &str,
+        authority_epoch: u64,
+    ) -> bool {
+        self.id == id
+            && self.version == version
+            && self.digest == digest
+            && self.grants == grants
+            && self.account == account
+            && self.authority_epoch == authority_epoch
+    }
+
+    fn matches_plugin(&self, plugin: &ExecutablePlugin) -> bool {
+        self.id == plugin.manifest.id
+            && self.version == plugin.manifest.version.to_string()
+            && self.digest == plugin.digest
+            && self.grants == plugin.grants
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ActivitySnapshot {
+    pub(super) in_flight_rpcs: usize,
+    pub(super) active_views: usize,
+    pub(super) active_timers: usize,
+    pub(super) active_subscriptions: usize,
+    pub(super) active_dynamic_providers: usize,
+    pub(super) has_registered_mcp_tools: bool,
+}
+
+impl ActivitySnapshot {
+    pub(super) fn is_idle_candidate(&self) -> bool {
+        self.in_flight_rpcs == 0
+            && self.active_views == 0
+            && self.active_timers == 0
+            && self.active_subscriptions == 0
+            && self.active_dynamic_providers == 0
+            && !self.has_registered_mcp_tools
+    }
 }
 
 #[cfg(test)]
@@ -1273,9 +1464,13 @@ struct ActivationTarget<'a> {
     registry: &'a PluginRegistry,
 }
 
-#[derive(Default)]
 pub struct PluginHost {
     instances: AsyncMutex<HashMap<String, Arc<Instance>>>,
+    hibernated: Mutex<HashMap<String, HibernatedInstance>>,
+    next_instance_generation: AtomicU64,
+    idle_timeout: Mutex<Duration>,
+    reaper_running: AtomicBool,
+    reaper_wake: Arc<tokio::sync::Notify>,
     publication_monitor: AtomicBool,
     starting: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     generation: watch::Sender<u64>,
@@ -1291,6 +1486,34 @@ pub struct PluginHost {
     mcp_grants: Arc<McpGrants>,
     #[cfg(test)]
     reuse_metrics: ReuseMetrics,
+}
+
+impl Default for PluginHost {
+    fn default() -> Self {
+        Self {
+            instances: AsyncMutex::default(),
+            hibernated: Mutex::default(),
+            next_instance_generation: AtomicU64::new(1),
+            idle_timeout: Mutex::new(configured_idle_timeout()),
+            reaper_running: AtomicBool::new(false),
+            reaper_wake: Arc::new(tokio::sync::Notify::new()),
+            publication_monitor: AtomicBool::new(false),
+            starting: Mutex::default(),
+            generation: watch::Sender::default(),
+            safe_mode: Mutex::default(),
+            exit_phase: AtomicU8::new(0),
+            faults: Mutex::default(),
+            samples: Mutex::default(),
+            bridge: Arc::default(),
+            waits: Arc::default(),
+            pages: super::plugin_pages::PluginPages::default(),
+            tools: Arc::default(),
+            dispatches: Arc::default(),
+            mcp_grants: Arc::default(),
+            #[cfg(test)]
+            reuse_metrics: ReuseMetrics::default(),
+        }
+    }
 }
 
 struct ProviderCaller {
@@ -1329,6 +1552,249 @@ impl PluginHost {
     /// crashed generation cannot leave callable tools behind.
     fn release_stale_tools(&self, id: &str) {
         self.tools.unregister_plugin(id);
+    }
+
+    fn idle_timeout(&self) -> Duration {
+        self.idle_timeout
+            .lock()
+            .map(|timeout| *timeout)
+            .unwrap_or(DEFAULT_IDLE_TIMEOUT)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_idle_timeout(&self, timeout: Duration) {
+        if let Ok(mut slot) = self.idle_timeout.lock() {
+            *slot = timeout;
+        }
+        self.reaper_wake.notify_one();
+    }
+
+    #[cfg(test)]
+    pub(super) fn reaper_running(&self) -> bool {
+        self.reaper_running.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(super) fn hibernated_entry(&self, id: &str) -> Option<HibernatedInstance> {
+        self.hibernated
+            .lock()
+            .ok()
+            .and_then(|map| map.get(id).cloned())
+    }
+
+    fn is_starting(&self, id: &str) -> bool {
+        self.starting
+            .lock()
+            .ok()
+            .is_some_and(|map| map.get(id).and_then(Weak::upgrade).is_some())
+    }
+
+    fn clear_hibernated(&self, id: &str) {
+        if let Ok(mut hibernated) = self.hibernated.lock() {
+            hibernated.remove(id);
+        }
+    }
+
+    fn clear_all_hibernated(&self) {
+        if let Ok(mut hibernated) = self.hibernated.lock() {
+            hibernated.clear();
+        }
+    }
+
+    fn allocate_instance_generation(
+        &self,
+        id: &str,
+        version: &str,
+        digest: &str,
+        grants: &[Grant],
+        account: &str,
+        authority_epoch: u64,
+    ) -> u64 {
+        if let Ok(mut hibernated) = self.hibernated.lock()
+            && let Some(entry) = hibernated.remove(id)
+            && entry.matches_activation(id, version, digest, grants, account, authority_epoch)
+        {
+            return entry.instance_generation;
+        }
+        self.next_instance_generation.fetch_add(1, Ordering::AcqRel)
+    }
+
+    pub(super) fn activity_snapshot(
+        &self,
+        instance: &Instance,
+        desktop_windows: usize,
+    ) -> ActivitySnapshot {
+        ActivitySnapshot {
+            in_flight_rpcs: instance.runtime.in_flight_rpcs()
+                + self.bridge.in_flight(&instance.owner.instance)
+                + self.dispatches.active_for_plugin(&instance.owner.id),
+            active_views: instance.runtime.active_standard_views()
+                + self
+                    .pages
+                    .active_count_for_instance(&instance.owner.instance)
+                + desktop_windows,
+            active_timers: instance.runtime.active_timers(),
+            active_subscriptions: instance.owner.active_subscription_count(),
+            active_dynamic_providers: instance.owner.active_dynamic_provider_count(),
+            has_registered_mcp_tools: self
+                .tools
+                .has_instance_tools(&instance.owner.id, &instance.owner.instance),
+        }
+    }
+
+    /// Gracefully shuts down one idle worker while preserving its logical
+    /// registration & permission generation in `self.hibernated`.
+    /// Emits `HIBERNATED_EVENT` (not `STOPPED_EVENT`) so the frontend disposes
+    /// only the dead runtime UUID's `PluginSession` while preserving published
+    /// Explore slots and declared provider registrations.
+    fn hibernate_instance(
+        &self,
+        app: &AppHandle,
+        instance: &Arc<Instance>,
+    ) -> tauri::async_runtime::JoinHandle<()> {
+        let owner = &instance.owner;
+        self.deactivate_owner(owner);
+        if let Some(leases) = app.try_state::<super::plugin_io::FileLeases>() {
+            leases.revoke_instance(&owner.instance);
+        }
+        self.pages.close_instance(&owner.instance);
+        instance
+            .runtime
+            .begin_deactivation(StopReason::Idle.as_str());
+        let _ = app.emit_to("main", HIBERNATED_EVENT, &owner.instance);
+        let instance = instance.clone();
+        tauri::async_runtime::spawn(async move { instance.runtime.finish_deactivation().await })
+    }
+
+    async fn sweep_idle_with<R>(
+        &self,
+        now: Instant,
+        desktop_windows: impl Fn(&str) -> usize,
+        mut on_hibernate: impl FnMut(&Arc<Instance>) -> R,
+    ) -> (Option<Duration>, Vec<R>) {
+        let timeout = self.idle_timeout();
+        let mut instances = self.instances.lock().await;
+        if instances.is_empty() {
+            return (None, Vec::new());
+        }
+        let mut next_wait = timeout;
+        let mut to_hibernate = Vec::new();
+        for (id, instance) in instances.iter() {
+            if !instance.runtime.is_running() {
+                continue;
+            }
+            if self.is_starting(id) {
+                continue;
+            }
+            let snapshot =
+                self.activity_snapshot(instance, desktop_windows(&instance.owner.instance));
+            if !snapshot.is_idle_candidate() {
+                continue;
+            }
+            let elapsed = now.saturating_duration_since(instance.last_activity());
+            if elapsed >= timeout {
+                to_hibernate.push(id.clone());
+            } else {
+                next_wait = next_wait.min(timeout - elapsed);
+            }
+        }
+        let mut handles = Vec::with_capacity(to_hibernate.len());
+        for id in to_hibernate {
+            if let Some(instance) = instances.remove(&id) {
+                if let Ok(mut hibernated) = self.hibernated.lock() {
+                    hibernated.insert(id, HibernatedInstance::from_owner(&instance.owner, now));
+                }
+                handles.push(on_hibernate(&instance));
+            }
+        }
+        let remaining = if instances.is_empty() {
+            None
+        } else {
+            Some(next_wait)
+        };
+        (remaining, handles)
+    }
+
+    async fn sweep_idle_instances(
+        &self,
+        app: &AppHandle,
+        now: Instant,
+    ) -> (Option<Duration>, Vec<tauri::async_runtime::JoinHandle<()>>) {
+        #[cfg(desktop)]
+        let desktop_windows =
+            |instance: &str| super::plugin_window::active_count_for_instance(app, instance);
+        #[cfg(not(desktop))]
+        let desktop_windows = |_instance: &str| 0usize;
+        self.sweep_idle_with(now, desktop_windows, |instance| {
+            self.hibernate_instance(app, instance)
+        })
+        .await
+    }
+
+    async fn run_idle_reaper_loop<F, Fut>(&self, mut sweep: F)
+    where
+        F: FnMut(Instant) -> Fut,
+        Fut: std::future::Future<Output = Option<Duration>>,
+    {
+        loop {
+            if self.exit_phase.load(Ordering::Acquire) != 0 {
+                self.reaper_running.store(false, Ordering::Release);
+                break;
+            }
+            let next_wait = sweep(Instant::now()).await;
+            let Some(delay) = next_wait else {
+                self.reaper_running.store(false, Ordering::Release);
+                // Close lost-wakeup window if a worker inserted concurrently.
+                let has_live = !self.instances.lock().await.is_empty();
+                if has_live
+                    && self
+                        .reaper_running
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
+                    continue;
+                }
+                break;
+            };
+            let sleep_for = delay.max(Duration::from_millis(10));
+            tokio::select! {
+                _ = tokio::time::sleep(sleep_for) => {}
+                _ = self.reaper_wake.notified() => {}
+            }
+        }
+    }
+
+    /// Spawns the on-demand idle reaper ONLY while at least one live worker
+    /// exists. When the last worker is hibernated or stopped, the task exits
+    /// cleanly so 0 live workers incur 0 idle timer/polling overhead (#394).
+    fn ensure_idle_reaper(&self, app: &AppHandle) {
+        if self.exit_phase.load(Ordering::Acquire) != 0 {
+            return;
+        }
+        if self
+            .reaper_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            self.reaper_wake.notify_one();
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let host = app.state::<PluginHost>();
+            host.run_idle_reaper_loop(|now| {
+                let app = app.clone();
+                async move {
+                    let host = app.state::<PluginHost>();
+                    let (next_wait, handles) = host.sweep_idle_instances(&app, now).await;
+                    if !handles.is_empty() {
+                        futures_util::future::join_all(handles).await;
+                    }
+                    next_wait
+                }
+            })
+            .await;
+        });
     }
 
     pub(super) fn monitor_publication(&self, app: &AppHandle) {
@@ -1408,8 +1874,16 @@ impl PluginHost {
     }
 
     pub(super) async fn reload_device(&self, app: &AppHandle, id: &str) {
-        if let Some(instance) = self.instances.lock().await.remove(id) {
-            self.stop_instance(app, &instance, StopReason::Updated);
+        self.clear_hibernated(id);
+        let emptied = {
+            let mut instances = self.instances.lock().await;
+            if let Some(instance) = instances.remove(id) {
+                self.stop_instance(app, &instance, StopReason::Updated);
+            }
+            instances.is_empty()
+        };
+        if emptied {
+            self.reaper_wake.notify_one();
         }
         super::plugins::release_plugin_windows(app, id);
     }
@@ -1429,6 +1903,14 @@ impl PluginHost {
         request: &str,
         method: &str,
     ) -> Result<Arc<Owner>, PluginFailure> {
+        self.pending_owner_any(request, &[method])
+    }
+
+    pub(super) fn pending_owner_any(
+        &self,
+        request: &str,
+        methods: &[&str],
+    ) -> Result<Arc<Owner>, PluginFailure> {
         self.bridge
             .pending
             .lock()
@@ -1436,7 +1918,8 @@ impl PluginHost {
             .calls
             .get(request)
             .filter(|pending| {
-                pending.method == method && pending.owner.active.load(Ordering::Acquire)
+                methods.contains(&pending.method.as_str())
+                    && pending.owner.active.load(Ordering::Acquire)
             })
             .map(|pending| pending.owner.clone())
             .ok_or_else(cancelled)
@@ -1578,7 +2061,7 @@ impl PluginHost {
 
     pub(super) async fn page_owner(&self, instance: &str) -> Result<Arc<Instance>, PluginFailure> {
         let instances = self.instances.lock().await;
-        instances
+        let found = instances
             .values()
             .find(|current| {
                 current.owner.instance == instance
@@ -1586,7 +2069,9 @@ impl PluginHost {
                     && current.runtime.is_running()
             })
             .cloned()
-            .ok_or_else(cancelled)
+            .ok_or_else(cancelled)?;
+        found.touch_activity();
+        Ok(found)
     }
 
     /// Runs one MCP tool call in the plugin that owns it.
@@ -1683,6 +2168,26 @@ impl PluginHost {
             }
             keep
         });
+        let emptied = instances.is_empty();
+        drop(instances);
+        let mut pruned_hibernated = Vec::new();
+        if let Ok(mut hibernated) = self.hibernated.lock() {
+            hibernated.retain(|id, entry| {
+                let keep = verified
+                    .get(id.as_str())
+                    .is_some_and(|plugin| entry.matches_plugin(plugin));
+                if !keep {
+                    pruned_hibernated.push(id.clone());
+                }
+                keep
+            });
+        }
+        for id in pruned_hibernated {
+            self.mcp_grants.remove(&id);
+        }
+        if emptied {
+            self.reaper_wake.notify_one();
+        }
         Ok(true)
     }
 
@@ -1697,7 +2202,9 @@ impl PluginHost {
             StopReason::Disabled | StopReason::Revoked | StopReason::SafeMode => {
                 PluginFailure::new("permission_denied", "插件已停用")
             }
-            StopReason::Shutdown => PluginFailure::new("cancelled", "插件实例已停止"),
+            StopReason::Shutdown | StopReason::Idle => {
+                PluginFailure::new("cancelled", "插件实例已停止")
+            }
             StopReason::Updated
             | StopReason::PermissionChanged
             | StopReason::AccountChanged
@@ -1709,6 +2216,9 @@ impl PluginHost {
         // Invalidate `owner.active` before releasing windows so a concurrent
         // `window.create` acquiring the windows lock afterwards cannot register.
         self.deactivate_owner(owner);
+        if let Some(leases) = app.try_state::<super::plugin_io::FileLeases>() {
+            leases.revoke_instance(&owner.instance);
+        }
         #[cfg(desktop)]
         {
             super::plugin_window::release_instance(app, &owner.instance);
@@ -1768,6 +2278,46 @@ impl PluginHost {
             }
             active_ok
         });
+        let emptied = instances.is_empty();
+        drop(instances);
+        if emptied {
+            self.reaper_wake.notify_one();
+        }
+        let hibernated_ids: Vec<(String, String, String, Vec<Grant>)> = self
+            .hibernated
+            .lock()
+            .map(|map| {
+                map.values()
+                    .map(|entry| {
+                        (
+                            entry.id.clone(),
+                            entry.version.clone(),
+                            entry.digest.clone(),
+                            entry.grants.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut invalid_hibernated = Vec::new();
+        for (id, version, digest, grants) in hibernated_ids {
+            let release_ok = registry.executable_release_authorized(&id, &version, &digest);
+            let active_ok =
+                release_ok && registry.is_active_executable(&id, &digest, &grants).await;
+            if !active_ok {
+                invalid_hibernated.push(id);
+            }
+        }
+        if !invalid_hibernated.is_empty() {
+            if let Ok(mut hibernated) = self.hibernated.lock() {
+                for id in &invalid_hibernated {
+                    hibernated.remove(id);
+                }
+            }
+            for id in invalid_hibernated {
+                self.mcp_grants.remove(&id);
+            }
+        }
         stops
     }
 
@@ -1785,6 +2335,7 @@ impl PluginHost {
 
     async fn stop_instances(&self, app: &AppHandle, reason: StopReason) {
         app.state::<PluginRegistry>().clear_verified_packages();
+        self.clear_all_hibernated();
         self.invalidate();
         let stops = self
             .instances
@@ -1793,6 +2344,7 @@ impl PluginHost {
             .drain()
             .map(|(_, instance)| self.stop_instance(app, &instance, reason))
             .collect::<Vec<_>>();
+        self.reaper_wake.notify_one();
         futures_util::future::join_all(stops).await;
         #[cfg(desktop)]
         super::plugin_window::release_all(app);
@@ -1800,6 +2352,7 @@ impl PluginHost {
 
     #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
     pub(crate) async fn stop_plugin_for_testbed(&self, app: &AppHandle, id: &str, revoked: bool) {
+        self.clear_hibernated(id);
         let removed = self.instances.lock().await.remove(id);
         if let Some(instance) = removed {
             let reason = if revoked {
@@ -2002,6 +2555,7 @@ impl PluginHost {
             && current.owner.authority_active_in(registry)
             && current.owner.account() == account
         {
+            current.touch_activity();
             #[cfg(test)]
             self.reuse_metrics.reuse_hits.fetch_add(1, Ordering::AcqRel);
             Some(current.clone())
@@ -2176,11 +2730,20 @@ impl PluginHost {
         };
         let id = plugin.manifest.id.clone();
         let granted: Vec<String> = grants.iter().map(|grant| grant.name.clone()).collect();
+        let instance_generation = self.allocate_instance_generation(
+            &id,
+            &version,
+            &digest,
+            &grants,
+            account,
+            authority_epoch,
+        );
         let owner = Arc::new(Owner {
             id: id.clone(),
             version: version.clone(),
             digest,
             instance: uuid::Uuid::new_v4().to_string(),
+            instance_generation,
             account: account.to_owned(),
             manifest,
             grants,
@@ -2188,6 +2751,9 @@ impl PluginHost {
             active: AtomicBool::new(true),
             authority_expires_at: AtomicU64::new(authority_expires_at),
             authority_epoch,
+            last_activity: Mutex::new(Instant::now()),
+            active_subscriptions: Mutex::default(),
+            active_dynamic_providers: Mutex::default(),
         });
         let callback_owner = owner.clone();
         let bridge = self.bridge.clone();
@@ -2295,6 +2861,8 @@ impl PluginHost {
                     opened_pages: Mutex::default(),
                 });
                 instances.insert(id.clone(), instance.clone());
+                drop(instances);
+                self.ensure_idle_reaper(app);
                 self.mcp_grants.set(&id, &granted);
                 let observed = instance.clone();
                 let app = app.clone();
@@ -2308,6 +2876,9 @@ impl PluginHost {
                     {
                         instances.remove(&id);
                         host.stop_instance(&app, &observed, StopReason::Shutdown);
+                        if instances.is_empty() {
+                            host.reaper_wake.notify_one();
+                        }
                     }
                 });
                 Ok(instance)
@@ -2334,6 +2905,84 @@ impl Owner {
     /// the registry lock cannot outlive the instance.
     pub(super) fn is_active(&self) -> bool {
         self.active.load(Ordering::Acquire)
+    }
+
+    pub(super) fn touch_activity(&self) {
+        if let Ok(mut ts) = self.last_activity.lock() {
+            *ts = Instant::now();
+        }
+    }
+
+    pub(super) fn last_activity(&self) -> Instant {
+        self.last_activity
+            .lock()
+            .map(|ts| *ts)
+            .unwrap_or_else(|poison| *poison.into_inner())
+    }
+
+    pub(super) fn record_subscription(&self, event: &str) {
+        if let Ok(mut subs) = self.active_subscriptions.lock() {
+            subs.insert(event.to_owned());
+        }
+        self.touch_activity();
+    }
+
+    pub(super) fn remove_subscription(&self, event: &str) {
+        if let Ok(mut subs) = self.active_subscriptions.lock() {
+            subs.remove(event);
+        }
+        self.touch_activity();
+    }
+
+    pub(super) fn active_subscription_count(&self) -> usize {
+        self.active_subscriptions
+            .lock()
+            .map(|subs| subs.len())
+            .unwrap_or(0)
+    }
+
+    pub(super) fn is_declared_provider(
+        &self,
+        contract: &str,
+        version: u64,
+        id: Option<&str>,
+    ) -> bool {
+        if self.manifest.get("hostApiVersion").and_then(Value::as_u64) != Some(2) {
+            return false;
+        }
+        self.manifest
+            .pointer("/contributes/providers")
+            .and_then(Value::as_array)
+            .is_some_and(|providers| {
+                providers.iter().any(|item| {
+                    item.get("contract").and_then(Value::as_str) == Some(contract)
+                        && item.get("version").and_then(Value::as_u64) == Some(version)
+                        && (id.is_none() || item.get("id").and_then(Value::as_str) == id)
+                })
+            })
+    }
+
+    pub(super) fn record_dynamic_provider(&self, key: &str, id: Option<&str>) {
+        if let Ok(mut providers) = self.active_dynamic_providers.lock() {
+            providers.insert(key.to_owned(), id.map(str::to_owned));
+        }
+        self.touch_activity();
+    }
+
+    pub(super) fn remove_dynamic_provider(&self, target: &str) {
+        if let Ok(mut providers) = self.active_dynamic_providers.lock()
+            && providers.remove(target).is_none()
+        {
+            providers.retain(|_, id| id.as_deref() != Some(target));
+        }
+        self.touch_activity();
+    }
+
+    pub(super) fn active_dynamic_provider_count(&self) -> usize {
+        self.active_dynamic_providers
+            .lock()
+            .map(|providers| providers.len())
+            .unwrap_or(0)
     }
 
     pub(super) fn authority_active_in(&self, registry: &PluginRegistry) -> bool {
@@ -2479,6 +3128,7 @@ impl Owner {
             version: version.into(),
             digest: digest.into(),
             instance: uuid::Uuid::new_v4().to_string(),
+            instance_generation: 1,
             account: account.into(),
             manifest: json!({}),
             grants,
@@ -2486,6 +3136,9 @@ impl Owner {
             active: AtomicBool::new(true),
             authority_expires_at: AtomicU64::new(authority_expires_at),
             authority_epoch,
+            last_activity: Mutex::new(Instant::now()),
+            active_subscriptions: Mutex::default(),
+            active_dynamic_providers: Mutex::default(),
         }
     }
 }
@@ -3315,12 +3968,16 @@ fn netease_account_routes_require_both_provider_and_exact_operation_grants() {
         version: "1.0.0".into(),
         digest: String::new(),
         instance: "run".into(),
+        instance_generation: 1,
         account: "current".into(),
         manifest: json!({}),
         grants: vec![],
         active: AtomicBool::new(true),
         authority_expires_at: AtomicU64::new(u64::MAX),
         authority_epoch: 1,
+        last_activity: Mutex::new(Instant::now()),
+        active_subscriptions: Mutex::default(),
+        active_dynamic_providers: Mutex::default(),
     };
     let mut checked = 0;
     for (name, route) in routes.as_object().unwrap() {
@@ -3773,6 +4430,7 @@ mod tests {
             version: "1.0.0".into(),
             digest: String::new(),
             instance: instance.into(),
+            instance_generation: 1,
             account: "current".into(),
             manifest: json!({}),
             grants: vec![],
@@ -3780,6 +4438,9 @@ mod tests {
             active: AtomicBool::new(true),
             authority_expires_at: AtomicU64::new(u64::MAX),
             authority_epoch: 1,
+            last_activity: Mutex::new(Instant::now()),
+            active_subscriptions: Mutex::default(),
+            active_dynamic_providers: Mutex::default(),
         }
     }
 
@@ -4043,6 +4704,7 @@ mod tests {
             version: "1.0.0".into(),
             digest: "digest-stats-1".into(),
             instance: instance.into(),
+            instance_generation: 1,
             account: "acct".into(),
             manifest: json!({}),
             grants,
@@ -4050,6 +4712,9 @@ mod tests {
             active: AtomicBool::new(true),
             authority_expires_at: AtomicU64::new(u64::MAX),
             authority_epoch: 1,
+            last_activity: Mutex::new(Instant::now()),
+            active_subscriptions: Mutex::default(),
+            active_dynamic_providers: Mutex::default(),
         }
     }
 
@@ -4369,19 +5034,16 @@ mod tests {
     }
 
     #[test]
-    fn blob_direct_selection_is_opt_in_and_limited_to_normal_chunk_contexts() {
+    fn blob_direct_selection_routes_normal_contexts_directly_and_excludes_non_normal_contexts() {
         let host = PluginHost::default();
         let bridge = &host.bridge;
-        assert!(!host.blob_direct_debug(), "host debug switch defaults off");
         let read = plugin_call(
             "command",
             "blob.read",
             json!({"context": {"trigger": "menu"}}),
         );
         let write = plugin_call("view", "blob.write", json!({}));
-        assert!(bridge.direct_adapter(&read).is_none());
-        host.set_blob_direct_debug(true);
-        assert!(host.blob_direct_debug());
+        // ARCH-01: headless blob capabilities route directly through HostCapabilityRouter by default.
         assert!(bridge.direct_adapter(&read).is_some());
         assert!(bridge.direct_adapter(&write).is_some());
         for (invocation, method, context) in [
@@ -4393,6 +5055,12 @@ mod tests {
             ),
             ("tool", "blob.read", json!({})),
             ("activate", "blob.write", json!({"reason": "command"})),
+            ("command", "blob.finish", json!({})),
+            ("command", "blob.put", json!({})),
+            ("command", "blob.createUpload", json!({})),
+            ("command", "blob.delete", json!({})),
+            ("command", "blob.openRead", json!({})),
+            ("command", "blob.usage", json!({})),
         ] {
             assert!(
                 bridge
@@ -4402,11 +5070,6 @@ mod tests {
             );
         }
         for (invocation, method, context) in [
-            ("command", "blob.finish", json!({})),
-            ("command", "blob.put", json!({})),
-            ("command", "blob.createUpload", json!({})),
-            ("command", "blob.delete", json!({})),
-            ("command", "blob.openRead", json!({})),
             (
                 "extension",
                 "blob.read",
@@ -4429,8 +5092,9 @@ mod tests {
                 "{invocation} {method}"
             );
         }
+        host.set_blob_direct_debug(true);
+        assert!(host.blob_direct_debug());
         host.set_blob_direct_debug(false);
-        assert!(bridge.direct_adapter(&read).is_none());
     }
 
     #[test]
@@ -6370,5 +7034,590 @@ mod tests {
 
         r22_stop(&inst_disable).await;
         r22_stop(&inst_revoke).await;
+    }
+
+    #[tokio::test]
+    async fn arch03_idle_policy_and_generation_preservation_work_across_all_platforms() {
+        let host = PluginHost::default();
+        host.set_idle_timeout(Duration::from_secs(30));
+        assert!(!host.reaper_running());
+
+        let plugin = r22_plugin("digest-xplat", vec![], "export function activate() {}");
+        let generation_id = host.allocate_instance_generation(
+            &plugin.manifest.id,
+            &plugin.manifest.version.to_string(),
+            &plugin.digest,
+            &plugin.grants,
+            "acct-xplat",
+            1,
+        );
+        let mut owner = r22_owner(&plugin, "acct-xplat", 1, r22_expiry());
+        owner.instance_generation = generation_id;
+        let instance = Arc::new(Instance {
+            owner: Arc::new(owner),
+            runtime: PluginRuntime::test_fixture_running(),
+            opened_pages: Mutex::default(),
+        });
+        host.instances
+            .lock()
+            .await
+            .insert(plugin.manifest.id.clone(), instance.clone());
+
+        let future = Instant::now() + Duration::from_secs(60);
+        instance.runtime.register_test_timer("p", 1, 5_000).unwrap();
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        instance.runtime.clear_test_timers("p");
+
+        let (wait, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert_eq!(evicted, vec![plugin.manifest.id.clone()]);
+        assert!(wait.is_none());
+        let hibernated = host.hibernated_entry(&plugin.manifest.id).unwrap();
+        assert_eq!(hibernated.instance_generation, generation_id);
+
+        let restored = host.allocate_instance_generation(
+            &plugin.manifest.id,
+            &plugin.manifest.version.to_string(),
+            &plugin.digest,
+            &plugin.grants,
+            "acct-xplat",
+            1,
+        );
+        assert_eq!(restored, generation_id);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn arch03_idle_worker_hibernates_after_threshold_cleaning_leases_and_handles_only_for_evicted()
+     {
+        let host = PluginHost::default();
+        host.set_idle_timeout(Duration::from_secs(60));
+        let leases = super::super::plugin_io::FileLeases::default();
+        let temp_file = std::env::temp_dir().join(format!(
+            "bilimusic-arch03-lease-{}.txt",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&temp_file, b"hello").unwrap();
+
+        let grants = vec![Grant {
+            name: "files.read".into(),
+            scope: Some(json!({"extensions": [".txt"]})),
+        }];
+        let plugin_idle = ExecutablePlugin::test_fixture(
+            "demo.idle",
+            semver::Version::new(1, 0, 0),
+            "digest-idle",
+            grants.clone(),
+            "export function activate() {} export function deactivate() {}",
+        );
+        let plugin_busy = ExecutablePlugin::test_fixture(
+            "demo.busy",
+            semver::Version::new(1, 0, 0),
+            "digest-busy",
+            grants,
+            "export function activate() {} export function deactivate() {}",
+        );
+        let epoch = 1;
+        let due = r22_expiry();
+        let mut idle_owner = r22_owner(&plugin_idle, "acct-1", epoch, due);
+        idle_owner.instance_generation = 7;
+        let mut busy_owner = r22_owner(&plugin_busy, "acct-1", epoch, due);
+        busy_owner.instance_generation = 9;
+
+        let idle_inst = r22_running_instance(
+            idle_owner,
+            "export function activate() {} export function deactivate() {}",
+        )
+        .await;
+        let busy_inst = r22_running_instance(
+            busy_owner,
+            "export function activate() {} export function deactivate() {}",
+        )
+        .await;
+        // Keep busy_inst busy with an open standard view.
+        busy_inst.runtime.standard_open("main", "page-1").unwrap();
+
+        // Mint ARCH-01 FileLeases and HandleStore entries for both instances.
+        let idle_lease = leases
+            .issue(
+                &idle_inst.owner.instance,
+                "acct-1",
+                super::super::plugin_io::FileLeaseMode::Read,
+                &temp_file,
+                &["txt".into()],
+            )
+            .unwrap();
+        let busy_lease = leases
+            .issue(
+                &busy_inst.owner.instance,
+                "acct-1",
+                super::super::plugin_io::FileLeaseMode::Read,
+                &temp_file,
+                &["txt".into()],
+            )
+            .unwrap();
+        let idle_handle = host
+            .bridge
+            .router
+            .handles()
+            .insert(
+                &idle_inst.owner.instance,
+                "acct-1",
+                "track",
+                json!({"id": "t1"}),
+                Some("t1"),
+            )
+            .unwrap();
+        let busy_handle = host
+            .bridge
+            .router
+            .handles()
+            .insert(
+                &busy_inst.owner.instance,
+                "acct-1",
+                "track",
+                json!({"id": "t2"}),
+                Some("t2"),
+            )
+            .unwrap();
+
+        {
+            let mut instances = host.instances.lock().await;
+            instances.insert("demo.idle".into(), idle_inst.clone());
+            instances.insert("demo.busy".into(), busy_inst.clone());
+        }
+
+        // Before idle threshold: neither worker is evicted.
+        let before = Instant::now() + Duration::from_secs(30);
+        let (wait, evicted) = host
+            .sweep_idle_with(before, |_| 0, |inst| inst.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        assert!(wait.is_some());
+        assert_eq!(host.instances.lock().await.len(), 2);
+
+        // After idle threshold: idle worker hibernates; busy worker stays alive.
+        let after = Instant::now() + Duration::from_secs(65);
+        let (wait, evicted) = host
+            .sweep_idle_with(
+                after,
+                |_| 0,
+                |inst| {
+                    host.deactivate_owner(&inst.owner);
+                    leases.revoke_instance(&inst.owner.instance);
+                    host.pages.close_instance(&inst.owner.instance);
+                    inst.runtime.begin_deactivation(StopReason::Idle.as_str());
+                    inst.clone()
+                },
+            )
+            .await;
+        assert_eq!(evicted.len(), 1);
+        assert_eq!(evicted[0].owner.id, "demo.idle");
+        assert!(wait.is_some());
+        evicted[0].runtime.finish_deactivation().await;
+        assert!(!evicted[0].runtime.is_running());
+        assert!(!evicted[0].owner.is_active());
+
+        // Logical registration & permission generation preserved in hibernated metadata.
+        let hibernated = host.hibernated_entry("demo.idle").unwrap();
+        assert_eq!(hibernated.instance_generation, 7);
+        assert_eq!(hibernated.digest, "digest-idle");
+        assert_eq!(hibernated.grants, plugin_idle.grants);
+        assert_eq!(hibernated.account, "acct-1");
+
+        // ARCH-01 FileLeases & HandleStore cleaned for hibernated worker, untouched for busy worker.
+        assert!(
+            leases
+                .read_chunk(
+                    &idle_lease.lease,
+                    &idle_inst.owner.instance,
+                    "acct-1",
+                    0,
+                    16
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            leases
+                .read_chunk(
+                    &busy_lease.lease,
+                    &busy_inst.owner.instance,
+                    "acct-1",
+                    0,
+                    16
+                )
+                .await
+                .is_ok()
+        );
+        assert!(
+            host.bridge
+                .router
+                .handles()
+                .read(&idle_inst.owner.instance, "acct-1", "track", &idle_handle)
+                .is_err()
+        );
+        assert!(
+            host.bridge
+                .router
+                .handles()
+                .read(&busy_inst.owner.instance, "acct-1", "track", &busy_handle)
+                .is_ok()
+        );
+
+        let _ = std::fs::remove_file(&temp_file);
+        r22_stop(&busy_inst).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn arch03_active_view_timer_subscription_mcp_tool_and_inflight_rpc_prevent_eviction() {
+        let host = PluginHost::default();
+        host.set_idle_timeout(Duration::from_secs(60));
+        let plugin = r22_plugin("digest-guard", vec![], "export function activate() {}");
+        let epoch = 1;
+        let due = r22_expiry();
+        let inst = r22_running_instance(
+            r22_owner(&plugin, "acct", epoch, due),
+            "export function activate() {}",
+        )
+        .await;
+        host.instances
+            .lock()
+            .await
+            .insert(plugin.manifest.id.clone(), inst.clone());
+        let future = Instant::now() + Duration::from_secs(120);
+
+        // 1. Active standard view blocks eviction.
+        inst.runtime.standard_open("view-1", "page-a").unwrap();
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        inst.runtime.standard_close("view-1", "page-a").unwrap();
+
+        // 2. Active desktop window blocks eviction.
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 1, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+
+        // 3. Active timer blocks eviction.
+        inst.runtime
+            .register_test_timer("page-t", 1, 10_000)
+            .unwrap();
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        inst.runtime.clear_test_timers("page-t");
+
+        // 4. Active subscription blocks eviction.
+        inst.owner.record_subscription("player.stateChanged");
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        inst.owner.remove_subscription("player.stateChanged");
+
+        // 5. Registered MCP tool blocks eviction.
+        host.tools
+            .register_plugin(
+                &inst.owner.id,
+                &inst.owner.instance,
+                &[],
+                descriptor("demo.r22.lookup"),
+                || inst.owner.is_active(),
+            )
+            .unwrap();
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        host.tools
+            .unregister_instance(&inst.owner.id, &inst.owner.instance);
+
+        // 6. Active in-flight RPC (simulated via direct lease / dispatch guard) blocks eviction.
+        let direct_lease = host.bridge.reserve_direct(&inst.owner.instance).unwrap();
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        drop(direct_lease);
+
+        let dispatch_guard = host
+            .dispatches
+            .register_for("arch03-inflight".into(), Some(&inst.owner.id))
+            .unwrap();
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        drop(dispatch_guard);
+
+        // Dynamic-only (undeclared / legacy) extension provider prevents eviction.
+        assert!(
+            !inst
+                .owner
+                .is_declared_provider("demo.format", 1, Some("fmt"))
+        );
+        inst.owner
+            .record_dynamic_provider("demo.format@1", Some("fmt"));
+        let (_, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert!(evicted.is_empty());
+        inst.owner.remove_dynamic_provider("fmt");
+
+        // Now all guards are released: worker is cleanly eligible for eviction.
+        let (wait, evicted) = host
+            .sweep_idle_with(future, |_| 0, |i| i.owner.id.clone())
+            .await;
+        assert_eq!(evicted, vec![plugin.manifest.id.clone()]);
+        assert!(wait.is_none());
+        r22_stop(&inst).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn arch03_concurrent_calls_to_hibernated_worker_coalesce_with_consistent_generation() {
+        let host = Arc::new(PluginHost::default());
+        host.set_idle_timeout(Duration::from_secs(60));
+        let source = r#"
+            export function activate(sdk) {
+                sdk.commands.bind('ping', () => ({ ok: true }));
+            }
+            export function deactivate() {}
+        "#;
+        let grants = vec![Grant {
+            name: "storage.read".into(),
+            scope: None,
+        }];
+        let plugin = Arc::new(r22_plugin("digest-wake", grants.clone(), source));
+        let env = Arc::new(R22Registry::new());
+        let due = r22_expiry();
+        env.registry.test_set_desktop_catalog(&plugin, due);
+        let epoch = env.registry.executable_epoch_stamp();
+
+        // Start initial generation and hibernate it.
+        let gen1 = host.allocate_instance_generation(
+            &plugin.manifest.id,
+            &plugin.manifest.version.to_string(),
+            &plugin.digest,
+            &plugin.grants,
+            "acct-wake",
+            epoch,
+        );
+        let mut initial_owner = r22_owner(&plugin, "acct-wake", epoch, due);
+        initial_owner.instance_generation = gen1;
+        let initial_instance_id = initial_owner.instance.clone();
+        let initial = r22_running_instance(initial_owner, source).await;
+        host.instances
+            .lock()
+            .await
+            .insert(plugin.manifest.id.clone(), initial.clone());
+
+        let (_, evicted) = host
+            .sweep_idle_with(
+                Instant::now() + Duration::from_secs(120),
+                |_| 0,
+                |inst| {
+                    host.deactivate_owner(&inst.owner);
+                    inst.runtime.begin_deactivation(StopReason::Idle.as_str());
+                    inst.clone()
+                },
+            )
+            .await;
+        assert_eq!(evicted.len(), 1);
+        evicted[0].runtime.finish_deactivation().await;
+        assert!(host.instances.lock().await.is_empty());
+        assert_eq!(
+            host.hibernated_entry(&plugin.manifest.id)
+                .unwrap()
+                .instance_generation,
+            gen1
+        );
+
+        // Fire 8 concurrent requests targeting the hibernated plugin.
+        let cold_starts = Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let host = Arc::clone(&host);
+            let plugin = Arc::clone(&plugin);
+            let env = Arc::clone(&env);
+            let cold_starts = Arc::clone(&cold_starts);
+            tasks.push(tokio::spawn(async move {
+                // Mirror PluginHost::start_inner's per-plugin `starting` lock serialization.
+                let lock = {
+                    let mut map = host.starting.lock().unwrap();
+                    map.retain(|_, weak| weak.strong_count() > 0);
+                    if let Some(existing) = map.get(&plugin.manifest.id).and_then(Weak::upgrade) {
+                        existing
+                    } else {
+                        let created = Arc::new(AsyncMutex::new(()));
+                        map.insert(plugin.manifest.id.clone(), Arc::downgrade(&created));
+                        created
+                    }
+                };
+                let _guard = lock.lock().await;
+                let generation = *host.generation.borrow();
+                let plan = host
+                    .plan_activation(
+                        ActivationTarget {
+                            plugin: &plugin,
+                            account: "acct-wake",
+                            generation,
+                            registry: &env.registry,
+                        },
+                        || Ok("acct-wake".into()),
+                        || Ok(false),
+                        |_, _| {},
+                    )
+                    .await
+                    .unwrap();
+                let instance = match plan {
+                    ActivationPlan::Reuse(instance) => instance,
+                    ActivationPlan::Start(prepared) => {
+                        cold_starts.fetch_add(1, Ordering::AcqRel);
+                        let restored_gen = host.allocate_instance_generation(
+                            &plugin.manifest.id,
+                            &prepared.version,
+                            &prepared.digest,
+                            &prepared.grants,
+                            "acct-wake",
+                            prepared.authority_epoch,
+                        );
+                        let mut owner = r22_owner(
+                            &plugin,
+                            "acct-wake",
+                            prepared.authority_epoch,
+                            prepared.authority_expires_at,
+                        );
+                        owner.instance_generation = restored_gen;
+                        let started = r22_running_instance(owner, &prepared.source).await;
+                        host.instances
+                            .lock()
+                            .await
+                            .insert(plugin.manifest.id.clone(), started.clone());
+                        started
+                    }
+                };
+                let reply = instance
+                    .runtime
+                    .invoke("command", json!({"id": "ping", "context": {}}))
+                    .await
+                    .unwrap();
+                (
+                    instance.owner.instance.clone(),
+                    instance.owner.instance_generation,
+                    reply,
+                )
+            }));
+        }
+
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await.unwrap());
+        }
+        // Single coalesced cold-restart across all 8 concurrent callers.
+        assert_eq!(cold_starts.load(Ordering::Acquire), 1);
+        let first_runtime_id = results[0].0.clone();
+        assert_ne!(first_runtime_id, initial_instance_id);
+        for (runtime_id, restored_gen, reply) in &results {
+            assert_eq!(runtime_id, &first_runtime_id);
+            assert_eq!(*restored_gen, gen1);
+            assert_eq!(reply, &json!({"ok": true}));
+        }
+
+        // If grants change while hibernated, a fresh generation is allocated.
+        let (_, evicted) = host
+            .sweep_idle_with(
+                Instant::now() + Duration::from_secs(120),
+                |_| 0,
+                |inst| {
+                    host.deactivate_owner(&inst.owner);
+                    inst.runtime.begin_deactivation(StopReason::Idle.as_str());
+                    inst.clone()
+                },
+            )
+            .await;
+        evicted[0].runtime.finish_deactivation().await;
+        let gen_after_perm_change = host.allocate_instance_generation(
+            &plugin.manifest.id,
+            &plugin.manifest.version.to_string(),
+            &plugin.digest,
+            &[],
+            "acct-wake",
+            epoch,
+        );
+        assert_ne!(gen_after_perm_change, gen1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn arch03_idle_reaper_runs_only_while_workers_exist_and_exits_at_zero_workers() {
+        let host = Arc::new(PluginHost::default());
+        host.set_idle_timeout(Duration::from_millis(40));
+        // Zero workers -> zero reaper task overhead.
+        assert!(!host.reaper_running());
+
+        let plugin = r22_plugin("digest-reaper", vec![], "export function activate() {}");
+        let inst = r22_running_instance(
+            r22_owner(&plugin, "acct", 1, r22_expiry()),
+            "export function activate() {}",
+        )
+        .await;
+        host.instances
+            .lock()
+            .await
+            .insert(plugin.manifest.id.clone(), inst.clone());
+
+        assert!(
+            host.reaper_running
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        );
+        assert!(host.reaper_running());
+
+        let reaper_host = Arc::clone(&host);
+        let reaper = tokio::spawn(async move {
+            reaper_host
+                .run_idle_reaper_loop(|now| {
+                    let host = Arc::clone(&reaper_host);
+                    async move {
+                        let (next_wait, evicted) = host
+                            .sweep_idle_with(
+                                now,
+                                |_| 0,
+                                |instance| {
+                                    host.deactivate_owner(&instance.owner);
+                                    instance
+                                        .runtime
+                                        .begin_deactivation(StopReason::Idle.as_str());
+                                    instance.clone()
+                                },
+                            )
+                            .await;
+                        for instance in evicted {
+                            instance.runtime.finish_deactivation().await;
+                        }
+                        next_wait
+                    }
+                })
+                .await;
+        });
+
+        tokio::time::timeout(Duration::from_secs(3), reaper)
+            .await
+            .expect("idle reaper should exit once 0 workers remain")
+            .unwrap();
+        assert!(!host.reaper_running());
+        assert!(host.instances.lock().await.is_empty());
+        assert!(!inst.runtime.is_running());
+        assert!(host.hibernated_entry(&plugin.manifest.id).is_some());
     }
 }

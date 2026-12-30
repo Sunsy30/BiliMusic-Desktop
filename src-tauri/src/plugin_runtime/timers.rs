@@ -334,6 +334,10 @@ impl TimerHub {
         }
     }
 
+    pub(super) fn active_timer_count(&self) -> usize {
+        self.lock().timers.len()
+    }
+
     #[cfg(test)]
     pub(super) fn counts(&self) -> (usize, usize) {
         let state = self.lock();

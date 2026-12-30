@@ -2,7 +2,7 @@ use super::{
     imported_entries,
     library::{LibraryRepository, TrackRecord},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,7 +16,78 @@ const FAVORITE_ORDER_CTE: &str =
 const FAVORITE_ORDER_JOIN: &str = "LEFT JOIN desired ON desired.track_id=f.track_id";
 const FAVORITE_ORDER: &str =
     "ORDER BY desired.position IS NOT NULL,desired.position,f.created_at DESC,f.rowid DESC";
-const PLAYLIST_COVER: &str = "COALESCE(NULLIF(p.cover_url,''),(SELECT NULLIF(COALESCE(m.cover_url,t.cover_url),'') FROM playlist_items first_item JOIN tracks t ON t.id=first_item.track_id JOIN source_items s ON s.id=t.source_item_id AND s.provider='bilibili' LEFT JOIN metadata_overrides m ON m.track_id=t.id WHERE first_item.playlist_id=p.id ORDER BY first_item.position,CASE WHEN first_item.playlist_id NOT LIKE 'import:%' THEN first_item.track_id END,first_item.created_at DESC,first_item.rowid DESC LIMIT 1))";
+const PLAYLIST_LIST_SQL: &str = "WITH bilibili_items AS (
+    SELECT pi.playlist_id, pi.track_id,
+           ROW_NUMBER() OVER (
+               PARTITION BY pi.playlist_id
+               ORDER BY pi.position,
+                        CASE WHEN pi.playlist_id NOT LIKE 'import:%' THEN pi.track_id END,
+                        pi.created_at DESC,
+                        pi.rowid DESC
+           ) AS rn
+    FROM playlist_items pi
+    JOIN tracks t ON t.id=pi.track_id
+    JOIN source_items s ON s.id=t.source_item_id AND s.provider='bilibili'
+),
+counts AS (
+    SELECT playlist_id, COUNT(*) AS track_count
+    FROM bilibili_items
+    GROUP BY playlist_id
+),
+first_tracks AS (
+    SELECT bi.playlist_id, bi.track_id, NULLIF(COALESCE(m.cover_url,t.cover_url),'') AS cover_url
+    FROM bilibili_items bi
+    JOIN tracks t ON t.id=bi.track_id
+    LEFT JOIN metadata_overrides m ON m.track_id=t.id
+    WHERE bi.rn=1
+)
+SELECT p.id, p.name, p.description,
+       COALESCE(NULLIF(p.cover_url,''), ft.cover_url),
+       COALESCE(c.track_count, 0),
+       COALESCE((julianday(p.created_at)-2440587.5)*86400, 0),
+       p.cover_url,
+       ft.track_id
+FROM playlists p
+LEFT JOIN counts c ON c.playlist_id=p.id
+LEFT JOIN first_tracks ft ON ft.playlist_id=p.id
+ORDER BY p.created_at DESC, p.rowid DESC";
+
+const PLAYLIST_GET_SQL: &str = "WITH bilibili_items AS (
+    SELECT pi.playlist_id, pi.track_id,
+           ROW_NUMBER() OVER (
+               PARTITION BY pi.playlist_id
+               ORDER BY pi.position,
+                        CASE WHEN pi.playlist_id NOT LIKE 'import:%' THEN pi.track_id END,
+                        pi.created_at DESC,
+                        pi.rowid DESC
+           ) AS rn
+    FROM playlist_items pi
+    JOIN tracks t ON t.id=pi.track_id
+    JOIN source_items s ON s.id=t.source_item_id AND s.provider='bilibili'
+    WHERE pi.playlist_id=?1
+),
+counts AS (
+    SELECT playlist_id, COUNT(*) AS track_count
+    FROM bilibili_items
+    GROUP BY playlist_id
+),
+first_tracks AS (
+    SELECT bi.playlist_id, bi.track_id, NULLIF(COALESCE(m.cover_url,t.cover_url),'') AS cover_url
+    FROM bilibili_items bi
+    JOIN tracks t ON t.id=bi.track_id
+    LEFT JOIN metadata_overrides m ON m.track_id=t.id
+    WHERE bi.rn=1
+)
+SELECT p.id, p.name, p.description,
+       COALESCE(NULLIF(p.cover_url,''), ft.cover_url),
+       COALESCE(c.track_count, 0),
+       COALESCE((julianday(p.created_at)-2440587.5)*86400, 0),
+       p.cover_url,
+       ft.track_id
+FROM playlists p
+LEFT JOIN counts c ON c.playlist_id=p.id
+LEFT JOIN first_tracks ft ON ft.playlist_id=p.id
+WHERE p.id=?1";
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
@@ -52,7 +123,7 @@ impl PlaylistRepository {
     }
 
     pub fn list(connection: &Connection) -> rusqlite::Result<Vec<PlaylistRecord>> {
-        let mut statement = connection.prepare(&format!("SELECT p.id,p.name,p.description,{PLAYLIST_COVER},COUNT(i.track_id),COALESCE((julianday(p.created_at)-2440587.5)*86400,0),p.cover_url FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id=p.id AND i.track_id IN (SELECT t.id FROM tracks t JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili') GROUP BY p.id ORDER BY p.created_at DESC,p.rowid DESC"))?;
+        let mut statement = connection.prepare(PLAYLIST_LIST_SQL)?;
         let mut playlists = vec![Self::get(connection, FAVORITES_PLAYLIST_ID)?];
         playlists.extend(
             statement
@@ -81,7 +152,9 @@ impl PlaylistRepository {
                 bili_read_only: None,
             });
         }
-        connection.query_row(&format!("SELECT p.id,p.name,p.description,{PLAYLIST_COVER},COUNT(i.track_id),COALESCE((julianday(p.created_at)-2440587.5)*86400,0),p.cover_url FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id=p.id AND i.track_id IN (SELECT t.id FROM tracks t JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili') WHERE p.id=?1 GROUP BY p.id"), params![id], |row| Self::map_with_ordered_cover(connection, row))
+        connection.query_row(PLAYLIST_GET_SQL, params![id], |row| {
+            Self::map_with_ordered_cover(connection, row)
+        })
     }
 
     fn map_with_ordered_cover(
@@ -90,16 +163,77 @@ impl PlaylistRepository {
     ) -> rusqlite::Result<PlaylistRecord> {
         let mut playlist = Self::map_row(row)?;
         let cover: Option<String> = row.get(6)?;
+        let default_first_track_id: Option<String> = row.get(7)?;
         if playlist.id.starts_with("import:")
             && cover.as_deref().is_none_or(str::is_empty)
+            && let Some(first_track_id) = default_first_track_id.as_deref()
             && let Some(order) = playlist_order::positions(connection, &playlist.id)?
+            && let Some(ordered_cover) =
+                Self::ordered_import_first_cover(connection, &playlist.id, first_track_id, &order)?
         {
-            playlist.cover_url = Self::custom_tracks(connection, &playlist.id, Some(&order))?
-                .into_iter()
-                .next()
-                .and_then(|track| track.cover_url.filter(|url| !url.is_empty()));
+            playlist.cover_url = ordered_cover;
         }
         Ok(playlist)
+    }
+
+    /// Resolve the first-track cover of a custom-ordered `import:*` playlist via a single
+    /// targeted `LIMIT 1` SQL query without materializing `Vec<TrackRecord>`.
+    fn ordered_import_first_cover(
+        connection: &Connection,
+        playlist_id: &str,
+        default_first_track_id: &str,
+        order: &[String],
+    ) -> rusqlite::Result<Option<Option<String>>> {
+        if order.is_empty() {
+            return Ok(None);
+        }
+        let entries = imported_entries::entry_ids_by_track(connection, playlist_id)
+            .map_err(rusqlite::Error::InvalidParameterName)?;
+        let first_key = entries
+            .get(default_first_track_id)
+            .map(String::as_str)
+            .unwrap_or(default_first_track_id);
+        // Unranked tracks remain in their default slots; if slot 0 is unranked,
+        // `default_first_track_id` stays first and its cover is already resolved.
+        if !order.iter().any(|key| key == first_key) {
+            return Ok(None);
+        }
+        let entry_to_track: HashMap<&str, &str> = entries
+            .iter()
+            .map(|(track_id, entry_id)| (entry_id.as_str(), track_id.as_str()))
+            .collect();
+        let ordered_track_ids: Vec<&str> = order
+            .iter()
+            .filter_map(|key| {
+                if let Some(&track_id) = entry_to_track.get(key.as_str()) {
+                    Some(track_id)
+                } else if !entries.contains_key(key.as_str()) {
+                    Some(key.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if ordered_track_ids.is_empty() {
+            return Ok(None);
+        }
+        let ids_json = serde_json::to_string(&ordered_track_ids)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        connection
+            .query_row(
+                "WITH ranked AS (SELECT value AS track_id, key AS rank FROM json_each(?2))
+                 SELECT NULLIF(COALESCE(m.cover_url, t.cover_url), '')
+                 FROM ranked r
+                 JOIN playlist_items pi ON pi.playlist_id=?1 AND pi.track_id=r.track_id
+                 JOIN tracks t ON t.id=pi.track_id
+                 JOIN source_items s ON s.id=t.source_item_id AND s.provider='bilibili'
+                 LEFT JOIN metadata_overrides m ON m.track_id=t.id
+                 ORDER BY r.rank
+                 LIMIT 1",
+                params![playlist_id, ids_json],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
     }
 
     pub fn tracks(connection: &Connection, id: &str) -> rusqlite::Result<Vec<TrackRecord>> {
@@ -1119,5 +1253,265 @@ mod tests {
         assert_eq!(offset_ids, vec![t1.id.clone(), t2.id.clone()]);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_and_get_resolve_first_track_covers_without_materializing_on_wal_read_pool() {
+        let dir = std::env::temp_dir().join(format!("playlist-cover-wal-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::infrastructure::database::Database::open_at(dir.clone()).unwrap();
+
+        let make = |n: i64, cover: Option<&str>| TrackInput {
+            id: format!("bilibili:BV1cov000001:{n}"),
+            bvid: "BV1cov000001".into(),
+            aid: None,
+            cid: n,
+            page: n as i32,
+            source_title: format!("Part {n}"),
+            source_title_context: None,
+            title: format!("Song {n}"),
+            artist: None,
+            album: None,
+            cover_url: cover.map(str::to_owned),
+            duration_seconds: 120,
+            uploader_id: None,
+            uploader_name: None,
+        };
+        let t1 = make(1, Some("https://img.example.com/1.jpg"));
+        let t2 = make(2, Some("https://img.example.com/2.jpg"));
+        let t3 = make(3, None);
+        let t4 = make(4, Some("https://img.example.com/4.jpg"));
+
+        let default_list = "11111111-1111-4111-8111-111111111111";
+        let empty_list = "22222222-2222-4222-8222-222222222222";
+        let explicit_list = "33333333-3333-4333-8333-333333333333";
+        let import_track_order = "import:44444444-4444-4444-8444-444444444444";
+        let import_entry_order = "import:55555555-5555-4555-8555-555555555555";
+        let import_unranked_first = "import:66666666-6666-4666-8666-666666666666";
+        let import_empty_winner_cover = "import:77777777-7777-4777-8777-777777777777";
+
+        db.write_high(|c| {
+            for t in [&t1, &t2, &t3, &t4] {
+                LibraryRepository::upsert(c, t).unwrap();
+            }
+            for id in [
+                default_list,
+                empty_list,
+                explicit_list,
+                import_track_order,
+                import_unranked_first,
+                import_empty_winner_cover,
+            ] {
+                PlaylistRepository::create(c, id, id).unwrap();
+            }
+            // Explicit cover takes precedence over first track.
+            c.execute(
+                "UPDATE playlists SET cover_url='https://img.example.com/explicit.jpg' WHERE id=?1",
+                [explicit_list],
+            )
+            .unwrap();
+            PlaylistRepository::add_tracks(c, explicit_list, std::slice::from_ref(&t1.id), true)
+                .unwrap();
+
+            // Default ordered list: t2 is position 0, t1 is position 1 -> t2 cover (with override).
+            PlaylistRepository::add_tracks(c, default_list, &[t2.id.clone(), t1.id.clone()], true)
+                .unwrap();
+            c.execute(
+                "INSERT INTO metadata_overrides(track_id,cover_url,source) VALUES(?1,'https://img.example.com/2-override.jpg','manual')",
+                [&t2.id],
+            )
+            .unwrap();
+
+            // Import list reordered by raw track IDs: default [t1, t2], custom order [t4, t2, t1] -> t2 wins (t4 not in list).
+            PlaylistRepository::add_tracks(c, import_track_order, &[t1.id.clone(), t2.id.clone()], true)
+                .unwrap();
+            playlist_order::save(
+                c,
+                &dir,
+                import_track_order,
+                &[t4.id.clone(), t2.id.clone(), t1.id.clone()],
+            )
+            .unwrap();
+
+            // Import list with imported_entries reordered by entry:* keys.
+            imported_entries::seed(
+                c,
+                import_entry_order,
+                "Imported Entries",
+                "text",
+                &[
+                    imported_entries::SeedRow {
+                        order: 0,
+                        song: imported_entries::Song {
+                            source_id: "s0".into(),
+                            title: "First".into(),
+                            artists: vec![],
+                            aliases: vec![],
+                            duration_seconds: None,
+                            album: None,
+                            cover_url: None,
+                        },
+                    },
+                    imported_entries::SeedRow {
+                        order: 1,
+                        song: imported_entries::Song {
+                            source_id: "s1".into(),
+                            title: "Second".into(),
+                            artists: vec![],
+                            aliases: vec![],
+                            duration_seconds: None,
+                            album: None,
+                            cover_url: None,
+                        },
+                    },
+                ],
+            )
+            .unwrap();
+            let seeded = imported_entries::list(c, import_entry_order).unwrap();
+            imported_entries::bind(
+                c,
+                import_entry_order,
+                &[
+                    imported_entries::Change {
+                        entry_id: seeded[0].entry_id.clone(),
+                        expected_revision: seeded[0].revision.clone(),
+                        track: t1.clone(),
+                        mode: "manual".into(),
+                    },
+                    imported_entries::Change {
+                        entry_id: seeded[1].entry_id.clone(),
+                        expected_revision: seeded[1].revision.clone(),
+                        track: t4.clone(),
+                        mode: "manual".into(),
+                    },
+                ],
+            )
+            .unwrap();
+            playlist_order::save(
+                c,
+                &dir,
+                import_entry_order,
+                &[seeded[1].entry_id.clone(), seeded[0].entry_id.clone()],
+            )
+            .unwrap();
+
+            // Import list where slot 0 (t1) is NOT in custom order -> t1 stays first!
+            PlaylistRepository::add_tracks(
+                c,
+                import_unranked_first,
+                &[t1.id.clone(), t2.id.clone(), t4.id.clone()],
+                true,
+            )
+            .unwrap();
+            playlist_order::save(
+                c,
+                &dir,
+                import_unranked_first,
+                &[t4.id.clone(), t2.id.clone()],
+            )
+            .unwrap();
+
+            // Import list where winning first track (t3) has NO cover -> must return None!
+            PlaylistRepository::add_tracks(
+                c,
+                import_empty_winner_cover,
+                &[t1.id.clone(), t3.id.clone()],
+                true,
+            )
+            .unwrap();
+            playlist_order::save(
+                c,
+                &dir,
+                import_empty_winner_cover,
+                &[t3.id.clone(), t1.id.clone()],
+            )
+            .unwrap();
+        })
+        .unwrap();
+
+        // Execute on a genuine PRAGMA query_only = ON pooled WAL reader!
+        let (listed, gets) = db
+            .read(|c| {
+                let query_only: i64 = c.query_row("PRAGMA query_only", [], |r| r.get(0)).unwrap();
+                assert_eq!(query_only, 1);
+                let listed = PlaylistRepository::list(c).unwrap();
+                let gets: HashMap<String, PlaylistRecord> = [
+                    default_list,
+                    empty_list,
+                    explicit_list,
+                    import_track_order,
+                    import_entry_order,
+                    import_unranked_first,
+                    import_empty_winner_cover,
+                ]
+                .into_iter()
+                .map(|id| (id.to_owned(), PlaylistRepository::get(c, id).unwrap()))
+                .collect();
+                (listed, gets)
+            })
+            .unwrap();
+
+        let by_id: HashMap<String, PlaylistRecord> =
+            listed.into_iter().map(|p| (p.id.clone(), p)).collect();
+
+        let expected: [(&str, Option<&str>, i64); 7] = [
+            (
+                default_list,
+                Some("https://img.example.com/2-override.jpg"),
+                2,
+            ),
+            (empty_list, None, 0),
+            (
+                explicit_list,
+                Some("https://img.example.com/explicit.jpg"),
+                1,
+            ),
+            (
+                import_track_order,
+                Some("https://img.example.com/2-override.jpg"),
+                2,
+            ),
+            (import_entry_order, Some("https://img.example.com/4.jpg"), 2),
+            (
+                import_unranked_first,
+                Some("https://img.example.com/1.jpg"),
+                3,
+            ),
+            (import_empty_winner_cover, None, 2),
+        ];
+
+        for (id, expected_cover, expected_count) in expected {
+            let from_list = &by_id[id];
+            let from_get = &gets[id];
+            assert_eq!(
+                from_list.cover_url.as_deref(),
+                expected_cover,
+                "list cover for {id}"
+            );
+            assert_eq!(
+                from_get.cover_url.as_deref(),
+                expected_cover,
+                "get cover for {id}"
+            );
+            assert_eq!(from_list.track_count, expected_count, "list count for {id}");
+            assert_eq!(from_get.track_count, expected_count, "get count for {id}");
+            // Verify 100% parity with full `PlaylistRepository::tracks` ordering.
+            if id != explicit_list {
+                let tracks = db
+                    .read(|c| PlaylistRepository::tracks(c, id).unwrap())
+                    .unwrap();
+                let tracks_first_cover = tracks
+                    .into_iter()
+                    .next()
+                    .and_then(|t| t.cover_url.filter(|u| !u.is_empty()));
+                assert_eq!(
+                    from_list.cover_url, tracks_first_cover,
+                    "parity with tracks() for {id}"
+                );
+            }
+        }
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

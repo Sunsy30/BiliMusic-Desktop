@@ -12,6 +12,14 @@ fn err(e: impl std::fmt::Display) -> String {
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(include_str!("../../../migrations/0010_import_entries.sql"))
 }
+
+fn table_exists(c: &Connection, table: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |r| r.get(0),
+    )
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -253,6 +261,9 @@ pub(crate) fn restore_backup(
 }
 
 pub fn read(c: &Connection, key: &str) -> Result<Register, String> {
+    if !table_exists(c, "imported_entries").map_err(err)? {
+        return Ok(Register::default());
+    }
     let raw: Option<String> = c
         .query_row(
             "SELECT register FROM imported_entries WHERE entry_id=?1",
@@ -294,7 +305,9 @@ pub fn selected(r: &Register) -> Option<Value> {
         .map(|(_, v)| v)
 }
 pub fn registers(c: &Connection, local_only: bool) -> Result<BTreeMap<String, Register>, String> {
-    init(c).map_err(err)?;
+    if !table_exists(c, "imported_entries").map_err(err)? {
+        return Ok(BTreeMap::new());
+    }
     let mut q=c.prepare(if local_only {"SELECT entry_id,register FROM imported_entries WHERE local_revision>0 ORDER BY entry_id"} else {"SELECT entry_id,register FROM imported_entries ORDER BY entry_id"}).map_err(err)?;
     q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .map_err(err)?
@@ -308,7 +321,9 @@ fn playlist_entries(
     c: &Connection,
     playlist: &str,
 ) -> Result<Vec<(String, Register, Value)>, String> {
-    init(c).map_err(err)?;
+    if !table_exists(c, "imported_entries").map_err(err)? {
+        return Ok(Vec::new());
+    }
     let mut query = c
         .prepare("SELECT entry_id,register FROM imported_entries WHERE playlist_id=?1")
         .map_err(err)?;
@@ -879,7 +894,9 @@ pub fn project(c: &Connection) -> Result<(), String> {
     super::track_cleanup::collect_unreferenced(c, &candidates).map_err(err)
 }
 pub fn owned(c: &Connection, playlist: &str, track: &str) -> rusqlite::Result<bool> {
-    init(c)?;
+    if !table_exists(c, "imported_entry_owned")? {
+        return Ok(false);
+    }
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM imported_entry_owned WHERE playlist_id=?1 AND track_id=?2)",
         params![playlist, track],
@@ -953,7 +970,15 @@ pub struct MirrorCapture {
 }
 impl MirrorCapture {
     pub fn new(c: &Connection, target: &str) -> Result<Self, String> {
-        init(c).map_err(err)?;
+        if !table_exists(c, "imported_entry_owned").map_err(err)?
+            || !table_exists(c, "imported_entry_runtime").map_err(err)?
+            || !table_exists(c, "imported_entry_mirror_intents").map_err(err)?
+        {
+            return Ok(Self {
+                owned: BTreeSet::new(),
+                dirty: BTreeSet::new(),
+            });
+        }
         let cursor = runtime(c, &format!("mirror:{target}"))?
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);

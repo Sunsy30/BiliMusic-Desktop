@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "重构可组合界面样式插槽契约与跨作用域原子“恢复内置”事务，并补齐启动恢复页播放搭配/外观重置与安全模式启动主题缓存及声明式嵌入页清理。",
+  "detail": "将 restoreVisualBuiltinPreference 升级为跨 global/platform/device/window 作用域链的原子重置事务，一键恢复内置时同步屏蔽继承区域调整并清理平面关联的 optionParams（含隐藏规则）、instanceParams、buttonBindings 与活跃布局调色参数，可选一并重置扩展主题缓存与图标主题；在启动恢复页 RecoveryShell 新增“重置播放搭配与外观”入口，开启安全模式与安全模式冷启动时同步清除 bilimusic-extension-theme-boot 并关闭残留声明式嵌入页；将 visual-composition.css 高风险深层选择器收敛为显式 data-visual-slot / data-composition-* 契约与受控变量，恢复内置后无残留覆盖属性与自定义 CSS 变量。"
+}

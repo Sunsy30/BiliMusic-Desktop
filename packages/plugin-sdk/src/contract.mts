@@ -2680,6 +2680,53 @@ const settingField = alternatives('type', {
   integer: object({...settingIdentity, type: one('integer'), min: integer(-Number.MAX_SAFE_INTEGER), max: integer(-Number.MAX_SAFE_INTEGER), default: integer(-Number.MAX_SAFE_INTEGER)}),
   string: object({...settingIdentity, type: one('string'), maxLength: integer(1, 16_384), default: text(16_384, 0)})
 })
+const serviceRouteProviderId: Check = value => typeof value === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(value)
+const serviceRouteOperationId: Check = value => typeof value === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(value)
+const serviceRouteParamName: Check = value => typeof value === 'string' && /^[A-Za-z]\w{0,63}$/.test(value) && !forbiddenKeys.has(value)
+const serviceRouteFieldPath: Check = value => {
+  if (typeof value !== 'string' || !value.length || value.length > 128) return false
+  const segments = value.split('.')
+  return segments.length >= 1 && segments.length <= 8 && segments.every(segment => /^[A-Za-z]\w{0,63}$/.test(segment) && !forbiddenKeys.has(segment))
+}
+const serviceRouteFieldList =
+  (max: number): Check =>
+  value =>
+    array(serviceRouteFieldPath, max, 1)(value) && unique(value as string[])
+const RESERVED_SERVICE_ROUTE_PROVIDERS = new Set(['bilibili', 'netease'])
+const serviceRouteRule = alternatives('type', {
+  uint: object({type: one('uint'), min: integer(0, Number.MAX_SAFE_INTEGER), max: integer(0, Number.MAX_SAFE_INTEGER)}),
+  enum: object({type: one('enum'), values: array(value => typeof value === 'string' && value.length >= 1 && Array.from(value).length <= 64 && !/\p{Cc}/u.test(value), 32, 1)}),
+  text: object({type: one('text'), max: integer(1, 256)})
+})
+const serviceRouteMusicRecords = object(
+  {
+    lists: serviceRouteFieldList(8),
+    title: serviceRouteFieldList(8),
+    artists: serviceRouteFieldList(8),
+    album: serviceRouteFieldList(8),
+    cover: serviceRouteFieldList(8),
+    durationMs: serviceRouteFieldList(8)
+  },
+  {id: serviceRouteFieldList(8), historical: bool}
+)
+const serviceRouteDeclaration = object(
+  {
+    id: value => typeof value === 'string' && value.length <= 96,
+    label: value => typeof value === 'string' && Boolean(value.trim()) && Array.from(value).length <= 120 && !/\p{Cc}/u.test(value),
+    provider: value => serviceRouteProviderId(value) && !RESERVED_SERVICE_ROUTE_PROVIDERS.has(value as string),
+    kind: one('public'),
+    origin: text(400, 10),
+    path: text(200, 2),
+    fields: serviceRouteFieldList(128)
+  },
+  {
+    parameters: record(value => typeof value === 'string' && Array.from(value).length <= 128 && !/\p{Cc}/u.test(value), 24),
+    pageParameters: array(serviceRouteParamName, 4),
+    paramParameters: record(serviceRouteRule, 16),
+    pathParameters: record(serviceRouteRule, 16),
+    musicRecords: serviceRouteMusicRecords
+  }
+)
 const appearanceDeclaration = object({...titled, entry: value => resource(value) && value.endsWith('.json')})
 const contributions = object(
   {},
@@ -2690,6 +2737,7 @@ const contributions = object(
     slots: array(object({...titled, placement: one('explore.cards', 'explore.rankings'), template: one('card', 'rankedList')}, {command: localId, tabLabel: shortTabLabel, icon: legacyIcon}), 50),
     settings: array(object({...titled, type: one('boolean', 'number', 'string', 'enum'), default: json}, {description: text(1_024), min: number(-1e12, 1e12), max: number(-1e12, 1e12), maxLength: integer(1, 16_384), options: array(text(256), 200, 1)}), 200),
     providers: array(object({...titled, title: value => text(160)(value) && /\P{White_Space}/u.test(value as string), contract: boundName, version: integer(1, 65535)}), 50, 1),
+    serviceRoutes: array(serviceRouteDeclaration, 40, 1),
     configuration: object({settingsVersion: integer(1, 0xffff_ffff), fields: array(settingField, 200, 1)}),
     iconThemes: array(object({...titled, entry: value => isPackagePath(value) && /^(?:themes|icons)\//.test(value) && value.endsWith('.json')}), 25),
     themes: array(appearanceDeclaration, 25),
@@ -2817,6 +2865,86 @@ function assertEntryForExecutableContributions(entry: string | null, contributes
 function assertSettingDefaults(contributes: Contributes): void {
   if (contributes.settings?.some(setting => !validSettingDefault(setting))) {
     throw new PluginError('invalid_argument', 'Invalid setting default or constraint', {field: 'contributes.settings'})
+  }
+}
+
+function validServiceRouteOrigin(origin: string): boolean {
+  if (!origin.startsWith('https://') || origin.includes('\\')) return false
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  const host = parsed.hostname.toLowerCase()
+  return !(parsed.origin !== origin || parsed.username || parsed.password || parsed.hash || !host.includes('.') || host.endsWith('.') || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || /^[\d.]+$/.test(host) || host.includes(':'))
+}
+
+function validServiceRouteRule(rule: {type: string; min?: number; max?: number; values?: string[]}): boolean {
+  if (rule.type === 'uint') return typeof rule.min === 'number' && typeof rule.max === 'number' && rule.min <= rule.max && rule.max <= Number.MAX_SAFE_INTEGER
+  if (rule.type === 'enum') return Array.isArray(rule.values) && unique(rule.values)
+  if (rule.type === 'text') return typeof rule.max === 'number' && rule.max >= 1 && rule.max <= 256
+  return false
+}
+
+type ServiceRouteDecl = NonNullable<Contributes['serviceRoutes']>[number]
+
+function assertServiceRoutePath(path: string, pathParams: Record<string, unknown>): void {
+  if (!path.startsWith('/') || path.length < 2 || path.includes('://') || /[?#\\%\s]/.test(path) || /\p{Cc}/u.test(path)) {
+    throw new PluginError('invalid_argument', 'Invalid service route path template', {field: 'contributes.serviceRoutes'})
+  }
+  const placeholders = new Set<string>()
+  for (const segment of path.slice(1).split('/')) {
+    if (segment.startsWith('{') && segment.endsWith('}')) {
+      const name = segment.slice(1, -1)
+      if (!/^[a-z][a-z0-9_]{0,63}$/.test(name) || forbiddenKeys.has(name) || placeholders.has(name) || !own(pathParams, name)) {
+        throw new PluginError('invalid_argument', 'Invalid service route placeholder', {field: 'contributes.serviceRoutes'})
+      }
+      placeholders.add(name)
+    } else if (!segment || segment === '.' || segment === '..' || !/^[A-Za-z0-9._-]+$/.test(segment)) {
+      throw new PluginError('invalid_argument', 'Invalid service route path segment', {field: 'contributes.serviceRoutes'})
+    }
+  }
+  if (placeholders.size !== Object.keys(pathParams).length) {
+    throw new PluginError('invalid_argument', 'Unused service route path parameter', {field: 'contributes.serviceRoutes'})
+  }
+}
+
+function assertServiceRouteParams(route: ServiceRouteDecl): void {
+  const pathParams = route.pathParameters ?? {}
+  const paramParams = route.paramParameters ?? {}
+  const staticParams = route.parameters ?? {}
+  const pageParams = route.pageParameters ?? []
+  if (!unique(pageParams)) {
+    throw new PluginError('invalid_argument', 'Duplicate service route page parameter', {field: 'contributes.serviceRoutes'})
+  }
+  const invalidStatic = Object.keys(staticParams).some(key => !serviceRouteParamName(key) || own(pathParams, key))
+  const invalidPage = pageParams.some(key => own(paramParams, key) || own(pathParams, key))
+  if (invalidStatic || invalidPage) {
+    throw new PluginError('invalid_argument', 'Invalid service route parameter declaration', {field: 'contributes.serviceRoutes'})
+  }
+  const invalidParamRule = Object.entries(paramParams).some(([key, rule]) => !serviceRouteParamName(key) || own(pathParams, key) || !validServiceRouteRule(rule))
+  const invalidPathRule = Object.entries(pathParams).some(([key, rule]) => !serviceRouteParamName(key) || !validServiceRouteRule(rule))
+  if (invalidParamRule || invalidPathRule) {
+    throw new PluginError('invalid_argument', 'Invalid service route parameter rule', {field: 'contributes.serviceRoutes'})
+  }
+}
+
+function assertServiceRoutes(manifest: PluginManifest, contributes: Contributes): void {
+  const routes = contributes.serviceRoutes
+  if (!routes) return
+  if (manifest.hostApiVersion !== 2 || !unique(routes.map(route => route.id))) {
+    throw new PluginError('invalid_argument', 'Invalid service route declarations', {field: 'contributes.serviceRoutes'})
+  }
+  for (const route of routes) {
+    const dot = route.id.indexOf('.')
+    const prefix = dot > 0 ? route.id.slice(0, dot) : ''
+    const operation = dot > 0 ? route.id.slice(dot + 1) : ''
+    if (RESERVED_SERVICE_ROUTE_PROVIDERS.has(route.provider) || route.kind !== 'public' || prefix !== route.provider || !serviceRouteOperationId(operation) || !validServiceRouteOrigin(route.origin)) {
+      throw new PluginError('invalid_argument', 'Invalid service route origin or identifier', {field: 'contributes.serviceRoutes'})
+    }
+    assertServiceRoutePath(route.path, route.pathParameters ?? {})
+    assertServiceRouteParams(route)
   }
 }
 
@@ -5361,6 +5489,7 @@ export function validateManifest(manifest: unknown): PluginManifest {
   assertEntryForExecutableContributions(entry, contributes)
   assertSettingDefaults(contributes)
   assertProviders(typed, entry, contributes)
+  assertServiceRoutes(typed, contributes)
   assertConfiguration(typed, contributes)
   assertProtocolDeclarations(typed, contributes)
   if (contributes.settings && typed.hostApiVersion === 2) throw new PluginError('invalid_argument', 'Use contributes.configuration for SDK v2', {field: 'contributes.settings'})

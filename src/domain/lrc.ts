@@ -115,6 +115,8 @@ export function attachSupplementalLyrics(lines: LyricLine[], translated?: string
   ] as const) {
     if (!source) continue
     for (const auxiliary of parseLrc(source)) {
+      const text = auxiliary.text.trim()
+      if (!text || text === '//') continue
       // The services can round timestamps differently. Match time, never line number:
       // translation files often omit credits, instrumental passages or repeated lines.
       let low = 0,
@@ -124,12 +126,15 @@ export function attachSupplementalLyrics(lines: LyricLine[], translated?: string
         if (result[mid].timeMs < auxiliary.timeMs) low = mid + 1
         else high = mid
       }
-      const indices = [low - 1, low].filter(index => index >= 0 && index < result.length)
-      indices.sort((a, b) => Math.abs(result[a].timeMs - auxiliary.timeMs) - Math.abs(result[b].timeMs - auxiliary.timeMs))
-      const index = indices.at(0)
-      if (index === undefined || Math.abs(result[index].timeMs - auxiliary.timeMs) > 120) continue
-      const text = auxiliary.text.trim()
-      if (!text || text === '//' || text === result[index].text || text === result[index][field]) continue
+      const candidates: number[] = []
+      for (let i = low - 1; i >= 0 && Math.abs(result[i].timeMs - auxiliary.timeMs) <= 120; i--) candidates.push(i)
+      for (let i = low; i < result.length && Math.abs(result[i].timeMs - auxiliary.timeMs) <= 120; i++) candidates.push(i)
+      if (!candidates.length) continue
+      const unfilled = candidates.filter(index => !result[index][field])
+      const pool = unfilled.length ? unfilled : candidates
+      pool.sort((a, b) => Math.abs(result[a].timeMs - auxiliary.timeMs) - Math.abs(result[b].timeMs - auxiliary.timeMs) || a - b)
+      const index = pool[0]
+      if (text === result[index].text || text === result[index][field]) continue
       result[index][field] = result[index][field] ? `${result[index][field]} / ${text}` : text
     }
   }

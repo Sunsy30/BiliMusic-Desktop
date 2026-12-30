@@ -55,12 +55,14 @@ export async function importFavoriteFolders(options: ImportOptions) {
           if (!data.medias?.length && data.has_more) throw Object.assign(new Error('收藏夹返回不完整，请稍后重试'), {code: 'folder_incomplete'})
           for (const video of data.medias ?? []) {
             cancelled()
-            if (seen.has(video.bvid)) continue
-            seen.add(video.bvid)
+            const bvid = video.bvid?.trim()
+            if (!bvid || (video.attr ?? 0) !== 0) continue
+            if (seen.has(bvid)) continue
+            seen.add(bvid)
             progress(`「${folder.title}」 · 正在读取「${video.title}」 · 已保存 ${count} 首`)
             let detail: BiliVideoParts
             try {
-              detail = await read(() => options.detail(video.bvid))
+              detail = await read(() => options.detail(bvid))
             } catch (error) {
               cancelled()
               if (biliRequestPause(error) || transient(error) || /401|-101|登录/.test(String(typeof error === 'object' && error && 'message' in error ? error.message : error))) {

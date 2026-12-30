@@ -42,3 +42,9 @@ export function chooseTrackPlaylist(tracks: Track[]) {
 export function chooseVideoPlaylist(video: {bvid: string; title: string}) {
   useTrackActions.setState({menu: null, adding: {items: [{kind: 'video', bvid: video.bvid, title: video.title}]}})
 }
+export function clearTrackPlaylistSelection() {
+  useTrackActions.setState({adding: null})
+}
+export function clearTrackActions() {
+  useTrackActions.setState({menu: null, adding: null})
+}

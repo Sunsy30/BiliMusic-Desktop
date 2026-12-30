@@ -51,7 +51,7 @@ fn scope(uid: &str) -> Scope {
 }
 
 fn build(db: &Database, expected_epoch: &str) -> Result<files::Bundle, String> {
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
+    let c = db.lock_background().map_err(|_| "数据库正忙")?;
     if account_session(&c).map_err(|_| "无法确认当前账号")? != expected_epoch {
         return Err("账号已切换，请重新选择文件夹".into());
     }
@@ -137,7 +137,7 @@ fn restore_with(
     mode: ImportMode,
     expected_epoch: &str,
 ) -> Result<ImportResult, String> {
-    let mut c = db.0.lock().map_err(|_| "数据库正忙")?;
+    let mut c = db.lock_background().map_err(|_| "数据库正忙")?;
     if account_session(&c).map_err(|_| "无法确认当前账号")? != expected_epoch {
         return Err("账号已切换，请重新选择备份文件夹".into());
     }

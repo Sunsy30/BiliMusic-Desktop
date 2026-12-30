@@ -402,7 +402,7 @@ mod tests {
         std::fs::write(dir.join("active-profile"), "42").unwrap();
         let c = rusqlite::Connection::open_in_memory().unwrap();
         init(&c).unwrap();
-        let db = Database(std::sync::Mutex::new(c), dir.clone());
+        let db = Database::from_connection(c, dir.clone());
         refresh(&db, &cfg, &secret).await.unwrap();
         let target =
             super::super::storage::target_key("webdav", "42", &cfg.url, &secret.username).unwrap();

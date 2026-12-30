@@ -8,7 +8,7 @@ use std::{
     sync::{Condvar, Mutex, OnceLock},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 #[path = "carbon.rs"]
 mod carbon;
 
@@ -166,9 +166,7 @@ unsafe extern "C" fn callback(_next: *mut c_void, event: *mut c_void, _data: *mu
                 crate::show_main_window(app);
                 return 0;
             }
-            if !crate::desktop_output::command(app, &action, 0.) {
-                let _ = app.emit_to("main", "global-shortcut", action);
-            }
+            super::dispatch_hotkey_action(app, &action);
         }
         WAKE.notify_one();
     }
@@ -194,10 +192,8 @@ fn repeat_worker() {
             continue;
         }
         for action in state.pressed.due(now) {
-            if let Some(app) = APP.get()
-                && !crate::desktop_output::command(app, &action, 0.)
-            {
-                let _ = app.emit_to("main", "global-shortcut", action);
+            if let Some(app) = APP.get() {
+                super::dispatch_hotkey_action(app, &action);
             }
         }
     }

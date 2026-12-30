@@ -1,0 +1,8 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "抽离跨版本共享无头应用编排核 appShellCore，修复切号竞态、大屏定时暂停/歌单选择/插件导航/常亮与安全区一致性，并解耦主界面高频输入状态与列表搜索 IME 处理。",
+  "detail": "新增零 DOM 的 src/runtime/appShellCore 共享编排层，统一标准版与大屏版的原子退出登录（先完成 logoutBilibili 再推进 accountEpoch 并清理顶部搜索词与临时弹窗）、按 HostCapabilities 分发的跨端定时暂停、大屏队列加入歌单与 EXTENSION_NAVIGATION 插件路由、播放页常亮释放与安全区变量接入；将 App.tsx 顶部搜索输入、移动端底栏拖拽手势与新建歌单弹窗下沉至独立边界以消除高频输入/拖拽导致的整树重渲染，并统一列表搜索 IME 组合态守卫与 role=\"alert\" 报错语义。"
+}

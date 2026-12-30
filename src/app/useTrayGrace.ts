@@ -1,14 +1,13 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {audioCommand, backgroundScope, desktopAvailable} from '../features/player/desktopOutput'
 import {accountEpoch} from '../services/accountScope'
-import {usePlaylistImport} from '../services/playlistImport'
 import {usePluginStore} from '../services/pluginRegistry'
 import {sameOwner, sameViewOwner, saveForeground, type Checkpoint} from '../runtime/backgroundHandoff'
 import {trayGrace} from '../runtime/trayGrace'
 
 const currentDocument = () => (window as Window & {__BM_DOCUMENT__?: string}).__BM_DOCUMENT__
 
-export function useTrayGrace(ready: boolean, route: string, search: string, scroll: () => HTMLElement | null | undefined) {
+export function useTrayGrace(ready: boolean, route: string, search: string | (() => string), scroll: () => HTMLElement | null | undefined, isInteractive?: () => boolean) {
   const [saved, setSaved] = useState<Checkpoint>()
   const read = useRef<() => Checkpoint | undefined>(() => undefined)
   const last = useRef<Checkpoint | undefined>(undefined)
@@ -17,15 +16,17 @@ export function useTrayGrace(ready: boolean, route: string, search: string, scro
   useLayoutEffect(() => {
     read.current = () => {
       const scope = backgroundScope()
-      const job = usePlaylistImport.getState().job
       const stage = scroll()
       if (!scope || !ready || !stage) return
       return saveForeground(scope, {
         route,
-        search,
+        search: typeof search === 'function' ? search() : search,
         anchor: stage.scrollTop,
-        interactive: !!document.querySelector('[aria-modal="true"]:not([aria-hidden="true"]),dialog[open],[role="menu"],[contenteditable="true"]:focus,textarea:focus,input:focus'),
-        editing: !!job && job.state !== 'done',
+        interactive: Boolean(isInteractive?.()) || !!document.querySelector('[aria-modal="true"]:not([aria-hidden="true"]),dialog[open],[role="menu"],[contenteditable="true"]:focus,textarea:focus,input:focus'),
+        // External playlist import and batch downloads now execute as Rust
+        // SQLite-backed background jobs, so a collapsed background job does
+        // not require pinning the foreground WebView during tray handoff.
+        editing: false,
         video: !!(document.pictureInPictureElement || document.querySelector('video')),
         plugin: !!usePluginStore.getState().permissionConsent || !!document.querySelector('iframe')
       })

@@ -22,6 +22,8 @@ mod ios_playback;
 mod linux_memory;
 #[cfg(desktop)]
 mod mini_player;
+#[path = "native_playback/mobile_plan.rs"]
+pub(crate) mod mobile_plan;
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos", test))]
 mod native_playback;
 #[cfg(target_env = "ohos")]
@@ -229,6 +231,8 @@ pub fn run() {
             // Minimal states shared by both full startup and the recovery entry.
             app.manage(interface::playback::LoudnessSession::default());
             app.manage(interface::downloads::ActiveDownloads::default());
+            app.manage(interface::downloads::DownloadQueueState::default());
+            app.manage(interface::playlist_import::PlaylistImportJobs::default());
             app.manage(sync::SyncState::default());
             let storage_state = infrastructure::storage_governance::StorageState::default();
             app.manage(storage_state.clone());
@@ -264,6 +268,8 @@ pub fn run() {
             ));
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_service::PluginServices::default());
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            app.manage(interface::plugin_io::FileLeases::default());
             #[cfg(desktop)]
             {
                 app.manage(mini_player::MiniPlayerState::default());
@@ -437,6 +443,12 @@ pub fn run() {
             interface::playlist_import::playlist_import_scope,
             interface::playlist_import::playlist_import_archive,
             interface::playlist_import::playlist_import_commit,
+            interface::playlist_import::jobs::playlist_import_job_status,
+            interface::playlist_import::jobs::playlist_import_job_create,
+            interface::playlist_import::jobs::playlist_import_job_start,
+            interface::playlist_import::jobs::playlist_import_job_retry_playlist,
+            interface::playlist_import::jobs::playlist_import_job_pause,
+            interface::playlist_import::jobs::playlist_import_job_clear,
             interface::imported_entries::playlist_import_entries,
             interface::imported_entries::playlist_import_contexts,
             interface::imported_entries::playlist_import_seed,
@@ -529,6 +541,7 @@ pub fn run() {
             interface::commands::library_recent,
             interface::playback::playback_position,
             interface::playback::playback_checkpoint,
+            interface::playback::mobile_playback_plan,
             interface::playback::collection_progress,
             interface::commands::library_toggle_favorite,
             interface::commands::library_update_metadata,
@@ -663,9 +676,13 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_settings::plugin_settings,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_io::extension_pick_files,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_io::extension_read_file,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_io::extension_write_file,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_io::extension_release_file,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_io::extension_open_external,
             #[cfg(any(desktop, target_os = "ios"))]
@@ -790,6 +807,10 @@ pub fn run() {
             host_capabilities::host_capabilities,
             interface::downloads::downloads_list,
             interface::downloads::download_remove_many,
+            interface::downloads::queue::download_batch_enqueue,
+            interface::downloads::queue::download_queue_status,
+            interface::downloads::queue::download_resume,
+            interface::downloads::queue::download_retry,
             interface::downloads::download_track_v2,
             interface::downloads::download_run,
             interface::downloads::download_pause,

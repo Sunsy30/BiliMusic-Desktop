@@ -1,29 +1,8 @@
-import type {NativeControlAction} from '../features/player/contracts'
-import {useState} from 'react'
-import {usePlayerStore} from '../features/player/playerStore'
-import {controlMobileAudio} from '../features/player/mobileAudio'
-import {commandErrorMessage} from '../services/desktopApi'
-import {useSleepLabel} from '../features/player/useSleepLabel'
+import {useSleepTimerController} from '../runtime/appShellCore'
 import {LargeDialog} from './LargeDialog'
 
 export function LargeSleep({open, onClose}: {readonly open: boolean; readonly onClose: () => void}) {
-  const sleep = usePlayerStore(s => s.sleep),
-    [minutes, setMinutes] = useState(30),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
-    label = useSleepLabel(open)
-  const action = async (command: NativeControlAction, value = 0) => {
-    setBusy(true)
-    setError('')
-    try {
-      await controlMobileAudio(command, value)
-      onClose()
-    } catch (e) {
-      setError(commandErrorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const {sleep, minutes, setMinutes, busy, error, label, runAction: action} = useSleepTimerController(open, onClose)
   if (!open && !sleep.expired) return null
   return (
     <LargeDialog

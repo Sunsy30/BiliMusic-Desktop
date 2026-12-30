@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {ShieldCheck} from '../../shared/icons'
-import {pluginPermissionLabel, usePluginStore, type PluginPermissionConsent} from '../../services/pluginRegistry'
+import {pluginPermissionLabel, pluginPermissionRisk, usePluginStore, type PluginPermissionConsent} from '../../services/pluginRegistry'
 import {CollectionDialog} from '../../shared/CollectionDialog'
 import {describePluginPermissionScope} from './pluginPermissionScope'
 
@@ -50,12 +50,18 @@ export function PluginPermissionDialog() {
       <ul className="plugin-consent-list">
         {request.permissions.map(permission => {
           const label = pluginPermissionLabel(permission)
+          const highRisk = pluginPermissionRisk(permission) === 'high'
           const optional = request.action !== 'grant' && permission.required === false
           return (
             <li key={permission.name}>
               {optional ? (
                 <label className="plugin-consent-option">
                   <strong>{label}</strong>
+                  {highRisk && (
+                    <span className="plugin-permission-risk" data-risk="high">
+                      高风险
+                    </span>
+                  )}
                   <span>可选</span>
                   <input
                     type="checkbox"
@@ -69,10 +75,17 @@ export function PluginPermissionDialog() {
                   />
                 </label>
               ) : (
-                <strong>{label}</strong>
+                <div className="plugin-consent-heading">
+                  <strong>{label}</strong>
+                  {highRisk && (
+                    <span className="plugin-permission-risk" data-risk="high">
+                      高风险
+                    </span>
+                  )}
+                </div>
               )}
-              {describePluginPermissionScope(permission.scope).map(({label, value}, index) => (
-                <span className="plugin-consent-scope" key={index}>
+              {describePluginPermissionScope(permission.scope, permission.name).map(({label, value, unrestricted}, index) => (
+                <span className="plugin-consent-scope" data-unrestricted={unrestricted ? 'true' : undefined} key={index}>
                   <span>{label}</span> {value}
                 </span>
               ))}

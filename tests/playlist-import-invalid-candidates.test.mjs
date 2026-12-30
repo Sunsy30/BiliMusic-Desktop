@@ -90,17 +90,11 @@ test('malformed-only results leave one row unmatched without stopping the follow
     async keyword => (keyword.includes('晴天') ? [item('')] : [item(valid, '王菲《红豆》')]),
     async bvid => detail(bvid, '王菲《红豆》')
   )
-  a.usePlaylistImport.setState({scope: 'account:1', job: null})
-  a.newPlaylistImport({name: '列表', source: 'text', songs: [song, {...song, sourceId: 'text:2', title: '红豆', artists: ['王菲']}]}, '列表')
-  await a.runPlaylistImport()
-  const job = a.usePlaylistImport.getState().job
-  assert.equal(job.state, 'done')
-  assert.deepEqual(
-    job.rows.map(row => row.status),
-    ['missing', 'saved']
-  )
-  assert.equal(a.commits.length, 1)
-  assert.equal(a.commits[0].entries[0].originalPosition, 1)
+  const first = await a.findImportCandidates(song, new AbortController().signal)
+  const second = await a.findImportCandidates({...song, sourceId: 'text:2', title: '红豆', artists: ['王菲']}, new AbortController().signal)
+  assert.deepEqual(first, [])
+  assert.equal(second.length, 1)
+  assert.equal(second[0].track.source.bvid, valid)
 })
 test('network and rate-limit errors still propagate instead of being treated as missing songs', async () => {
   for (const error of [new Error('network offline'), {code: 'bili_rate_limited', message: 'B站限制搜索'}]) {

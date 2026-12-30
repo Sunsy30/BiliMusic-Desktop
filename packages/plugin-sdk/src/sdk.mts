@@ -809,6 +809,31 @@ export type PermissionRequest = {name: PermissionName; required?: boolean; platf
 export type PluginDependency = {id: string; range: string; optional?: boolean; platforms?: Platform[]}
 export type VisualContribution = {id: string; title: string; entry: string}
 export type VisualDocument = Record<string, unknown>
+export type ServiceRouteParameterRule = {type: 'uint'; min: number; max: number} | {type: 'enum'; values: string[]} | {type: 'text'; max: number}
+export type ServiceRouteMusicRecordFields = {
+  lists: string[]
+  id?: string[]
+  title: string[]
+  artists: string[]
+  album: string[]
+  cover: string[]
+  durationMs: string[]
+  historical?: boolean
+}
+export type DeclarativeServiceRoute = {
+  id: string
+  label: string
+  provider: string
+  kind: 'public'
+  origin: string
+  path: string
+  parameters?: Record<string, string>
+  pageParameters?: string[]
+  paramParameters?: Record<string, ServiceRouteParameterRule>
+  pathParameters?: Record<string, ServiceRouteParameterRule>
+  fields: string[]
+  musicRecords?: ServiceRouteMusicRecordFields
+}
 export interface PluginManifest {
   format: 'bmplugin/1'
   id: string
@@ -839,6 +864,7 @@ export interface PluginManifest {
     configuration?: PluginConfiguration
     deviceLayout?: {safeArea: {title: string}}
     providers?: ProviderDeclaration[]
+    serviceRoutes?: DeclarativeServiceRoute[]
     iconThemes?: {id: string; title: string; entry: string}[]
     themes?: {id: string; title: string; entry: string}[]
     /** One independent app background. Exclusive of any other contribution, code or grants. */

@@ -151,19 +151,20 @@ fn dispatch(request: CString) -> Result<Value, String> {
         value.map_err(|e| e.to_string())
     }
 }
-#[cfg(bm_portable)]
-pub(super) async fn call(_: &tauri::AppHandle, args: &Value) -> Result<Value, String> {
-    crate::interface::queue_ranker::transport(args.clone()).await
-}
+/// Ensure the macOS Swift `EndpointObserver` (default device & sleep/wake
+/// notifications -> `bm_endpoint`) is initialized once on the main thread
+/// even though playback policy computation now runs directly in `playback_core`.
 #[cfg(not(bm_portable))]
-pub(super) async fn call(app: &tauri::AppHandle, args: &Value) -> Result<Value, String> {
-    let request = CString::new(args.to_string()).map_err(|e| e.to_string())?;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let _ = tx.send(dispatch(request));
-    })
-    .map_err(|e| e.to_string())?;
-    rx.await.map_err(|e| e.to_string())?
+pub(super) fn ensure_observer(app: &tauri::AppHandle) {
+    static INITIALIZED: AtomicBool = AtomicBool::new(false);
+    if INITIALIZED.swap(true, AcqRel) {
+        return;
+    }
+    let _ = app.run_on_main_thread(|| {
+        if let Ok(req) = CString::new("{}") {
+            let _ = dispatch(req);
+        }
+    });
 }
 pub(super) struct Clock {
     begin: Instant,

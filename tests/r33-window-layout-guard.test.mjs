@@ -76,7 +76,7 @@ const windowBundle = await build({
       name: 'r33-window-surface-mocks',
       setup(builder) {
         const mocks = {
-          '@tauri-apps/api/core': 'export const invoke = async () => null',
+          '@tauri-apps/api/core': 'export const isTauri = () => false; export const invoke = async () => null',
           '@tauri-apps/api/event': 'export const listen = async () => () => undefined; export const emitTo = async () => undefined',
           '@tauri-apps/api/window': 'export const getCurrentWindow = () => ({startDragging: async () => undefined})',
           './FloatingLyricsColors': "import {createElement} from 'react'; export const FloatingLyricsColors = () => createElement('div', {'data-testid': 'floating-colors'})",

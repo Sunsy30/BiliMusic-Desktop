@@ -6,6 +6,7 @@ import {rankChanges, type ListPreference} from '../services/listOrdering'
 import {commandErrorMessage} from '../services/desktopApi'
 import {startListDrag, verticalScrollContainer, type DropSide, type ListDrop} from './listDrag'
 import {moveOrderItem, organizerDrop, type OrganizeItem} from './organizerOrder'
+import {registerBackMode} from './overlayStack'
 import '../styles/list-organizer.css'
 
 type SaveOrder = (expected: string[], ordered: string[]) => Promise<void>
@@ -104,6 +105,25 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
     setError('')
   }
   const activeDraft = draft?.scope === scope ? draft : undefined
+  const editing = Boolean(activeDraft)
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  const cancelRef = useRef(cancel)
+  cancelRef.current = cancel
+  useEffect(() => {
+    if (!editing) return
+    return registerBackMode(
+      () => {
+        const element = controls.current
+        if (!element) return true
+        if (!element.isConnected || element.closest('[hidden],[inert]')) return false
+        return typeof getComputedStyle !== 'function' || getComputedStyle(element).display !== 'none'
+      },
+      () => {
+        if (!busyRef.current) cancelRef.current()
+      }
+    )
+  }, [editing])
   const finish = async () => {
     const token = operation.current
     if (!activeDraft || !token || busy || drag.current || saving.current) return

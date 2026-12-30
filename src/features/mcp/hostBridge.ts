@@ -3,7 +3,7 @@ import {listen} from '../../shared/documentEvents'
 import {usePlayerStore} from '../player/playerStore'
 import {visibleRows} from '../player/entryPlayer'
 import {queueRevision} from '../plugins/music'
-import {page} from '../plugins/context'
+import {failure, page} from '../plugins/context'
 import {candidateLines} from '../../domain/lrc'
 import * as library from '../../services/desktopApi'
 import {searchLyrics, searchMetadataCatalog} from '../../services/desktopApi'
@@ -55,10 +55,23 @@ function queue(cursor?: string) {
   return {...slice, items: slice.items.map(track => ({entryId: track.id, track: plainTrack(track), isCurrent: state.current?.id === track.id}))}
 }
 
+function checkAborted(signal?: AbortSignal) {
+  if (signal?.aborted) failure('cancelled', 'MCP 调用已取消')
+}
+
 async function catalog(input: {kind: 'video' | 'recording' | 'lyrics'; query?: string; title?: string; artists?: string[]; cursor?: string}, signal: AbortSignal) {
+  checkAborted(signal)
   if (input.kind === 'video') {
     const current = input.cursor ? Number(input.cursor) : 1
-    const results = await searchReplacementVideos(input.query!, current, signal)
+    if (!Number.isInteger(current) || current < 1 || current > 1000) failure('invalid_argument', '分页游标无效')
+    let results: Awaited<ReturnType<typeof searchReplacementVideos>>
+    try {
+      results = await searchReplacementVideos(input.query!, current, signal)
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) failure('cancelled', 'MCP 调用已取消')
+      throw error
+    }
+    checkAborted(signal)
     return {
       items: results.items.map(item => ({
         source: {provider: 'bilibili', videoId: item.bvid},
@@ -74,12 +87,14 @@ async function catalog(input: {kind: 'video' | 'recording' | 'lyrics'; query?: s
   const artist = (input.artists ?? []).join(' / ')
   if (input.kind === 'recording') {
     const candidates = await searchMetadataCatalog(input.title!, artist)
+    checkAborted(signal)
     return page(
       candidates.map(item => ({song: {title: item.trackName, artists: [item.artistName], album: item.collectionName}, artwork: /^https:\/\//i.test(item.artworkUrl ?? '') ? item.artworkUrl : undefined})),
       input.cursor
     )
   }
   const {candidates} = await searchLyrics(input.title!, artist)
+  checkAborted(signal)
   return page(
     candidates.map(item => ({
       song: {title: item.trackName, artists: [item.artistName], album: item.albumName},
@@ -90,8 +105,10 @@ async function catalog(input: {kind: 'video' | 'recording' | 'lyrics'; query?: s
   )
 }
 
-async function libraryPage(input: {kind: 'all' | 'favorites' | 'saved' | 'recent'; cursor?: string}) {
+async function libraryPage(input: {kind: 'all' | 'favorites' | 'saved' | 'recent'; cursor?: string}, signal?: AbortSignal) {
+  checkAborted(signal)
   const tracks = input.kind === 'recent' ? await library.listRecentTracks() : await library.listLibraryTracks(input.kind === 'favorites', input.kind === 'saved')
+  checkAborted(signal)
   const slice = page(tracks, input.cursor)
   return {...slice, items: slice.items.map(plainTrack)}
 }

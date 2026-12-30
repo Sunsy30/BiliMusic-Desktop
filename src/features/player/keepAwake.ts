@@ -4,9 +4,16 @@ import {controlMobileAudio} from './mobileAudio'
 
 export const KEEP_AWAKE_STORAGE_KEY = 'player-keep-awake'
 export const KEEP_AWAKE_EVENT = 'bilimusic-player-keep-awake'
+export const LARGE_KEEP_AWAKE_STORAGE_KEY = 'large-keep-awake'
+export const LARGE_KEEP_AWAKE_EVENT = 'bilimusic-display-changed'
 export const keepAwakeSupported = isIOS || isAndroid
 
 type KeepAwakePlaybackStatus = 'idle' | 'resolving' | 'buffering' | 'playing' | 'paused' | 'error'
+
+export type KeepScreenAwakeOptions = {
+  readonly readPreference?: () => boolean
+  readonly preferenceEvent?: string
+}
 
 /** Only an actively playing song holds the display awake on the fully opened lyrics/player page. */
 export function lyricsKeepAwakeActive(open: boolean, status: KeepAwakePlaybackStatus) {
@@ -31,7 +38,27 @@ export function setKeepAwakePreference(enabled: boolean) {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(KEEP_AWAKE_EVENT))
 }
 
-export function useKeepScreenAwake(active: boolean) {
+/** Large-screen keep-awake remains opt-in so existing car/TV toggle preferences stay intact. */
+export function largeKeepAwakePreference() {
+  try {
+    return localStorage.getItem(LARGE_KEEP_AWAKE_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function setLargeKeepAwakePreference(enabled: boolean) {
+  try {
+    localStorage.setItem(LARGE_KEEP_AWAKE_STORAGE_KEY, String(enabled))
+  } catch {
+    /* Storage can be unavailable in private or test contexts. */
+  }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(LARGE_KEEP_AWAKE_EVENT))
+}
+
+export function useKeepScreenAwake(active: boolean, options: KeepScreenAwakeOptions = {}) {
+  const readPreference = options.readPreference ?? keepAwakePreference
+  const preferenceEvent = options.preferenceEvent ?? KEEP_AWAKE_EVENT
   useEffect(() => {
     if (!active || !keepAwakeSupported) return
     let requested = false
@@ -45,21 +72,21 @@ export function useKeepScreenAwake(active: boolean) {
     const apply = () => {
       if (disposed) return
       const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden'
-      const next = keepAwakePreference() && visible
+      const next = readPreference() && visible
       if (next !== requested) send(next)
     }
     const release = () => {
       if (requested) send(false)
     }
     apply()
-    window.addEventListener(KEEP_AWAKE_EVENT, apply)
+    window.addEventListener(preferenceEvent, apply)
     window.addEventListener('storage', apply)
     window.addEventListener('pagehide', release)
     window.addEventListener('pageshow', apply)
     document.addEventListener('visibilitychange', apply)
     return () => {
       disposed = true
-      window.removeEventListener(KEEP_AWAKE_EVENT, apply)
+      window.removeEventListener(preferenceEvent, apply)
       window.removeEventListener('storage', apply)
       window.removeEventListener('pagehide', release)
       window.removeEventListener('pageshow', apply)
@@ -69,5 +96,5 @@ export function useKeepScreenAwake(active: boolean) {
         void controlMobileAudio('keepAwake', 0).catch(() => undefined)
       }
     }
-  }, [active])
+  }, [active, preferenceEvent, readPreference])
 }

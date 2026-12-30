@@ -36,6 +36,12 @@ pub fn initialize(app: tauri::AppHandle) {
                         tauri_plugin_android_player::resolved(&app, request.request, &result).await;
                     return;
                 }
+                if request.payload["kind"] == "mobile-plan" {
+                    let result = crate::mobile_plan::plan_mobile_playback_json(request.payload);
+                    let _ =
+                        tauri_plugin_android_player::resolved(&app, request.request, &result).await;
+                    return;
+                }
                 if request.payload["kind"] == "lyrics" {
                     let timeline = tokio::time::timeout(
                         std::time::Duration::from_secs(12),
