@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "为 plugin-testbed 控制面出站帧增加大小校验与 response_too_large 错误。",
+  "detail": "出站控制响应在发送前按共享 FRAME_LIMIT 检查 UTF-8 字节数，超限时改为返回 response_too_large 错误信封并保持连接，握手 hello 超限则关闭会话；仅影响 Windows debug 的 plugin-testbed 隔离 profile。"
+}
