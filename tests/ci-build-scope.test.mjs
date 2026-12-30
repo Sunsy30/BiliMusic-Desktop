@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert'
 import {execFileSync} from 'node:child_process'
-import {mkdtempSync, renameSync, rmSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
@@ -38,6 +38,10 @@ test('union across platforms and contracts never drops an affected job', () => {
   assert.deepEqual(route('src-tauri/src/ohos_playback.rs'), {...web, native: ['ubuntu-24.04']})
   assert.deepEqual(route('src-tauri/src/windows_taskbar.rs'), {...web, native: ['windows-latest'], windowsTests: true})
   assert.deepEqual(route('src-tauri/src/global_shortcuts/macos.rs'), {...web, native: ['macos-15']})
+  for (const path of ['src-tauri/src/testbed/host.rs', 'src-tauri/src/testbed/control.rs', 'src-tauri/src/infrastructure/plugins/testbed_overlay.rs']) {
+    assert.deepEqual(route(path), {...web, native: ['ubuntu-24.04', 'windows-latest'], armv7: true})
+  }
+  assert.deepEqual(route('src-tauri/tests/fixtures/plugin-testbed/v1/contract.json'), {...web, native: ['ubuntu-24.04', 'windows-latest']})
   assert.deepEqual(
     route('src-tauri/tauri.windows.conf.json').bundles.map(x => x.bundle),
     ['nsis']
@@ -49,7 +53,8 @@ test('critical inputs, missing diffs, explicit label and changed nightly run ful
     full.bundles.map(x => x.bundle),
     ['dmg', 'deb', 'nsis']
   )
-  assert.ok(full.checks && full.android && full.armv7 && full.ios && full.windowsTests && full.native.includes('macos-15'))
+  assert.deepEqual(full.native, ['macos-15', 'ubuntu-24.04', 'windows-latest'])
+  assert.ok(full.checks && full.android && full.armv7 && full.ios && full.windowsTests)
   for (const path of ['src-tauri/Cargo.lock', 'scripts/tasks/frontend.mjs', '.github/workflows/build.yml', 'unknown']) {
     assert.deepEqual(route('src/app.ts', path), full)
   }
@@ -92,4 +97,10 @@ test('git comparison includes both sides of renames across cancelled pushes', t 
   assert.deepEqual(files.sort(), ['CHANGELOG.md', 'README.md', 'important input'])
   assert.deepEqual(route(...files), full)
   assert.deepEqual(changedFiles('--bad', cwd), [])
+})
+
+test('desktop build workflow compiles optional endpoint-lab and plugin-testbed feature gates', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/build.yml', import.meta.url), 'utf8')
+  assert.match(workflow, /cargo check --locked --manifest-path src-tauri\/Cargo\.toml --features endpoint-lab/)
+  assert.match(workflow, /cargo check --locked --manifest-path src-tauri\/Cargo\.toml --features plugin-testbed/)
 })

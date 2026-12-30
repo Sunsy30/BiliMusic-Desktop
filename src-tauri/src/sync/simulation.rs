@@ -18,6 +18,9 @@ use std::{
 };
 
 const LIST: &str = "00000000-0000-4000-8000-000000000001";
+// Allow enough headroom for slow CI runners (e.g. Windows Defender / CPU contention)
+// while still catching genuine deadlocks or infinite retry loops.
+const STEP_TIMEOUT: Duration = Duration::from_secs(20);
 fn seeds(default: u64) -> std::ops::Range<u64> {
     let count = std::env::var("BILIMUSIC_SYNC_SIM_SEEDS")
         .ok()
@@ -88,13 +91,10 @@ impl Drop for Profile {
     }
 }
 async fn sync(p: &Profile, cfg: &Config, secret: &Secret) -> super::Outcome {
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        engine::sync(&p.0, cfg, secret, None, false),
-    )
-    .await
-    .expect("sync stalled")
-    .unwrap()
+    tokio::time::timeout(STEP_TIMEOUT, engine::sync(&p.0, cfg, secret, None, false))
+        .await
+        .expect("sync stalled")
+        .unwrap()
 }
 
 #[tokio::test]
@@ -641,7 +641,7 @@ async fn local_edits_during_upload_survive_exact_prefix_acknowledgement() {
         a.sql("UPDATE playlists SET description='edited during upload'");
         release.notify_one();
     };
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(STEP_TIMEOUT, async {
         let (outcome, _) = tokio::join!(engine::sync(&a.0, &cfg, &secret, None, false), editing);
         assert!(outcome.unwrap().conflicts.is_empty());
     })
@@ -758,7 +758,7 @@ fn total_ms(p: &Profile, cfg: &Config) -> u64 {
 }
 async fn stats(p: &Profile, cfg: &Config, secret: &Secret) {
     tokio::time::timeout(
-        Duration::from_secs(5),
+        STEP_TIMEOUT,
         super::statistics_v2::exchange(&p.0, cfg, secret),
     )
     .await
@@ -1347,7 +1347,7 @@ async fn v2_statistics_samples_while_uploading_remain_pending_until_the_next_pub
         sample(&a, &cfg, 5_000);
         release.notify_one();
     };
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(STEP_TIMEOUT, async {
         let (result, _) = tokio::join!(
             super::statistics_v2::exchange(&a.0, &cfg, &secret),
             recording

@@ -219,6 +219,10 @@ jobs:
       - run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
       - run: rustfmt --check --edition 2024 src-tauri/src/infrastructure/plugins/permissions_generated.rs
       - run: pnpm run check:rust:lint
+      - name: Check optional desktop feature gates
+        run: |
+          cargo check --locked --manifest-path src-tauri/Cargo.toml --features endpoint-lab
+          cargo check --locked --manifest-path src-tauri/Cargo.toml --features plugin-testbed
       - run: pnpm run test:rust
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --test plugin_worker
       - run: pnpm run bindings:check

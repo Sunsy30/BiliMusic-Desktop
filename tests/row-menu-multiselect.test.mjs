@@ -8,7 +8,7 @@ import {installDom, removeDom} from './helpers/jsdom.mjs'
 const require = createRequire(import.meta.url)
 const {QueryClient, QueryClientProvider} = require('@tanstack/react-query')
 const dom = installDom()
-const {act, cleanup, fireEvent, render, within} = await import('@testing-library/react')
+const {act, cleanup, fireEvent, render, waitFor, within} = await import('@testing-library/react')
 const {window} = dom
 Object.defineProperty(window.navigator, 'userAgent', {value: 'Android Chrome/130'})
 window.matchMedia = media => ({media, matches: true, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}})
@@ -162,12 +162,16 @@ test.after(() => {
   delete globalThis.isTauri
 })
 
+// Long-press holds (480ms) plus 220-row virtual renders can exceed React Testing
+// Library's 1000ms default on loaded Windows CI runners.
+const CI_WAIT_OPTIONS = {timeout: 5000}
+
 test('CreatorPage removes the browse disclosure on toolbar selection and opens the selection disclosure independently', async () => {
   const view = creator()
   fireEvent.contextMenu(await findDeepRow(view))
   fireEvent.click(within(menu()).getByRole('menuitem', {name: '查看分集'}))
-  const browse = await view.findByRole('region', {name: `${target.title}的选集`})
-  assert.ok(await within(browse).findByText('续篇'))
+  const browse = await view.findByRole('region', {name: `${target.title}的选集`}, CI_WAIT_OPTIONS)
+  assert.ok(await within(browse).findByText('续篇', {}, CI_WAIT_OPTIONS))
   const outer = within(view.container.querySelector('.video-collection-list > .track-selection-toolbar'))
   fireEvent.click(outer.getByRole('button', {name: '多选'}))
   assert.equal(browse.isConnected, false)
@@ -176,7 +180,7 @@ test('CreatorPage removes the browse disclosure on toolbar selection and opens t
   const expand = view.getByRole('button', {name: `展开 ${target.title} 的分 P`})
   fireEvent.click(expand)
   const selectionDetails = view.getByRole('group', {name: `${target.title} 的分 P`})
-  assert.equal((await within(selectionDetails).findAllByRole('checkbox')).length, 2)
+  assert.equal((await within(selectionDetails).findAllByRole('checkbox', {}, CI_WAIT_OPTIONS)).length, 2)
   fireEvent.click(outer.getByRole('button', {name: '完成'}))
   assert.equal(view.container.querySelectorAll('.creator-inline-parts, .multipart-selection-details').length, 0)
 })
@@ -187,7 +191,11 @@ test('mobile long-press on the 220th creator video opens its parts action and to
   view.container.scrollTop = 12_000
   const point = {clientX: 120, clientY: 160}
   fireEvent.touchStart(row, {touches: [point]})
-  const actions = await host.findByRole('menu', {name: '歌曲操作'})
+  // Wait via direct selector instead of polling full 220-row ARIA tree during the 480ms hold timer.
+  await waitFor(() => {
+    assert.ok(document.body.querySelector('[role="menu"][aria-label="歌曲操作"]'))
+  }, CI_WAIT_OPTIONS)
+  const actions = host.getByRole('menu', {name: '歌曲操作'})
   fireEvent.touchEnd(row, {touches: [], changedTouches: [point]})
   assertRowMenu('下一首播放', '查看分集', '收藏到歌单…', '下载歌曲', '编辑歌曲信息')
   for (const hidden of ['播放', '查看简介', '跳过片头片尾', '自动匹配']) assertMenuItemAbsent(within(actions), hidden)
@@ -197,14 +205,14 @@ test('mobile long-press on the 220th creator video opens its parts action and to
   fireEvent.touchStart(openParts, {touches: [point]})
   fireEvent.touchEnd(openParts, {touches: [], changedTouches: [point]})
   fireEvent.click(openParts, {detail: 1})
-  const browse = await view.findByRole('region', {name: `${target.title}的选集`})
-  assert.ok(await within(browse).findByText('续篇'))
+  const browse = await view.findByRole('region', {name: `${target.title}的选集`}, CI_WAIT_OPTIONS)
+  assert.ok(await within(browse).findByText('续篇', {}, CI_WAIT_OPTIONS))
   const outer = within(view.container.querySelector('.video-collection-list > .track-selection-toolbar'))
   selectFromToolbar(view, outer)
   assert.equal(browse.isConnected, false)
   assert.equal(view.container.scrollTop, 12_000)
   fireEvent.click(view.getByRole('button', {name: `展开 ${target.title} 的分 P`}))
-  const parts = await within(view.getByRole('group', {name: `${target.title} 的分 P`})).findAllByRole('checkbox')
+  const parts = await within(view.getByRole('group', {name: `${target.title} 的分 P`})).findAllByRole('checkbox', {}, CI_WAIT_OPTIONS)
   assert.ok(parts.every(part => part.checked))
 })
 

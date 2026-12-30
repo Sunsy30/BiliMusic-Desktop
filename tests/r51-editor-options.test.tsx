@@ -197,6 +197,9 @@ type WorldOptions = {
   readonly extend?: (input: {readonly manifest: Record<string, unknown>; readonly documents: Map<string, Record<string, unknown>>}) => void
 }
 
+const activeWorlds = new Set<() => void>()
+const activeLocks = new Set<LockHolder>()
+
 function createWorld(options: WorldOptions = {}) {
   const tracked = memoryStorage(options.seed)
   const worldManifest = structuredClone(manifest)
@@ -218,6 +221,15 @@ function createWorld(options: WorldOptions = {}) {
     }
   })
   const stopComposition = visual.installVisualComposition({storage: tracked.storage})
+  let stopped = false
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    activeWorlds.delete(stop)
+    stopComposition()
+    stopHost()
+  }
+  activeWorlds.add(stop)
   return {
     tracked,
     extensions,
@@ -226,10 +238,7 @@ function createWorld(options: WorldOptions = {}) {
       await visual.refreshVisualExtensions(extensions, {platform: options.platform ?? 'macos', device: options.device ?? 'desktop', reducedMotion: false})
       await visual.whenVisualSelectionSettled()
     },
-    stop() {
-      stopComposition()
-      stopHost()
-    }
+    stop
   }
 }
 
@@ -292,6 +301,7 @@ function setNavigatorLocks(holder: LockHolder | undefined) {
     Reflect.deleteProperty(navigator, 'locks')
     return
   }
+  activeLocks.add(holder)
   Object.defineProperty(navigator, 'locks', {
     configurable: true,
     value: {
@@ -319,16 +329,44 @@ function releaseLocks(holder: LockHolder) {
 
 afterEach(() => {
   viewportWidth = 1024
-  cleanup()
+  for (const holder of [...activeLocks]) {
+    releaseLocks(holder)
+    activeLocks.delete(holder)
+  }
   setNavigatorLocks(undefined)
+  cleanup()
+  for (const stop of [...activeWorlds].reverse()) stop()
 })
 
 // Multiple full editor mounts and transactions can exceed 5s on Windows CI.
-// Keep each waitFor bounded independently and leave shorter tests on Vitest defaults.
+// Keep each waitFor bounded independently and bound composite editor journeys.
 const editorJourney = {timeout: 15_000}
 
+function extendWithDialGesture(input: {readonly manifest: Record<string, unknown>; readonly documents: Map<string, Record<string, unknown>>}) {
+  input.manifest.permissions = [{name: 'player.control'}]
+  const dial = input.documents.get('parity.options/widgets/dial')!
+  dial.capabilities = [...(dial.capabilities as string[]), 'visual.gestures', 'input.gesture', 'input.pointer']
+  dial.gestures = [
+    {
+      id: 'dial',
+      kind: 'rotation',
+      axis: 'angle',
+      deadzone: 0.04,
+      thresholdPx: 6,
+      continuous: true,
+      bindings: [
+        {
+          event: 'update',
+          action: 'player.setVolume',
+          mapping: {input: 'angle', inMin: -180, inMax: 180, outMin: 0, outMax: 1, clamp: true, step: 0.01}
+        }
+      ]
+    }
+  ]
+}
+
 describe('R51 editor options draft and commit chain', () => {
-  test('positive R49 sample flows through real editor controls, preview, cancel, reopen, apply, persistence, restart, reset and reapply', editorJourney, async () => {
+  test('positive R49 sample flows through real editor controls, preview, conditional visibility, cancel and clean reopen', editorJourney, async () => {
     const world = createWorld()
     try {
       await world.start()
@@ -383,11 +421,27 @@ describe('R51 editor options draft and commit chain', () => {
       openCategory(reopened.container, 'advanced')
       await waitFor(() => expect(paramBlocks(reopened.container, '强调色')).toHaveLength(1))
       expect(requiredElement<HTMLInputElement>(paramBlocks(reopened.container, '刻度')[0], 'input[type="range"]').value).toBe('3')
+      reopened.unmount()
+    } finally {
+      world.stop()
+    }
+  })
 
-      fireEvent.change(within(paramBlocks(reopened.container, '强调色')[0]).getByLabelText('强调色 颜色值'), {target: {value: '#123456'}})
-      fireEvent.change(requiredElement<HTMLInputElement>(paramBlocks(reopened.container, '刻度')[0], 'input[type="range"]'), {target: {value: '23'}})
-      await waitFor(() => expect(styleText(reopened.container)).toMatch(/color:#123456/))
-      fireEvent.click(requiredElement<HTMLButtonElement>(reopened.container, '[data-focus="composition-apply"]'))
+  test('positive R49 sample applies, persists across restart, resets single item, recovers from write failure and reapplies cleanly', editorJourney, async () => {
+    const world = createWorld()
+    try {
+      await world.start()
+      const view = render(<CompositionEditor />)
+      await waitFor(() => expect(findButton(view.container, 'Parity options preset')).toBeTruthy())
+      fireEvent.click(findButton(view.container, 'Parity options preset'))
+      await waitFor(() => expect(view.container.querySelectorAll('.visual-layout-component[data-ref="parity.options/widgets/dial"]').length).toBe(2))
+      openCategory(view.container, 'advanced')
+      await waitFor(() => expect(paramBlocks(view.container, '强调色')).toHaveLength(1))
+
+      fireEvent.change(within(paramBlocks(view.container, '强调色')[0]).getByLabelText('强调色 颜色值'), {target: {value: '#123456'}})
+      fireEvent.change(requiredElement<HTMLInputElement>(paramBlocks(view.container, '刻度')[0], 'input[type="range"]'), {target: {value: '23'}})
+      await waitFor(() => expect(styleText(view.container)).toMatch(/color:#123456/))
+      fireEvent.click(requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]'))
       await waitFor(() => expect(optionOverrides(world.tracked.values)).toEqual({accent: '#123456', ticks: 23}))
       expect(world.tracked.writes.filter(write => write.key === VISUAL_STATE_KEY)).toHaveLength(1)
       const persisted = persistedState(world.tracked.values) as {composition?: {params?: Record<string, unknown>; instanceParams?: unknown}}
@@ -395,7 +449,7 @@ describe('R51 editor options draft and commit chain', () => {
       expect(persisted.composition?.instanceParams).toBeUndefined()
 
       // Restart from the persisted document: editor reopens with applied values.
-      reopened.unmount()
+      view.unmount()
       world.stop()
       const restarted = createWorld({seed: world.tracked.values})
       try {
@@ -445,6 +499,7 @@ describe('R51 editor options draft and commit chain', () => {
         await waitFor(() => expect(visual.getVisualSelection().byTarget.preset.reference).toBe(PRESET_REF))
         expect(optionOverrides(restarted.tracked.values)).toBeUndefined()
         expect(restarted.tracked.writes.filter(write => write.key === VISUAL_STATE_KEY)).toHaveLength(3)
+        afterRestart.unmount()
       } finally {
         restarted.stop()
       }
@@ -453,7 +508,7 @@ describe('R51 editor options draft and commit chain', () => {
     }
   })
 
-  test('platform and active conditions filter options while a preset without options keeps technical parameter editing', async () => {
+  test('platform and active conditions filter options while a preset without options keeps technical parameter editing', editorJourney, async () => {
     const linuxWorld = createWorld({platform: 'linux'})
     try {
       await linuxWorld.start()
@@ -463,8 +518,8 @@ describe('R51 editor options draft and commit chain', () => {
       openCategory(view.container, 'advanced')
       await waitFor(() => expect(paramBlocks(view.container, '强调色')).toHaveLength(1))
       expect(paramBlocks(view.container, '显示附件')).toHaveLength(0)
+      view.unmount()
     } finally {
-      cleanup()
       linuxWorld.stop()
     }
 
@@ -490,13 +545,13 @@ describe('R51 editor options draft and commit chain', () => {
       fireEvent.click(requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]'))
       await waitFor(() => expect(visual.getVisualComposition().instanceParams?.desktop).toBeDefined())
       expect(visual.getVisualComposition().params).toEqual({accent: '#010203'})
+      view.unmount()
     } finally {
-      cleanup()
       legacyWorld.stop()
     }
   })
 
-  test('other devices and legacy originals survive option edits, import and export', async () => {
+  test('other devices and legacy originals survive option edits, import and export', editorJourney, async () => {
     const world = createWorld()
     try {
       await world.start()
@@ -597,39 +652,18 @@ describe('R51 editor options draft and commit chain', () => {
       await waitFor(() => expect(visual.getVisualComposition().optionParams?.desktop).toBeUndefined())
       expect(visual.getVisualComposition().optionParams?.tablet?.[PRESET_REF]?.accent).toBe('#04ff04')
       expect(otherScopes()).toBe(beforeOther)
+      view.unmount()
     } finally {
-      cleanup()
       world.stop()
     }
   })
 
-  test('pending apply is invalidated by edit, preview switch, unmount and permission revocation while stale results never write', editorJourney, async () => {
+  test('pending apply is invalidated by edit, unmount and preview switch while stale results never write', editorJourney, async () => {
     const locks: LockHolder = {hold: false}
     setNavigatorLocks(locks)
     const world = createWorld({
       grants: [{name: 'player.control'}],
-      extend: ({manifest: rawManifest, documents}) => {
-        rawManifest.permissions = [{name: 'player.control'}]
-        const dial = documents.get('parity.options/widgets/dial')!
-        dial.capabilities = [...(dial.capabilities as string[]), 'visual.gestures', 'input.gesture', 'input.pointer']
-        dial.gestures = [
-          {
-            id: 'dial',
-            kind: 'rotation',
-            axis: 'angle',
-            deadzone: 0.04,
-            thresholdPx: 6,
-            continuous: true,
-            bindings: [
-              {
-                event: 'update',
-                action: 'player.setVolume',
-                mapping: {input: 'angle', inMin: -180, inMax: 180, outMin: 0, outMax: 1, clamp: true, step: 0.01}
-              }
-            ]
-          }
-        ]
-      }
+      extend: extendWithDialGesture
     })
     try {
       await world.start()
@@ -695,11 +729,36 @@ describe('R51 editor options draft and commit chain', () => {
       expect(writes()).toBe(baselineWrites + 2)
       expect(optionOverrides(world.tracked.values)).toEqual({accent: '#bbbbbb', ticks: 33})
       second.unmount()
+    } finally {
+      releaseLocks(locks)
+      world.stop()
+    }
+  })
 
-      // Permission revocation invalidates pending apply and hides options; restoring the grant recovers the saved state.
+  test('pending apply is invalidated by permission revocation and plugin disable while restoring recovers saved state', editorJourney, async () => {
+    const locks: LockHolder = {hold: false}
+    setNavigatorLocks(locks)
+    const world = createWorld({
+      grants: [{name: 'player.control'}],
+      extend: extendWithDialGesture
+    })
+    try {
+      await world.start()
+      await visual.setVisualPreference({scope: 'global', target: 'preset', choice: PRESET_REF})
+      await visual.whenVisualSelectionSettled()
+      const writes = () => world.tracked.writes.filter(write => write.key === VISUAL_STATE_KEY).length
+      const baselineWrites = writes()
+
       const third = render(<CompositionEditor />)
       openCategory(third.container, 'advanced')
       await waitFor(() => expect(paramBlocks(third.container, '强调色')).toHaveLength(1))
+      fireEvent.change(within(paramBlocks(third.container, '强调色')[0]).getByLabelText('强调色 颜色值'), {target: {value: '#bbbbbb'}})
+      fireEvent.change(requiredElement<HTMLInputElement>(paramBlocks(third.container, '刻度')[0], 'input[type="range"]'), {target: {value: '33'}})
+      fireEvent.click(requiredElement<HTMLButtonElement>(third.container, '[data-focus="composition-apply"]'))
+      await waitFor(() => expect(optionOverrides(world.tracked.values)).toEqual({accent: '#bbbbbb', ticks: 33}))
+      expect(writes()).toBe(baselineWrites + 1)
+
+      // Permission revocation invalidates pending apply and hides options; restoring the grant recovers the saved state.
       fireEvent.change(within(paramBlocks(third.container, '强调色')[0]).getByLabelText('强调色 颜色值'), {target: {value: '#eeeeee'}})
       holdLocks(locks)
       fireEvent.click(requiredElement<HTMLButtonElement>(third.container, '[data-focus="composition-apply"]'))
@@ -713,7 +772,7 @@ describe('R51 editor options draft and commit chain', () => {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 10))
       })
-      expect(writes()).toBe(baselineWrites + 2)
+      expect(writes()).toBe(baselineWrites + 1)
       expect(optionOverrides(world.tracked.values)).toEqual({accent: '#bbbbbb', ticks: 33})
       await waitFor(() => expect(third.container.textContent).toMatch(/权限未授予/))
       expect(third.container.querySelector('.composition-preview-surface')?.className).toContain('builtin-page-layout')
@@ -741,14 +800,15 @@ describe('R51 editor options draft and commit chain', () => {
       fireEvent.change(within(paramBlocks(reopened.container, '强调色')[0]).getByLabelText('强调色 颜色值'), {target: {value: '#0f0f0f'}})
       fireEvent.click(requiredElement<HTMLButtonElement>(reopened.container, '[data-focus="composition-apply"]'))
       await waitFor(() => expect(optionOverrides(world.tracked.values)).toEqual({accent: '#0f0f0f', ticks: 33}))
-      expect(writes()).toBe(baselineWrites + 3)
+      expect(writes()).toBe(baselineWrites + 2)
+      reopened.unmount()
     } finally {
-      cleanup()
+      releaseLocks(locks)
       world.stop()
     }
   })
 
-  test('account and storage revision changes fail closed without overwriting newer values', async () => {
+  test('account and storage revision changes fail closed without overwriting newer values', editorJourney, async () => {
     const world = createWorld()
     try {
       await world.start()
@@ -782,13 +842,13 @@ describe('R51 editor options draft and commit chain', () => {
       world.tracked.control.failWrites = false
       fireEvent.click(requiredElement<HTMLButtonElement>(retry.container, '[data-focus="composition-apply"]'))
       await waitFor(() => expect(optionOverrides(world.tracked.values)).toEqual({accent: '#246813'}))
+      retry.unmount()
     } finally {
-      cleanup()
       world.stop()
     }
   })
 
-  test('per-composition restore clears only the current composition scope, stays undoable and preserves sibling scopes on reopen', async () => {
+  test('per-composition restore clears only the current composition scope, stays undoable and preserves sibling scopes on reopen', editorJourney, async () => {
     const world = createWorld({extend: addSecondPreset})
     try {
       await world.start()
@@ -913,12 +973,11 @@ describe('R51 editor options draft and commit chain', () => {
         restarted.stop()
       }
     } finally {
-      cleanup()
       world.stop()
     }
   })
 
-  test('per-composition restore isolates phone and floating-window scopes from desktop main', async () => {
+  test('per-composition restore isolates phone and floating-window scopes from desktop main', editorJourney, async () => {
     const phoneWorld = createWorld({platform: 'ios', device: 'phone'})
     try {
       await phoneWorld.start()
@@ -952,7 +1011,6 @@ describe('R51 editor options draft and commit chain', () => {
       expect(applied.instanceParams?.desktop?.[instanceEntryKey(PRESET_REF)]).toEqual({level: 9})
       view.unmount()
     } finally {
-      cleanup()
       phoneWorld.stop()
     }
 
@@ -991,38 +1049,18 @@ describe('R51 editor options draft and commit chain', () => {
       expect(applied.instanceParams?.desktop?.[instanceEntryKey(PRESET_REF)]).toEqual({level: 9})
       view.unmount()
     } finally {
-      cleanup()
       desktopWorld.stop()
     }
   })
 
-  test('stale option controls cannot write after composition switch, cancel or permission revocation', async () => {
+  test('stale option controls cannot write after composition switch, cancel or permission revocation', editorJourney, async () => {
     const locks: LockHolder = {hold: false}
     setNavigatorLocks(locks)
     const world = createWorld({
       grants: [{name: 'player.control'}],
       extend: input => {
         addSecondPreset(input)
-        input.manifest.permissions = [{name: 'player.control'}]
-        const dial = input.documents.get('parity.options/widgets/dial')!
-        dial.capabilities = [...(dial.capabilities as string[]), 'visual.gestures', 'input.gesture', 'input.pointer']
-        dial.gestures = [
-          {
-            id: 'dial',
-            kind: 'rotation',
-            axis: 'angle',
-            deadzone: 0.04,
-            thresholdPx: 6,
-            continuous: true,
-            bindings: [
-              {
-                event: 'update',
-                action: 'player.setVolume',
-                mapping: {input: 'angle', inMin: -180, inMax: 180, outMin: 0, outMax: 1, clamp: true, step: 0.01}
-              }
-            ]
-          }
-        ]
+        extendWithDialGesture(input)
       }
     })
     try {
@@ -1120,12 +1158,11 @@ describe('R51 editor options draft and commit chain', () => {
       pending.unmount()
     } finally {
       releaseLocks(locks)
-      cleanup()
       world.stop()
     }
   })
 
-  test('compact tablet defaults to compact-player, preserves tablet scope, orientation, explicit target and degradation of a full-page sample', async () => {
+  test('compact tablet defaults to compact-player, preserves tablet scope, orientation, explicit target and degradation of a full-page sample', editorJourney, async () => {
     setViewportWidth(820)
     const world = createWorld({platform: 'android', device: 'tablet'})
     try {
@@ -1173,13 +1210,13 @@ describe('R51 editor options draft and commit chain', () => {
       expect(optionOverrides(world.tracked.values, 'phone')).toBeUndefined()
       expect(visual.getVisualSelection().device).toBe('tablet')
       expect(view.container.querySelector('.composition-preview-frame')?.getAttribute('data-preview-target')).toBe('compact-player')
+      view.unmount()
     } finally {
-      cleanup()
       world.stop()
     }
   })
 
-  test('compact tablet renders compact-player sample with two dials and applies tablet scope', async () => {
+  test('compact tablet renders compact-player sample with two dials and applies tablet scope', editorJourney, async () => {
     setViewportWidth(820)
     const world = createWorld({platform: 'android', device: 'tablet', extend: deriveCompactPlayerSample})
     try {
@@ -1210,13 +1247,13 @@ describe('R51 editor options draft and commit chain', () => {
       expect(resolved?.surface).toBe('compact-player')
       expect(resolved?.layoutRef).toBe('parity.options/layouts/player')
       expect(JSON.stringify(resolved?.layout).match(/parity\.options\/widgets\/dial/g)).toHaveLength(2)
+      view.unmount()
     } finally {
-      cleanup()
       world.stop()
     }
   })
 
-  test('wide tablet keeps the player default and renders the original full-page sample', async () => {
+  test('wide tablet keeps the player default and renders the original full-page sample', editorJourney, async () => {
     setViewportWidth(1180)
     const world = createWorld({platform: 'android', device: 'tablet'})
     try {
@@ -1230,8 +1267,8 @@ describe('R51 editor options draft and commit chain', () => {
       fireEvent.click(findButton(view.container, 'Parity options preset'))
       await waitFor(() => expect(view.container.querySelectorAll('.composition-preview-frame[data-preview-target="player"] .visual-layout-component[data-ref="parity.options/widgets/dial"]')).toHaveLength(2))
       expect(visual.getVisualSelection().device).toBe('tablet')
+      view.unmount()
     } finally {
-      cleanup()
       world.stop()
     }
   })
