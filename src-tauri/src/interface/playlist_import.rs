@@ -15,6 +15,9 @@ use std::time::Duration;
 use tauri::State;
 
 mod apple;
+pub mod jobs;
+mod matcher;
+pub use jobs::PlaylistImportJobs;
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]

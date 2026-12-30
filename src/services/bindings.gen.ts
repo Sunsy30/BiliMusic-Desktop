@@ -100,6 +100,10 @@ export const commands = {
 	biliLinkedUnlink: (folderId: number, expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("bili_linked_unlink", { folderId, expectedAccountSession }, options),
 	listPreferences: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("list_preferences", undefined, options),
 	listPreferencesSave: (changes: Preference_Deserialize[], expectedAccountSession: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("list_preferences_save", { changes, expectedAccountSession }, options),
+	downloadBatchEnqueue: (request: DownloadBatchEnqueueRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<DownloadQueueSnapshot_Serialize>("download_batch_enqueue", { request }, options),
+	downloadQueueStatus: (autoResume: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<DownloadQueueSnapshot_Serialize>("download_queue_status", { autoResume }, options),
+	downloadResume: (downloadId: string, expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_resume", { downloadId, expectedAccountSession }, options),
+	downloadRetry: (downloadId: string, expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_retry", { downloadId, expectedAccountSession }, options),
 	downloadRemoveMany: (downloadIds: string[], expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadRemovalResult>("download_remove_many", { downloadIds, expectedAccountSession }, options),
 	downloadTrackV2: (request: DownloadTrackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_track_v2", { request }, options),
 	downloadsList: (options?: InvokeOptions) => __TAURI_INVOKE<DownloadRecord_Serialize[]>("downloads_list", undefined, options),
@@ -141,6 +145,12 @@ export const commands = {
 	externalPlaylistRead: (input: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize>("external_playlist_read", { input, requestId }, options),
 	playlistImportArchive: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, document: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("playlist_import_archive", { expectedScope, expectedAccountSession, playlistId, document }, options),
 	playlistImportCommit: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, name: string, entries: ImportEntry_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<PlaylistRecord_Serialize>("playlist_import_commit", { expectedScope, expectedAccountSession, playlistId, name, entries }, options),
+	playlistImportJobClear: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("playlist_import_job_clear", { expectedAccountSession }, options),
+	playlistImportJobCreate: (request: PlaylistImportCreateRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImportJobSnapshot_Serialize>("playlist_import_job_create", { request }, options),
+	playlistImportJobPause: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<ImportJobSnapshot_Serialize | null>("playlist_import_job_pause", { expectedAccountSession }, options),
+	playlistImportJobRetryPlaylist: (request: PlaylistImportRetryPlaylistRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImportJobSnapshot_Serialize | null>("playlist_import_job_retry_playlist", { request }, options),
+	playlistImportJobStart: (request: PlaylistImportStartRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImportJobSnapshot_Serialize>("playlist_import_job_start", { request }, options),
+	playlistImportJobStatus: (options?: InvokeOptions) => __TAURI_INVOKE<ImportJobSnapshot_Serialize | null>("playlist_import_job_status", undefined, options),
 	playlistImportScope: (options?: InvokeOptions) => __TAURI_INVOKE<string>("playlist_import_scope", undefined, options),
 	accountSession: (options?: InvokeOptions) => __TAURI_INVOKE<string>("account_session", undefined, options),
 	biliAccountProfile: (options?: InvokeOptions) => __TAURI_INVOKE<AccountProfile_Serialize>("bili_account_profile", undefined, options),
@@ -1310,6 +1320,25 @@ export type DispatchCallContext_Serialize = {
 
 export type Domain = "library" | "statistics";
 
+export type DownloadBatchEnqueueRequest = DownloadBatchEnqueueRequest_Serialize | DownloadBatchEnqueueRequest_Deserialize;
+
+export type DownloadBatchEnqueueRequest_Deserialize = {
+	expectedAccountSession: string,
+	items: DownloadQueueItemInput_Deserialize[],
+};
+
+export type DownloadBatchEnqueueRequest_Serialize = {
+	expectedAccountSession: string,
+	items: DownloadQueueItemInput_Serialize[],
+};
+
+export type DownloadBatchSummary = {
+	total: number,
+	completed: number,
+	skipped: number,
+	failures: string[],
+};
+
 export type DownloadOptions = {
 	directory: string,
 	audioId: number,
@@ -1318,6 +1347,40 @@ export type DownloadOptions = {
 };
 
 export type DownloadOutcome = "completed" | "skipped" | "paused" | "cancelled";
+
+export type DownloadQueueItemInput = DownloadQueueItemInput_Serialize | DownloadQueueItemInput_Deserialize;
+
+export type DownloadQueueItemInput_Deserialize = {
+	downloadId?: string | null,
+	track: TrackInput_Deserialize,
+	options: DownloadOptions,
+};
+
+export type DownloadQueueItemInput_Serialize = {
+	downloadId: string | null,
+	track: TrackInput_Serialize,
+	options: DownloadOptions,
+};
+
+export type DownloadQueueSnapshot = DownloadQueueSnapshot_Serialize | DownloadQueueSnapshot_Deserialize;
+
+export type DownloadQueueSnapshot_Deserialize = {
+	busy: boolean,
+	activeId?: string | null,
+	queuedCount: number,
+	pausedCount: number,
+	batch?: DownloadBatchSummary | null,
+	enqueuedIds: string[],
+};
+
+export type DownloadQueueSnapshot_Serialize = {
+	busy: boolean,
+	activeId: string | null,
+	queuedCount: number,
+	pausedCount: number,
+	batch: DownloadBatchSummary | null,
+	enqueuedIds: string[],
+};
 
 export type DownloadRecord = DownloadRecord_Serialize | DownloadRecord_Deserialize;
 
@@ -1854,6 +1917,86 @@ export type ImportEntry_Serialize = {
 	metadata: MetadataPatch_Serialize | null,
 	replaceTrackId: string | null,
 	originalPosition: number | null,
+};
+
+export type ImportJobError = ImportJobError_Serialize | ImportJobError_Deserialize;
+
+export type ImportJobError_Deserialize = {
+	code: string,
+	message: string,
+	retryable: boolean,
+	retryAt?: number | null,
+	httpStatus?: number | null,
+	upstreamCode?: number | null,
+	stage?: string | null,
+	operation?: string | null,
+};
+
+export type ImportJobError_Serialize = {
+	code: string,
+	message: string,
+	retryable: boolean,
+	retryAt?: number,
+	httpStatus?: number,
+	upstreamCode?: number,
+	stage?: string,
+	operation?: string,
+};
+
+export type ImportJobRowRecord = ImportJobRowRecord_Serialize | ImportJobRowRecord_Deserialize;
+
+export type ImportJobRowRecord_Deserialize = {
+	order: number,
+	entryId?: string | null,
+	song: Song_Deserialize,
+	status: string,
+	trackId?: string | null,
+	message?: string | null,
+	error?: ImportJobError_Deserialize | null,
+};
+
+export type ImportJobRowRecord_Serialize = {
+	order: number,
+	entryId?: string,
+	song: Song_Serialize,
+	status: string,
+	trackId?: string,
+	message?: string,
+	error?: ImportJobError_Serialize,
+};
+
+export type ImportJobSnapshot = ImportJobSnapshot_Serialize | ImportJobSnapshot_Deserialize;
+
+export type ImportJobSnapshot_Deserialize = {
+	id: string,
+	scope: string,
+	session: string,
+	playlistId: string,
+	name: string,
+	source: string,
+	state: string,
+	message: string,
+	retries: number,
+	retryAt?: number | null,
+	error?: ImportJobError_Deserialize | null,
+	rows: ImportJobRowRecord_Deserialize[],
+	entries: ImportedEntry_Deserialize[],
+};
+
+export type ImportJobSnapshot_Serialize = {
+	id: string,
+	scope: string,
+	session: string,
+	playlistId: string,
+	name: string,
+	source: string,
+	state: string,
+	message: string,
+	retries: number,
+	retryAt?: number,
+	error?: ImportJobError_Serialize,
+	rows: ImportJobRowRecord_Serialize[],
+	entries: ImportedEntry_Serialize[],
 };
 
 export type ImportMode = "merge" | "overwrite";
@@ -2551,6 +2694,56 @@ export type PlaybackSource = {
 	mimeType: string,
 	codecs: string,
 	bandwidth: number,
+};
+
+export type PlaylistImportCreateRequest = PlaylistImportCreateRequest_Serialize | PlaylistImportCreateRequest_Deserialize;
+
+export type PlaylistImportCreateRequest_Deserialize = {
+	expectedAccountSession: string,
+	name: string,
+	source: string,
+	songs: Song_Deserialize[],
+	autoStart?: boolean,
+};
+
+export type PlaylistImportCreateRequest_Serialize = {
+	expectedAccountSession: string,
+	name: string,
+	source: string,
+	songs: Song_Serialize[],
+	autoStart: boolean,
+};
+
+export type PlaylistImportRetryPlaylistRequest = PlaylistImportRetryPlaylistRequest_Serialize | PlaylistImportRetryPlaylistRequest_Deserialize;
+
+export type PlaylistImportRetryPlaylistRequest_Deserialize = {
+	expectedAccountSession: string,
+	playlistId: string,
+	name: string,
+	entryId?: string | null,
+};
+
+export type PlaylistImportRetryPlaylistRequest_Serialize = {
+	expectedAccountSession: string,
+	playlistId: string,
+	name: string,
+	entryId: string | null,
+};
+
+export type PlaylistImportStartRequest = PlaylistImportStartRequest_Serialize | PlaylistImportStartRequest_Deserialize;
+
+export type PlaylistImportStartRequest_Deserialize = {
+	expectedAccountSession: string,
+	retryMissing?: boolean,
+	retryFailed?: boolean,
+	skipCurrent?: boolean,
+};
+
+export type PlaylistImportStartRequest_Serialize = {
+	expectedAccountSession: string,
+	retryMissing: boolean,
+	retryFailed: boolean,
+	skipCurrent: boolean,
 };
 
 export type PlaylistRecord = PlaylistRecord_Serialize | PlaylistRecord_Deserialize;

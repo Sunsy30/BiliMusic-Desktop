@@ -35,7 +35,7 @@ const bundle = await build({
 })
 const module = {exports: {}}
 new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(module, module.exports, require)
-const {DownloadsView, startDownloadBatch, useDownloadBatch, accountQueryKey, downloadQueueSource, visibleDownloadQueue, useCollectionProgress} = module.exports
+const {DownloadsView, startDownloadBatch, accountQueryKey, downloadQueueSource, visibleDownloadQueue, useCollectionProgress} = module.exports
 
 const group = {reference: 'BVtest', bvid: 'BVtest', title: '有声书《凡人修仙传》完整版合集', folderId: '', coverUrl: '', uploaderName: '主播'}
 const track = (cid, title) => ({id: `bilibili:BVtest:${cid}`, title, liked: false, durationSeconds: 1500, source: {provider: 'bilibili', bvid: 'BVtest', cid, page: cid}})
@@ -121,36 +121,84 @@ test('both Downloads levels replace one toolbar and preserve the ordered row ele
   queryClient.clear()
 })
 
-test('queue shows unsent tasks immediately and supports removing, pausing, resuming and cancelling', async () => {
+test('queue persists tasks in Rust, lets single-item pause advance queued items (U-11), and reuses options on retry (L-06)', async () => {
   const records = []
   const requests = []
-  let finish
+  const retried = []
+  const startNext = () => {
+    if (records.some(item => item.status === 'downloading')) return
+    const next = records.find(item => item.status === 'queued')
+    if (next) next.status = 'downloading'
+  }
+  const snapshot = (enqueuedIds = []) => {
+    const active = records.find(item => item.status === 'downloading')
+    const queuedCount = records.filter(item => item.status === 'queued').length
+    const pausedCount = records.filter(item => item.status === 'paused').length
+    return {
+      busy: Boolean(active || queuedCount > 0),
+      activeId: active?.id ?? null,
+      queuedCount,
+      pausedCount,
+      batch: {
+        total: records.length,
+        completed: records.filter(item => item.status === 'completed').length,
+        skipped: 0,
+        failures: []
+      },
+      enqueuedIds
+    }
+  }
   invoke = async (command, args) => {
     if (command === 'account_session') return 'session'
-    if (command === 'downloads_list') return [...records]
-    if (command === 'library_save_track') return args.track
-    if (command === 'download_run') {
-      const track = tracks.find(t => t.id === args.request.trackId)
-      requests.push(args)
-      const next = record(args.downloadId, track, 'downloading')
-      const index = records.findIndex(item => item.id === next.id)
-      if (index >= 0) records[index] = next
-      else records.push(next)
-      return new Promise(resolve => {
-        finish = resolve
-      })
+    if (command === 'downloads_list') return records.map(item => ({...item}))
+    if (command === 'download_queue_status') return snapshot()
+    if (command === 'download_batch_enqueue') {
+      const enqueuedIds = []
+      for (const item of args.request.items) {
+        const track = tracks.find(t => t.id === item.track.id)
+        const id = item.downloadId || `dl-${requests.length + 1}`
+        requests.push({downloadId: id, trackId: item.track.id, options: item.options})
+        records.push({...record(id, track, 'queued'), options: item.options})
+        enqueuedIds.push(id)
+      }
+      startNext()
+      return snapshot(enqueuedIds)
     }
     if (command === 'download_pause') {
-      records.find(item => item.id === args.downloadId).status = 'paused'
-      finish('paused')
+      const target = records.find(item => item.id === args.downloadId)
+      if (!target) return false
+      target.status = 'paused'
+      // U-11: pausing a single item MUST immediately allow the next queued item to start!
+      startNext()
+      return true
+    }
+    if (command === 'download_resume') {
+      const target = records.find(item => item.id === args.downloadId)
+      if (!target || target.status !== 'paused') return false
+      target.status = 'queued'
+      startNext()
       return true
     }
     if (command === 'download_cancel') {
-      records.splice(
-        records.findIndex(item => item.id === args.downloadId),
-        1
-      )
-      finish('cancelled')
+      const idx = records.findIndex(item => item.id === args.downloadId)
+      if (idx < 0) return false
+      records.splice(idx, 1)
+      startNext()
+      return true
+    }
+    if (command === 'download_retry') {
+      const target = records.find(item => item.id === args.downloadId && item.status === 'failed')
+      if (!target?.options) return false
+      retried.push({id: target.id, options: target.options})
+      records.push({
+        ...record(
+          'retry-new',
+          tracks.find(t => t.id === target.trackId),
+          'queued'
+        ),
+        options: target.options
+      })
+      startNext()
       return true
     }
     return []
@@ -160,36 +208,35 @@ test('queue shows unsent tasks immediately and supports removing, pausing, resum
   await act(async () => {
     assert.equal(await startDownloadBatch(tracks.slice(0, 3), queryClient, options), true)
   })
-  assert.equal(requests.length, 1)
-  assert.equal(view.getAllByText('等待下载').length, 2)
+  assert.equal(requests.length, 3)
   const row = title => within(view.getByText(title).closest('article'))
+  await waitFor(() => {
+    assert.equal(view.getAllByText('等待下载').length, 2)
+    assert.equal(row(tracks[0].title).getByRole('button', {name: '暂停下载'}).disabled, false)
+  })
+  // Remove queued track 1
   fireEvent.click(row(tracks[1].title).getByRole('button', {name: '移除下载任务'}))
-  assert.equal(view.queryAllByText(tracks[1].title).length, 0)
-  await act(() => queryClient.invalidateQueries({queryKey: accountQueryKey('downloads')}))
-  await waitFor(() => {
-    const active = row(tracks[0].title)
-    assert.equal(active.queryAllByRole('button', {name: '取消下载'}).length, 1)
-    assert.equal(active.getByRole('button', {name: '暂停下载'}).disabled, false)
-  })
+  await waitFor(() => assert.equal(view.queryAllByText(tracks[1].title).length, 0))
+  // Pause active track 0 -> U-11: track 2 MUST immediately advance to downloading while track 0 stays paused!
   fireEvent.click(row(tracks[0].title).getByRole('button', {name: '暂停下载'}))
-  await waitFor(() => assert.equal(row(tracks[0].title).getByRole('button', {name: '继续下载'}).disabled, false))
-  assert.equal(requests.length, 1)
-  assert.equal(row(tracks[0].title).queryAllByRole('button', {name: '移除下载任务'}).length, 1)
-  fireEvent.click(row(tracks[0].title).getByRole('button', {name: '继续下载'}))
-  await waitFor(() => assert.equal(requests.length, 2))
-  assert.equal(requests[1].downloadId, requests[0].downloadId)
-  assert.equal(requests[1].request.exportFormat, options.exportFormat)
-  await act(() => queryClient.invalidateQueries({queryKey: accountQueryKey('downloads')}))
   await waitFor(() => {
-    const active = row(tracks[0].title)
-    assert.equal(active.queryAllByRole('button', {name: '取消下载'}).length, 1)
-    assert.equal(active.getByRole('button', {name: '取消下载'}).disabled, false)
+    assert.equal(row(tracks[0].title).getByRole('button', {name: '继续下载'}).disabled, false)
+    assert.equal(row(tracks[2].title).queryAllByRole('button', {name: '取消下载'}).length, 1)
   })
-  fireEvent.click(row(tracks[0].title).getByRole('button', {name: '取消下载'}))
-  await waitFor(() => assert.equal(requests.length, 3))
-  assert.equal(requests[2].request.trackId, tracks[2].id)
-  await waitFor(() => assert.equal(view.queryAllByText(tracks[0].title).length, 0))
-  assert.equal(useDownloadBatch.getState().batch.total, 1)
+  // Resume paused track 0 even while track 2 is downloading (moves to queued!)
+  fireEvent.click(row(tracks[0].title).getByRole('button', {name: '继续下载'}))
+  await waitFor(() => assert.equal(row(tracks[0].title).queryAllByText('等待下载').length, 1))
+  // Cancel track 2 -> track 0 advances to downloading
+  fireEvent.click(row(tracks[2].title).getByRole('button', {name: '取消下载'}))
+  await waitFor(() => assert.equal(view.queryAllByText(tracks[2].title).length, 0))
+  await waitFor(() => assert.equal(row(tracks[0].title).queryAllByRole('button', {name: '取消下载'}).length, 1))
+  // L-06: Failed record with saved download_options retries via download_retry reusing options
+  records.push({...record('failed-1', tracks[3], 'failed'), options})
+  await act(() => queryClient.invalidateQueries({queryKey: accountQueryKey('downloads')}))
+  await waitFor(() => assert.equal(row(tracks[3].title).getByRole('button', {name: '重试'}).disabled, false))
+  fireEvent.click(row(tracks[3].title).getByRole('button', {name: '重试'}))
+  await waitFor(() => assert.equal(retried.length, 1))
+  assert.deepEqual(retried[0], {id: 'failed-1', options})
   queryClient.clear()
 })
 

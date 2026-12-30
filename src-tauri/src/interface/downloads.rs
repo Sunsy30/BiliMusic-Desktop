@@ -11,11 +11,32 @@ use crate::infrastructure::storage_governance::{
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 mod publish;
+pub mod queue;
+
+pub use queue::{DOWNLOAD_QUEUE_CHANGED_EVENT, DownloadQueueState};
+
+pub(crate) fn emit_queue_changed(app: &tauri::AppHandle) {
+    let Some(database) = app.try_state::<Database>() else {
+        return;
+    };
+    let Some(queue) = app.try_state::<DownloadQueueState>() else {
+        return;
+    };
+    let snapshot = {
+        let Ok(connection) = database.0.lock() else {
+            return;
+        };
+        queue.snapshot(&connection, Vec::new()).ok()
+    };
+    if let Some(snapshot) = snapshot {
+        let _ = app.emit(DOWNLOAD_QUEUE_CHANGED_EVENT, snapshot);
+    }
+}
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -363,37 +384,55 @@ pub enum DownloadOutcome {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_pause(
+    app: tauri::AppHandle,
     database: State<'_, Database>,
     active: State<'_, ActiveDownloads>,
     download_id: String,
     expected_account_session: String,
 ) -> Result<bool, CommandError> {
-    control_download(
+    let changed = control_download(
         &database,
         &active,
         download_id,
         expected_account_session,
         DownloadControl::Pause,
     )
-    .await
+    .await?;
+    if changed {
+        emit_queue_changed(&app);
+    }
+    Ok(changed)
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_cancel(
+    app: tauri::AppHandle,
     database: State<'_, Database>,
     active: State<'_, ActiveDownloads>,
+    queue: State<'_, DownloadQueueState>,
     download_id: String,
     expected_account_session: String,
 ) -> Result<bool, CommandError> {
-    control_download(
+    let was_inactive = {
+        let key = (expected_account_session.clone(), download_id.clone());
+        !active.inner.lock().unwrap().contains_key(&key)
+    };
+    let changed = control_download(
         &database,
         &active,
         download_id,
-        expected_account_session,
+        expected_account_session.clone(),
         DownloadControl::Cancel,
     )
-    .await
+    .await?;
+    if changed {
+        if was_inactive {
+            queue.note_cancelled(&expected_account_session);
+        }
+        emit_queue_changed(&app);
+    }
+    Ok(changed)
 }
 
 async fn control_download(

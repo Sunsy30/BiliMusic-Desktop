@@ -205,6 +205,11 @@ pub async fn bili_logout(
     sync: State<'_, crate::sync::SyncState>,
 ) -> Result<(), CommandError> {
     sync.interrupt();
+    if let Some(jobs) =
+        tauri::Manager::try_state::<crate::interface::playlist_import::PlaylistImportJobs>(&app)
+    {
+        jobs.stop_active();
+    }
     let _gate = sync.gate.lock().await;
     let _account = sync.account_gate.lock().await;
     provider

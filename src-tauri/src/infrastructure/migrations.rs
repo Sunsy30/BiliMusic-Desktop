@@ -1,7 +1,7 @@
 //! One transactional entry point for fresh, account and guest databases.
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-const VERSION: i64 = 22;
+const VERSION: i64 = 23;
 
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -218,6 +218,12 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
         ))?;
         c.execute_batch(
             "INSERT OR IGNORE INTO schema_migrations(version) VALUES(22); PRAGMA user_version=22;",
+        )?;
+    }
+    if newest < 23 || version < 23 {
+        c.execute_batch(include_str!("../../migrations/0023_background_jobs.sql"))?;
+        c.execute_batch(
+            "INSERT OR IGNORE INTO schema_migrations(version) VALUES(23); PRAGMA user_version=23;",
         )?;
     }
     // Local capability cache. Sync carries the folder identity only.

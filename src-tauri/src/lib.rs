@@ -229,6 +229,8 @@ pub fn run() {
             // Minimal states shared by both full startup and the recovery entry.
             app.manage(interface::playback::LoudnessSession::default());
             app.manage(interface::downloads::ActiveDownloads::default());
+            app.manage(interface::downloads::DownloadQueueState::default());
+            app.manage(interface::playlist_import::PlaylistImportJobs::default());
             app.manage(sync::SyncState::default());
             let storage_state = infrastructure::storage_governance::StorageState::default();
             app.manage(storage_state.clone());
@@ -439,6 +441,12 @@ pub fn run() {
             interface::playlist_import::playlist_import_scope,
             interface::playlist_import::playlist_import_archive,
             interface::playlist_import::playlist_import_commit,
+            interface::playlist_import::jobs::playlist_import_job_status,
+            interface::playlist_import::jobs::playlist_import_job_create,
+            interface::playlist_import::jobs::playlist_import_job_start,
+            interface::playlist_import::jobs::playlist_import_job_retry_playlist,
+            interface::playlist_import::jobs::playlist_import_job_pause,
+            interface::playlist_import::jobs::playlist_import_job_clear,
             interface::imported_entries::playlist_import_entries,
             interface::imported_entries::playlist_import_contexts,
             interface::imported_entries::playlist_import_seed,
@@ -796,6 +804,10 @@ pub fn run() {
             host_capabilities::host_capabilities,
             interface::downloads::downloads_list,
             interface::downloads::download_remove_many,
+            interface::downloads::queue::download_batch_enqueue,
+            interface::downloads::queue::download_queue_status,
+            interface::downloads::queue::download_resume,
+            interface::downloads::queue::download_retry,
             interface::downloads::download_track_v2,
             interface::downloads::download_run,
             interface::downloads::download_pause,

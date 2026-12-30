@@ -301,14 +301,14 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
         const epoch = accountEpoch()
         closeMenu()
         if (epoch !== accountEpoch()) return
-        chooseDownload([track], undefined, record.status === 'failed' ? {[record.trackId]: record.targetPath.replace(/[\\/][^\\/]+$/, '')} : undefined)
+        chooseDownload([track], undefined, record.status === 'failed' ? {[record.trackId]: record.options?.directory || record.targetPath.replace(/[\\/][^\\/]+$/, '')} : undefined)
       },
       cancelDownload: records => {
         const epoch = accountEpoch()
         const target = records[0]
         if (!target) return
         const latestBatch = useDownloadBatch.getState()
-        if (latestBatch.queued.some(item => item.id === target.id)) removeQueuedTrack(target.id)
+        if (latestBatch.queued.some(item => item.id === target.id)) void removeQueuedTrack(target.id, client)
         else void cancelDownload(target, client).catch(cause => (epoch === accountEpoch() ? setError(commandErrorMessage(cause)) : undefined))
         closeMenu()
       },
