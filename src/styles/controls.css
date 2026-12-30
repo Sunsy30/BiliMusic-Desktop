@@ -981,6 +981,17 @@
 :root[data-layout='mobile'] .lyrics-topbar .lyrics-sleep-status {
   grid-area: 1 / 2;
   justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-layout='mobile'] .lyrics-topbar .lyrics-sleep-status > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-layout='mobile'] .lyrics-topbar .lyrics-sleep-status > span > svg {
+  flex-shrink: 0;
 }
 @media (max-width: 360px) {
   .sleep-timer-settings .sleep-timer-custom { flex-wrap: wrap; }

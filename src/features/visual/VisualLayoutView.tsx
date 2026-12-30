@@ -1625,6 +1625,10 @@ function VisualLayoutViewBody({
   for (const check of layoutChecks) {
     if (check.capability && !check.declaredAvailable && check.declaredReason && ['no_track', 'no_duration', 'not_applicable', 'missing_callback'].includes(check.declaredReason)) stateUnavailableCapabilities.add(check.capability)
   }
+  // When a host intentionally withholds the favorite callback (for example
+  // local tracks that cannot be favorited on Bilibili), never materialize a
+  // disabled safety-rail favorite button even if the host slot is also null.
+  if (!localPreview && !mergedCallbacks.onFavorite) stateUnavailableCapabilities.add('favorite')
   const rawSafetyStatus = safetyStatus(layoutCapabilitySet, requiredCapabilities)
   const missingSafetyControls = rawSafetyStatus.missingControls.filter(item => !stateUnavailableCapabilities.has(item.capability))
   const missingSafetySeek = rawSafetyStatus.missingSeek && !stateUnavailableCapabilities.has('seek')
@@ -1697,9 +1701,11 @@ function VisualLayoutViewBody({
       const runtime = runtimeRef.current
       if (runtime.fatal) return
       const surface = surfaceRef.current
-      // A moving player can be entirely outside the viewport. Keep declared
-      // fallbacks until the mount observer sees the host clear its motion flag.
+      // A moving player or swiping dock track can be clipped or transiently at
+      // opacity 0. Keep declared fallbacks until the mount observer sees the
+      // host clear its motion flag or return to dock-swipe-idle.
       if (surface?.closest('.mobile-player-surface[data-player-moving]')) return
+      if (surface?.querySelector('.dock-swipe-dragging, .dock-swipe-enter-left, .dock-swipe-enter-right')) return
       const surfaceInert = layoutSurfaceInert(surface)
       const next = evaluateAuditCycle(auditCycleRef.current, runtime, surface, source)
       if (!next) return

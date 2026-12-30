@@ -430,9 +430,13 @@ where
         let result = request(page).await?;
         let items = result.medias.unwrap_or_default();
         if items.is_empty() {
-            if page == 1 && !result.has_more && expected <= 0 {
-                progress(0);
-                return Ok(PulledVideoPages::default());
+            if !result.has_more && (page > 1 || expected <= 0) {
+                progress(videos.len());
+                return Ok(PulledVideoPages {
+                    videos,
+                    unavailable,
+                    duplicates,
+                });
             }
             return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
         }
@@ -1076,9 +1080,9 @@ mod tests {
         for last in [
             FavoritePage {
                 medias: None,
-                has_more: false,
+                has_more: true,
             },
-            page(20, 0, false),
+            page(20, 0, true),
             page(0, 20, false),
         ] {
             let result = pull_video_pages(
@@ -1094,6 +1098,34 @@ mod tests {
             )
             .await;
             assert!(result.is_err());
+        }
+        // When cached media_count drifts above the real remaining count and the
+        // real count is an exact multiple of page size (20), Bilibili returns
+        // page 1 (20 items, has_more: true) followed by an empty terminal page
+        // (medias: None / Some([]), has_more: false). Accept it cleanly.
+        for terminal in [
+            FavoritePage {
+                medias: None,
+                has_more: false,
+            },
+            page(20, 0, false),
+        ] {
+            let progress = std::cell::RefCell::new(Vec::new());
+            let boundary = pull_video_pages(
+                29,
+                |n| {
+                    std::future::ready(Ok(if n == 1 {
+                        page(0, 20, true)
+                    } else {
+                        terminal.clone()
+                    }))
+                },
+                |count| progress.borrow_mut().push(count),
+            )
+            .await
+            .unwrap();
+            assert_eq!(boundary.len(), 20);
+            assert_eq!(&*progress.borrow(), &[20, 20]);
         }
         // Empty first page when folder expects videos or claims has_more is real truncation.
         for first in [
@@ -1232,6 +1264,31 @@ mod tests {
         assert_eq!(drifted.videos.len(), 90);
         assert_eq!(drifted.unavailable, 0);
         assert_eq!(drifted.duplicates, 0);
+
+        // 3b. Exact page-boundary drift (expected=29, page 1 has 18 valid + 2 invalid with
+        //     has_more=true, page 2 is empty with has_more=false) finishes cleanly.
+        let boundary_drifted = pull_video_pages_detailed(
+            29,
+            |page| {
+                std::future::ready(Ok(if page == 1 {
+                    let mut items: Vec<_> = (0..18).map(|n| make_video(n, 0, "ok")).collect();
+                    items.push(make_video(18, 9, "已失效视频"));
+                    items.push(make_video(19, 1, "已失效视频"));
+                    make_page(items, true)
+                } else {
+                    FavoritePage {
+                        medias: None,
+                        has_more: false,
+                    }
+                }))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(boundary_drifted.videos.len(), 18);
+        assert_eq!(boundary_drifted.unavailable, 2);
+        assert_eq!(boundary_drifted.duplicates, 0);
 
         // 4. Intermediate duplicate-only non-replay page followed by valid page succeeds,
         //    while repeated non-advancing duplicate pages hit the upper bound.

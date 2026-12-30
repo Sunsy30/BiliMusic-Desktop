@@ -963,7 +963,7 @@ export function App() {
     onBack: () => setLyricsOpen(false),
     onExpand: () => setLyricsOpen(false),
     onQueue: () => usePlayerStore.getState().toggleQueue(),
-    onFavorite: () => void toggleCurrentFavorite(),
+    onFavorite: isLocalTrack(current) ? undefined : () => void toggleCurrentFavorite(),
     favoritePending
   }
   type BuiltinDockMode = 'desktop' | 'wide' | 'compact'
