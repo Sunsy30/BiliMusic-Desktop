@@ -28,7 +28,7 @@ html[data-window="lyrics"][data-theme],html[data-window="lyrics"] body,html[data
 .floating-tool-divider { width:1px;height:13px;margin:0 3px;background:currentColor;opacity:.2; }
 .floating-font-controls { display:flex;align-items:center;gap:3px;margin-left:5px; }
 .floating-font-controls output { min-width:22px;text-align:center;font-variant-numeric:tabular-nums; }
-.floating-lyric-lines { display:flex;flex-direction:column;justify-content:center;gap:1px;width:100%;min-width:0;min-height:0;cursor:move;filter:drop-shadow(0 1px 2px #0007); }
+.floating-lyric-lines { display:flex;flex-direction:column;justify-content:center;gap:4px;width:100%;min-width:0;min-height:0;cursor:move;filter:drop-shadow(0 1px 2px #0007); }
 .floating-lyrics-window[data-locked="true"] .floating-lyric-lines { cursor:default; }
 .floating-lyrics-window[data-background="true"][data-background-tone="dark"],
 .floating-preview-stage[data-background="true"][data-background-tone="dark"] { --floating-backdrop-rgb:12 20 29;--floating-backdrop-border:rgb(255 255 255 / .16);--floating-backdrop-shadow:0 8px 24px rgb(0 0 0 / .22); }
