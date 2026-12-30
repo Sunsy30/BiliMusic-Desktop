@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "修复识别亲和度缓存对未实现命令的负缓存兼容及鸿蒙下载单测异步清理竞态。",
+  "detail": "保留未实现命令（unknown command）在 TTL 内的空结果缓存以避免重复 IPC，同时保持临时错误即时失效重试；清理鸿蒙下载包名测试的 QueryClient 与异步微任务防止卸载后访问 window。"
+}

@@ -38,6 +38,7 @@ export const inDesktopShell = isTauri()
 type UploaderAffinity = {uploaderId: number; uploaderName: string; musicPlays: number}
 const EMPTY_UPLOADER_AFFINITIES: ReadonlyMap<string, number> = new Map()
 const UPLOADER_AFFINITIES_TTL_MS = 30_000
+const UNSUPPORTED_UPLOADER_AFFINITIES_RE = /unknown command|command\b.*not found/i
 let uploaderAffinityCache: {session: string; epoch: number; expires: number; request: Promise<ReadonlyMap<string, number>>} | undefined
 
 export async function loadRecognitionUploaderAffinities(): Promise<ReadonlyMap<string, number>> {
@@ -67,6 +68,11 @@ export async function loadRecognitionUploaderAffinities(): Promise<ReadonlyMap<s
             return affinities
           })
           .catch(error => {
+            const message = error instanceof Error ? error.message : String(error ?? '')
+            if (UNSUPPORTED_UPLOADER_AFFINITIES_RE.test(message)) {
+              pending.expires = Date.now() + UPLOADER_AFFINITIES_TTL_MS
+              return EMPTY_UPLOADER_AFFINITIES
+            }
             if (uploaderAffinityCache === pending) uploaderAffinityCache = undefined
             throw error
           })
