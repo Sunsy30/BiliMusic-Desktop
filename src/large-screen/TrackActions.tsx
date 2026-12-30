@@ -290,10 +290,18 @@ export function LargeTrackActions({
     void usePlayerStore.getState().playFromList([target], target.id)
     close()
   }
+  const canFavorite = !track.resolveParts && (playlistId !== FAVORITES_PLAYLIST_ID || track.liked)
+  const changeFavorite = async () => {
+    if (playlistId !== FAVORITES_PLAYLIST_ID) return onFavorite(track)
+    await removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, track.id)
+    if (epoch !== accountEpoch()) return
+    usePlayerStore.getState().updateTrack({...track, liked: false})
+    refresh()
+  }
   const buildAvailability = (): TrackActionCallbacks => ({
     play: actionAvailable,
     playNext: actionAvailable,
-    favorite: when(!track.resolveParts && playlistId !== FAVORITES_PLAYLIST_ID, actionAvailable),
+    favorite: when(canFavorite, actionAvailable),
     addToPlaylist: actionAvailable,
     openUploader,
     openParts: when(partsAvailable, actionAvailable),
@@ -319,7 +327,7 @@ export function LargeTrackActions({
         usePlayerStore.getState().playNext([track])
         close()
       },
-      favorite: when(!track.resolveParts && playlistId !== FAVORITES_PLAYLIST_ID, () => run(() => onFavorite(track))),
+      favorite: when(canFavorite, () => run(changeFavorite)),
       addToPlaylist: () => setPage('playlists'),
       openUploader,
       openParts: when(partsAvailable, () => {
