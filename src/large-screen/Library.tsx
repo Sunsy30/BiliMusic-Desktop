@@ -532,12 +532,21 @@ export function LargePlaylist({
   const client = useQueryClient(),
     prefs = useListPreferences()
   const linked = playlist.biliFolderId
+  // The route can outlive the read-only placeholder imported by cloud sync.
+  const {data: linkedPlaylist} = useQuery({
+    queryKey: accountQueryKey('playlists'),
+    queryFn: listPlaylists,
+    enabled: Boolean(linked),
+    select: lists => (linked ? lists.find(item => item.biliFolderId === linked) : undefined)
+  })
+  const readOnly = Boolean(linked && (!linkedPlaylist || linkedPlaylist.biliReadOnly))
   const imported = useImportedPlaylist(playlist)
   const [replacement, setReplacement] = useState<ImportedEntry>(),
     [completion, setCompletion] = useState(false),
     [matching, setMatching] = useState(false)
   const [replaceTrack, setReplaceTrack] = useState<Track>()
   const [removing, setRemoving] = useState<Track>()
+  if (readOnly && removing) setRemoving(undefined)
   const opener = useVideoEntry(navigate, playlist.id)
   const linkedItem = (track: Track): Collection => ({
     bvid: track.source.bvid,
@@ -551,8 +560,9 @@ export function LargePlaylist({
   const [filter, setFilter] = useFilter(filterState),
     [openerError, setOpenerError] = useState<unknown>()
   const offline = useOfflinePlayback()
-  const regularPlaylist = Array.isArray(query.data)
-  const refreshedAt = regularPlaylist ? undefined : (query.data as LinkedFolder | null | undefined)?.refreshedAt
+  const folder = Array.isArray(query.data) ? undefined : query.data
+  const name = linkedPlaylist?.name ?? folder?.name ?? playlist.name
+  const refreshedAt = folder?.refreshedAt
   const refresh = useLinkedFolderRefresh(linked, query.isPending, offline.offline, refreshedAt)
   const verify = async () => {
     const epoch = accountEpoch()
@@ -563,7 +573,7 @@ export function LargePlaylist({
       if (epoch === accountEpoch()) setOpenerError(error)
     }
   }
-  const videos = Array.isArray(query.data) ? undefined : query.data?.videos
+  const videos = folder?.videos
   const videoIds = useMemo(() => videos?.map(video => video.bvid) ?? [], [videos])
   const {byVideo} = useLinkedMatchedCovers(videoIds)
   const raw = useMemo(() => (Array.isArray(query.data) ? query.data : (videos?.map(video => applyLinkedTrackOverrides(favoriteVideoTrack(video), byVideo.get(video.bvid))) ?? [])), [query.data, videos, byVideo])
@@ -601,7 +611,7 @@ export function LargePlaylist({
   useEffect(() => {
     setReplaceTrack(undefined)
   }, [playlist.id])
-  const source = playlistContext(playlist.name, Boolean(linked), entity)
+  const source = playlistContext(name, Boolean(linked), entity)
   const savedProgress = usePlaylistProgress(state => state.entries[entity])
   const canPlayTrack = (track: Track) => !offlineUnavailable(track, offline) && (offline.offline || !track.sourceExpired)
   const resumeTrack = filter.trim() ? undefined : resolvePlaylistResume(tracks, savedProgress, canPlayTrack, Boolean(linked))
@@ -635,7 +645,7 @@ export function LargePlaylist({
       <header className="large-page-heading">
         <div>
           <h1>
-            {playlist.name}
+            {name}
             {linked && <Link2 size={22} />}
           </h1>
           <p>
@@ -701,7 +711,7 @@ export function LargePlaylist({
         {selection.selecting &&
           (linked ? (
             <LinkedSelectionActions
-              readOnly={playlist.biliReadOnly}
+              readOnly={readOnly}
               folderId={linked}
               total={tracks.length}
               selection={selection}
@@ -790,13 +800,12 @@ export function LargePlaylist({
               editable ? () => (entry ? setReplacement(entry) : setReplaceTrack(track)) : undefined,
               linked
                 ? {
+                    folderId: linked,
                     openParts: () => openLinkedVideo(track),
-                    remove: playlist.biliReadOnly
-                      ? undefined
-                      : () => {
-                          setOpenerError(undefined)
-                          setRemoving(track)
-                        }
+                    remove: () => {
+                      setOpenerError(undefined)
+                      setRemoving(track)
+                    }
                   }
                 : undefined,
               rowPrimary
@@ -806,7 +815,7 @@ export function LargePlaylist({
           onOpen={linked ? track => void opener.open(linkedItem(track), {row: track, queue: sortedTracks, source, applyOverrides: resolved => applyLinkedTrackOverrides(resolved, byVideo.get(track.source.bvid))}) : undefined}
         />
       )}
-      {removing && linked && (
+      {removing && linked && !readOnly && (
         <ConfirmRemovalDialog
           title="从 B 站收藏夹移除"
           confirmLabel="移除视频"

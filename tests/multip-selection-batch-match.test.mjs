@@ -33,6 +33,7 @@ const {
       export {useOfflinePlayback} from './src/features/player/offlinePlayback'
       export {LinkedFolderView} from './src/features/library/LinkedFolderView'
       export {LargeCollection, LargePlaylist} from './src/large-screen/Library'
+      export {LargeTrackActions} from './src/large-screen/TrackActions'
       export {usePlayerStore} from './src/features/player/playerStore'
       export {useTrackActions} from './src/features/library/trackActionStore'
       export {useDownloadRequest} from './src/features/downloads/downloadRequest'
@@ -74,7 +75,7 @@ function mount(component, props) {
   return render(createElement(QueryClientProvider, {client}, createElement(component, props)), {container: page.appendChild(document.createElement('main'))})
 }
 
-function native({deferred = [], onRead, matchTracks = false, legacyIds = [], protectedIds = [], search, save = () => true} = {}) {
+function native({deferred = [], onRead, matchTracks = false, legacyIds = [], protectedIds = [], search, save = () => true, playlists = []} = {}) {
   const snapshots = [],
     commits = [],
     legacyChecks = [],
@@ -92,6 +93,10 @@ function native({deferred = [], onRead, matchTracks = false, legacyIds = [], pro
       switch (cmd) {
         case 'account_session':
           return 'fixture-session'
+        case 'playlists_list':
+          return playlists
+        case 'bili_linked_refresh':
+          return folder
         case 'downloads_list':
           return []
         case 'library_save_track': {
@@ -602,6 +607,69 @@ test('a long car playlist windows the DOM but selects every song', () => {
   fireEvent.click(toolbar.getByRole('button', {name: '全选'}))
   assert.ok(toolbar.getByText('已选 200 首'))
   assert.ok(mounted() > 0 && mounted() < 60)
+})
+
+test('car linked folder refresh replaces the read-only placeholder without reopening the page', async () => {
+  const placeholder = {...associated, name: '待同步', trackCount: 0, biliReadOnly: true}
+  const {folder} = native({playlists: [associated]})
+  client.setQueryData(accountQueryKey('playlists'), [placeholder])
+  seedLinked({...folder, name: placeholder.name, refreshedAt: 0, videos: []})
+  const view = mount(LargePlaylist, {
+    playlist: placeholder,
+    navigate() {},
+    onMore(track, _, linked) {
+      mount(module.exports.LargeTrackActions, {track, linked, onFavorite() {}, onClose() {}})
+    }
+  })
+  const search = view.getByLabelText('搜索列表中的音乐')
+  fireEvent.change(search, {target: {value: '现场'}})
+  await waitFor(() => assert.equal(view.container.querySelectorAll('.large-track-more').length, 1))
+  await waitFor(() => assert.equal(view.getByRole('heading').textContent, associated.name))
+  assert.ok(view.getByLabelText('搜索列表中的音乐') === search)
+  assert.equal(search.value, '现场')
+  fireEvent.click(view.container.querySelector('.large-track-more'))
+  const remove = () => within(document.body).queryByRole('button', {name: '从 B 站收藏夹移除'})
+  await waitFor(() => assert.ok(remove()))
+
+  const readOnly = {...associated, name: '只读收藏夹', biliReadOnly: true}
+  client.setQueryData(accountQueryKey('playlists'), [readOnly])
+  await waitFor(() => assert.ok(!remove()))
+  client.setQueryData(accountQueryKey('playlists'), [associated])
+  await waitFor(() => assert.ok(remove()))
+  fireEvent.click(remove())
+  const confirmation = () => within(document.body).queryByRole('dialog', {name: '从 B 站收藏夹移除'})
+  assert.ok(confirmation())
+  client.setQueryData(accountQueryKey('playlists'), [readOnly])
+  await waitFor(() => assert.ok(!confirmation()))
+})
+
+test('car linked selection follows permissions without losing the filter or checked row', async () => {
+  const readOnly = {...associated, biliReadOnly: true}
+  const other = {...associated, id: 'linked:43', biliFolderId: 43}
+  const {folder, removals} = native()
+  seedLinked(folder)
+  client.setQueryData(accountQueryKey('playlists'), [other, readOnly])
+  const view = mount(LargePlaylist, {playlist: associated, onMore() {}, navigate() {}})
+  fireEvent.change(view.getByLabelText('搜索列表中的音乐'), {target: {value: '现场'}})
+  enter(view)
+  const row = view.getByRole('checkbox', {name: /现场/})
+  fireEvent.click(row)
+  const removeSelected = () => within(page).queryByRole('button', {name: '移除所选'})
+  assert.ok(!removeSelected())
+  client.setQueryData(accountQueryKey('playlists'), [other, associated])
+  await waitFor(() => assert.ok(removeSelected()))
+  assert.ok(view.getByRole('checkbox', {name: /现场/}) === row)
+  assert.equal(row.getAttribute('aria-checked'), 'true')
+  assert.equal(view.getByLabelText('搜索列表中的音乐').value, '现场')
+  fireEvent.click(removeSelected())
+  const confirmation = () => within(document.body).queryByRole('dialog', {name: '从 B 站收藏夹移除'})
+  assert.ok(confirmation())
+  client.setQueryData(accountQueryKey('playlists'), [other])
+  await waitFor(() => assert.ok(!confirmation() && !removeSelected()))
+  client.setQueryData(accountQueryKey('playlists'), [associated])
+  await waitFor(() => assert.ok(removeSelected()))
+  assert.ok(!confirmation())
+  assert.equal(removals.length, 0)
 })
 
 test('a local car playlist exposes selection and restores focus in its sticky toolbar', () => {
