@@ -16,13 +16,24 @@ pub(super) struct Timer {
     pub expired: bool,
 }
 impl Timer {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set(&mut self, action: &str, value: f64) {
+        self.set_with_deadline(action, value, None);
+    }
+    pub fn set_request(&mut self, action: &str, request: &Value) {
+        let value = request["value"].as_f64().unwrap_or_default();
+        let deadline = request["deadline"].as_i64().filter(|d| *d > 0);
+        self.set_with_deadline(action, value, deadline);
+    }
+    fn set_with_deadline(&mut self, action: &str, value: f64, explicit_deadline: Option<i64>) {
         self.after = action == "sleepAfterTrack";
         self.expired = false;
         if action == "sleepStart" {
             self.duration = value.clamp(1., 86400.) as i64
         }
-        self.deadline = if matches!(action, "sleepStart" | "sleepRepeat") {
+        self.deadline = if action == "sleepStart" {
+            explicit_deadline.unwrap_or_else(|| now() + self.duration * 1000)
+        } else if action == "sleepRepeat" {
             now() + self.duration * 1000
         } else {
             0

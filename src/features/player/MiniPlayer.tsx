@@ -5,7 +5,7 @@ import {usePlayingChapter} from '../chapters/playingChapter'
 import {EntryList} from './EntryList'
 import {useEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type RefObject, type SetStateAction} from 'react'
 import {getCurrentWindow} from '@tauri-apps/api/window'
-import {Captions, Heart, ListMusic, Maximize2, Pause, Play, SkipBack, SkipForward, Volume2, X} from '../../shared/icons'
+import {Captions, Heart, ListMusic, Maximize2, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X} from '../../shared/icons'
 import {inDesktopShell} from '../../services/desktopApi'
 import {setMiniPlayerPanel} from '../../services/immersiveWindow'
 import {lyricAt} from '../../domain/lyricTimeline'
@@ -184,6 +184,8 @@ function LegacyMiniLayout({
 function MiniVolumeGroup(props: {readonly open: boolean; readonly accessoryVisible: boolean; readonly hasLayoutSurface: boolean; readonly triggerRef: RefObject<HTMLButtonElement | null>; readonly onToggle: () => void}) {
   const {open, accessoryVisible, hasLayoutSurface, triggerRef, onToggle} = props
   const volume = usePlayerStore(state => state.volume)
+  const muted = usePlayerStore(state => state.muted)
+  const displayVolume = muted ? 0 : volume
   const volumeWheel = useVolumeWheel()
   const panel = useRef<HTMLDivElement>(null)
   const visible = open && !accessoryVisible && !hasLayoutSurface
@@ -192,12 +194,12 @@ function MiniVolumeGroup(props: {readonly open: boolean; readonly accessoryVisib
   return (
     <div ref={volumeWheel} className="mini-volume-group" data-visual-control="volume" data-visual-binding="volume">
       <button ref={triggerRef} type="button" title="音量" aria-label="音量" aria-expanded={open} onClick={onToggle}>
-        <Volume2 size={18} />
+        {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
       </button>
       {present && !accessoryVisible && !hasLayoutSurface && (
         <div className="mini-volume-panel" ref={panel} inert={!open}>
-          <RangeControl data-playback-space-range aria-label="迷你播放器音量" min={0} max={1} step={0.01} value={volume} onChange={event => usePlayerStore.getState().setVolume(Number(event.target.value))} />
-          <small>{Math.round(volume * 100)}%</small>
+          <RangeControl data-playback-space-range aria-label="迷你播放器音量" min={0} max={1} step={0.01} value={displayVolume} onChange={event => usePlayerStore.getState().setVolume(Number(event.target.value))} />
+          <small>{Math.round(displayVolume * 100)}%</small>
         </div>
       )}
     </div>

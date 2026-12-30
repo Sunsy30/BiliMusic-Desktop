@@ -1,15 +1,17 @@
 import {useEffect, useRef, useState} from 'react'
 import {RangeControl} from '../../shared/RangeControl'
-import {Volume2} from '../../shared/icons'
+import {Volume2, VolumeX} from '../../shared/icons'
 import {usePlayerStore} from './playerStore'
 
 export function CompactVolumeControl() {
   const volume = usePlayerStore(state => state.volume)
+  const muted = usePlayerStore(state => state.muted)
   const setVolume = usePlayerStore(state => state.setVolume)
+  const displayVolume = muted ? 0 : volume
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const percent = Math.round(Math.max(0, Math.min(1, volume)) * 100)
+  const percent = Math.round(Math.max(0, Math.min(1, displayVolume)) * 100)
   useEffect(() => {
     if (!open) return
     const close = (event: PointerEvent) => {
@@ -32,11 +34,11 @@ export function CompactVolumeControl() {
   return (
     <div ref={root} className="compact-volume" data-visual-control="volume" data-visual-binding="volume">
       <button ref={trigger} type="button" className="ui-btn ui-btn-ghost compact-volume-toggle" aria-label={`音量 ${percent}%`} aria-expanded={open} data-focus="compact:volume" onClick={() => setOpen(value => !value)}>
-        <Volume2 size={18} aria-hidden="true" />
+        {muted ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />}
       </button>
       {open && (
         <div className="compact-volume-panel" role="group" aria-label="紧凑播放页音量">
-          <RangeControl aria-label="音量" min={0} max={1} step={0.01} value={volume} onChange={event => setVolume(Number(event.target.value))} />
+          <RangeControl aria-label="音量" min={0} max={1} step={0.01} value={displayVolume} onChange={event => setVolume(Number(event.target.value))} />
           <small>{percent}%</small>
         </div>
       )}

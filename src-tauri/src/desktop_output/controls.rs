@@ -9,7 +9,7 @@ pub(super) fn set_active(value: bool) {
     ACTIVE.store(value, Ordering::Release)
 }
 
-fn translate(action: &str, value: f64, state: &Value, volume: f64) -> Option<Value> {
+fn translate(action: &str, value: f64, state: &Value) -> Option<Value> {
     let pos = state["position"].as_f64().unwrap_or_default();
     let (name, n) = match action {
         "toggle" => (
@@ -26,14 +26,15 @@ fn translate(action: &str, value: f64, state: &Value, volume: f64) -> Option<Val
         "seekBy" => ("seek", pos + value),
         "seekBack" => ("seek", pos - 10.),
         "seekForward" => ("seek", pos + 10.),
-        "volumeUp" => ("volume", (volume + 0.05).min(1.)),
-        "volumeDown" => ("volume", volume - 0.05),
+        // Volume shortcuts ("volumeUp" | "volumeDown") intentionally fall through
+        // to the frontend closed loop (`playerStore.setVolume`) so UI sliders,
+        // mute state, persistence, and native output stay synchronized (`L-07`).
         _ => return None,
     };
     Some(json!({"action":name,"value":n.max(0.),"expectedSession":state["sessionId"]}))
 }
 pub(crate) fn command(app: &AppHandle, action: &str, value: f64) -> bool {
-    if !active() || translate(action, value, &Value::Null, 0.).is_none() {
+    if !active() || translate(action, value, &Value::Null).is_none() {
         return false;
     }
     let app = app.clone();
@@ -42,7 +43,7 @@ pub(crate) fn command(app: &AppHandle, action: &str, value: f64) -> bool {
         let request = {
             let service = app.state::<Mutex<Service>>();
             let s = service.lock().await;
-            translate(&action, value, &s.state, s.volume.as_f64().unwrap_or(1.))
+            translate(&action, value, &s.state)
         };
         if let Some(r) = request {
             let _ = dispatch(app, r).await;
@@ -50,6 +51,17 @@ pub(crate) fn command(app: &AppHandle, action: &str, value: f64) -> bool {
     });
     true
 }
+
+fn media_metadata_changed(prev: &Value, next: &Value, track: &Value) -> bool {
+    prev["confirmed"] != true
+        || prev["duration"] != next["duration"]
+        || prev["track"]["id"] != track["id"]
+        || prev["track"]["title"] != track["title"]
+        || prev["track"]["artist"] != track["artist"]
+        || prev["track"]["album"] != track["album"]
+        || prev["track"]["coverUrl"] != track["coverUrl"]
+}
+
 impl Service {
     fn lyric_lookup(&self) -> Value {
         json!({
@@ -60,19 +72,28 @@ impl Service {
             "subtitleLanguage": self.subtitle_language,
         })
     }
+    pub(super) fn publish_metadata(&self, app: &AppHandle) {
+        if !self.confirmed || self.track.is_null() {
+            return;
+        }
+        crate::desktop_media::publish_driver(app, &self.track, &self.state, true);
+        if app.get_webview_window("floating-lyrics").is_some() {
+            crate::floating_lyrics::driver_frame(app, &self.state, None);
+        }
+    }
     pub(super) fn publish(&mut self, app: &AppHandle, v: &Value) {
         if !self.confirmed {
             return;
         }
-        let changed = self.state["confirmed"] != true
-            || self.state["status"] != v["status"]
-            || self.state["duration"] != v["duration"];
-        if changed
+        let metadata_changed = media_metadata_changed(&self.state, v, &self.track);
+        let status_changed = self.state["status"] != v["status"];
+        if metadata_changed
+            || status_changed
             || self.state["rate"] != v["rate"]
             || self.state["seekRevision"] != v["seekRevision"]
             || self.sequence.is_multiple_of(20)
         {
-            crate::desktop_media::publish_driver(app, &self.track, v, changed);
+            crate::desktop_media::publish_driver(app, &self.track, v, metadata_changed);
         }
         if app.get_webview_window("floating-lyrics").is_none() {
             self.lyric_started = false;
@@ -112,12 +133,15 @@ impl Service {
 fn commands_bind_to_the_current_playback() {
     let s = json!({"sessionId":"a","position":3,"status":"playing"});
     assert_eq!(
-        translate("toggle", 0., &s, 1.).unwrap(),
+        translate("toggle", 0., &s).unwrap(),
         json!({"action":"pause","value":0.0,"expectedSession":"a"})
     );
-    assert_eq!(translate("seekBack", 0., &s, 1.).unwrap()["value"], 0.);
-    assert!(translate("show", 0., &s, 1.).is_none());
-    let request = translate("play", 0., &s, 1.).unwrap();
+    assert_eq!(translate("seekBack", 0., &s).unwrap()["value"], 0.);
+    assert!(translate("show", 0., &s).is_none());
+    // Volume hotkeys must fall through to the frontend closed loop (`L-07`).
+    assert!(translate("volumeUp", 0., &s).is_none());
+    assert!(translate("volumeDown", 0., &s).is_none());
+    let request = translate("play", 0., &s).unwrap();
     assert_eq!(request["expectedSession"], "a");
     let mut service = Service {
         finished: true,
@@ -142,4 +166,32 @@ fn commands_bind_to_the_current_playback() {
     assert_eq!(lookup["offlineOnly"], true);
     assert_eq!(lookup["subtitles"], true);
     assert_eq!(lookup["subtitleLanguage"], "ai-zh");
+
+    // Editing display metadata on the active track triggers a media metadata refresh (`L-08`).
+    let prev = json!({
+        "confirmed": true,
+        "duration": 180.0,
+        "track": {"id": "t1", "title": "Old", "artist": "A", "album": "Al", "coverUrl": "c1"}
+    });
+    let next = json!({"confirmed": true, "duration": 180.0});
+    assert!(!media_metadata_changed(
+        &prev,
+        &next,
+        &json!({"id": "t1", "title": "Old", "artist": "A", "album": "Al", "coverUrl": "c1"})
+    ));
+    assert!(media_metadata_changed(
+        &prev,
+        &next,
+        &json!({"id": "t1", "title": "Edited", "artist": "A", "album": "Al", "coverUrl": "c1"})
+    ));
+    assert!(media_metadata_changed(
+        &prev,
+        &next,
+        &json!({"id": "t1", "title": "Old", "artist": "Edited Artist", "album": "Al", "coverUrl": "c1"})
+    ));
+    assert!(media_metadata_changed(
+        &prev,
+        &next,
+        &json!({"id": "t1", "title": "Old", "artist": "A", "album": "Al", "coverUrl": "c2"})
+    ));
 }

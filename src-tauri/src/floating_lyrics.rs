@@ -722,6 +722,12 @@ fn merge_driver(stored: &mut Value, frame: &Value) -> Result<Option<Value>, Stri
             packet[k] = value.clone()
         }
     }
+    for k in ["title", "artist"] {
+        if frame[k].as_str().is_some_and(|v| !v.trim().is_empty()) {
+            packet[k] = frame[k].clone();
+            packet[format!("page_{k}")] = true.into();
+        }
+    }
     if frame["lines"].is_array() && frame["querying"] != true {
         packet["lines"] = frame["lines"].clone();
         packet["pageTimeline"] = true.into();
@@ -790,11 +796,27 @@ fn supervision_stops_when_disabled_and_merged_driver_keeps_theme() {
     .unwrap();
     let merged = merge_driver(
         &mut stored,
-        &json!({"driver":"drv","binding":"page","id":"track","timelineRevision":1,"theme":"light"}),
+        &json!({"driver":"drv","binding":"page","id":"track","timelineRevision":1,"theme":"light","title":"Chapter 2 - Song","artist":"Edited Artist"}),
     )
     .unwrap()
     .unwrap();
     assert_eq!(merged.get("theme"), Some(&json!("light")));
+    assert_eq!(merged.get("title"), Some(&json!("Chapter 2 - Song")));
+    assert_eq!(merged.get("artist"), Some(&json!("Edited Artist")));
+    assert_eq!(stored["title"], "Chapter 2 - Song");
+    assert_eq!(stored["artist"], "Edited Artist");
+    assert_eq!(stored["page_title"], true);
+    assert_eq!(stored["page_artist"], true);
+
+    // Blank title/artist in a page frame must not erase existing non-empty values.
+    let kept = merge_driver(
+        &mut stored,
+        &json!({"driver":"drv","binding":"page","id":"track","timelineRevision":2,"title":"  ","artist":""}),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(kept.get("title"), Some(&json!("Chapter 2 - Song")));
+    assert_eq!(kept.get("artist"), Some(&json!("Edited Artist")));
 }
 
 #[tauri::command]
@@ -1384,7 +1406,15 @@ pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&
     let binding = &v["sessionId"];
     let mut packet = json!({"binding":binding,"clockOnly":true,"position":v["position"],"playing":v["advancing"],"rate":v["rate"],
  "capturedAt":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64});
-    if stored["driver"] != *binding || timeline.is_some() {
+    let metadata_updated = stored["driver"] == *binding
+        && timeline.is_none()
+        && ((stored["page_title"] != true
+            && v["track"]["title"].is_string()
+            && v["track"]["title"] != stored["title"])
+            || (stored["page_artist"] != true
+                && v["track"]["artist"].is_string()
+                && v["track"]["artist"] != stored["artist"]));
+    if stored["driver"] != *binding || timeline.is_some() || metadata_updated {
         if timeline.is_some() && stored["driver"] == *binding && stored["pageTimeline"] == true {
             return;
         }
@@ -1395,11 +1425,33 @@ pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&
         }
         packet["clockOnly"] = json!(false);
         packet["driver"] = binding.clone();
-        for k in ["id", "artist", "title"] {
-            packet[k] = v["track"][k].clone()
+        packet["id"] = v["track"]["id"].clone();
+        for k in ["artist", "title"] {
+            let marker = format!("page_{k}");
+            if stored["driver"] == *binding && stored[&marker] == true {
+                packet[&marker] = true.into();
+                packet[k] = stored[k].clone();
+            } else {
+                packet[k] = v["track"][k].clone();
+            }
         }
-        packet["lines"] = json!([]);
-        packet["biasMs"] = json!(0);
+        packet["lines"] = if metadata_updated && stored["lines"].is_array() {
+            stored["lines"].clone()
+        } else {
+            json!([])
+        };
+        packet["biasMs"] = if metadata_updated {
+            stored["biasMs"].clone()
+        } else {
+            json!(0)
+        };
+        if metadata_updated {
+            for k in ["subtitles", "page_biasMs", "page_subtitles", "pageTimeline"] {
+                if let Some(val) = stored.get(k) {
+                    packet[k] = val.clone();
+                }
+            }
+        }
         packet["locked"] = json!(state.locked.load(Ordering::Acquire));
         for k in [
             "theme",

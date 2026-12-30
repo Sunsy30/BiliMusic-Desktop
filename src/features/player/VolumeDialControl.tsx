@@ -2,7 +2,7 @@
 import {SeekPreviewWriter} from '../visual/seekPreview'
 import {useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent} from 'react'
 import type {CompiledWidget, VisualManifestLike} from '../visual/compiler'
-import {Volume2} from '../../shared/icons'
+import {Volume2, VolumeX} from '../../shared/icons'
 import {Artwork} from '../../shared/Artwork'
 import {createRatioGestureModel, findRatioGestures, type VolumeGeometry, type VolumeGestureKind} from './visualVolumeModel'
 import {turntableAppearance, turntableSkinStyle, turntableSparkles} from './turntableAppearance'
@@ -12,6 +12,7 @@ export type VolumeDialControlProps = {
   readonly manifest?: VisualManifestLike
   readonly platforms?: readonly string[]
   readonly volume: number
+  readonly muted?: boolean
   readonly onVolume: (value: number) => void
   readonly onAvailable?: (available: boolean) => void
   readonly onAction?: (action: string, value?: string | number | boolean) => void
@@ -47,6 +48,11 @@ function supportsTouchActionNone(): boolean {
   }
 }
 
+function VolumeReadoutIcon({action, showCover, artwork, muted, preview}: {readonly action: string; readonly showCover: boolean; readonly artwork?: string; readonly muted: boolean; readonly preview?: number}) {
+  if (action !== 'player.setVolume' || (showCover && artwork)) return null
+  return muted && preview === undefined ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />
+}
+
 export function VolumeDialControl({volume, onVolume, ...props}: VolumeDialControlProps) {
   return <RatioGestureControl {...props} action="player.setVolume" value={volume} onChange={onVolume} />
 }
@@ -57,7 +63,7 @@ type RatioGestureProps = Omit<VolumeDialControlProps, 'volume' | 'onVolume'> & {
   readonly onChange: (value: number) => void
 }
 
-export function RatioGestureControl({action, widget, manifest, platforms, value, onChange, onAction, onAvailable, trust, session, onRejected, surface, compact = false, disabled = false, dialLabel, sliderLabel, showSlider = true, paramOverrides, artwork}: RatioGestureProps) {
+export function RatioGestureControl({action, widget, manifest, platforms, value, muted = false, onChange, onAction, onAvailable, trust, session, onRejected, surface, compact = false, disabled = false, dialLabel, sliderLabel, showSlider = true, paramOverrides, artwork}: RatioGestureProps) {
   const dialElement = useRef<HTMLDivElement>(null)
   const sliderElement = useRef<HTMLDivElement>(null)
   const latest = useRef({value, onChange, onAction, trust, session, onRejected, disabled})
@@ -248,7 +254,7 @@ export function RatioGestureControl({action, widget, manifest, platforms, value,
             <span className="visual-volume-dial-center visual-turntable-center">
               {appearance.showCover && artwork ? <Artwork src={artwork} className="visual-turntable-cover" /> : null}
               <span className="visual-turntable-readout">
-                {action === 'player.setVolume' && !(appearance.showCover && artwork) && <Volume2 size={18} aria-hidden="true" />}
+                <VolumeReadoutIcon action={action} showCover={appearance.showCover} artwork={artwork} muted={muted} preview={preview} />
                 <strong>{percent}%</strong>
               </span>
               {appearance.caption && <small className="visual-turntable-caption">{appearance.caption}</small>}

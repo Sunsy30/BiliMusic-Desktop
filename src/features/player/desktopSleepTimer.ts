@@ -44,6 +44,25 @@ export function createDesktopSleepTimer(read: () => SleepState, write: (state: S
       clear()
       write(noSleep)
     },
+    detach() {
+      clear()
+    },
+    restore(state: SleepState) {
+      clear()
+      if (state.afterTrack) {
+        write({...noSleep, afterTrack: true})
+        return false
+      }
+      if (state.deadline > 0) {
+        const next: SleepState = {deadline: state.deadline, duration: state.duration, expired: false}
+        write(next)
+        if (check(next)) return true
+        schedule(next)
+        return false
+      }
+      write(state.expired ? {...state, deadline: 0} : noSleep)
+      return false
+    },
     dismiss() {
       if (read().expired) write(noSleep)
     },

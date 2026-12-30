@@ -27,6 +27,12 @@ const textEditing = (target: HTMLElement) => {
   return field?.tagName === 'TEXTAREA' || (field?.tagName === 'INPUT' && textInputTypes.has((field as HTMLInputElement).type || 'text'))
 }
 
+function stepShortcutVolume(state: Pick<ReturnType<typeof usePlayerStore.getState>, 'volume' | 'muted' | 'setVolume'>, delta: number) {
+  const effective = state.muted ? 0 : state.volume
+  const next = Math.round(Math.max(0, Math.min(1, effective + delta)) * 100) / 100
+  if (next !== effective) state.setVolume(next)
+}
+
 function reservedForControl(event: KeyboardEvent, target: HTMLElement | null) {
   if (document.querySelector(modal)) return true
   if (event.key === ' ' && (target?.closest?.(menu) || target?.closest?.(playbackControl))) return true
@@ -112,7 +118,7 @@ export function installWindowShortcuts() {
     else if (shortcut === 'next') void state.next()
     else if (shortcut === 'previous') void state.previous()
     else if (shortcut === 'seekBack' || shortcut === 'seekForward') state.seek(state.progressSeconds + (shortcut === 'seekBack' ? -10 : 10))
-    else state.setVolume(Math.max(0, Math.min(1, state.volume + (shortcut === 'volumeUp' ? 0.05 : -0.05))))
+    else stepShortcutVolume(state, shortcut === 'volumeUp' ? 0.05 : -0.05)
     return true
   }
   const stopMouse = isMobile

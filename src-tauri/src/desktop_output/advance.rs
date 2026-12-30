@@ -100,10 +100,7 @@ impl Service {
             }
         }
         self.pending = None;
-        let mut proposal = self
-            .queue
-            .choose(app, &self.track, direction, natural)
-            .await?;
+        let mut proposal = self.queue.choose(&self.track, direction, natural);
         if proposal["input"].is_null() {
             if !warm && natural {
                 self.paused = true;
@@ -238,16 +235,21 @@ impl Service {
         self.track = request["track"].clone();
         self.queue.adopt_binding(&self.track);
         if let Some(row) = self.queue.row(&self.track).cloned() {
-            if row["queueEntryId"].is_string() && self.track["queueEntryId"].is_null() {
-                self.track = row.clone()
-            }
-            self.end = row["bounds"]["endSeconds"].as_f64();
+            queue::merge_queue_binding(&mut self.track, &row);
+            self.bounds = queue::bounds_from_value(&row);
+            self.end = self
+                .bounds
+                .and_then(|b| b.end_ms)
+                .map(|ms| ms as f64 / 1000.0);
             if !self.proposal.is_object() && self.queue.header["shuffled"] == true {
-                self.proposal =
-                    self.queue.choose(app, &self.track, 0, false).await?["deck"].clone();
+                self.proposal = self.queue.choose(&self.track, 0, false)["deck"].clone();
             }
         } else {
-            self.end = None
+            self.bounds = queue::bounds_from_value(&self.track);
+            self.end = self
+                .bounds
+                .and_then(|b| b.end_ms)
+                .map(|ms| ms as f64 / 1000.0);
         }
         if self.engine.is_empty() {
             self.engine = uuid::Uuid::new_v4().to_string();
