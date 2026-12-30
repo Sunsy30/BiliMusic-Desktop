@@ -41,7 +41,7 @@ test('native shells open the guide externally and show a usable fallback when no
   const link = getByRole('link', {name: '投稿插件'})
   invoke.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('no browser'))
   expect(fireEvent.click(link)).toBe(false)
-  expect(invoke).toHaveBeenCalledWith('extension_open_external', {url: guide})
+  expect(invoke).toHaveBeenCalledWith('extension_open_external', {url: guide}, undefined)
   expect(onError).not.toHaveBeenCalled()
   expect(fireEvent.click(link)).toBe(false)
   await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('bilimusic.cn/plugins')))

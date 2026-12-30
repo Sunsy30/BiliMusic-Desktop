@@ -1,6 +1,6 @@
 import {TrustedSurface} from '../../shared/trustedSurface'
 import {useEffect, useState} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {ShieldCheck, Zap} from '../../shared/icons'
 
 const settings = {
@@ -8,16 +8,16 @@ const settings = {
     title: '插件页面加速',
     icon: Zap,
     description: () => '暂存页面资源和浏览位置，再次打开更快。关闭时清除这些缓存。',
-    read: () => invoke<boolean>('extension_page_acceleration'),
-    save: (enabled: boolean) => invoke<boolean>('extension_page_acceleration', {enabled})
+    read: () => commands.extensionPageAcceleration(null, null),
+    save: (enabled: boolean) => commands.extensionPageAcceleration(enabled, null)
   },
   'safe-mode': {
     title: '插件安全模式',
     icon: ShieldCheck,
     description: (enabled?: boolean) => (enabled ? '插件已暂停运行。关闭后，之前启用的插件会恢复运行。' : '遇到卡顿或闪退时，可暂停运行插件。关闭后恢复原状态。'),
-    read: () => invoke<boolean>('extension_safe_mode'),
+    read: () => commands.extensionSafeMode(),
     save: async (enabled: boolean) => {
-      await invoke('extension_set_safe_mode', {enabled})
+      await commands.extensionSetSafeMode(enabled)
       window.dispatchEvent(new Event('bilimusic-plugin-safe-mode-changed'))
       return enabled
     }

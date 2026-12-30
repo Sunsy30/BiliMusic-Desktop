@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {documentSession} from '../../shared/documentSession'
 import {listen} from '../../shared/documentEvents'
 import {LockKeyholeOpen} from '../../shared/icons'
@@ -25,7 +25,7 @@ export function FloatingLyricsUnlockWindow() {
     // Hidden WKWebViews can suspend animation frames indefinitely. DOM commit and
     // event subscription are enough to accept the first native show operation.
     void listener
-      .then(() => invoke<FloatingFrame>('floating_lyrics_snapshot'))
+      .then(() => commands.floatingLyricsSnapshot() as Promise<FloatingFrame>)
       .then(frame => {
         if (!seen) theme(frame?.theme)
       })
@@ -34,7 +34,8 @@ export function FloatingLyricsUnlockWindow() {
         if (!alive) return
         void (async () => {
           try {
-            await invoke('floating_lyrics_unlock_ready', {document: await documentSession()})
+            const doc = await documentSession()
+            if (doc) await commands.floatingLyricsUnlockReady(doc)
           } catch {
             // The unlock handshake is best-effort.
           }
@@ -56,7 +57,7 @@ export function FloatingLyricsUnlockWindow() {
           setBusy(true)
           setError('')
           void documentSession()
-            .then(document => invoke('floating_lyrics_unlock', {document}))
+            .then(document => (document ? commands.floatingLyricsUnlock(document) : undefined))
             .catch(() => setError('解锁失败，请重试或在设置中解锁'))
             .finally(() => setBusy(false))
         }}

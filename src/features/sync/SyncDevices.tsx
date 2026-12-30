@@ -2,7 +2,7 @@ import {accountQueryKey} from '../../services/queryKeys'
 import {syncErrorMessage} from '../../services/userErrors'
 import {useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {Monitor, Smartphone, RefreshCw, LoaderCircle} from '../../shared/icons'
 
 type Device = {id: string; name: string; platform: string; current: boolean; retired: boolean; lastActivity?: number; status: 'ready' | 'waiting' | 'retired' | 'dormant' | 'unknown' | 'empty'}
@@ -15,13 +15,13 @@ export function SyncDevices() {
     [pending, setPending] = useState(''),
     [message, setMessage] = useState('')
   const [failed, setFailed] = useState(false)
-  const query = useQuery({queryKey: accountQueryKey('sync-devices'), queryFn: () => invoke<Device[]>('sync_devices', {refresh: true}), enabled: open, retry: false, staleTime: 60_000})
+  const query = useQuery({queryKey: accountQueryKey('sync-devices'), queryFn: async () => (await commands.syncDevices(true)) as Device[], enabled: open, retry: false, staleTime: 60_000})
   const retire = async (device: Device) => {
     setPending(device.id)
     setMessage('')
     setFailed(false)
     try {
-      await invoke('sync_retire_device', {deviceId: device.id})
+      await commands.syncRetireDevice(device.id)
       client.setQueryData<Device[]>(accountQueryKey('sync-devices'), previous => previous?.map(row => (row.id === device.id ? {...row, retired: true, status: 'retired'} : row)))
       await query.refetch()
       setMessage('设备已停用，已同步的数据会保留。')

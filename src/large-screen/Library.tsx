@@ -34,6 +34,7 @@ import type {Track} from '../domain/track'
 import {DownloadListButton, type LinkedTrackActions} from './TrackActions'
 import {playlistContext, collectionContext} from './playbackContext'
 import {resolvePlaylistResume, usePlaylistProgress} from '../services/playlistProgress'
+import {ActionableErrorBanner} from '../shared/ActionableErrorBanner'
 import {Artwork} from '../shared/Artwork'
 import {CreatorFolderArtwork} from '../features/collections/CreatorFolderArtwork'
 import {CreatorFolderStyleEditor, creatorFolderStyleTitle} from '../features/collections/CreatorFolderStyleEditor'
@@ -103,17 +104,7 @@ function useFilter(controlled?: FilterState): FilterState {
 }
 
 export function Failure({error, retry}: {error: unknown; retry?: () => void}) {
-  return error ? (
-    <div className="large-error" role="alert">
-      <span>{commandErrorMessage(error)}</span>
-      {retry && (
-        <button onClick={retry}>
-          <RefreshCw size={20} />
-          重试
-        </button>
-      )}
-    </div>
-  ) : null
+  return error ? <ActionableErrorBanner compact className="large-error" error={error} onRetry={retry} /> : null
 }
 export function Empty({children}: {readonly children: ReactNode}) {
   return (

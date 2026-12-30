@@ -253,6 +253,29 @@ export default tseslint.config(
     }
   },
   {
+    // Typed IPC boundary (ARCH-09): UI components, app shells, shared/domain
+    // modules, and large-screen code must call typed command bindings or
+    // service wrappers rather than importing raw `invoke` from Tauri core.
+    files: ['src/app/**/*.{ts,tsx}', 'src/components/**/*.{ts,tsx}', 'src/domain/**/*.{ts,tsx}', 'src/features/**/*.tsx', 'src/large-screen/**/*.{ts,tsx}', 'src/pages/**/*.{ts,tsx}', 'src/shared/**/*.{ts,tsx}', 'src/views/**/*.{ts,tsx}'],
+    // SyncConflicts.tsx is owned by a parallel Wave 0 fix (FIX-02) and will
+    // migrate to commands.syncConflictOptions() in a follow-up after merge.
+    ignores: ['src/features/sync/SyncConflicts.tsx'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@tauri-apps/api/core',
+              importNames: ['invoke'],
+              message: 'Use typed command wrappers from src/services/bindings.gen.ts or src/services/* instead of raw invoke().'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     // Fast refresh falls back to a full reload when a module exports both
     // components and values. That is a development-time trade-off, not a
     // runtime defect, so it stays visible without blocking.

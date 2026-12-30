@@ -1,4 +1,4 @@
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../services/bindings.gen'
 import {accountEpoch} from '../services/accountScope'
 import {getVideoParts} from '../services/desktopApi'
 import {getSeason, getSeasonCover, parseSeasonReference} from '../services/mediaSources'
@@ -15,7 +15,7 @@ export function loadCollectionMetadata(item: Collection, epoch: number): Promise
       try {
         let metadata: Pick<Collection, 'title' | 'coverUrl' | 'uploaderName'>
         if (item.bvid.startsWith('up:')) {
-          const profile = await invoke<{data: {card?: {name: string; face: string}}}>('bili_creator_catalog_v2', {request: {action: 'profile', mid: Number(item.bvid.slice(3)), page: 1, keyword: ''}})
+          const profile = (await commands.biliCreatorCatalogV2({action: 'profile', mid: Number(item.bvid.slice(3)), page: 1, keyword: ''})) as {data: {card?: {name: string; face: string}}}
           if (!profile.data.card?.name) throw Error('暂时无法读取 UP 主信息')
           metadata = {title: profile.data.card.name, coverUrl: profile.data.card.face, uploaderName: profile.data.card.name}
         } else {

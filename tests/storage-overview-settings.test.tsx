@@ -171,7 +171,7 @@ function overviewWith(...ids: string[]): StorageOverview {
   return {...normal, consumers: ids.map(id => ({id, bytes: MiB, volumeIds: ['C:'], errorKind: null, limitBytes: null, reclaimable: true}))}
 }
 
-const writes = () => invoke.mock.calls.filter(([cmd]) => cmd.endsWith('_clear') || cmd === 'storage_clear_cache')
+const writes = () => invoke.mock.calls.filter(([cmd]) => cmd.endsWith('_clear') || cmd === 'storage_clear_cache').map(([cmd, args]) => [cmd, args])
 
 describe('StorageOverviewSettings', () => {
   test('only queries while expanded and refreshes the live overview', async () => {

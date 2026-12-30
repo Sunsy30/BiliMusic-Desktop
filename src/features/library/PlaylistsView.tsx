@@ -12,11 +12,11 @@ import type {Playlist} from '../../domain/library'
 import type {Collection} from '../../services/collections'
 import {SwipeTabPages} from '../../shared/SwipeTabPages'
 import {PlaylistEntry} from './PlaylistEntry'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {ImportPlaylistButton} from './ImportFavorites'
 import {HubToolbar} from './HubToolbar'
 import {useCompactLayout} from '../../shared/useCompactLayout'
 import {isMobile} from '../../services/platform'
-import {commandErrorMessage} from '../../services/desktopApi'
 
 const tabs = [
   {id: 'playlists', label: '歌单'},
@@ -104,19 +104,7 @@ export function PlaylistsView({
                   {organizer.error}
                 </p>
               )}
-              {failed && (
-                <p className="inline-error" role="alert">
-                  {commandErrorMessage(error, '歌单读取失败，请稍后重试')}
-                  {onRetry && (
-                    <>
-                      {' '}
-                      <button type="button" className="collection-flat-button" disabled={retrying} onClick={onRetry}>
-                        {retrying ? '正在重试…' : '重试'}
-                      </button>
-                    </>
-                  )}
-                </p>
-              )}
+              {failed && <ActionableErrorBanner compact error={error} context={{feature: '读取歌单列表', domain: 'library', fallback: '歌单读取失败，请稍后重试'}} onRetry={onRetry} retryDisabled={retrying} retryLabel={retrying ? '正在重试…' : '重试'} />}
               <PlaylistGrid playlists={organizer.order(ordered, playlistEntity)} organizer={organizer} active={active} loading={!visible} failed={failed} onOpen={onOpen} onRemoved={onRemoved} />
             </>
           )

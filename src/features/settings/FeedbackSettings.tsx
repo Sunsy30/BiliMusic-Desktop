@@ -1,8 +1,9 @@
 import {useCallback, useEffect, useId, useRef, useState, type SyntheticEvent, type ReactNode} from 'react'
 import {isTauri} from '@tauri-apps/api/core'
-import {ArrowRight, ArrowUpRight, Check, ChevronDown, CircleCheck, Copy, Globe, Headphones, LoaderCircle, MessageSquareText, Tv} from '../../shared/icons'
+import {Activity, ArrowRight, ArrowUpRight, Check, ChevronDown, CircleCheck, Copy, Globe, Headphones, LoaderCircle, MessageSquareText, Tv} from '../../shared/icons'
 import {accountEpoch} from '../../services/accountScope'
 import {formatDiagnosticEnvironment, readDiagnosticEnvironment, type DiagnosticEnvironment} from '../../services/diagnosticEnvironment'
+import {diagnosticsRecent, type DiagnosticRecord} from '../../services/diagnostics'
 import {openFeedbackLink, previewFeedbackDiagnostic, readFeedbackAccount, readFeedbackPolicy, sendFeedback, type FeedbackAccount, type FeedbackCategory, type FeedbackDiagnostic, type FeedbackPolicy} from '../../services/feedback'
 import {reportFeedbackStatus, useFeedbackUpdates} from '../../services/feedbackUpdates'
 import {feedbackNotificationsEnabled, feedbackNotificationsSupported, setFeedbackNotificationsEnabled} from '../../services/feedbackNotifications'
@@ -63,8 +64,14 @@ export function FeedbackProvider({children, onLogin}: {readonly children: ReactN
     <FeedbackForm
       draft={draft}
       onClose={close}
-      onLogin={() => {
-        afterLogin.current = {title: draft.title}
+      onLogin={currentDraft => {
+        afterLogin.current = {
+          title: currentDraft.title,
+          message: currentDraft.message,
+          category: currentDraft.category,
+          operation: currentDraft.operation,
+          view: currentDraft.view
+        }
         close()
         onLogin()
       }}
@@ -109,16 +116,16 @@ export function FeedbackSettings() {
   )
 }
 
-function FeedbackForm({draft, onClose, onLogin}: {readonly draft: FeedbackDraft; readonly onClose: () => void; readonly onLogin: () => void}) {
+function FeedbackForm({draft, onClose, onLogin}: {readonly draft: FeedbackDraft; readonly onClose: () => void; readonly onLogin: (currentDraft: FeedbackDraft) => void}) {
   const id = useId()
   const form = useRef<HTMLFormElement>(null)
   const attachmentRead = useRef<symbol | undefined>(undefined)
   const diagnosticSeed = useRef<FeedbackDraft | undefined>(draft)
   const diagnosticRead = useRef<symbol | undefined>(undefined)
   const submitting = useRef(false)
-  const [category, setCategory] = useState<FeedbackCategory>('bug')
+  const [category, setCategory] = useState<FeedbackCategory>(draft.category ?? 'bug')
   const [title, setTitle] = useState(draft.title ?? '')
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(draft.message ?? '')
   const [anonymous, setAnonymous] = useState(false)
   const [view, setView] = useState<'submit' | 'history'>(draft.view ?? 'submit')
   const [email, setEmail] = useState('')
@@ -458,13 +465,14 @@ function FeedbackForm({draft, onClose, onLogin}: {readonly draft: FeedbackDraft;
           ) : (
             <>
               <strong>{accountError ? '暂时无法确认登录状态' : error || '登录 B 站后可提交反馈'}</strong>
-              <button type="button" className="collection-primary feedback-primary" onClick={accountError ? confirmAccountAgain : onLogin}>
+              <button type="button" className="collection-primary feedback-primary" onClick={accountError ? confirmAccountAgain : () => onLogin({...draft, category, title, message, view: view === 'history' ? 'history' : undefined})}>
                 {accountError ? '重试' : '登录 B 站'}
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
             </>
           )}
         </div>
+        {account === null && <GuestDiagnosticSummary draft={draft} />}
         <FeedbackSupport standalone />
       </div>
     )
@@ -783,6 +791,120 @@ function FeedbackSupport({standalone = false}: {readonly standalone?: boolean}) 
       )}
       {notice && (standalone || open) && (
         <small className="feedback-support-status" role="status">
+          {notice}
+        </small>
+      )}
+    </section>
+  )
+}
+
+function formatGuestDiagnosticSummary(draft: FeedbackDraft, environment?: DiagnosticEnvironment, records?: DiagnosticRecord[]) {
+  const lines = [environment ? formatDiagnosticEnvironment(currentDisplayVersion, environment) : `版本: BiliMusic ${currentDisplayVersion}`, draft.title ? `问题摘要: ${draft.title}` : undefined, draft.operation ? `诊断编号: ${draft.operation}` : undefined].filter(Boolean)
+  if (records?.length) {
+    lines.push('诊断事件（已脱敏）:')
+    for (const record of records.slice(0, 10)) {
+      const parts = [new Date(record.at).toISOString(), `${record.event.area}/${record.event.step}`, record.event.outcome, record.event.code, record.event.http !== undefined ? `HTTP ${record.event.http}` : undefined].filter(Boolean)
+      lines.push(`- ${parts.join(' · ')}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+function GuestDiagnosticSummary({draft}: {readonly draft: FeedbackDraft}) {
+  const id = useId()
+  const [open, setOpen] = useState(Boolean(draft.operation))
+  const [busy, setBusy] = useState(false)
+  const [snapshot, setSnapshot] = useState<{operation: string | undefined; environment?: DiagnosticEnvironment; records?: DiagnosticRecord[]; loaded: boolean}>(() => ({
+    operation: draft.operation,
+    loaded: false
+  }))
+  const [noticeState, setNoticeState] = useState<{operation: string | undefined; text: string}>(() => ({
+    operation: draft.operation,
+    text: ''
+  }))
+  const requestGeneration = useRef(0)
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  const isCurrentSnapshot = snapshot.loaded && snapshot.operation === draft.operation
+  const environment = isCurrentSnapshot ? snapshot.environment : undefined
+  const records = isCurrentSnapshot ? snapshot.records : undefined
+  const notice = noticeState.operation === draft.operation ? noticeState.text : ''
+
+  const loadSnapshot = useCallback(async () => {
+    const targetOperation = draft.operation
+    const request = ++requestGeneration.current
+    setBusy(true)
+    try {
+      const [env, recent] = await Promise.all([readDiagnosticEnvironment().catch(() => undefined), diagnosticsRecent(targetOperation).catch(() => [])])
+      if (mounted.current && request === requestGeneration.current) {
+        setSnapshot({operation: targetOperation, environment: env, records: recent, loaded: true})
+      }
+      return {environment: env, records: recent}
+    } finally {
+      if (mounted.current && request === requestGeneration.current) {
+        setBusy(false)
+      }
+    }
+  }, [draft.operation])
+
+  useEffect(() => {
+    if (!draft.operation) return
+    void loadSnapshot()
+  }, [draft.operation, loadSnapshot])
+
+  const summaryText = formatGuestDiagnosticSummary(draft, environment, records)
+
+  const togglePreview = () => {
+    const next = !open
+    setOpen(next)
+    if (next && !isCurrentSnapshot) void loadSnapshot()
+  }
+
+  const copySummary = async () => {
+    const targetOperation = draft.operation
+    const request = requestGeneration.current
+    setNoticeState({operation: targetOperation, text: ''})
+    const currentSnapshot = isCurrentSnapshot ? {environment, records} : await loadSnapshot()
+    if (!mounted.current || (isCurrentSnapshot && request !== requestGeneration.current)) return
+    const text = formatGuestDiagnosticSummary(draft, currentSnapshot.environment, currentSnapshot.records)
+    try {
+      await copyText(text)
+      if (mounted.current) setNoticeState({operation: targetOperation, text: '已复制脱敏诊断摘要，可在 QQ 群或 GitHub 反馈时粘贴'})
+    } catch {
+      if (mounted.current) setNoticeState({operation: targetOperation, text: '复制失败，请重试'})
+    }
+  }
+
+  return (
+    <section className="feedback-diagnostic feedback-guest-diagnostic" aria-label="免登录诊断摘要">
+      <div className="feedback-diagnostic-row">
+        <Activity size={20} aria-hidden="true" />
+        <div className="feedback-diagnostic-caption">
+          <strong>{draft.operation ? '已保留本次脱敏诊断' : '离线 / 免登录诊断摘要'}</strong>
+          <small>{draft.operation ? `登录 B 站后自动附加 · 编号 ${draft.operation.slice(0, 8)}` : '不便登录时可直接复制脱敏诊断给开发者'}</small>
+        </div>
+        <button type="button" className="feedback-policy-link" aria-expanded={open} aria-controls={id} onClick={togglePreview}>
+          {open ? '收起摘要' : '查看摘要'}
+        </button>
+        <button type="button" className="feedback-policy-link" disabled={busy} onClick={() => void copySummary()}>
+          <Copy size={14} aria-hidden="true" />
+          复制诊断摘要
+        </button>
+      </div>
+      {open && (
+        <pre id={id} className="feedback-environment-preview feedback-guest-preview">
+          {busy ? '正在准备脱敏诊断摘要…' : summaryText}
+        </pre>
+      )}
+      {notice && (
+        <small className="feedback-guest-status" role="status">
           {notice}
         </small>
       )}

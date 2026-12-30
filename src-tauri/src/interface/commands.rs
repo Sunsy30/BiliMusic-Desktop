@@ -1,6 +1,8 @@
 use super::account::check_account_session;
+use super::diagnostics::active_profile_id;
 use crate::domain::track::SourceIdentity;
 use crate::infrastructure::database::Database;
+use crate::infrastructure::diagnostics::{Area, Diagnostics, Source, Step};
 use crate::infrastructure::media_proxy::MediaProxy;
 use crate::infrastructure::music_lexicon::{CheckResult, LoadedLexicon, MusicLexiconState};
 #[cfg(any(not(feature = "external-desktop-plugins"), test))]
@@ -221,6 +223,7 @@ pub async fn bili_search_suggestions(
 pub async fn bili_search(
     provider: State<'_, BilibiliProvider>,
     database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     keyword: String,
     page: Option<u32>,
     page_size: Option<u32>,
@@ -229,6 +232,7 @@ pub async fn bili_search(
     if keyword.is_empty() {
         return Err(CommandError::validation("请输入搜索关键词"));
     }
+    let profile = active_profile_id(&database);
     let session =
         database.0.lock().ok().and_then(|connection| {
             crate::infrastructure::database::account_session(&connection).ok()
@@ -244,7 +248,16 @@ pub async fn bili_search(
             let _ = SearchHistoryRepository::record(&connection, keyword);
         }
     }
-    result.map_err(CommandError::bilibili)
+    result.map_err(|err| {
+        CommandError::bilibili(err).attach_diagnostic(
+            &diagnostics,
+            profile,
+            Area::Catalog,
+            Step::CatalogSearch,
+            Some(Source::Online),
+            None,
+        )
+    })
 }
 
 #[cfg(any(not(feature = "external-desktop-plugins"), test))]
@@ -563,6 +576,7 @@ pub async fn bili_video_description(
 pub async fn bili_video_parts(
     provider: State<'_, BilibiliProvider>,
     database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     bvid: String,
     background: Option<bool>,
     resume: Option<bool>,
@@ -571,6 +585,7 @@ pub async fn bili_video_parts(
     if !valid_bvid(&bvid) {
         return Err(CommandError::validation("无效的 BV 号"));
     }
+    let profile = active_profile_id(&database);
     let session = database
         .0
         .lock()
@@ -583,7 +598,16 @@ pub async fn bili_video_parts(
             refresh.unwrap_or(false),
         )
         .await
-        .map_err(CommandError::audio_source)?;
+        .map_err(|err| {
+            CommandError::audio_source(err).attach_diagnostic(
+                &diagnostics,
+                profile,
+                Area::Catalog,
+                Step::CatalogDetail,
+                Some(Source::Online),
+                Some(&bvid),
+            )
+        })?;
     if let Ok(connection) = database.0.lock()
         && session.is_some()
         && crate::infrastructure::database::account_session(&connection).ok() == session
@@ -871,16 +895,28 @@ pub async fn bili_comment_emotes(
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_comments(
     provider: State<'_, BilibiliProvider>,
+    database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     aid: i64,
     next: Option<i64>,
 ) -> Result<CommentPage, CommandError> {
     if aid <= 0 {
         return Err(CommandError::validation("无效的视频 AV 标识"));
     }
+    let profile = active_profile_id(&database);
     provider
         .comments(aid, next.unwrap_or(0))
         .await
-        .map_err(CommandError::bilibili)
+        .map_err(|err| {
+            CommandError::bilibili(err).attach_diagnostic(
+                &diagnostics,
+                profile,
+                Area::Catalog,
+                Step::CatalogComments,
+                Some(Source::Online),
+                None,
+            )
+        })
 }
 
 #[tauri::command]

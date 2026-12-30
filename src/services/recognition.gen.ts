@@ -33,6 +33,7 @@ export type CommandError_Deserialize = {
 	httpStatus?: number | null,
 	upstreamCode?: number | null,
 	stage?: string | null,
+	operation?: string | null,
 };
 
 export type CommandError_Serialize = {
@@ -43,6 +44,7 @@ export type CommandError_Serialize = {
 	httpStatus?: number,
 	upstreamCode?: number,
 	stage?: string,
+	operation?: string,
 };
 
 export type RecognitionIdentity = {

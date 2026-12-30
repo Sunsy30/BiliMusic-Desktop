@@ -988,3 +988,7 @@
 .feedback-pair input:focus-visible { outline: 2px solid var(--cyan); }
 .feedback-pair output { color: var(--ink); font-size: var(--text-22); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: .06em; text-align: center; user-select: text; -webkit-user-select: text; }
 .feedback-pair button { min-height: 44px; }
+.feedback-guest-diagnostic { margin-top: 12px; padding-bottom: 10px; }
+.feedback-guest-diagnostic .feedback-policy-link { margin-left: 8px; }
+.feedback-guest-preview { margin: 8px 0 4px; max-height: 180px; overflow: auto; }
+.feedback-guest-status { display: block; margin-top: 6px; color: var(--muted); font-size: var(--text-rem-0-75); }

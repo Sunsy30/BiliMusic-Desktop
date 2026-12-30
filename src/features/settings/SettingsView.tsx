@@ -31,6 +31,7 @@ import {ResumeSettings} from './ResumeSettings'
 import {KeepAwakeSettings} from './KeepAwakeSettings'
 import {SyncSettings} from '../sync/SyncSettings'
 import {isMobile, isIOS, isOHOS, isAndroid} from '../../services/platform'
+import {useHostCapabilities} from '../../services/hostCapabilities'
 import {AndroidDownloadDestinationField} from '../downloads/AndroidDownloadDestination'
 import {ohosDownloadLocation, useOHOSBundleName} from '../../services/ohosBundleName'
 import {Cloud, Disc, Download, FolderOpen, LoaderCircle} from '../../shared/icons'
@@ -42,6 +43,7 @@ import {chooseDownloadDirectory, getDownloadDirectory} from '../../services/sett
 import {syncStatus} from '../../services/sync'
 
 export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSettings}: {readonly embedded?: boolean; readonly onOpenExtensions: () => void; readonly onOpenPluginSettings: () => void}) {
+  const capabilities = useHostCapabilities()
   const runtimeAttention = useSyncAttention(state => state.library || state.statistics)
   const bundleName = useOHOSBundleName()
   const reveal = useSyncAttention(state => state.reveal)
@@ -105,7 +107,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
           <OutputSettings />
           <LoudnessSettings />
           {isMobile && !isIOS && <AudioFocusSettings />}
-          {isMobile && !isIOS && <SystemTitleLyricsSettings />}
+          {capabilities.supportsSystemTitleLyrics && <SystemTitleLyricsSettings />}
           {!isIOS && !isOHOS && <FloatingLyricsSettings />}
           {!isMobile && <ShortcutSettings />}
         </div>

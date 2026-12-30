@@ -1,9 +1,8 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {invoke} from '@tauri-apps/api/core'
+import {clearStorageCache, readStorageOverview} from '../../services/storageOverview'
 import {useEffect, useRef, useState} from 'react'
 import {HardDrive} from '../../shared/icons'
 import {SharedDialog} from '../../shared/SharedDialog'
-import type {StorageOverview_Serialize as StorageOverview} from '../../services/bindings.gen'
 import {accountEpoch} from '../../services/accountScope'
 import {accountQueryKey} from '../../services/queryKeys'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
@@ -78,7 +77,7 @@ export function StorageOverviewSettings() {
   const [notice, setNotice] = useState<ReturnType<typeof cleanupResult>>()
   const query = useQuery({
     queryKey: accountQueryKey('storage-overview'),
-    queryFn: () => invoke<StorageOverview>('storage_overview'),
+    queryFn: () => readStorageOverview(),
     enabled: open && inDesktopShell,
     networkMode: 'always',
     staleTime: 0,
@@ -99,7 +98,7 @@ export function StorageOverviewSettings() {
       if (!current()) break
       try {
         if (item.id === 'playback_cache') retained = (await clearPlaybackCache(client)).usedBytes > 0
-        else await invoke('storage_clear_cache', {cache: item.id})
+        else await clearStorageCache(item.id)
       } catch (error) {
         failures.push(`${cacheOptions[item.id].title}未完成。${commandErrorMessage(error)}`)
       }

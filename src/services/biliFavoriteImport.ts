@@ -6,7 +6,7 @@ import {biliRequestPause} from './biliRequestStatus'
 import {commandErrorMessage, isConnectionError} from './userErrors'
 import {requireRandomUuid} from '../shared/randomUuid'
 
-export type FolderImportResult = {folderId: number; name: string; id?: string; count: number; error?: string}
+export type FolderImportResult = {folderId: number; name: string; id?: string; count: number; error?: string; cause?: unknown}
 type ImportOptions = {
   folders: FavoriteFolder[]
   mode: 'copy' | 'link'
@@ -52,7 +52,7 @@ export async function importFavoriteFolders(options: ImportOptions) {
         for (let page = 1; ; page++) {
           if (page > 500) throw new Error('收藏夹超过可读取的页数')
           const data = await read(() => options.videos(folder.id, page))
-          if (!data.medias?.length && data.has_more) throw new Error('收藏夹返回不完整，请稍后重试')
+          if (!data.medias?.length && data.has_more) throw Object.assign(new Error('收藏夹返回不完整，请稍后重试'), {code: 'folder_incomplete'})
           for (const video of data.medias ?? []) {
             cancelled()
             if (seen.has(video.bvid)) continue
@@ -93,7 +93,7 @@ export async function importFavoriteFolders(options: ImportOptions) {
       options.result(result)
     } catch (error) {
       if (stopped()) break
-      const result = {folderId: folder.id, name: folder.title, id, count, error: commandErrorMessage(error, '读取收藏夹失败，请稍后重试')}
+      const result = {folderId: folder.id, name: folder.title, id, count, error: commandErrorMessage(error, '读取收藏夹失败，请稍后重试'), cause: error}
       results.push(result)
       options.result(result)
       if (biliRequestPause(error)) break
