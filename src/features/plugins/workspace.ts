@@ -61,11 +61,12 @@ export function appearance() {
   return {theme: root.dataset.extensionTheme ?? mode, mode, reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches, variables: extensionAppearance(root)}
 }
 
-export function disposeHostedState(session: PluginSession, ports: Ports) {
+export function disposeHostedState(session: PluginSession, ports: Ports, options?: {preserveDeclared?: boolean}) {
   discardStandard(session)
   const plugin = session.manifest.id
   const state = providerScope(ports)
   const removed = removeDynamicSession(state, session)
+  if (options?.preserveDeclared) return
   const contracts = new Set([...removed.map(entry => entry.contract), ...invalidateDeclaredPlugin(state, plugin)])
   for (const contract of contracts) providerChanged(ports, plugin, contract)
   const {prompt, sampling} = useExtensionTools.getState()

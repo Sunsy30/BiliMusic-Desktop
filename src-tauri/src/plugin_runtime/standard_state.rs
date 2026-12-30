@@ -153,6 +153,10 @@ impl StandardState {
         clock.fetch_add(delta_ms, Ordering::SeqCst);
     }
 
+    pub(crate) fn active_page_count(&self) -> usize {
+        self.lock().pages.len()
+    }
+
     pub(crate) fn set_identity(&self, plugin: &str, instance: &str) {
         if let Ok(mut identity) = self.identity.lock() {
             identity.plugin = plugin.to_owned();

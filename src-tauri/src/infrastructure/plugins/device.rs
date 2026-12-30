@@ -213,6 +213,7 @@ impl PluginRegistry {
         }
         let catalog = self.signed_desktop_catalog();
         let page = self.supports_executable_page(&p);
+        let own_routes = p.declarative_service_routes();
         let permissions = p
             .manifest
             .permissions
@@ -223,8 +224,25 @@ impl PluginRegistry {
                     || (g.supported(self.platform)
                         && g.accepts_webview(page)
                         && catalog.as_ref().map_or(
-                            !matches!(g.name.as_str(), "accounts.connect" | "accounts.request"),
-                            |c| c.supports_service_scope(&g.grant()),
+                            !matches!(g.name.as_str(), "accounts.connect" | "accounts.request")
+                                || (g.name == "accounts.request"
+                                    && g.scope
+                                        .as_ref()
+                                        .and_then(|scope| scope.get("routes"))
+                                        .and_then(Value::as_array)
+                                        .is_some_and(|values| {
+                                            !values.is_empty()
+                                                && values.iter().all(|value| {
+                                                    value.as_str().is_some_and(|route| {
+                                                        crate::infrastructure::plugins::service::application_service_route(
+                                                            route,
+                                                        )
+                                                        .is_some()
+                                                            || own_routes.contains_key(route)
+                                                    })
+                                                })
+                                        })),
+                            |c| c.supports_service_scope_for(&g.grant(), Some(&own_routes)),
                         ))
             })
             .collect::<Vec<_>>();

@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "实现 QuickJS 插件 Worker 空闲冷缩透明冷重启与第三方服务路由声明式外置（#469 ARCH-03）。",
+  "detail": "为非常驻 QuickJS 插件 Worker 引入按活动水位（在途 RPC、活跃视图/窗口、定时器、事件订阅、动态扩展提供方与已注册 MCP 工具）判定的空闲冷缩回收与零活跃 Worker 时零常驻轮询的按需回收器，在空闲退出时清理 ARCH-01 FileLeases/HandleStore、保留已发布探索页卡片与声明式提供方注册并保留逻辑权限代次以支持并发请求合并透明冷重启；同时在插件清单 contributes.serviceRoutes 与宿主路由解析/执行链路中建立严格限制为未鉴权公开路由（kind: \"public\"）且按调用插件严格隔离的声明式第三方服务路由契约，内置鉴权路由不可覆写且始终优先，公开声明路由经抗 SSRF HTTPS 客户端端到端执行并仅返回声明的叶子字段投影。"
+}

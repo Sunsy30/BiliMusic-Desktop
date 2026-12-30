@@ -304,6 +304,9 @@ impl PluginRegistry {
                 .permission_requests()
                 .ok_or(PluginError::InvalidPackage)?;
             let current = installed.plugins.get(id);
+            let current_routes = current
+                .and_then(|item| self.load_executable(catalog, id, &item.active).ok())
+                .map(|pkg| pkg.declarative_service_routes());
             let can_open_page = self.supports_plugin_page(&release.min_web_view);
             let already_active = current.is_some_and(|item| {
                 item.enabled
@@ -335,7 +338,9 @@ impl PluginRegistry {
                             )
                             .iter()
                             .any(|grant| {
-                                *grant == request.grant() && catalog.supports_service_scope(grant)
+                                *grant == request.grant()
+                                    && catalog
+                                        .supports_service_scope_for(grant, current_routes.as_ref())
                             })
                         })
                 })

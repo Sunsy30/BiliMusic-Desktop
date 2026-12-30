@@ -131,7 +131,7 @@ export function PluginInstallPlan({target, version, install, onClose, downgradeF
                             </span>
                           )}
                           {permission.required !== false && <small>运行所需</small>}
-                          {describePluginPermissionScope(permission.scope, permission.name).map(({label, value, unrestricted}, index) => (
+                          {describePluginPermissionScope(permission.scope, permission.name, row.id).map(({label, value, unrestricted}, index) => (
                             <small className="plugin-plan-scope" data-unrestricted={unrestricted ? 'true' : undefined} key={`${label}:${index}`}>
                               {label} · {value}
                             </small>

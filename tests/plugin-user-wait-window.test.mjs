@@ -61,7 +61,8 @@ const stubs = {
   './theme': 'export const isPureTheme = () => false; export const themeDeclarations = () => ({})',
   './selection': 'export const holdSelection = () => {}',
   './downloadEvents': 'export const installDownloadEvents = () => ({stop() {}, refresh() {}})',
-  './embeddedView': 'export const dismissEmbeddedView = () => {}; export const forgetEmbeddedView = () => {}'
+  './embeddedView': 'export const dismissEmbeddedView = () => {}; export const forgetEmbeddedView = () => {}',
+  './standardPages': 'export const discardAllStandard = () => {}'
 }
 
 const bundle = await build({
