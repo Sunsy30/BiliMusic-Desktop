@@ -25,6 +25,7 @@ mod mini_player;
 mod native_playback;
 #[cfg(target_env = "ohos")]
 mod ohos_playback;
+pub mod playback_core;
 #[cfg(any(
     target_os = "ios",
     bm_output,
