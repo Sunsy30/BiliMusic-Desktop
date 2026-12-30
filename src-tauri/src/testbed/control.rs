@@ -20,6 +20,7 @@ use super::{
     host::TestbedHost,
     paths::ProfilePaths,
     profile::{self, CONTROL_TOKEN_FILE, EXIT_INIT, EXIT_INTERNAL, TestbedError},
+    records::{AtomicWriteError, consume_file, random_hex, write_atomic},
 };
 use crate::plugin_runtime::protocol::FRAME_LIMIT;
 use axum::{
@@ -156,8 +157,8 @@ fn start_with_registration(
     // Profile preparation removed stale credentials under lock. Never replace
     // another entry that appeared after that preflight.
     let token_file = paths.run.join(CONTROL_TOKEN_FILE);
-    let instance_id = profile::random_hex(16)?;
-    let token = profile::random_hex(16)?;
+    let instance_id = random_hex(16)?;
+    let token = random_hex(16)?;
     write_private_token(&token_file, &token)?;
     let frontend = FrontendDescriptor {
         kind: "none".into(),
@@ -264,16 +265,20 @@ fn write_ready_file(path: &Path, ready: &str) -> Result<(), TestbedError> {
     {
         return Err(invalid());
     }
-    let parent = path.parent().ok_or_else(invalid)?;
-    let failed = |_| TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file");
-    // Only clean up a file we created. Keep it on the destination filesystem.
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
-    writeln!(temp, "{ready}")
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(failed)?;
-    temp.persist(path)
-        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to publish testbed ready file"))?;
-    Ok(())
+    if path.parent().is_none() {
+        return Err(invalid());
+    }
+    let mut line = String::with_capacity(ready.len() + 1);
+    line.push_str(ready);
+    line.push('\n');
+    write_atomic(path, line.as_bytes()).map_err(|error| match error {
+        AtomicWriteError::Write => {
+            TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file")
+        }
+        AtomicWriteError::Publish => {
+            TestbedError::new(EXIT_INTERNAL, "unable to publish testbed ready file")
+        }
+    })
 }
 
 fn write_private_token(path: &Path, token: &str) -> Result<(), TestbedError> {
@@ -522,7 +527,7 @@ fn stop_plane(state: &Inner) {
     auth.active = false;
     auth.token = None;
     state.cancel.cancel();
-    let _ = fs::remove_file(&state.token_file);
+    let _ = consume_file(&state.token_file);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -556,9 +561,7 @@ fn admit(state: &Inner, presented: &str) -> Admission {
     }
     // Remove and consume the credential under the same lock as stop and
     // rotation so a delayed handshake cannot touch a newer instance's token.
-    if let Err(error) = fs::remove_file(&state.token_file)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
+    if consume_file(&state.token_file).is_err() {
         return Admission::TokenError;
     }
     auth.token = None;
@@ -591,7 +594,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
         let _ = socket.send(Message::Close(None)).await;
         return;
     }
-    let Ok(session_id) = profile::random_hex(16) else {
+    let Ok(session_id) = random_hex(16) else {
         finish_session(&state);
         send_error(
             &mut socket,
@@ -894,7 +897,7 @@ fn finish_session(state: &Inner) {
         if auth.stopped || auth.shutting_down || state.cancel.is_cancelled() {
             return;
         }
-        match profile::random_hex(16) {
+        match random_hex(16) {
             Ok(token) if write_private_token(&state.token_file, &token).is_ok() => {
                 auth.token = Some(token);
                 false
