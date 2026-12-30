@@ -6,7 +6,7 @@ import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
 import {isLocalTrack, type Track} from '../../domain/track'
-import {effectiveTrackBounds, getTrackTrim, useTrackTrim} from '../../services/trackTrim'
+import {getRegisteredTrackTrim, resolveRegisteredTrackBounds, subscribeRegisteredTrackTrim} from '../../services/trackTrimBridge'
 import type {ResumeThreshold} from './resumePolicy'
 
 export type NativePlaybackBounds = {
@@ -24,9 +24,9 @@ function positiveFinite(value: unknown): number | undefined {
 }
 
 export function resolveNativePlaybackBounds(track: Track): NativePlaybackBounds | undefined {
-  const trim = getTrackTrim(track.id)
+  const trim = getRegisteredTrackTrim(track.id)
   if (trim) {
-    const {introSeconds, endSeconds} = effectiveTrackBounds(trim, track.durationSeconds)
+    const {introSeconds, endSeconds} = resolveRegisteredTrackBounds(trim, track.durationSeconds)
     if (track.durationSeconds > 0) {
       if (introSeconds <= 0 && endSeconds === undefined) return undefined
       return {
@@ -145,19 +145,15 @@ let trimSubscribed = false
 function ensureTrimSubscription() {
   if (trimSubscribed) return
   trimSubscribed = true
-  try {
-    useTrackTrim.subscribe((state, previous) => {
-      if (state.entries === previous.entries || !lastMobileMirror) return
-      if (lastMobileMirror.epoch !== accountEpoch()) {
-        lastMobileMirror = undefined
-        return
-      }
-      const {plugin, args} = lastMobileMirror
-      void writeNativeQueue(plugin, ...args).catch(() => undefined)
-    })
-  } catch {
-    // Partial test mocks of trackTrim may omit useTrackTrim.
-  }
+  subscribeRegisteredTrackTrim(() => {
+    if (!lastMobileMirror) return
+    if (lastMobileMirror.epoch !== accountEpoch()) {
+      lastMobileMirror = undefined
+      return
+    }
+    const {plugin, args} = lastMobileMirror
+    void writeNativeQueue(plugin, ...args).catch(() => undefined)
+  })
 }
 
 async function sendQueuePages(plugin: 'desktop-output' | 'android-player' | 'ios-player' | 'ohos-player', envelope: Awaited<ReturnType<typeof nativeQueueEnvelope>>, epoch: number) {

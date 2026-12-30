@@ -1,6 +1,7 @@
 import * as tauriCore from '@tauri-apps/api/core'
 import {create} from 'zustand'
 import {accountEpoch} from './accountScope'
+import {registerTrackTrimProvider} from './trackTrimBridge'
 
 const STORAGE_KEY = 'bilimusic-track-trim-v1'
 const DEFAULT_SCOPE = 'local'
@@ -263,3 +264,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     void refreshTrackTrimScope()
   })
 }
+
+registerTrackTrimProvider({
+  getTrackTrim,
+  effectiveTrackBounds,
+  subscribe: listener =>
+    useTrackTrim.subscribe((state, previous) => {
+      if (state.entries !== previous.entries) listener()
+    })
+})
