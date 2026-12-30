@@ -58,6 +58,49 @@ test('a replacement queue stops pending pages and an empty queue is sent once', 
   expect(invoke).toHaveBeenLastCalledWith('plugin:ios-player|queue', expect.objectContaining({tracks: [], entryOrder: []}))
 })
 
+test('a superseded writeNativeQueue waits for the superseding write to commit before resolving', async () => {
+  let releaseFirstPage!: () => void
+  let releaseSecondWrite!: () => void
+  let secondCommitted = false
+  let firstResolved = false
+  const firstPageGate = new Promise<void>(resolve => {
+    releaseFirstPage = resolve
+  })
+  const secondWriteGate = new Promise<void>(resolve => {
+    releaseSecondWrite = resolve
+  })
+
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'account_session') return 'session'
+    const page = args as {tracks: Track[]; pageOffset?: number}
+    if (page.pageOffset === 0) {
+      await firstPageGate
+      return undefined
+    }
+    await secondWriteGate
+    secondCommitted = true
+    return undefined
+  })
+
+  const first = writeNativeQueue('ios-player', tracks, 'all', false, 0).then(session => {
+    firstResolved = true
+    return session
+  })
+  await Promise.resolve()
+  await Promise.resolve()
+
+  const second = writeNativeQueue('ios-player', tracks.slice(0, 2), 'all', false, 0)
+  releaseFirstPage()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(secondCommitted).toBe(false)
+  expect(firstResolved).toBe(false)
+
+  releaseSecondWrite()
+  await Promise.all([first, second])
+  expect(secondCommitted).toBe(true)
+  expect(firstResolved).toBe(true)
+})
+
 import {NativeExpansions} from '../src/features/player/nativeExpansions'
 import type {NativeAudioState} from '../src/features/player/contracts'
 

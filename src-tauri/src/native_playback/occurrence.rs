@@ -116,8 +116,10 @@ pub(super) fn confirm(
     checkpoint["progressSeconds"] = json!(position);
     checkpoint["durationSeconds"] = payload["track"]["durationSeconds"].clone();
     checkpoint["nativeSession"] = json!(session);
-    if let Some(shuffle) = payload.get("shuffleState") {
+    if let Some(shuffle) = payload.get("shuffleState").filter(|v| v.is_object()) {
         checkpoint["shuffleState"] = shuffle.clone();
+    } else {
+        checkpoint.as_object_mut().unwrap().remove("shuffleState");
     }
     tx.execute(
         "UPDATE local_queue_head SET stamp=?1,checkpoint=?2 WHERE singleton=1",
@@ -275,6 +277,44 @@ mod tests {
         assert_eq!(
             restored["document"]["entries"],
             prior["document"]["entries"]
+        );
+
+        // Disabling shuffle (omitted or null shuffleState) clears stale checkpoint.shuffleState.
+        let active_id = fixture["order"][0].as_str().unwrap();
+        let active_media = fixture["media"][0].as_str().unwrap();
+        let active_track = json!({"id":active_media,"queueId":"fixture","queueRevision":7,"queueEntryId":active_id,"bindingVersion":1,"durationSeconds":180});
+        let deck = json!({"version":1,"history":[active_id],"cursor":0,"played":[active_id],"remaining":[]});
+        let mut slot = Some(
+            json!({"ticket":"on","track":active_track,"accountSession":session,"record":false}),
+        );
+        assert!(
+            super::super::accept(
+                &mut c,
+                &mut slot,
+                &session,
+                active_media,
+                &json!({"ticket":"on","owner":"native","position":10.0,"shuffleState":deck})
+            )
+            .unwrap()
+        );
+        assert_eq!(read(&c, false).unwrap()["checkpoint"]["shuffleState"], deck);
+        let mut slot = Some(
+            json!({"ticket":"off","track":active_track,"accountSession":session,"record":false}),
+        );
+        assert!(
+            super::super::accept(
+                &mut c,
+                &mut slot,
+                &session,
+                active_media,
+                &json!({"ticket":"off","owner":"native","position":15.0})
+            )
+            .unwrap()
+        );
+        assert!(
+            read(&c, false).unwrap()["checkpoint"]
+                .get("shuffleState")
+                .is_none()
         );
     }
 }

@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "修复主线 CI 阻断项并升级 Linux D-Bus 依赖以清除 zbus/zvariant 安全公告。",
+  "detail": "将音频输出设置行样式改为兼容 chrome66 的媒体查询与 1fr 网格写法并清理过时 CSS 基线；审查并登记 Windows/Linux 内存管理 unsafe 白名单；将 desktop_output 路由代次更新从已废弃的 AtomicU64::fetch_update 迁移至 compare_exchange_weak 循环；移除旧版 zbus 5.19.0 本地回移补丁并将 zbus 升级至 5.19.2 / 6.11.0、zvariant 升级至 5.15.2，同步修复 RUSTSEC-2026-0740 与 RUSTSEC-2026-0741；同步更新 tests/ui/surfaces.json 登记 M20/M22 新增文件并清理 native_playback.rs 旧角色。"
+}

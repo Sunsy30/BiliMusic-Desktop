@@ -296,15 +296,20 @@ pub(crate) fn confirm_handoff(app: &tauri::AppHandle, scope: &str, id: &str, rec
     let db = app.state::<Database>();
     let Ok(mut c) = db.0.lock() else { return };
     let mut slot = HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
-    let url = slot
+    let (url, upgrade_url) = slot
         .as_ref()
-        .and_then(|v| v["url"].as_str())
-        .map(str::to_owned);
+        .map(|v| {
+            (
+                v["url"].as_str().map(str::to_owned),
+                v["upgradeUrl"].as_str().map(str::to_owned),
+            )
+        })
+        .unwrap_or((None, None));
     match accept(&mut c, &mut slot, scope, id, receipt) {
         Ok(true) => {
             if let Some(url) = url {
                 app.state::<crate::infrastructure::media_proxy::MediaProxy>()
-                    .decide_playback(&url, true);
+                    .decide_playback_plan(&url, upgrade_url.as_deref(), true);
             }
         }
         Ok(false) => {}
@@ -382,14 +387,25 @@ pub(crate) async fn resolve_with_guard(
         && answer["skip"] != true
         && scope.is_string()
     {
-        let mut slot = HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
-        if current() {
-            let prefix = if record { "start:" } else { "renew:" };
-            let ticket = format!("{prefix}{}", uuid::Uuid::new_v4());
-            *slot = Some(
-                json!({"ticket":ticket,"accountSession":scope,"track":answer["track"],"record":record,"url":answer["url"]}),
-            );
-            answer["handoff"] = json!(ticket);
+        let replaced_url = {
+            let mut slot = HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
+            if current() {
+                let prefix = if record { "start:" } else { "renew:" };
+                let ticket = format!("{prefix}{}", uuid::Uuid::new_v4());
+                let previous = slot.replace(
+                    json!({"ticket":ticket,"accountSession":scope,"track":answer["track"],"record":record,"url":answer["url"],"upgradeUrl":answer["upgradeUrl"]}),
+                );
+                answer["handoff"] = json!(ticket);
+                previous
+                    .and_then(|v| v["url"].as_str().map(str::to_owned))
+                    .filter(|old| answer["url"].as_str() != Some(old.as_str()))
+            } else {
+                answer["url"].as_str().map(str::to_owned)
+            }
+        };
+        if let Some(url) = replaced_url {
+            app.state::<crate::infrastructure::media_proxy::MediaProxy>()
+                .decide_playback(&url, false);
         }
     }
     if let Some(trace) = trace {

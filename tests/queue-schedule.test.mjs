@@ -177,3 +177,75 @@ test('journal only invokes native resolution after the queue transaction and can
   gate.resolve({track: track('late')})
   assert.equal(await pending, undefined)
 })
+
+test('same-turn interactive select does not reuse an unsettled prefetch when hydrate semantics differ', async () => {
+  const {Matches} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+  const auth = new AbortController()
+  const played = []
+  const errors = []
+  let hydrated = 0
+  const state = {repeatMode: 'off', shuffled: false, playing: false, offline: false}
+  const engine = new EntryPlayer({
+    read: () => state,
+    commit(q) {
+      state.occurrences = q
+    },
+    waiting() {
+      state.playing = false
+    },
+    stopped(error) {
+      state.playing = false
+      if (error) errors.push(error)
+    },
+    async play(t) {
+      state.playing = true
+      played.push(t.id)
+    },
+    offline: () => state.offline,
+    ahead: () => state.playing
+  })
+  const q = queue('hydrate-q')
+  q.entries[0].track = track('a')
+  q.entries[0].status = 'ready'
+  q.current = 'a'
+  const hydratedAdapter = {
+    signal: auth.signal,
+    details: async ids => ids.map(id => ({sourceEntryId: id, title: id, playback: {kind: 'resolve', resolver: 'find'}})),
+    resolve: async entry => track(entry.sourceEntryId)
+  }
+  const adapter = {
+    ...hydratedAdapter,
+    hydrate: async () => {
+      hydrated++
+      engine.attach('s', hydratedAdapter)
+    }
+  }
+  engine.install(q, 'songs', 's', adapter)
+  state.playing = true
+  // Schedule prefetch and select 'b' in the very same event-loop turn.
+  engine.schedule()
+  const ok = await engine.select('b')
+  assert.equal(ok, true)
+  assert.equal(hydrated, 1)
+  assert.deepEqual(played, ['b'])
+  assert.deepEqual(errors, [])
+
+  // Also verify Matches.get(..., false) aborts an in-flight prefetch task directly.
+  const matches = new Matches()
+  const row = q.entries[2]
+  let aborted = false
+  matches.schedule(
+    [row],
+    (_r, signal) =>
+      new Promise(resolve => {
+        signal.addEventListener('abort', () => {
+          aborted = true
+          resolve(undefined)
+        })
+      }),
+    () => {}
+  )
+  const interactive = matches.get(row, async () => ({track: track('c')}), undefined, false)
+  assert.equal(aborted, true)
+  assert.equal((await interactive.result)?.track?.id, 'c')
+})
