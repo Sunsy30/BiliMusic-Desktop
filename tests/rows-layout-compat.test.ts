@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises'
 import postcss, {type AtRule, type Container, type Declaration, type Root, type Rule} from 'postcss'
 import {expect, test} from 'vitest'
 
-const [rowsSource, storageSource] = await Promise.all([readFile('src/shared/rows.css', 'utf8'), readFile('src/features/settings/storage-overview-settings.css', 'utf8')])
+const [rowsSource, storageSource, settingsSource] = await Promise.all([readFile('src/shared/rows.css', 'utf8'), readFile('src/features/settings/storage-overview-settings.css', 'utf8'), readFile('src/styles/components/settings.css', 'utf8')])
 
 function declarations(node: Container): Record<string, string> {
   return Object.fromEntries(node.nodes?.filter((child): child is Declaration => child.type === 'decl').map(declaration => [declaration.prop, declaration.value] as const) ?? [])
@@ -85,4 +85,26 @@ test('grid tracks and dividers keep old-WebView fallbacks without losing row ali
   expect(declarations(rule(rows, '.ui-row-group > * + *'))['border-top']).toBe('1px solid var(--line)')
   expect(declarations(rule(rows, ".ui-row-group[data-divided='false'] > * + *"))['border-top']).toBe('0')
   rows.walkRules(node => expect(node.selector).not.toMatch(/:not\(\[/))
+})
+
+test('output setting row avoids chrome66-incompatible min/minmax math functions', () => {
+  const settings = postcss.parse(settingsSource)
+  const outputRules: Rule[] = []
+  settings.walkRules(node => {
+    if (node.selector.includes('.output-setting')) outputRules.push(node)
+  })
+  expect(outputRules.length).toBeGreaterThan(0)
+  for (const outputRule of outputRules) {
+    outputRule.walkDecls(node => {
+      expect(node.value, `${outputRule.selector} ${node.prop}`).not.toMatch(/\bmin(?:max)?\(/)
+    })
+  }
+  expect(declarations(rule(settings, '.settings-card.output-setting > .ui-select'))['max-width']).toBe('22rem')
+  const medium = settings.nodes.find((node): node is AtRule => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 58rem)')
+  if (!medium) throw new Error('missing medium viewport max-width rule for output-setting')
+  expect(declarations(rule(medium, '.settings-card.output-setting > .ui-select'))['max-width']).toBe('38vw')
+  const narrow = settings.nodes.find((node): node is AtRule => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 560px)')
+  if (!narrow) throw new Error('missing narrow viewport grid rule for output-setting')
+  expect(declarations(rule(narrow, '.settings-group-body .settings-card.output-setting'))['grid-template-columns']).toBe('auto 1fr')
+  expect(declarations(rule(narrow, '.settings-group-body .settings-card.output-setting > div:nth-child(2)'))['min-width']).toBe('0')
 })

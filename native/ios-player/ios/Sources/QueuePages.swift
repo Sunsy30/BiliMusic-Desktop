@@ -15,7 +15,7 @@ struct ExpansionPage: Encodable {
         expansionOffset = offset
         var page: [String: [QueueTrack]] = [:]
         var skip = offset, left = 512
-        for (id, parts) in groups {
+        for (id, parts) in groups.sorted(by: { $0.key < $1.key }) {
             let count = max(1, parts.count)
             if skip >= count {
                 skip -= count

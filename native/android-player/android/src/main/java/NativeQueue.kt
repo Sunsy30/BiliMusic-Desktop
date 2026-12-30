@@ -215,15 +215,18 @@ internal class NativeQueue {
         if (ended && repeatMode == "one" && index >= 0) return find(id)
         if (ended && !shuffled && repeatMode == "off" && index == tracks.lastIndex) return null
         if (shuffled) {
+            val items = shuffleItems()
             if (direction > 0) {
                 val requested = playNext.firstNotNullOfOrNull { if (it.id != id) find(it.id) else null }
                 if (requested != null) {
-                    proposed = null
+                    val draft = shuffle.fork()
+                    draft.observe(items, id)
+                    proposed = requested.queueKey() to draft
                     return requested
                 }
             }
             val draft = shuffle.fork()
-            val key = draft.target(shuffleItems(), id, direction) ?: return null
+            val key = draft.target(items, id, direction) ?: return null
             proposed = key to draft
             return find(key)
         }

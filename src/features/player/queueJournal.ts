@@ -12,7 +12,7 @@ import {packQueueBase} from '../../domain/contentVisibility'
 
 configureQueueIdGenerator(requireRandomUuid)
 
-type Draft = QueueDraft & {progressSeconds?: number; durationSeconds?: number; queueReversed?: boolean; queueSource?: unknown; queueOrigins?: unknown; queueSourceBindings?: Record<string, PluginSourceBinding>; shuffleState?: unknown; offlineQueue?: boolean}
+type Draft = QueueDraft & {progressSeconds?: number; durationSeconds?: number; queueReversed?: boolean; queueSource?: unknown; queueOrigins?: unknown; queueSourceBindings?: Record<string, PluginSourceBinding>; shuffleState?: unknown; shuffled?: boolean; offlineQueue?: boolean}
 type Stored = Omit<EntryQueue, 'sources'> & Pick<Draft, 'queueReversed' | 'queueSource' | 'queueOrigins'> & {sources?: unknown}
 type Checkpoint = Pick<Draft, 'progressSeconds' | 'durationSeconds' | 'shuffleState'> & {current?: string; detached?: Track; nativeSession?: string}
 type Result = {session: string; stamp?: string; document?: Stored; checkpoint?: Checkpoint; legacy?: StorageValue<Draft>}
@@ -114,7 +114,7 @@ function documentFor(state: Draft, model: EntryQueue): Stored {
 function tick(state: Draft, model: EntryQueue): Checkpoint {
   const {progressSeconds, durationSeconds, shuffleState} = state
   const current = model.managed ? model.current : model.entries.find(row => row.track?.id === state.current?.id)?.queueEntryId
-  return clean({progressSeconds, durationSeconds, shuffleState, current, detached: (!current && state.current) || undefined})
+  return clean({progressSeconds, durationSeconds, shuffleState: state.shuffled === false ? null : shuffleState, current, detached: (!current && state.current) || undefined})
 }
 function applyDocument(doc: Stored, checkpoint: Checkpoint): Draft {
   const {queueOrigins, queueReversed, queueSource, ...rest} = doc
@@ -165,6 +165,27 @@ export class QueueJournal {
   private retiredQueue?: string
   observeNative(session: string) {
     this.nativeSession = session
+  }
+  handoffToWeb() {
+    this.nativeSession = undefined
+    this.authority = undefined
+    this.clockRevision++
+    if (!this.ready || !this.session) return
+    const {generation, session, epoch} = this
+    this.chain = this.chain
+      .then(async () => {
+        if (!this.live(generation, epoch) || session !== this.session || this.nativeSession !== undefined) return undefined
+        const latest = await this.transport<Result>('playback_queue_read')
+        if (!this.live(generation, epoch) || latest.session !== session || this.nativeSession !== undefined) return undefined
+        if (latest.stamp && (!this.written || latest.document?.queueId === this.written.queueId)) {
+          this.stamp = latest.stamp
+          this.authority = undefined
+        }
+        return undefined
+      })
+      .catch((error: unknown) => {
+        console.warn('BiliMusic: 同步切回网页播放队列状态失败', error)
+      })
   }
   private written?: EntryQueue
   private chain: Promise<void> = Promise.resolve()

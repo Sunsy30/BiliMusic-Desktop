@@ -63,10 +63,12 @@ export async function loadRecognitionUploaderAffinities(): Promise<ReadonlyMap<s
               const name = songTextIdentity?.(uploaderName) ?? ''
               if (name) affinities.set(`name:${name}`, Math.max(affinities.get(`name:${name}`) ?? 0, musicPlays))
             }
+            pending.expires = Date.now() + UPLOADER_AFFINITIES_TTL_MS
             return affinities
           })
-          .finally(() => {
-            pending.expires = Date.now() + UPLOADER_AFFINITIES_TTL_MS
+          .catch(error => {
+            if (uploaderAffinityCache === pending) uploaderAffinityCache = undefined
+            throw error
           })
       }
       uploaderAffinityCache = entry = pending
