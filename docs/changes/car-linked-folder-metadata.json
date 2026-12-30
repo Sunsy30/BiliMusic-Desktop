@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android-large", "android-large-armv7"],
+  "summary": "车机和 TV 打开关联收藏夹后，同步完成即可看到最新名称和移除权限，无需退出重进。"
+}

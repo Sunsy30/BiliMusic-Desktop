@@ -10,7 +10,7 @@
 .download-quality-options > label[data-selected="true"] { border-color:var(--cyan);background:color-mix(in srgb,var(--cyan) 7%,var(--panel));color:var(--ink); }
 .download-quality-options input { width:15px;height:15px;margin:0;accent-color:var(--cyan);flex:none; }
 .download-option-field > select { width:100%;min-height:42px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--base);color:var(--ink);font:inherit;font-size:var(--text-13); }
-.download-format-hint { margin:9px 0 20px; }
+.download-format-hint { margin:9px 0 20px;overflow-wrap:anywhere; }
 .download-quality-dialog > footer { display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:20px; }
 .download-quality-dialog > footer > button { display:flex;align-items:center;gap:7px;min-height:40px;padding:9px 15px;border-radius:11px;font:inherit;font-size:var(--text-13); }
 .android-download-destination { min-width:0;margin:12px 0 18px; }

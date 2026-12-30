@@ -1,3 +1,4 @@
+import { ShuffleState } from '../../../src/domain/shuffle';
 import { ShuffleDeck, ShuffleItem } from '../../../src/domain/shuffle';
 import { AutomaticResumePolicy } from './ResumePolicy';
 // System queue mirror only. URLs, metadata, resume policy and recording are
@@ -5,11 +6,11 @@ import { AutomaticResumePolicy } from './ResumePolicy';
 export interface QueueSource { provider: string; bvid: string; cid: number; page: number; aid?: number; uploaderId?: number; uploaderName?: string }
 export interface QueueTrack { queueId?: string; queueRevision?: number; queueEntryId?: string; bindingVersion?: number; bindingStatus?: string; id: string; title: string; artist?: string; album?: string; coverUrl?: string; durationSeconds: number; source: QueueSource; resolveParts?: boolean; partCount?: number; videoTitle?: string; displayTitle?: string; chapterContext?: boolean; publishedAt?: number; playCount?: number }
 export interface PlayNextEntry { id: string; ticket: number }
-export interface QueueUpdate { pageOffset?: number; pageTotal?: number; currentQueueEntryId?: string; offlineOnly?: boolean; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]; entryOrigins?: Record<string,string[]>; tracks: QueueTrack[]; repeatMode: string; shuffled: boolean; autoResume?: boolean; resumeThresholdSeconds?: number; collectionPlayback?: boolean; collectionRef?: string; accountSession: string; version: number; owner: string }
+export interface QueueUpdate { shuffleState?: ShuffleState; expansionProtocol?: number; pageOffset?: number; pageTotal?: number; currentQueueEntryId?: string; offlineOnly?: boolean; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]; entryOrigins?: Record<string,string[]>; tracks: QueueTrack[]; repeatMode: string; shuffled: boolean; autoResume?: boolean; resumeThresholdSeconds?: number; collectionPlayback?: boolean; collectionRef?: string; accountSession: string; version: number; owner: string }
 export interface ResolvePayload { diagnosticId?: string; offlineOnly?: boolean; visibilityScopes: string[]; track: QueueTrack; accountSession: string; restart: boolean; autoResume: boolean; resumeThresholdSeconds: number; collectionPlayback: boolean; subtitles?: boolean; subtitleLanguage?: string; subtitleRevision?: number }
 export interface NotificationLyricLine { timeMs: number; text: string; endTimeMs?: number }
 export interface NativeLyrics { rawText: string; lines: NotificationLyricLine[]; biasMs: number; subtitles?: boolean }
-export interface ResolveResult { skip?: boolean; loudnessGainDb?: number; lyrics?: NativeLyrics; url?: string; upgradeUrl?: string; error?: string; errorCode?: string; track?: QueueTrack; position?: number; entryId?: string; parts?: QueueTrack[]; automaticResume?: AutomaticResumePolicy; kind?: string; id?: string; timeline?: NativeLyrics; subtitleRevision?: number }
+export interface ResolveResult { handoff?: string; skip?: boolean; loudnessGainDb?: number; lyrics?: NativeLyrics; url?: string; upgradeUrl?: string; error?: string; errorCode?: string; track?: QueueTrack; position?: number; entryId?: string; parts?: QueueTrack[]; automaticResume?: AutomaticResumePolicy; kind?: string; id?: string; timeline?: NativeLyrics; subtitleRevision?: number }
 interface SessionNeighbors { previous?: string; next?: string }
 export class NativeQueue {
   private cursor: string = '';
@@ -19,8 +20,29 @@ export class NativeQueue {
     return this.cursor && this.tracks.some(track => track.queueEntryId === this.cursor && track.id === media) ? this.cursor : media;
   }
   private shuffle: ShuffleDeck = new ShuffleDeck();
+  private proposed?: ShuffleDeck;
+  private proposedId?: string;
+
+  snapshotDeck(): ShuffleState | undefined { return this.shuffled ? this.shuffle.snapshot() : undefined; }
   tracks: QueueTrack[] = [];
   expanded: Record<string, QueueTrack[]> = {};
+  expansionVersion: number = 0;
+  pagedExpansions: boolean = false;
+  hasExpansions: boolean = false;
+  expansionPage(offset: number): Record<string, QueueTrack[]> {
+    const page: Record<string, QueueTrack[]> = {};
+    let left = 512;
+    for (const id of Object.keys(this.expanded)) {
+      const parts = this.expanded[id], count = Math.max(1, parts.length);
+      if (offset >= count) { offset -= count; continue; }
+      const end = Math.min(count, offset + left);
+      page[id] = parts.slice(offset, end);
+      left -= end - offset;
+      offset = 0;
+      if (!left) break;
+    }
+    return page;
+  }
   version: number = 0;
   owner: string = '';
   private retiredOwners: Set<string> = new Set();
@@ -82,7 +104,10 @@ export class NativeQueue {
     }
     // Commit only after every entry validates; malformed mirrors cannot retire a live owner.
     if (args.owner !== this.owner && this.owner) this.retiredOwners.add(this.owner);
-    if (this.accountSession !== args.accountSession || this.shuffled !== args.shuffled) this.shuffle.reset();
+    if (this.accountSession !== args.accountSession || this.shuffled !== args.shuffled) {
+      this.proposed = undefined;
+      this.shuffle = new ShuffleDeck(Math.random, this.accountSession !== args.accountSession && args.shuffled ? args.shuffleState : undefined);
+    }
     if (args.owner !== this.owner || this.accountSession !== args.accountSession) this.consumedNext.clear();
     const requested = args.playNextEntries ?? [];
     const requestedIds = new Set(requested.map(entry => entry.id));
@@ -90,6 +115,9 @@ export class NativeQueue {
     this.playNext = requested.filter(entry => (this.consumedNext.get(entry.id) ?? 0) < entry.ticket);
     this.cursor = args.currentQueueEntryId ?? '';
     this.owner = args.owner;
+    this.expansionVersion++;
+    this.pagedExpansions = args.expansionProtocol === 1;
+    this.hasExpansions = Object.keys(expanded).length > 0;
     this.expanded = expanded; this.tracks = next; this.version = args.version; this.accountSession = args.accountSession;
     this.offlineOnly = args.offlineOnly === true;
     this.origins = args.entryOrigins ?? {};
@@ -121,11 +149,12 @@ export class NativeQueue {
     if (this.shuffled) {
       const requested = direction > 0 ? this.playNext.find(entry => entry.id !== id && this.find(entry.id))?.id : undefined;
       if (requested) {
-        this.observe(id);
-        this.observe(requested);
+        this.proposed = undefined;
         return this.find(requested);
       }
-      const target = this.shuffle.target(this.shuffleItems(),id,direction);
+      this.proposed = new ShuffleDeck(Math.random, this.shuffle.snapshot());
+      const target = this.proposed.target(this.shuffleItems(),id,direction);
+      this.proposedId = target;
       return this.find(target ?? '');
     }
     const visible=this.tracks.map(track=>this.key(track)), sequence=index>=0?visible:this.entryOrder;
@@ -143,6 +172,8 @@ export class NativeQueue {
       this.consumedNext.set(id, entry.ticket);
       this.playNext = this.playNext.filter(item => item.id !== id);
     }
+    if (this.proposed && this.proposedId === id) this.shuffle = this.proposed;
+    this.proposed = undefined;
     if (this.shuffled) this.shuffle.observe(this.shuffleItems(),id);
   }
 
@@ -155,6 +186,9 @@ export class NativeQueue {
     this.tracks=this.tracks.filter(track=>this.key(track)!==entry);
     const retained: Record<string, QueueTrack[]> = {};
     for (const key of Object.keys(this.expanded)) if (key!==entry) retained[key]=this.expanded[key];
+    if (this.pagedExpansions && index >= 0) retained[entry] = [];
+    this.expansionVersion++;
+    this.hasExpansions = Object.keys(retained).length > 0;
     this.expanded=retained;
     if (!this.tracks.length || index>=this.tracks.length && this.repeatMode!=='all') return undefined;
     return this.tracks[index>=this.tracks.length?0:Math.max(0,index)];
@@ -169,6 +203,8 @@ export class NativeQueue {
     if (!result.entryId || !result.parts?.length || !this.find(result.entryId)?.resolveParts) return;
     for (const part of result.parts) this.origins[part.id]=this.origins[result.entryId] ?? [];
     this.expanded[result.entryId] = result.parts;
+    this.hasExpansions = true;
+    this.expansionVersion++;
     this.entryOrder=this.entryOrder.flatMap(id=>id===result.entryId?result.parts!.map(track=>track.id):[id]);
     const seen: Set<string> = new Set();
     this.tracks = this.tracks.flatMap(track=>track.id===result.entryId ? result.parts! : [track]).filter(track=>{if(seen.has(track.id))return false;seen.add(track.id);return true;});

@@ -2,7 +2,7 @@ import {CollectionRemovalDialog} from './CollectionRemovalDialog'
 import type {CreatorVideoOrder} from '../../domain/bilibili'
 import {getCreatorCatalog} from '../../services/desktopApi'
 import {CreatorVideoSort, resetCreatorVideoPages} from './CreatorVideoSort'
-import {useListRows} from '../../shared/useListRows'
+import {WindowedRows} from '../../shared/WindowedRows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {accountQueryKey} from '../../services/queryKeys'
@@ -23,12 +23,12 @@ import {commandErrorMessage, getVideoParts} from '../../services/desktopApi'
 import {creatorVideoRow} from '../../services/mediaSources'
 import {seasonPlaybackQueue} from '../player/playerStore'
 import {toTrack} from '../../services/collectionTrack'
+import {stageVisit, useStageState, type StageRestore} from '../../shared/stageRestore'
 import {VideoPartsList} from '../library/VideoPartsList'
 import {useSeasonCover} from '../../shared/useSeasonCover'
 import {Artwork} from '../../shared/Artwork'
 import {LoadMore} from '../../shared/LoadMore'
 import {SwipeTabPages} from '../../shared/SwipeTabPages'
-import {RowGroup} from '../../shared/Rows'
 import {createCollectionResume, isCurrentCollectionResume, resolveCreatorContinuation, resumeCreatorUploads, type CreatorVideo, type OpenCollection} from './creatorContinuation'
 import {useCollectionProgress} from './useCollectionProgress'
 
@@ -52,11 +52,18 @@ type CreatorCatalog = {
     items_lists?: {page?: {total?: number}; seasons_list?: {meta: CreatorSeasonMeta}[]}
   }
 }
-function CreatorSeasonRow({collection, count, onOpen}: {readonly collection: Collection; readonly count: number; readonly onOpen?: OpenCollection}) {
+function CreatorSeasonRow({collection, count, onOpen, visit}: {readonly visit?: StageRestore; readonly collection: Collection; readonly count: number; readonly onOpen?: OpenCollection}) {
   const image = useSeasonCover(collection.bvid, collection.coverUrl)
+  const focusId = 'creator-' + collection.bvid
+  const row = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (visit?.focus !== focusId) return
+    visit.save({focus: undefined})
+    if (document.activeElement === document.body) row.current?.querySelector('button')?.focus({preventScroll: true})
+  }, [focusId, visit])
   return (
-    <div className="video-result-card">
-      <VideoResultRow title={collection.title} coverUrl={image.cover} coverRef={image.ref} count={count} countUnit="个视频" onClick={() => onOpen?.(collection)} />
+    <div ref={row} className="video-result-card">
+      <VideoResultRow focusId={focusId} title={collection.title} coverUrl={image.cover} coverRef={image.ref} count={count} countUnit="个视频" onClick={() => onOpen?.(collection)} />
     </div>
   )
 }
@@ -205,7 +212,6 @@ export function CreatorsView({
   const loading = followed ? saved.isLoading || Boolean(saved.data && !followedData) : result.isLoading || Boolean(result.data && !found)
   const rowsRef = useRef<HTMLDivElement>(null)
   const listActive = active && (!sidebar || expanded)
-  const rendered = useListRows(visibleItems, followed ? `followed:${selectedFolder ?? ''}` : `creator-search:${query ?? ''}`, {active: listActive})
   useListReveal(rowsRef, loading, Boolean(visibleItems.length), listActive)
   const openFolder = (id: string) => (onOpenFolder ? onOpenFolder(id) : setGroup(id))
   return (
@@ -274,14 +280,15 @@ export function CreatorsView({
           </p>
         )}
         {loading && !sidebar && <ListSkeleton label={followed ? '正在读取关注' : '正在搜索 UP 主'} />}
-        <RowGroup divided={false} ref={rowsRef} className={sidebar ? undefined : 'creator-entries'}>
-          {rendered.rows.map(item => (
-            <CreatorEntry key={item.bvid} item={{...item, ...savedCreators.get(item.bvid)}} editable={savedCreators.has(item.bvid)} onOpen={onOpen} sidebar={sidebar} folders={folders} />
-          ))}
-          {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-        </RowGroup>
+        <WindowedRows rowGroup rows={visibleItems} container={rowsRef} className={sidebar ? undefined : 'creator-entries'} identity={item => item.bvid}>
+          {(item, _index, measure) => (
+            <div {...measure}>
+              <CreatorEntry key={item.bvid} item={{...item, ...savedCreators.get(item.bvid)}} editable={savedCreators.has(item.bvid)} onOpen={onOpen} sidebar={sidebar} folders={folders} />
+            </div>
+          )}
+        </WindowedRows>
         {!visibleItems.length && (!root || !folders.length) && !loading && <p className={sidebar ? 'sidebar-empty' : 'batch-message'}>{sidebar ? '暂无关注' : followed ? (root ? '关注喜欢的 UP 主，随时查看最新投稿' : '这个关注文件夹还没有 UP 主。') : '没有找到相关 UP 主'}</p>}
-        {result.hasNextPage && !rendered.more && <LoadMore label="加载更多" busy={result.isFetchingNextPage} onLoad={() => void result.fetchNextPage()} />}
+        {result.hasNextPage && <LoadMore label="加载更多" busy={result.isFetchingNextPage} onLoad={() => void result.fetchNextPage()} />}
       </div>
     </section>
   )
@@ -292,7 +299,7 @@ const creatorTabs = [
   {id: 'seasons', label: '合集'}
 ] as const
 
-export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonly item: Collection; readonly onOpen?: OpenCollection; readonly searchQuery?: string; readonly active?: boolean}) {
+export function CreatorPage({item, onOpen, searchQuery, visit, active = true}: {readonly visit?: StageRestore; readonly item: Collection; readonly onOpen?: OpenCollection; readonly searchQuery?: string; readonly active?: boolean}) {
   const mid = Number(item.bvid.slice(3))
   const profile = useQuery({
     queryKey: ['creator-profile', item.bvid],
@@ -315,7 +322,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
     }
   }, [active, item.bvid])
 
-  const [localSearch, setLocalSearch] = useState('')
+  const [localSearch, setLocalSearch] = useStageState(visit, 'creatorSearch', () => '')
   const inputQuery = (searchQuery ?? localSearch).trim()
   const [keyword, setKeyword] = useState(inputQuery)
   const settling = inputQuery !== keyword
@@ -323,16 +330,16 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
     const timer = window.setTimeout(() => setKeyword(inputQuery), inputQuery ? 300 : 0)
     return () => window.clearTimeout(timer)
   }, [inputQuery])
-  const [tab, setTab] = useState<'videos' | 'seasons'>('videos')
+  const [tab, setTab] = useStageState(visit, 'creatorTab', () => 'videos')
   const activeTab = inputQuery ? 'videos' : tab
-  const [order, setOrder] = useState<CreatorVideoOrder>('pubdate')
+  const [order, setOrder] = useStageState(visit, 'creatorOrder', () => 'pubdate')
   const client = useQueryClient()
   const videoKey = (sort: CreatorVideoOrder) => accountQueryKey('creator-catalog', mid, 'videos', keyword, sort)
   const epoch = accountEpoch()
   // A -> B -> A is a new browsing session: cached responses may supply data,
   // but only the current session's explicit choice can open an inline panel.
-  const partsScope = useMemo(() => ({}), [epoch, mid, inputQuery, activeTab, order])
-  const [partsChoice, setPartsChoice] = useState<{scope: object; bvid: string}>()
+  const partsScope = useMemo(() => ({epoch, mid, inputQuery, activeTab, order}), [epoch, mid, inputQuery, activeTab, order])
+  const [partsChoice, setPartsChoice] = useState<{scope: object; bvid: string; draft: StageRestore}>()
   const [error, setError] = useState('')
   const videoResult = useInfiniteQuery({
     queryKey: videoKey(order),
@@ -356,7 +363,6 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
   const videos = useMemo(() => creatorVideos(videoData?.pages), [videoData])
   const seasons = useMemo(() => seasonData?.pages.flatMap(page => page.data.items_lists?.seasons_list || []) || [], [seasonData])
   const seasonList = useRef<HTMLDivElement>(null)
-  const renderedSeasons = useListRows(seasons, `creator-seasons:${mid}`, {active: activeTab === 'seasons'})
   useListReveal(seasonList, loadingSeasons, seasons.length > 0, activeTab === 'seasons')
   const totalVideos: number | undefined = videoData?.pages[0]?.data.page?.count
   const queue = useMemo(() => videos.map(video => creatorVideoRow(video, mid, item.title)), [mid, item.title, videos])
@@ -426,6 +432,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
       <VideoPartsList
         stickyToolbar
         videoCollection
+        visit={visit}
         totalCount={totalVideos}
         locateCurrent
         tracks={settling ? [] : queue}
@@ -439,13 +446,14 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
             order={order}
             onChange={sort => {
               resetCreatorVideoPages(client, videoKey(sort))
+              visit?.save({videoPosition: undefined})
               setOrder(sort)
             }}
           />
         }
         onStartSelection={() => setPartsChoice(undefined)}
         onOpenParts={track => {
-          setPartsChoice(previous => (previous?.scope === partsScope && previous.bvid === track.source.bvid ? undefined : {scope: partsScope, bvid: track.source.bvid}))
+          setPartsChoice(previous => (previous?.scope === partsScope && previous.bvid === track.source.bvid ? undefined : {scope: partsScope, bvid: track.source.bvid, draft: stageVisit()}))
         }}
         renderDetails={track =>
           track.source.bvid === expandedBvid && (
@@ -465,7 +473,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
                   </button>
                 </p>
               )}
-              {parts && (partTracks.length ? <VideoPartsList tracks={partTracks} playbackTracks={seasonPlaybackQueue(queue, partTracks[0], partTracks)} queueSource={queueSource} /> : <p className="batch-message">暂无可播放的分 P</p>)}
+              {parts && (partTracks.length ? <VideoPartsList key={epoch + ':' + expandedBvid} visit={partsChoice?.draft} tracks={partTracks} playbackTracks={seasonPlaybackQueue(queue, partTracks[0], partTracks)} queueSource={queueSource} /> : <p className="batch-message">暂无可播放的分 P</p>)}
             </section>
           )
         }
@@ -482,13 +490,17 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
           {commandErrorMessage(seasonResult.error)}
         </p>
       )}
-      <RowGroup divided={false} ref={seasonList} className="video-result-layout video-result-list">
-        {renderedSeasons.rows.map(season => {
+      <WindowedRows initialPosition={visit?.seasonPosition} onPositionChange={visit ? seasonPosition => visit.save({seasonPosition}) : undefined} rowGroup rows={seasons} container={seasonList} className="video-result-layout video-result-list" estimate={104} identity={season => String(season.meta.season_id)}>
+        {(season, _index, measure) => {
           const collection = {bvid: `season:${mid}:${season.meta.season_id}`, folderId: '', title: season.meta.name, coverUrl: season.meta.cover, uploaderName: item.title}
-          return <CreatorSeasonRow collection={collection} count={season.meta.total} onOpen={onOpen} key={collection.bvid} />
-        })}
-        {renderedSeasons.more ? <div ref={renderedSeasons.tail} className="list-render-tail" aria-hidden="true" /> : seasonPagination}
-      </RowGroup>
+          return (
+            <div {...measure}>
+              <CreatorSeasonRow visit={visit} collection={collection} count={season.meta.total} onOpen={onOpen} key={collection.bvid} />
+            </div>
+          )
+        }}
+      </WindowedRows>
+      {seasonPagination}
     </>
   )
 

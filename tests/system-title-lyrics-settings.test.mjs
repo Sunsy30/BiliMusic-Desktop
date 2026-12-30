@@ -37,6 +37,7 @@ const mocks = {
   settings: "export const chooseDownloadDirectory=async()=>'';export const getDownloadDirectory=async()=>'';",
   sync: 'export const syncStatus=async()=>({});',
   floating: 'export const setSystemTitleLyrics=async()=>{};',
+  ohosBundle: `export const useOHOSBundleName=()=>globalThis.settingsBundleName??'app.bilimusic.harmony';export const ohosDownloadLocation=name=>'文件管理 → 下载 → '+name;`,
   components: stubComponents.map(name => `export const ${name}=()=>null;`).join('\n')
 }
 const output = await build({
@@ -61,6 +62,7 @@ const output = await build({
           [/services\/settings$/, 'settings'],
           [/services\/sync$/, 'sync'],
           [/services\/floatingLyrics$/, 'floating'],
+          [/services\/ohosBundleName$/, 'ohosBundle'],
           [/\/(ExtensionsSettings|PluginSettings)$/, 'components'],
           // eslint-disable-next-line security/detect-non-literal-regexp -- the pattern is built from a fixed component list
           [new RegExp('/(' + stubComponents.map(n => (n === 'AndroidDownloadDestinationField' ? 'AndroidDownloadDestination' : n)).join('|') + ')$'), 'components']
@@ -86,6 +88,24 @@ test('iOS settings omit system title lyrics even when the old preference is enab
     }
   } finally {
     Object.assign(globalThis, saved)
+  }
+})
+test('Harmony settings show the installed bundle name in the download location card', () => {
+  const saved = {settingsBundleName: globalThis.settingsBundleName, titleLyricsTestPlatform: globalThis.titleLyricsTestPlatform, localStorage: globalThis.localStorage}
+  try {
+    globalThis.settingsBundleName = 'com.example.repackaged'
+    globalThis.titleLyricsTestPlatform = 'ohos'
+    globalThis.localStorage = {getItem: () => null}
+    const m = {exports: {}}
+    new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), m, m.exports)
+    const html = renderToStaticMarkup(React.createElement(m.exports.SettingsView))
+    assert.ok(html.includes('文件管理 → 下载 → com.example.repackaged'))
+    assert.ok(!html.includes('app.bilimusic.harmony'))
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key]
+      else globalThis[key] = value
+    }
   }
 })
 test('iOS native metadata has no persisted title-mode override and clients cannot re-enable it', async () => {

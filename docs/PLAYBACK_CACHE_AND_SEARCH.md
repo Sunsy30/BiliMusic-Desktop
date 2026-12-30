@@ -18,3 +18,7 @@
 - ego 浏览器组件检查：候选键盘选择、过期响应隔离、网络失败退回普通输入，以及移动端设置排版。浏览器内 IPC 使用测试替身，不代表原生离线播放实机体验。
 
 运行：`cargo test --offline --manifest-path src-tauri/Cargo.toml --lib`、`pnpm test`、`pnpm run build`。联网 smoke test：`cargo test --offline --manifest-path src-tauri/Cargo.toml --lib live_search_suggestions -- --ignored`。
+
+### 在途缓存块（#394 R79）
+
+媒体代理继续按路由、版本、块号合并请求。每块仍以 256 KiB 为界，最多保留 256 个不可变片段，其后的小包只追加到同一块的尾区。读者只持独立游标和共享观察值，不积压历史通知。尾区按尚未读过的字节交付。正常读者不等待落盘或慢读者追赶，慢读者不会驱动下一块预取。成功结束只在持久化前拼接一次，校验长度和缓存清理代次，失败先交付已收到的前缀再报错。该限制是单块上限，多个不同 Range 可同时在途。回退不涉及缓存格式和路由授权。

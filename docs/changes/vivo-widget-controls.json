@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android"],
+  "summary": "修复 vivo 和 iQOO 桌面宽版音乐小组件高度不足时，底部播放按钮被裁切的问题。"
+}

@@ -1,8 +1,8 @@
-import {useState} from 'react'
+import {useStageState, type StageRestore} from '../../shared/stageRestore'
+
 import type {Track} from '../../domain/track'
 
 export type PartsByVideo = ReadonlyMap<string, Track[]>
-type Selection = Map<string, Track[] | null>
 
 export function groupVideoParts(tracks: Track[]) {
   const groups = new Map<string, Track[]>()
@@ -21,10 +21,10 @@ export function selectionScope(tracks: Track[]) {
   return [whole > 0 && `${whole} 个视频（全部分 P）`, (parts > 0 || !whole) && `${parts} 个分 P`].filter(Boolean).join(' · ')
 }
 
-export function useMultipartSelection(videos: Track[], knownParts?: PartsByVideo) {
-  const [selecting, setSelecting] = useState(false)
+export function useMultipartSelection(videos: Track[], knownParts?: PartsByVideo, visit?: StageRestore) {
+  const [selecting, setSelecting] = useStageState(visit, 'choosing', () => false)
   // A whole video stays selected while its parts load or its row is collapsed.
-  const [choices, setChoices] = useState<Selection>(() => new Map())
+  const [choices, setChoices] = useStageState(visit, 'choices', () => new Map())
   const parents = videos.filter(video => choices.has(video.id))
   const allSelected = videos.length > 0 && videos.every(video => choices.get(video.id) === null)
   const selected = parents.flatMap(video => choices.get(video.id) ?? knownParts?.get(video.source.bvid) ?? [video])

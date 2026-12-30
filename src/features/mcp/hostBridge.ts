@@ -1,5 +1,5 @@
 import {invoke, isTauri} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {usePlayerStore} from '../player/playerStore'
 import {visibleRows} from '../player/entryPlayer'
 import {queueRevision} from '../plugins/music'

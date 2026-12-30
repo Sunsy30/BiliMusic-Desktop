@@ -110,7 +110,10 @@ function surfaceControls(entry, registry) {
   const used = new Set()
   for (const path of Object.keys(entry.files)) {
     if (!path.endsWith('.tsx') || !existsSync(path)) continue
-    for (const [, id] of read(path).matchAll(/<([A-Z]\w*)\b/g)) if (Object.hasOwn(registry, id)) used.add(id)
+    const source = read(path)
+    // WindowedRows forwards the same row container when rowGroup is set.
+    if (Object.hasOwn(registry, 'RowGroup') && /<WindowedRows\b[^<]*?\browGroup\b/.test(source)) used.add('RowGroup')
+    for (const [, id] of source.matchAll(/<([A-Z]\w*)\b/g)) if (Object.hasOwn(registry, id)) used.add(id)
   }
   return used.size ? [...used].sort() : ['local']
 }

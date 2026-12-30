@@ -15,6 +15,10 @@ pub fn initialize(app: tauri::AppHandle) {
         }
         if let Ok(request) = body.deserialize::<Request>() {
             let app = handle.clone();
+            if request.payload["kind"] == "pressure" {
+                crate::interface::plugin_platform::purge_page_cache(&app);
+                return Ok(());
+            }
             if request.payload["kind"] == "diagnostic" {
                 tauri::async_runtime::spawn_blocking(move || {
                     crate::native_playback::record_diagnostic(&app, &request.payload);

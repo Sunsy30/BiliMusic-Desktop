@@ -70,17 +70,122 @@ pub fn write(
     target
         .seek(SeekFrom::Start(0))
         .map_err(|error| error.to_string())?;
-    io::copy(source, target).map_err(|error| error.to_string())?;
-    target.flush().map_err(|error| error.to_string())?;
-    target
-        .seek(SeekFrom::Start(0))
-        .map_err(|error| error.to_string())?;
-    tag.save_to(&mut *target, WriteOptions::default())
-        .map_err(|error| error.to_string())?;
+    if tag_type == TagType::Mp4Ilst {
+        stream_mp4(source, target, &tag).map_err(|e| e.to_string())?;
+    } else {
+        io::copy(source, target).map_err(|error| error.to_string())?;
+        target.flush().map_err(|error| error.to_string())?;
+        target
+            .seek(SeekFrom::Start(0))
+            .map_err(|error| error.to_string())?;
+        tag.save_to(&mut *target, WriteOptions::default())
+            .map_err(|error| error.to_string())?;
+    }
     target.flush().map_err(|error| error.to_string())?;
     target.sync_all().map_err(|error| error.to_string())?;
     verify(target, tag_type, tags)?;
     Ok(true)
+}
+
+// Fast-start keeps the original index as free space and appends a new one.
+// Share its maximum size with the download staging reservation.
+pub(crate) const MAX_MP4_MOVIE: u64 = 16 << 20;
+
+// Lofty's MP4 writer materializes the whole input and rewrites chunk offsets.
+// Give it only the metadata. Never relocate media, even for fast-start files.
+fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()> {
+    use std::io::{Cursor, Error, ErrorKind, Read};
+
+    fn invalid() -> Error {
+        Error::new(ErrorKind::InvalidData, "不支持的 M4A 结构")
+    }
+    fn header(r: &mut impl Read, remaining: u64) -> io::Result<(u64, [u8; 4])> {
+        let mut buf = [0; 4];
+        r.read_exact(&mut buf)?;
+        let size = u32::from_be_bytes(buf) as u64;
+        r.read_exact(&mut buf)?;
+        if !(8..=remaining).contains(&size) {
+            return Err(invalid());
+        }
+        Ok((size, buf))
+    }
+    let len = source.metadata()?.len();
+    let (prefix, kind) = header(source, len)?;
+    if kind != *b"ftyp" || prefix > 65536 {
+        return Err(invalid());
+    }
+    let mut pos = prefix;
+    let mut movie = None;
+    while pos < len {
+        source.seek(SeekFrom::Start(pos))?;
+        let (size, kind) = header(source, len - pos)?;
+        match &kind {
+            b"moov" if movie.is_none() && size <= MAX_MP4_MOVIE => movie = Some((pos, size)),
+            b"mdat" | b"free" | b"skip" | b"wide" => (),
+            _ => return Err(invalid()),
+        }
+        pos += size;
+    }
+    let (start, size) = movie.ok_or_else(invalid)?;
+    source.seek(SeekFrom::Start(start + 8))?;
+    let mut movie = vec![0; size as usize - 8];
+    source.read_exact(&mut movie)?;
+    let mut rest = &movie[..];
+    let mut user = None;
+    while !rest.is_empty() {
+        let mut reader = rest;
+        let (n, key) = header(&mut reader, rest.len() as u64)?;
+        if key == *b"mvex" {
+            return Err(invalid());
+        }
+        if key == *b"udta" && user.replace(&rest[..n as usize]).is_some() {
+            return Err(invalid());
+        }
+        rest = &rest[n as usize..];
+    }
+    let user = user.unwrap_or_default();
+    source.rewind()?;
+    let mut small = vec![0; prefix as usize];
+    source.read_exact(&mut small)?;
+    small.extend_from_slice(&(8 + user.len() as u32).to_be_bytes());
+    small.extend_from_slice(b"moov");
+    small.extend_from_slice(user);
+    let mut cursor = Cursor::new(small);
+    tag.save_to(&mut cursor, WriteOptions::default())
+        .map_err(Error::other)?;
+    let bytes = cursor.into_inner();
+    let mut rewritten = &bytes[prefix as usize..];
+    let avail = rewritten.len() as u64;
+    let (n, key) = header(&mut rewritten, avail)?;
+    if key != *b"moov" || n as usize != rewritten.len() + 8 || n > MAX_MP4_MOVIE {
+        return Err(invalid());
+    }
+    let movie_size = size - user.len() as u64 + rewritten.len() as u64;
+    if movie_size > MAX_MP4_MOVIE {
+        return Err(invalid());
+    }
+    source.rewind()?;
+    let copy = if start + size == len { start } else { len };
+    if io::copy(&mut source.take(copy), target)? != copy {
+        return Err(invalid());
+    }
+    if copy == len {
+        target.seek(SeekFrom::Start(start + 4))?;
+        target.write_all(b"free")?;
+        target.seek(SeekFrom::Start(copy))?;
+    }
+    target.write_all(&(movie_size as u32).to_be_bytes())?;
+    target.write_all(b"moov")?;
+    let mut rest = &movie[..];
+    while !rest.is_empty() {
+        let mut reader = rest;
+        let (n, key) = header(&mut reader, rest.len() as u64)?;
+        if key != *b"udta" {
+            target.write_all(&rest[..n as usize])?
+        }
+        rest = &rest[n as usize..];
+    }
+    target.write_all(rewritten)
 }
 
 /// Reads the rewritten file back so a container the writer damaged is never
@@ -207,6 +312,31 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_and_oversized_movies_reject_before_publication() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        for kind in [b"moof", b"moov"] {
+            let path = dir.join("in");
+            let mut data = b"\0\0\0\x10ftypM4A \0\0\0\0".to_vec();
+            data.extend_from_slice(&((17u32 << 20).to_be_bytes()));
+            data.extend_from_slice(kind);
+            std::fs::write(&path, &data).unwrap();
+            File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len((17 << 20) + 16)
+                .unwrap();
+            let mut source = File::open(path).unwrap();
+            let mut output = create_target(&dir.join(String::from_utf8_lossy(kind).as_ref()));
+            assert!(write(&mut source, &mut output, "m4a", &tags("x")).is_err());
+            assert_eq!(output.metadata().unwrap().len(), 0);
+            assert_eq!(source.metadata().unwrap().len(), (17 << 20) + 16);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn blank_optional_fields_are_not_written() {
         assert_eq!(clean(Some("  歌名 ")), Some("歌名".into()));
         assert_eq!(clean(Some("   ")), None);
@@ -295,7 +425,11 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("bilimusic-tags-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
-        for (name, codec) in [("sample.flac", "flac"), ("sample.m4a", "aac")] {
+        for (name, codec) in [
+            ("sample.flac", "flac"),
+            ("sample.m4a", "aac"),
+            ("head.m4a", "aac"),
+        ] {
             let path = directory.join(name);
             let output = std::process::Command::new(&ffmpeg)
                 .args([
@@ -311,6 +445,11 @@ mod tests {
                     codec,
                     "-y",
                 ])
+                .args(if name == "head.m4a" {
+                    vec!["-movflags", "+faststart"]
+                } else {
+                    vec![]
+                })
                 .arg(&path)
                 .output()
                 .unwrap();

@@ -80,17 +80,54 @@ impl Binding {
         track["queueEntryId"] = json!(t.entry_id);
         track["bindingVersion"] = json!(version);
         track["bindingStatus"] = json!("ready");
-        let checkpoint = json!({"current":t.entry_id,"progressSeconds":result["position"],"durationSeconds":result["track"]["durationSeconds"]});
-        tx.execute(
-            "UPDATE local_queue_head SET checkpoint=?1 WHERE singleton=1 AND queue_id=?2",
-            params![checkpoint.to_string(), t.queue_id],
-        )
-        .map_err(CommandError::database)?;
         if !current() {
             return Err(stale());
         }
         tx.commit().map_err(CommandError::database)
     }
+}
+
+// Called only by the owner after the decoder accepts the prepared item.
+// Keep the previous shuffle deck unless the owner supplies a newer one.
+pub(super) fn confirm(
+    tx: &Connection,
+    payload: &Value,
+    session: &str,
+    position: f64,
+) -> Result<(), CommandError> {
+    let binding = Binding::parse(payload)?;
+    let row = binding.read(tx)?;
+    if row["track"]["id"] != payload["track"]["id"] || row["status"] != "ready" {
+        return Err(stale());
+    }
+    let (stamp, raw): (String, String) = tx
+        .query_row(
+            "SELECT stamp,checkpoint FROM local_queue_head WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(CommandError::database)?;
+    let mut checkpoint: Value = serde_json::from_str(&raw).map_err(|_| stale())?;
+    if !checkpoint.is_object() {
+        return Err(stale());
+    }
+    checkpoint.as_object_mut().unwrap().remove("detached");
+    checkpoint["current"] = json!(binding.target.entry_id);
+    checkpoint["progressSeconds"] = json!(position);
+    checkpoint["durationSeconds"] = payload["track"]["durationSeconds"].clone();
+    checkpoint["nativeSession"] = json!(session);
+    if let Some(shuffle) = payload.get("shuffleState") {
+        checkpoint["shuffleState"] = shuffle.clone();
+    }
+    tx.execute(
+        "UPDATE local_queue_head SET stamp=?1,checkpoint=?2 WHERE singleton=1",
+        params![
+            crate::infrastructure::playback_queue::progress_stamp(&stamp),
+            checkpoint.to_string()
+        ],
+    )
+    .map_err(CommandError::database)?;
+    Ok(())
 }
 
 pub(super) async fn transition(
@@ -171,8 +208,51 @@ mod tests {
             assert_eq!(result["track"]["queueEntryId"], *id);
             assert_eq!(result["track"]["bindingVersion"], 1);
             assert!(binding.finish(&mut c, &mut result, || true).is_err());
+            let old = read(&c, false).unwrap();
+            assert_ne!(old["checkpoint"]["current"], *id);
+            let history = &fixture["order"].as_array().unwrap()[..=i];
+            let deck =
+                json!({"version":1,"history":history,"cursor":i,"played":history,"remaining":[]});
+            let mut slot = Some(
+                json!({"ticket":"renew","track":result["track"],"accountSession":session,"record":false}),
+            );
+            let ack =
+                json!({"ticket":"renew","owner":"native","position":20.0,"shuffleState":deck});
+            let media = result["track"]["id"].as_str().unwrap();
+            assert!(super::super::accept(&mut c, &mut slot, &session, media, &ack).unwrap());
+            assert!(!super::super::accept(&mut c, &mut slot, &session, media, &ack).unwrap());
             let state = read(&c, false).unwrap();
+            assert_ne!(state["stamp"], old["stamp"]);
+            assert_eq!(state["checkpoint"]["shuffleState"], deck);
+            assert!(
+                commit(
+                    &mut c,
+                    &session,
+                    Commit {
+                        expected: Some(old["stamp"].as_str().unwrap().into()),
+                        document: None,
+                        checkpoint: old["checkpoint"].clone(),
+                        legacy: None
+                    }
+                )
+                .unwrap()
+                .is_none()
+            );
             assert_eq!(state["checkpoint"]["current"], *id);
+            assert_eq!(state["checkpoint"]["shuffleState"]["history"][i], *id);
+            commit(
+                &mut c,
+                &session,
+                Commit {
+                    expected: Some(state["stamp"].as_str().unwrap().to_owned()),
+                    document: None,
+                    checkpoint: json!({"nativeSession":"native","current":id,"progressSeconds":22}),
+                    legacy: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(read(&c, false).unwrap()["checkpoint"]["shuffleState"], deck);
             assert_eq!(
                 state["document"]["entries"][i]["track"]["coverUrl"],
                 "https://example.org/a"

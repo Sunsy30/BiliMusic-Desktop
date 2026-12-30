@@ -1,0 +1,9 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "加入独立 Windows 应用采集和窗口复现实验。",
+  "detail": "增加隔离 Tauri 实验入口，对照网页与同宿主 CPAL 默认共享输出，逐步隐藏、移除及重建子视图。客户端默认播放路径不变。"
+}
