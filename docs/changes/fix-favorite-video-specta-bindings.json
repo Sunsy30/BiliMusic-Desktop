@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "为 FavoriteVideo 的 deserialize_with 字段补齐 specta(type) 注解以恢复 bindings:check 与 native CI"
+}

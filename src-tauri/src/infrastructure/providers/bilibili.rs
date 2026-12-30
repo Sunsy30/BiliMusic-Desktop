@@ -309,18 +309,24 @@ pub struct FavoriteVideo {
     #[serde(default)]
     pub pubtime: Option<u64>,
     #[serde(default, rename = "id", deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = i64))]
     pub aid: i64,
     #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = String))]
     pub bvid: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = String))]
     pub title: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = String))]
     pub cover: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = u64))]
     pub duration: u64,
     #[serde(default)]
     pub cnt_info: serde_json::Value,
     #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = u64))]
     pub attr: u64,
 }
 
