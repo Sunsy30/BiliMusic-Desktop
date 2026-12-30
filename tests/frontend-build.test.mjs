@@ -143,3 +143,113 @@ test('runtime compat scanner allows typeof-guarded calls and catches unpolyfille
   const clean = await verifyStandaloneJsFiles([goodSdk], 'chrome66')
   assert.deepEqual(clean.violations, [])
 })
+
+test('L-19: frontend build verifier catches unpolyfilled replaceAll, toggleAttribute, and inert assignments on legacy targets', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'bilimusic-l19-compat-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const html = '<!doctype html><script type="module" src="/assets/index.js"></script>'
+  const lazyCode = `
+    export function apply(el, text) {
+      el.toggleAttribute('data-open', true);
+      el.inert = true;
+      return text.replaceAll('-', ' / ');
+    }
+  `
+
+  // chrome66 lacks all three APIs
+  await writeBundleFixture(directory, {
+    edition: 'large-screen',
+    target: 'chrome66',
+    files: {
+      'index.html': html,
+      'boot.js': 'window.__boot = true;',
+      'boot.css': 'body{}',
+      'assets/index.js': 'export const ok = 1;',
+      'assets/lazy.js': lazyCode
+    }
+  })
+  await assert.rejects(verifyFrontendBuild(directory, 'large-screen', 'chrome66'), error => {
+    assert.match(error.message, /String\.prototype\.replaceAll/)
+    assert.match(error.message, /Element\.prototype\.toggleAttribute/)
+    assert.match(error.message, /HTMLElement\.prototype\.inert/)
+    return true
+  })
+
+  // safari13 supports toggleAttribute (12+), but rejects replaceAll (13.1+) and inert (15.5+)
+  await writeBundleFixture(directory, {
+    edition: 'standard',
+    target: 'safari13',
+    files: {
+      'index.html': html,
+      'boot.js': 'window.__boot = true;',
+      'boot.css': 'body{}',
+      'assets/index.js': 'export const ok = 1;',
+      'assets/lazy.js': lazyCode
+    }
+  })
+  await assert.rejects(verifyFrontendBuild(directory, 'standard', 'safari13'), error => {
+    assert.match(error.message, /String\.prototype\.replaceAll/)
+    assert.match(error.message, /HTMLElement\.prototype\.inert/)
+    assert.doesNotMatch(error.message, /Element\.prototype\.toggleAttribute/)
+    return true
+  })
+
+  // chrome91 supports replaceAll (85+) and toggleAttribute (69+), but still rejects inert (102+)
+  await writeBundleFixture(directory, {
+    edition: 'standard',
+    target: 'chrome91',
+    files: {
+      'index.html': html,
+      'boot.js': 'window.__boot = true;',
+      'boot.css': 'body{}',
+      'assets/index.js': 'export const ok = 1;',
+      'assets/lazy.js': lazyCode
+    }
+  })
+  await assert.rejects(verifyFrontendBuild(directory, 'standard', 'chrome91'), error => {
+    assert.match(error.message, /HTMLElement\.prototype\.inert/)
+    assert.doesNotMatch(error.message, /replaceAll|toggleAttribute/)
+    return true
+  })
+
+  // Polyfilling all three in the module entry chunk satisfies lazy chunks on chrome66 & safari13
+  const entryWithPolyfills = `
+    if (typeof String.prototype.replaceAll !== 'function') {
+      Object.defineProperty(String.prototype, 'replaceAll', {value: function(a, b){ return this.split(a).join(b); }});
+    }
+    if (typeof Element.prototype.toggleAttribute !== 'function') {
+      Object.defineProperty(Element.prototype, 'toggleAttribute', {value: function(){ return true; }});
+    }
+    if (!('inert' in HTMLElement.prototype)) {
+      Object.defineProperty(HTMLElement.prototype, 'inert', {
+        get(){ return this.hasAttribute('inert'); },
+        set(v){ if (v) this.setAttribute('inert', ''); else this.removeAttribute('inert'); }
+      });
+    }
+  `
+  await writeBundleFixture(directory, {
+    edition: 'large-screen',
+    target: 'chrome66',
+    files: {
+      'index.html': html,
+      'boot.js': 'window.__boot = true;',
+      'boot.css': 'body{}',
+      'assets/index.js': entryWithPolyfills,
+      'assets/lazy.js': lazyCode
+    }
+  })
+  await verifyFrontendBuild(directory, 'large-screen', 'chrome66')
+
+  // Guarding inert assignment with `'inert' in el` is allowed even without a global polyfill
+  const guarded = scanJsRuntimeCompat(
+    [
+      {
+        name: 'assets/guarded.js',
+        entry: true,
+        code: 'export function lock(el){ if ("inert" in el) el.inert = true; }'
+      }
+    ],
+    'chrome66'
+  )
+  assert.deepEqual(guarded.violations, [])
+})

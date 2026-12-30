@@ -25,8 +25,18 @@
 .extension-palette-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .plugin-permission-list { list-style: none; padding: 0; display: grid; gap: 7px; }
 .plugin-permission-list > li { display: flex; gap: 8px; align-items: baseline; }
+.plugin-permission-list > li.plugin-permission-item { display: block; }
+.plugin-permission-row { display: flex; flex-wrap: wrap; align-items: baseline; }
+.plugin-permission-row > * + * { margin-left: 8px; }
 .plugin-permission-list label { display: flex; gap: 8px; cursor: pointer; }
 .plugin-permission-list small { color: var(--muted); }
+.plugin-permission-risk { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--coral); color: var(--coral); font-size: var(--text-11); font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.plugin-permission-scope { display: block; padding-left: 24px; margin-top: 2px; color: var(--muted); font-size: var(--text-12); line-height: 1.5; overflow-wrap: anywhere; }
+.plugin-permission-scope > span { margin-right: 4px; font-weight: 600; }
+.plugin-permission-scope[data-unrestricted="true"], .plugin-consent-scope[data-unrestricted="true"], .plugin-plan-scope[data-unrestricted="true"] { color: var(--coral); }
+.plugin-permission-warning { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--coral); border-radius: 10px; background: var(--panel-raised); color: var(--ink); font-size: var(--text-12); line-height: 1.55; }
+.plugin-consent-heading { display: flex; flex-wrap: wrap; align-items: center; }
+.plugin-consent-heading > * + * { margin-left: 8px; }
 
 .plugin-consent-intro {
   display: flex;

@@ -4,7 +4,7 @@ import type {CapabilityReason, Platform, PluginManifest} from '../../packages/pl
 import {meetsWebViewMinimum} from '../../packages/plugin-sdk/webview.mjs'
 import {compareVersions} from '../shared/version'
 import type {IconThemeSelection} from './extensionIconTheme'
-import {permissionLabels as generatedPermissionLabels} from './permissionLabels.generated'
+import {permissionLabels as generatedPermissionLabels, permissionRisks as generatedPermissionRisks, type PluginPermissionRisk} from './permissionLabels.generated'
 import {pluginDisplayFor, readPluginDisplayIndex} from './pluginMarketDisplay'
 import {removeThemePreferences} from './themeStorage'
 import {clearLegacyPluginStorage, legacyPluginStorage} from './pluginPrivateStorage'
@@ -343,9 +343,16 @@ const legacyPermissionLabels: Record<string, string> = {
 
 const permissionLabels: Record<string, string> = {...generatedPermissionLabels, ...legacyPermissionLabels}
 
+export type {PluginPermissionRisk}
+
 export function pluginPermissionLabel(permission: PluginPermission | PluginPermissionRequest) {
   const name = typeof permission === 'string' ? permission : permission.name
   return permissionLabels[name] ?? name
+}
+
+export function pluginPermissionRisk(permission: PluginPermissionRequest | string): PluginPermissionRisk | undefined {
+  const name = typeof permission === 'string' ? permission : permission.name
+  return generatedPermissionRisks[name]
 }
 
 export function requestPermissionConsent(request: Omit<PluginPermissionConsent, 'finish'>, signal?: AbortSignal, wait?: PermissionConsentWait) {

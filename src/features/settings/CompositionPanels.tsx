@@ -280,7 +280,25 @@ function parseNumberDraft(param: DeclaredParam, raw: string): number | undefined
   return next
 }
 
-function NumberParamControl({param, value, disabled, resetKey, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; disabled: boolean; resetKey?: unknown; onChange: (value: VisualLayoutValue | null) => void}>) {
+type ParamChangeOptions = {readonly coalesce?: boolean}
+
+function NumberParamControl({
+  param,
+  value,
+  disabled,
+  resetKey,
+  onChange,
+  onGestureStart,
+  onGestureEnd
+}: Readonly<{
+  param: DeclaredParam
+  value: VisualLayoutValue | undefined
+  disabled: boolean
+  resetKey?: unknown
+  onChange: (value: VisualLayoutValue | null, options?: ParamChangeOptions) => void
+  onGestureStart?: (key: string) => void
+  onGestureEnd?: () => void
+}>) {
   const inputId = param.inputId
   const current = typeof value === 'number' && Number.isFinite(value) ? value : Number(param.default)
   const displayCurrent = Number.isFinite(current) ? current : undefined
@@ -311,7 +329,20 @@ function NumberParamControl({param, value, disabled, resetKey, onChange}: Readon
     const step = param.step ?? 'any'
     return (
       <div className="composition-number">
-        <input id={inputId} type="range" min={param.min} max={param.max} step={step} value={displayCurrent ?? param.min} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
+        <input
+          id={inputId}
+          type="range"
+          min={param.min}
+          max={param.max}
+          step={step}
+          value={displayCurrent ?? param.min}
+          disabled={disabled}
+          onPointerDown={() => onGestureStart?.(param.instanceId)}
+          onPointerUp={onGestureEnd}
+          onPointerCancel={onGestureEnd}
+          onBlur={onGestureEnd}
+          onChange={event => onChange(Number(event.target.value), {coalesce: true})}
+        />
         <output htmlFor={inputId}>{numberText(value, param.default)}</output>
       </div>
     )
@@ -345,28 +376,139 @@ function NumberParamControl({param, value, disabled, resetKey, onChange}: Readon
   )
 }
 
-function ParamControl({param, value, disabled, resetKey, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; disabled: boolean; resetKey?: unknown; onChange: (value: VisualLayoutValue | null) => void}>) {
+function normalizeColorDraft(param: DeclaredParam, raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (isEditorParamValueCompatible(param, trimmed)) return trimmed
+  const bareHex = raw.trim()
+  if (/^[0-9a-f]{3}$/i.test(bareHex) || /^[0-9a-f]{6}$/i.test(bareHex)) {
+    const prefixed = `#${bareHex}`
+    if (isEditorParamValueCompatible(param, prefixed)) return prefixed
+  }
+  return undefined
+}
+
+function ColorParamControl({
+  param,
+  label,
+  value,
+  disabled,
+  resetKey,
+  onChange,
+  onGestureStart,
+  onGestureEnd
+}: Readonly<{
+  param: DeclaredParam
+  label: string
+  value: VisualLayoutValue | undefined
+  disabled: boolean
+  resetKey?: unknown
+  onChange: (value: VisualLayoutValue | null, options?: ParamChangeOptions) => void
+  onGestureStart?: (key: string) => void
+  onGestureEnd?: () => void
+}>) {
+  const inputId = param.inputId
+  const committed = textValue(value, param.default)
+  const [draft, setDraft] = useState<string | undefined>(undefined)
+  const lastValueRef = useRef(committed)
+  const lastEmittedRef = useRef<string | undefined>(undefined)
+  const resetKeyRef = useRef(resetKey)
+
+  useEffect(() => {
+    if (resetKeyRef.current === resetKey) return
+    resetKeyRef.current = resetKey
+    setDraft(currentDraft => {
+      if (currentDraft === undefined) return undefined
+      const parsed = normalizeColorDraft(param, currentDraft)
+      return parsed !== undefined && parsed.toLowerCase() === committed.toLowerCase() ? currentDraft : undefined
+    })
+  }, [resetKey, param, committed])
+
+  useEffect(() => {
+    if (lastValueRef.current === committed) return
+    lastValueRef.current = committed
+    if (lastEmittedRef.current !== undefined && committed.toLowerCase() === lastEmittedRef.current.toLowerCase()) return
+    lastEmittedRef.current = undefined
+    setDraft(undefined)
+  }, [committed])
+
+  const commitDraft = (raw: string | undefined) => {
+    if (raw === undefined) return
+    const normalized = normalizeColorDraft(param, raw)
+    lastEmittedRef.current = undefined
+    setDraft(undefined)
+    if (normalized !== undefined && normalized !== committed) {
+      onChange(normalized)
+    }
+  }
+
+  return (
+    <div className="composition-color">
+      <input
+        id={inputId}
+        type="color"
+        value={hexColorValue(value)}
+        disabled={disabled}
+        onPointerDown={() => onGestureStart?.(param.instanceId)}
+        onPointerUp={onGestureEnd}
+        onPointerCancel={onGestureEnd}
+        onBlur={onGestureEnd}
+        onChange={event => {
+          lastEmittedRef.current = undefined
+          setDraft(undefined)
+          onChange(event.target.value, {coalesce: true})
+        }}
+      />
+      <input
+        type="text"
+        aria-label={`${label} 颜色值`}
+        value={draft ?? committed}
+        maxLength={16}
+        disabled={disabled}
+        onChange={event => {
+          const raw = event.target.value
+          setDraft(raw)
+          const trimmed = raw.trim()
+          if (isEditorParamValueCompatible(param, trimmed)) {
+            lastEmittedRef.current = trimmed
+            onChange(trimmed)
+          }
+        }}
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
+            commitDraft(draft)
+          } else if (event.key === 'Escape') {
+            lastEmittedRef.current = undefined
+            setDraft(undefined)
+          }
+        }}
+        onBlur={() => commitDraft(draft)}
+      />
+    </div>
+  )
+}
+
+function ParamControl({
+  param,
+  value,
+  disabled,
+  resetKey,
+  onChange,
+  onGestureStart,
+  onGestureEnd
+}: Readonly<{
+  param: DeclaredParam
+  value: VisualLayoutValue | undefined
+  disabled: boolean
+  resetKey?: unknown
+  onChange: (value: VisualLayoutValue | null, options?: ParamChangeOptions) => void
+  onGestureStart?: (key: string) => void
+  onGestureEnd?: () => void
+}>) {
   const label = param.label ?? param.id
   const inputId = param.inputId
-  if (param.type === 'number') return <NumberParamControl param={param} value={value} disabled={disabled} resetKey={resetKey} onChange={onChange} />
-  if (param.type === 'color') {
-    return (
-      <div className="composition-color">
-        <input id={inputId} type="color" value={hexColorValue(value)} disabled={disabled} onChange={event => onChange(event.target.value)} />
-        <input
-          type="text"
-          aria-label={`${label} 颜色值`}
-          value={textValue(value, param.default)}
-          maxLength={16}
-          disabled={disabled}
-          onChange={event => {
-            const next = event.target.value.trim()
-            if (isEditorParamValueCompatible(param, next)) onChange(next)
-          }}
-        />
-      </div>
-    )
-  }
+  if (param.type === 'number') return <NumberParamControl param={param} value={value} disabled={disabled} resetKey={resetKey} onChange={onChange} onGestureStart={onGestureStart} onGestureEnd={onGestureEnd} />
+  if (param.type === 'color') return <ColorParamControl param={param} label={label} value={value} disabled={disabled} resetKey={resetKey} onChange={onChange} onGestureStart={onGestureStart} onGestureEnd={onGestureEnd} />
   if (param.type === 'boolean') {
     return (
       <span className="composition-switch">
@@ -403,7 +545,9 @@ function ParamRows({
   draftResetKey,
   showSingleGroupHeading,
   onChange,
-  onResetParam
+  onResetParam,
+  onGestureStart,
+  onGestureEnd
 }: Readonly<{
   params: readonly DeclaredParam[]
   values: Readonly<Record<string, VisualLayoutValue | undefined>>
@@ -411,8 +555,10 @@ function ParamRows({
   disabled: boolean
   draftResetKey: string
   showSingleGroupHeading: boolean
-  onChange: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  onChange: (param: DeclaredParam, value: VisualLayoutValue | null, options?: ParamChangeOptions) => void
   onResetParam: (param: DeclaredParam) => void
+  onGestureStart?: (key: string) => void
+  onGestureEnd?: () => void
 }>) {
   const groups = useMemo(() => groupDeclaredParams(params), [params])
   const showHeadings = groups.length > 1 || (showSingleGroupHeading && Boolean(groups[0]?.name))
@@ -433,7 +579,7 @@ function ParamRows({
                   </button>
                 )}
               </div>
-              <ParamControl param={param} value={value} disabled={disabled} resetKey={draftResetKey} onChange={next => onChange(param, next)} />
+              <ParamControl param={param} value={value} disabled={disabled} resetKey={draftResetKey} onChange={(next, options) => onChange(param, next, options)} onGestureStart={onGestureStart} onGestureEnd={onGestureEnd} />
             </div>
           )
         })
@@ -461,19 +607,23 @@ export type CompositionParamsPanelProps = {
   readonly overridden: Readonly<Record<string, boolean>>
   readonly title?: string
   readonly disabled?: boolean
+  readonly pending?: boolean
   readonly resetKey?: string
   readonly defaultAdvancedOpen?: boolean
-  readonly onChange: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  readonly onChange: (param: DeclaredParam, value: VisualLayoutValue | null, options?: ParamChangeOptions) => void
   readonly onRestoreComposition?: () => void
+  readonly onGestureStart?: (key: string) => void
+  readonly onGestureEnd?: () => void
 }
 
-export function CompositionParamsPanel({params, values, overridden, title = '精细参数', disabled = false, resetKey = '', defaultAdvancedOpen = false, onChange, onRestoreComposition}: CompositionParamsPanelProps) {
+export function CompositionParamsPanel({params, values, overridden, title = '精细参数', disabled = false, pending = false, resetKey = '', defaultAdvancedOpen = false, onChange, onRestoreComposition, onGestureStart, onGestureEnd}: CompositionParamsPanelProps) {
   const [controlReset, setControlReset] = useState(0)
   const [advancedOpen, setAdvancedOpen] = useState(defaultAdvancedOpen)
   const advancedPanelId = useId()
   const panelRef = useRef<HTMLElement>(null)
   const pendingFocusRef = useRef<string | undefined>(undefined)
   const draftResetKey = `${resetKey}|${controlReset}`
+  const controlsDisabled = disabled || pending
   const basicParams = useMemo(() => params.filter(param => param.option?.advanced !== true), [params])
   const advancedParams = useMemo(() => params.filter(param => param.option?.advanced === true), [params])
   const advancedOverriddenCount = useMemo(() => advancedParams.filter(param => overridden[param.instanceId] === true).length, [advancedParams, overridden])
@@ -496,7 +646,7 @@ export function CompositionParamsPanel({params, values, overridden, title = '精
   }
   const moreSummary = advancedOverriddenCount > 0 ? `${advancedParams.length} 项 · ${advancedOverriddenCount} 项已改` : `${advancedParams.length} 项`
   return (
-    <section ref={panelRef} className="composition-panel composition-params-panel" aria-label={title} data-material-role="surface" data-surface="card">
+    <section ref={panelRef} className="composition-panel composition-params-panel" aria-label={title} aria-busy={pending || undefined} data-material-role="surface" data-surface="card">
       <div className="composition-panel-head">
         <h4>{title}</h4>
         {onRestoreComposition && (
@@ -506,7 +656,7 @@ export function CompositionParamsPanel({params, values, overridden, title = '精
             aria-label="恢复本搭配的选项与实例覆盖"
             title="清除当前设备或窗口下此搭配的选项与实例覆盖"
             data-focus="composition-reset-composition"
-            disabled={disabled}
+            disabled={controlsDisabled}
             onClick={() => {
               pendingFocusRef.current = undefined
               setControlReset(value => value + 1)
@@ -518,10 +668,15 @@ export function CompositionParamsPanel({params, values, overridden, title = '精
           </button>
         )}
       </div>
+      {pending && (
+        <p className="composition-note" role="status">
+          正在加载搭配选项…
+        </p>
+      )}
       {params.length === 0 && <p className="composition-empty">当前搭配没有声明可调参数。</p>}
       {basicParams.length > 0 && (
         <div className="composition-params">
-          <ParamRows params={basicParams} values={values} overridden={overridden} disabled={disabled} draftResetKey={draftResetKey} showSingleGroupHeading={false} onChange={onChange} onResetParam={resetParam} />
+          <ParamRows params={basicParams} values={values} overridden={overridden} disabled={controlsDisabled} draftResetKey={draftResetKey} showSingleGroupHeading={false} onChange={onChange} onResetParam={resetParam} onGestureStart={onGestureStart} onGestureEnd={onGestureEnd} />
         </div>
       )}
       {advancedParams.length > 0 && (
@@ -535,7 +690,7 @@ export function CompositionParamsPanel({params, values, overridden, title = '精
           </button>
           {advancedOpen && (
             <div id={advancedPanelId} className="composition-params composition-params-more-body">
-              <ParamRows params={advancedParams} values={values} overridden={overridden} disabled={disabled} draftResetKey={draftResetKey} showSingleGroupHeading onChange={onChange} onResetParam={resetParam} />
+              <ParamRows params={advancedParams} values={values} overridden={overridden} disabled={controlsDisabled} draftResetKey={draftResetKey} showSingleGroupHeading onChange={onChange} onResetParam={resetParam} onGestureStart={onGestureStart} onGestureEnd={onGestureEnd} />
             </div>
           )}
         </div>

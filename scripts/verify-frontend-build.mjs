@@ -16,6 +16,9 @@ const GLOBAL_HOSTS = new Set(['globalThis', 'window', 'self'])
 
 const RUNTIME_API_RULES = [
   {api: 'Element.prototype.replaceChildren', property: 'replaceChildren', kind: 'member', chrome: 86, safari: 14},
+  {api: 'Element.prototype.toggleAttribute', property: 'toggleAttribute', prototypeOwner: 'Element', kind: 'member', chrome: 69, safari: 12},
+  {api: 'HTMLElement.prototype.inert', property: 'inert', prototypeOwner: 'HTMLElement', kind: 'property-write', chrome: 102, safari: 15.5},
+  {api: 'String.prototype.replaceAll', property: 'replaceAll', prototypeOwner: 'String', kind: 'member', chrome: 85, safari: 13.1},
   {api: 'queueMicrotask', property: 'queueMicrotask', kind: 'global', chrome: 71, safari: 12.1},
   {api: 'Object.hasOwn', property: 'hasOwn', object: 'Object', kind: 'static', chrome: 93, safari: 15.4},
   {api: 'Array.prototype.at', property: 'at', prototypeOwner: 'Array', kind: 'member-single-arg', chrome: 92, safari: 15.4}
@@ -52,6 +55,9 @@ function isDefinePropertyCall(node) {
 
 function resolvePolyfillTarget(targetNode, prop) {
   if (prop === 'replaceChildren') return 'Element.prototype.replaceChildren'
+  if (prop === 'toggleAttribute' && isPrototypeOf(targetNode, 'Element')) return 'Element.prototype.toggleAttribute'
+  if (prop === 'inert' && isPrototypeOf(targetNode, 'HTMLElement')) return 'HTMLElement.prototype.inert'
+  if (prop === 'replaceAll' && isPrototypeOf(targetNode, 'String')) return 'String.prototype.replaceAll'
   if (prop === 'queueMicrotask') return 'queueMicrotask'
   if (prop === 'hasOwn' && isIdentifierNamed(targetNode, 'Object')) return 'Object.hasOwn'
   if (prop === 'at' && isPrototypeOf(targetNode, 'Array')) return 'Array.prototype.at'
@@ -80,7 +86,10 @@ function matchesApiReference(node, rule) {
   return node.type === 'MemberExpression' && memberPropertyName(node) === rule.property
 }
 
-function matchesApiCall(node, rule) {
+function matchesApiUsage(node, rule) {
+  if (rule.kind === 'property-write') {
+    return node.type === 'AssignmentExpression' && node.operator === '=' && matchesApiReference(node.left, rule) && !(rule.prototypeOwner && isPrototypeOf(node.left.object, rule.prototypeOwner))
+  }
   if (node.type !== 'CallExpression') return false
   if (rule.kind === 'member-single-arg' && node.arguments.length !== 1) return false
   return matchesApiReference(node.callee, rule)
@@ -94,16 +103,28 @@ function checkTypeofComparison(left, right, rule) {
   return undefined
 }
 
+function invertApiCheck(check) {
+  if (!check) return undefined
+  return check === 'positive' ? 'negative' : 'positive'
+}
+
+function checkBinaryApiTest(testNode, rule) {
+  if (testNode.operator === 'in') {
+    return literalString(testNode.left) === rule.property ? 'positive' : undefined
+  }
+  if (!['==', '===', '!=', '!=='].includes(testNode.operator)) return undefined
+  const raw = checkTypeofComparison(testNode.left, testNode.right, rule) ?? checkTypeofComparison(testNode.right, testNode.left, rule)
+  if (!raw) return undefined
+  const negated = testNode.operator === '!=' || testNode.operator === '!=='
+  return negated ? invertApiCheck(raw) : raw
+}
+
 function testChecksApi(testNode, rule) {
   if (!testNode || typeof testNode !== 'object') return undefined
-  if (testNode.type === 'BinaryExpression' && ['==', '===', '!=', '!=='].includes(testNode.operator)) {
-    const raw = checkTypeofComparison(testNode.left, testNode.right, rule) ?? checkTypeofComparison(testNode.right, testNode.left, rule)
-    if (!raw) return undefined
-    const negated = testNode.operator === '!=' || testNode.operator === '!=='
-    if (!negated) return raw
-    return raw === 'positive' ? 'negative' : 'positive'
+  if (testNode.type === 'BinaryExpression') return checkBinaryApiTest(testNode, rule)
+  if (testNode.type === 'UnaryExpression' && testNode.operator === '!') {
+    return matchesApiReference(testNode.argument, rule) ? 'negative' : invertApiCheck(testChecksApi(testNode.argument, rule))
   }
-  if (testNode.type === 'UnaryExpression' && testNode.operator === '!' && matchesApiReference(testNode.argument, rule)) return 'negative'
   if (matchesApiReference(testNode, rule)) return 'positive'
   if (testNode.type === 'LogicalExpression' && testNode.operator === '&&') {
     return testChecksApi(testNode.left, rule) ?? testChecksApi(testNode.right, rule)
@@ -172,13 +193,13 @@ function parseJs(code, name) {
 function inspectJsFile(name, code, rules) {
   const ast = parseJs(code, name)
   const polyfills = new Set()
-  const used = new Set()
+  const used = new Map()
   walkAst(ast, (node, ancestors) => {
     const polyfill = detectPolyfillApi(node)
     if (polyfill) polyfills.add(polyfill)
     for (const rule of rules) {
-      if (!used.has(rule.api) && matchesApiCall(node, rule) && !isGuardedCall(ancestors, rule)) {
-        used.add(rule.api)
+      if (!used.has(rule.api) && matchesApiUsage(node, rule) && !isGuardedCall(ancestors, rule)) {
+        used.set(rule.api, rule)
       }
     }
   })
@@ -222,9 +243,10 @@ export function scanJsRuntimeCompat(entries, target) {
   const violations = []
   for (const item of inspected) {
     const available = item.standalone || item.beforeEntry ? item.polyfills : new Set([...entryPolyfills, ...item.polyfills])
-    for (const api of item.used) {
+    for (const [api, rule] of item.used) {
       if (!available.has(api)) {
-        violations.push({file: item.name, api, message: `Unpolyfilled ${api} call in ${item.name} is incompatible with ${target}`})
+        const verb = rule.kind === 'property-write' ? 'assignment' : 'call'
+        violations.push({file: item.name, api, message: `Unpolyfilled ${api} ${verb} in ${item.name} is incompatible with ${target}`})
       }
     }
   }

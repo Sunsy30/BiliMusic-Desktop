@@ -578,3 +578,109 @@ test('R-BUG-1: @bilimusic/plugin-sdk runs in an isolated legacy WebView without 
   const iconTheme = context.module.exports.validateIconThemeDocument(runInContext("({format: 'vector-v1', defaults: {viewBox: '0 0 24 24'}, icons: {play: ['M0 0 L24 12 L0 24 Z']}})", context))
   assert.equal(iconTheme.format, 'vector-v1')
 })
+
+test('L-19: runtimeCompatibility installs spec-safe replaceAll, toggleAttribute, and HTMLElement.prototype.inert attribute reflection', () => {
+  const context = createContext({module: {exports: {}}})
+  runInContext(
+    `
+    delete String.prototype.replaceAll
+    class FakeElement {
+      constructor() {
+        this._attrs = new Map()
+      }
+      hasAttribute(name) {
+        return this._attrs.has(String(name))
+      }
+      getAttribute(name) {
+        return this._attrs.has(String(name)) ? this._attrs.get(String(name)) : null
+      }
+      setAttribute(name, value) {
+        this._attrs.set(String(name), String(value))
+      }
+      removeAttribute(name) {
+        this._attrs.delete(String(name))
+      }
+      closest(selector) {
+        if (selector === '[inert]') return this.hasAttribute('inert') ? this : null
+        return null
+      }
+    }
+    class FakeHTMLElement extends FakeElement {}
+    globalThis.Element = FakeElement
+    globalThis.HTMLElement = FakeHTMLElement
+  `,
+    context
+  )
+  runInContext(compatibility, context)
+
+  // String.prototype.replaceAll
+  for (const expr of [
+    '"2026-12-30".replaceAll("-", " / ") === "2026 / 12 / 30"',
+    '"Ctrl + Shift + K".replaceAll(" ", "") === "Ctrl+Shift+K"',
+    '"ab".replaceAll("", "-") === "-a-b-"',
+    '"a+b+a".replaceAll("a", "$$&$&") === "$&a+b+$&a"',
+    '"foo bar foo".replaceAll("foo", (m, pos) => m + pos) === "foo0 bar foo8"',
+    '"a1b2".replaceAll(/\\d/g, "#") === "a#b#"'
+  ]) {
+    assert.equal(runInContext(expr, context), true, expr)
+  }
+  assert.throws(() => runInContext('"abc".replaceAll(/a/, "x")', context), {name: 'TypeError', message: /non-global RegExp/})
+  assert.throws(() => runInContext('String.prototype.replaceAll.call(null, "a", "b")', context), {name: 'TypeError', message: /null or undefined/})
+
+  // Element.prototype.toggleAttribute
+  assert.equal(
+    runInContext(
+      `(() => {
+        const el = new HTMLElement()
+        const a = el.toggleAttribute('data-cover')
+        const b = el.hasAttribute('data-cover') && el.getAttribute('data-cover') === ''
+        const c = el.toggleAttribute('data-cover')
+        const d = !el.hasAttribute('data-cover')
+        el.setAttribute('data-keep', 'existing')
+        const e = el.toggleAttribute('data-keep', true)
+        const f = el.getAttribute('data-keep') === 'existing'
+        const g = el.toggleAttribute('data-keep', false)
+        const h = !el.hasAttribute('data-keep')
+        return a === true && b && c === false && d && e === true && f && g === false && h
+      })()`,
+      context
+    ),
+    true
+  )
+
+  // HTMLElement.prototype.inert DOM attribute reflection
+  assert.equal(
+    runInContext(
+      `(() => {
+        const el = new HTMLElement()
+        const before = el.inert === false && !el.hasAttribute('inert') && el.closest('[inert]') === null
+        el.inert = true
+        const active = el.inert === true && el.hasAttribute('inert') && el.getAttribute('inert') === '' && el.closest('[inert]') === el
+        el.inert = false
+        const cleared = el.inert === false && !el.hasAttribute('inert') && el.closest('[inert]') === null
+        el.setAttribute('inert', '')
+        const reflected = el.inert === true
+        return before && active && cleared && reflected
+      })()`,
+      context
+    ),
+    true
+  )
+
+  // Idempotent: preserves native implementations when already present
+  const modern = createContext({module: {exports: {}}})
+  runInContext(
+    `
+    globalThis.nativeReplaceAll = String.prototype.replaceAll
+    class ModernElement { toggleAttribute() { return true } }
+    class ModernHTMLElement extends ModernElement { get inert() { return false } set inert(_) {} }
+    globalThis.Element = ModernElement
+    globalThis.HTMLElement = ModernHTMLElement
+    globalThis.nativeToggle = ModernElement.prototype.toggleAttribute
+    globalThis.nativeInertDesc = Object.getOwnPropertyDescriptor(ModernHTMLElement.prototype, 'inert')
+  `,
+    modern
+  )
+  runInContext(compatibility, modern)
+  assert.equal(runInContext('nativeReplaceAll === String.prototype.replaceAll && nativeToggle === Element.prototype.toggleAttribute && nativeInertDesc.get === Object.getOwnPropertyDescriptor(HTMLElement.prototype, "inert").get', modern), true)
+})
