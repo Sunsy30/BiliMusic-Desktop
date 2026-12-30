@@ -703,7 +703,7 @@ function resolvePreviewLyricsContent(surface: string, composition: VisualComposi
   } else if (lyrics !== undefined) {
     content = lyrics
   } else if (sampleQueue?.length && (!page || page === 'lyrics')) {
-    content = <GalleryLyrics snapshot={snapshot} catalog={catalog} lines={sampleLines} />
+    content = <GalleryLyrics snapshot={snapshot} catalog={catalog} composition={composition} lines={sampleLines} />
   } else {
     content = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={composition} />
   }

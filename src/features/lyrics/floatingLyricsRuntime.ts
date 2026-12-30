@@ -1,5 +1,5 @@
 import {documentSession} from '../../shared/documentSession'
-import {desktopOutput, desktopSession} from '../player/desktopOutput'
+import {audioCommand, desktopAvailable, desktopOutput, desktopSession} from '../player/desktopOutput'
 import {floatingPublisher} from './floatingTransport'
 import {playingChapter, subscribePlayingChapter} from '../chapters/playingChapter'
 import {invoke} from '@tauri-apps/api/core'
@@ -77,6 +77,7 @@ export function startFloatingLyrics() {
   }
   let revision = 0,
     trackKey = '',
+    sessionKey = '',
     stored: StoredLyrics | null = null,
     lines: LyricLine[] = [],
     lastNative = ''
@@ -91,8 +92,12 @@ export function startFloatingLyrics() {
   let querying = false
   const currentKey = () => {
     const id = getPlayerReadonlyState().current?.id || ''
+    return `${accountEpoch()}:${id}`
+  }
+  const currentSession = () => {
+    const id = getPlayerReadonlyState().current?.id || ''
     const session = isAndroid ? nativeLyricPlaybackSession(id) : undefined
-    return `${accountEpoch()}:${id}:${(desktopOutput ? desktopSession(id) : session) ?? ''}`
+    return (desktopOutput ? desktopSession(id) : session) ?? ''
   }
   const publish = async () => {
     if (disposed) return
@@ -206,6 +211,7 @@ export function startFloatingLyrics() {
       request = ++revision
     querying = true
     trackKey = key
+    sessionKey = currentSession()
     stored = null
     lines = []
     void publish()
@@ -249,7 +255,11 @@ export function startFloatingLyrics() {
   stop.push(
     subscribePlayerReadonly((state, previous) => {
       if (currentKey() !== trackKey) void load()
-      else if (state.current?.title !== previous.current?.title || state.current?.artist !== previous.current?.artist || (isIOS && state.status === 'playing' && previous.status !== 'playing') || (!isMobile && (state.status !== previous.status || state.rate !== previous.rate))) void publish()
+      else if (currentSession() !== sessionKey) {
+        sessionKey = currentSession()
+        if (desktopOutput) timelineRevision++
+        void publish()
+      } else if (state.current?.title !== previous.current?.title || state.current?.artist !== previous.current?.artist || (isIOS && state.status === 'playing' && previous.status !== 'playing') || (!isMobile && (state.status !== previous.status || state.rate !== previous.rate))) void publish()
       else if (state.progressSeconds !== previous.progressSeconds) {
         if (!isMobile && (state.status !== 'playing' || Math.abs(state.progressSeconds - previous.progressSeconds) > 1.2)) void publish()
         else refreshNativeWindow()
@@ -363,6 +373,13 @@ export function startFloatingLyrics() {
         if (next.enabled) void publish()
       })
     )
+    onWindow('bilimusic-desktop-owner', () => {
+      sessionKey = currentSession()
+      if (desktopOutput) timelineRevision++
+      desktop.reset()
+      syncClock()
+      if (useFloatingLyrics.getState().enabled) void publish()
+    })
     syncClock()
     stop.push(() => {
       if (timer !== undefined) window.clearInterval(timer)
@@ -376,7 +393,10 @@ export function startFloatingLyrics() {
     pendingSubtitles = pendingSubtitles
       .then(() => {
         if (disposed) return
-        return Promise.allSettled([invoke('media_set_subtitle_preference', {language}), ...(isMobile ? [nativeLyrics({action: 'subtitle-preference', enabled, language})] : [])])
+        const tasks: Promise<unknown>[] = [invoke('media_set_subtitle_preference', {language})]
+        if (isMobile) tasks.push(nativeLyrics({action: 'subtitle-preference', enabled, language}))
+        else if (desktopAvailable && typeof audioCommand === 'function') tasks.push(audioCommand({action: 'subtitle-preference', enabled, language}))
+        return Promise.allSettled(tasks)
       })
       .catch(() => undefined)
   }

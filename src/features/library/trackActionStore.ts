@@ -17,6 +17,7 @@ export type TrackMenuActions = {
   favoritePending?: boolean
   replaceVideo?: () => void
   linkedVideo?: {onRemove?: () => void; multipart: boolean}
+  videoCard?: {multipart: boolean}
   editLyrics?: boolean
   recentHistory?: boolean
   downloadRecord?: DownloadRecord

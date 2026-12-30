@@ -9,7 +9,7 @@ use super::SyncState;
 use crate::infrastructure::database::{Database, account_session};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use tauri::State;
+use tauri::{Manager, State};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
@@ -68,24 +68,66 @@ fn build(db: &Database, expected_epoch: &str) -> Result<files::Bundle, String> {
 // payload, never the selected directory, while holding the same account lock.
 const STAGE_AT: usize = 8 * 1024 * 1024;
 
+fn parse_checked(manifest: &str, backup: &str, expected: &str) -> Result<library::Library, String> {
+    let (metadata, data) = files::parse(manifest, backup)?;
+    if metadata.backup_sha256 != expected {
+        return Err("备份文件已变更，请重新预览".into());
+    }
+    Ok(data)
+}
+
+enum PreparedImport {
+    Ready(Box<library::Library>),
+    Staged {
+        manifest: String,
+        backup: String,
+        expected: String,
+    },
+}
+
+impl PreparedImport {
+    fn into_library(self) -> Result<library::Library, String> {
+        match self {
+            Self::Ready(data) => Ok(*data),
+            Self::Staged {
+                manifest,
+                backup,
+                expected,
+            } => parse_checked(&manifest, &backup, &expected),
+        }
+    }
+}
+
+fn prepare_import_owned(
+    manifest: String,
+    backup: String,
+    expected: String,
+    threshold: usize,
+) -> Result<PreparedImport, String> {
+    let data = parse_checked(&manifest, &backup, &expected)?;
+    if backup.len() < threshold {
+        Ok(PreparedImport::Ready(Box::new(data)))
+    } else {
+        Ok(PreparedImport::Staged {
+            manifest,
+            backup,
+            expected,
+        })
+    }
+}
+
+#[cfg(test)]
 fn prepare_import<'a>(
     manifest: &'a str,
     backup: &'a str,
     expected: &'a str,
     threshold: usize,
 ) -> Result<impl FnOnce() -> Result<library::Library, String> + 'a, String> {
-    let parse = move || {
-        let (metadata, data) = files::parse(manifest, backup)?;
-        if metadata.backup_sha256 != expected {
-            return Err("备份文件已变更，请重新预览".into());
-        }
-        Ok(data)
-    };
-    let data = parse()?;
+    let data = parse_checked(manifest, backup, expected)?;
     let retained = (backup.len() < threshold).then_some(data);
     Ok(move || match retained {
         Some(data) => Ok(data),
-        None => parse(),
+        None => parse_checked(manifest, backup, expected),
     })
 }
 
@@ -144,23 +186,33 @@ pub(super) fn restore_payload_for_test(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn local_data_build_bundle(
-    database: State<'_, Database>,
+pub async fn local_data_build_bundle(
+    app: tauri::AppHandle,
     expected_epoch: String,
 ) -> Result<files::Bundle, String> {
-    build(&database, &expected_epoch)
+    tokio::task::spawn_blocking(move || {
+        let database = app.state::<Database>();
+        build(&database, &expected_epoch)
+    })
+    .await
+    .map_err(|_| "本机资料导出任务中断".to_owned())?
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn local_data_export_to_directory(
-    database: State<'_, Database>,
+pub async fn local_data_export_to_directory(
+    app: tauri::AppHandle,
     directory: String,
     expected_epoch: String,
 ) -> Result<String, String> {
-    let bundle = build(&database, &expected_epoch)?;
-    files::write_bundle(Path::new(&directory), &bundle)
-        .map(|path| path.to_string_lossy().into_owned())
+    tokio::task::spawn_blocking(move || {
+        let database = app.state::<Database>();
+        let bundle = build(&database, &expected_epoch)?;
+        files::write_bundle(Path::new(&directory), &bundle)
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|_| "本机资料导出任务中断".to_owned())?
 }
 
 #[tauri::command]
@@ -182,16 +234,19 @@ pub fn local_data_preview_import_payload(
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn local_data_import_directory(
-    database: State<'_, Database>,
+    app: tauri::AppHandle,
     state: State<'_, SyncState>,
     directory: String,
     mode: ImportMode,
     expected_epoch: String,
     expected_sha256: String,
 ) -> Result<ImportResult, String> {
-    let (manifest, backup) = files::read_directory(Path::new(&directory))?;
+    let (manifest, backup) =
+        tokio::task::spawn_blocking(move || files::read_directory(Path::new(&directory)))
+            .await
+            .map_err(|_| "读取备份目录任务中断".to_owned())??;
     local_data_import_payload(
-        database,
+        app,
         state,
         manifest,
         backup,
@@ -205,7 +260,7 @@ pub async fn local_data_import_directory(
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn local_data_import_payload(
-    database: State<'_, Database>,
+    app: tauri::AppHandle,
     state: State<'_, SyncState>,
     manifest_json: String,
     backup_json: String,
@@ -213,8 +268,17 @@ pub async fn local_data_import_payload(
     expected_epoch: String,
     expected_sha256: String,
 ) -> Result<ImportResult, String> {
-    let read = prepare_import(&manifest_json, &backup_json, &expected_sha256, STAGE_AT)?;
+    let prepared = tokio::task::spawn_blocking(move || {
+        prepare_import_owned(manifest_json, backup_json, expected_sha256, STAGE_AT)
+    })
+    .await
+    .map_err(|_| "备份校验任务中断".to_owned())??;
     let _gate = state.gate.lock().await;
     let _statistics = state.statistics_gate.lock().await;
-    restore_with(&database, read, mode, &expected_epoch)
+    tokio::task::spawn_blocking(move || {
+        let database = app.state::<Database>();
+        restore_with(&database, || prepared.into_library(), mode, &expected_epoch)
+    })
+    .await
+    .map_err(|_| "本机资料导入任务中断".to_owned())?
 }

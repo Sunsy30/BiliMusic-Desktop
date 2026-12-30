@@ -80,6 +80,7 @@ export interface VisualEffectExecutor {
   play(options?: VisualPlayOptions): void
   pause(): void
   resume(): void
+  repaint(): void
   dispatch(event: string): string | undefined
   sampleAt(progress: number, options?: VisualSeekOptions & {readonly state?: string}): VisualEffectSample
   setReducedMotion(value: boolean): void
@@ -186,6 +187,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
   let state = compiled.states?.initial
   let progress = 0
   let lastSample: VisualEffectSample | undefined
+  let lastSeekOptions: VisualSeekOptions | undefined
   let pendingProgress: {progress: number; options?: VisualSeekOptions} | undefined
   let released = false
   let playing = false
@@ -551,6 +553,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         stopSchedulerLoop()
       }
       progress = clamp01(progressValue)
+      lastSeekOptions = seekOptions
       return renderAt(progress, seekOptions)
     },
     pushProgress(progressValue, seekOptions) {
@@ -587,6 +590,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         clearWaapiBindings()
         durationMs = nextDuration
       }
+      lastSeekOptions = undefined
       startPlayback(from, {durationMs: nextDuration, to, loop, rate})
     },
     pause() {
@@ -608,6 +612,10 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       const config = pendingPlayConfig
       paused = false
       startPlayback(progress, config)
+    },
+    repaint() {
+      if (released) return
+      renderAt(progress, lastSeekOptions)
     },
     dispatch(event) {
       if (released || !compiled.states) return undefined
@@ -677,6 +685,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     release(releaseOptions) {
       if (released) return
       cancelPendingInput()
+      lastSeekOptions = undefined
       playing = false
       paused = false
       stopSchedulerLoop()

@@ -192,7 +192,10 @@ impl PluginRegistry {
     }
 
     pub(crate) fn testbed_expire_catalog(&self) -> Result<(), TestbedOverlayError> {
-        self.testbed_overlay_mut(TestbedOverlay::expire)
+        self.testbed_overlay_mut(TestbedOverlay::expire)?;
+        self.clear_verified_packages();
+        self.recheck_desktop_authority();
+        Ok(())
     }
 
     pub(crate) fn testbed_revoke_local_package(
@@ -200,7 +203,10 @@ impl PluginRegistry {
         id: &str,
         version: &Version,
     ) -> Result<(), TestbedOverlayError> {
-        self.testbed_overlay_mut(|overlay| overlay.revoke(id, version))
+        self.testbed_overlay_mut(|overlay| overlay.revoke(id, version))?;
+        self.clear_verified_packages();
+        self.recheck_desktop_authority();
+        Ok(())
     }
 
     pub(crate) async fn testbed_set_active(
@@ -213,6 +219,7 @@ impl PluginRegistry {
         }
         let _lock = self.operations.lock().await;
         if self.set_desktop_enabled(id, active)? {
+            self.recheck_desktop_authority();
             Ok(())
         } else {
             Err(PluginError::NotInstalled)
@@ -227,9 +234,9 @@ impl PluginRegistry {
         if !super::schema::valid_id(id) {
             return Err(PluginError::NotInstalled);
         }
-        self.uninstall_with_data(id, retain_private)
-            .await
-            .map(|_| ())
+        self.uninstall_with_data(id, retain_private).await?;
+        self.recheck_desktop_authority();
+        Ok(())
     }
 
     pub(crate) async fn testbed_state_json(&self) -> Value {

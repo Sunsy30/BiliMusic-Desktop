@@ -402,7 +402,30 @@ struct Prepared {
     source: Option<String>,
 }
 
+fn changed_plan_ids(
+    target: &str,
+    live: &DesktopState,
+    next: &DesktopState,
+    staged: &[StagedCandidate],
+) -> Vec<String> {
+    let mut changed = BTreeSet::new();
+    changed.insert(target.to_owned());
+    for row in staged {
+        changed.insert(row.id.clone());
+    }
+    for (id, previous) in &live.plugins {
+        let modified = next.plugins.get(id).is_none_or(|current| {
+            current.enabled != previous.enabled || current.active != previous.active
+        });
+        if modified {
+            changed.insert(id.clone());
+        }
+    }
+    changed.into_iter().collect()
+}
+
 impl PluginRegistry {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn apply_install_plan<F, Pending, Guard>(
         &self,
         consent: PlanConsent,
@@ -410,6 +433,22 @@ impl PluginRegistry {
         prepare: F,
         ensure_current: impl Fn() -> Result<Guard, PluginError>,
     ) -> Result<Snapshot, PluginError>
+    where
+        F: Fn(ExecutablePlugin, Option<Version>, PrivateStorage) -> Pending,
+        Pending: Future<Output = Result<PrivateStorage, PluginError>>,
+    {
+        self.apply_install_plan_with_changed(consent, account, prepare, ensure_current)
+            .await
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    pub async fn apply_install_plan_with_changed<F, Pending, Guard>(
+        &self,
+        consent: PlanConsent,
+        account: &str,
+        prepare: F,
+        ensure_current: impl Fn() -> Result<Guard, PluginError>,
+    ) -> Result<(Snapshot, Vec<String>), PluginError>
     where
         F: Fn(ExecutablePlugin, Option<Version>, PrivateStorage) -> Pending,
         Pending: Future<Output = Result<PrivateStorage, PluginError>>,
@@ -557,8 +596,12 @@ impl PluginRegistry {
             self.discard_staged(&live, &staged);
             return Err(PluginError::StaleContext);
         }
+        let changed_ids = changed_plan_ids(&consent.target, &live, &next, &staged);
         self.finish_candidates(&live, &next, &staged)?;
-        Ok(self.snapshot_from(self.cached_catalog(), false))
+        Ok((
+            self.snapshot_from(self.cached_catalog(), false),
+            changed_ids,
+        ))
     }
 
     pub(super) fn required_dependencies_ready(

@@ -34,3 +34,24 @@ func queueTarget(_ args: [String: Any]) -> [String: Any] {
     }
     return id.map { ["id": $0] } ?? [:]
 }
+
+/// Desktop playback resolves the start position before decoding media metadata.
+/// If a track's duration is unknown (<= 0), preserve any valid intro floor or
+/// fall back to 0 instead of failing with a misleading hardware error.
+func desktopStartPosition(_ position: Double, policy: AutomaticResumePolicy?) -> Double {
+    do {
+        return try playbackStartPosition(
+            position,
+            duration: policy?.durationSeconds ?? 0,
+            policy: policy
+        )
+    } catch ResumePositionError.missingDuration {
+        return (try? playbackStartPosition(
+            0,
+            duration: policy?.durationSeconds ?? 0,
+            policy: policy
+        )) ?? 0
+    } catch {
+        return 0
+    }
+}

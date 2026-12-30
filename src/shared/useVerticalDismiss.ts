@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, type PointerEvent, type RefObject, type MouseEvent} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useRef, type PointerEvent, type RefObject, type MouseEvent} from 'react'
 import {dragDismissDirection, swipeAxis} from './gestureRelease'
 
 type DismissOptions = {
@@ -6,6 +6,7 @@ type DismissOptions = {
   upLimit?: () => number
   tap?: () => void
   settle?: (offset: number, dismissed: boolean) => void
+  onDragChange?: (dragging: boolean) => void
 }
 
 // Follow the finger until the upper detent, then approach a bounded overshoot.
@@ -14,15 +15,20 @@ export function dismissOffset(distance: number, limit: number) {
   return excess <= 0 ? distance : -limit - (36 * excess) / (72 + excess)
 }
 
-export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(panel: RefObject<HTMLElement | null>, enabled: boolean, dismiss: () => void, {expand, upLimit, tap = dismiss, settle}: DismissOptions = {}) {
+export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(panel: RefObject<HTMLElement | null>, enabled: boolean, dismiss: () => void, {expand, upLimit, tap = dismiss, settle, onDragChange}: DismissOptions = {}) {
   const gesture = useRef<{id: number; x: number; y: number; time: number; offset: number; original: string; axis?: ReturnType<typeof swipeAxis>} | null>(null)
   const suppressClick = useRef(false)
+  const dragChange = useRef(onDragChange)
+  useLayoutEffect(() => {
+    dragChange.current = onDragChange
+  })
   const reset = useCallback(() => {
     const pointer = gesture.current
     if (!pointer) return
     gesture.current = null
     panel.current?.removeAttribute('data-panel-dragging')
     if (panel.current && pointer.axis === 'vertical') panel.current.style.setProperty('transform', pointer.original)
+    dragChange.current?.(false)
   }, [panel])
   const release = (dismissed: boolean) => {
     const offset = gesture.current?.offset
@@ -41,6 +47,7 @@ export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(pa
       gesture.current = {id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, offset: 0, original: panel.current?.style.transform ?? ''}
       if (event.target instanceof Element) event.target.setPointerCapture(event.pointerId)
       panel.current?.setAttribute('data-panel-dragging', '')
+      dragChange.current?.(true)
     },
     onPointerMove(event: PointerEvent<T>) {
       const pointer = gesture.current

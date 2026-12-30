@@ -11,3 +11,11 @@ let policy = AutomaticResumePolicy(enabled: true, thresholdSeconds: 20, collecti
                                    durationSeconds: 60, introSeconds: 3)
 let start = try playbackStartPosition(1, duration: 60, policy: policy)
 precondition(start == 3)
+let unknownDuration = AutomaticResumePolicy(enabled: true, thresholdSeconds: 600, collection: false,
+                                            durationSeconds: 0, introSeconds: nil)
+precondition(desktopStartPosition(85, policy: unknownDuration) == 0)
+let unknownWithIntro = AutomaticResumePolicy(enabled: true, thresholdSeconds: 600, collection: false,
+                                             durationSeconds: 0, introSeconds: 5)
+precondition(desktopStartPosition(85, policy: unknownWithIntro) == 5)
+precondition(desktopStartPosition(85, policy: nil) == 85)
+print("desktop output policy cases passed")

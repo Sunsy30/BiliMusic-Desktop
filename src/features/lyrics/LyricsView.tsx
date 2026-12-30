@@ -131,6 +131,7 @@ type Props = {
   readonly inert?: boolean
   readonly motionSurface?: RefObject<HTMLElement | null>
   readonly volumeAccessory?: ComponentType<import('../player/VisualVolumeControl').PlayerVolumeProps>
+  readonly onSwipeChange?: (dragging: boolean) => void
   readonly onSwipeRelease?: (offset: number, dismissed: boolean) => void
   readonly onMiniPlayer?: () => void
   readonly onOpenSleepTimer: () => void
@@ -182,6 +183,7 @@ export function LyricsView({
   inert = false,
   motionSurface,
   volumeAccessory: Accessory,
+  onSwipeChange,
   onSwipeRelease,
   onMiniPlayer,
   onOpenSleepTimer,
@@ -210,7 +212,7 @@ export function LyricsView({
   const hostInteractionLayer = useRef<HTMLElement>(null)
   usePanelReveal(panel, isMobile ? open : undefined)
   usePanelReveal(hostInteractionLayer, Boolean(layoutSurface) && open)
-  const closeDrag = useVerticalDismiss(motionSurface ?? panel, open && isMobile, onClose, {settle: onSwipeRelease})
+  const closeDrag = useVerticalDismiss(motionSurface ?? panel, open && isMobile, onClose, {settle: onSwipeRelease, onDragChange: onSwipeChange})
   useEffect(() => {
     if (open) panel.current?.querySelector<HTMLButtonElement>('.lyrics-close')?.focus({preventScroll: true})
   }, [open])
@@ -326,7 +328,7 @@ export function LyricsView({
   }, [controlsShown, controlsTouched, status, videoSettingsOpen, rateOpen, videoSeeking, chapters.directoryOpen])
   const videoFullscreen = open && mediaMode === 'video' && fullscreenRequested
   const swipeCover = isMobile && mediaMode === 'cover' && !videoFullscreen
-  const coverDrag = useVerticalDismiss<HTMLDivElement>(motionSurface ?? panel, swipeCover && open, onClose, {settle: onSwipeRelease})
+  const coverDrag = useVerticalDismiss<HTMLDivElement>(motionSurface ?? panel, swipeCover && open, onClose, {settle: onSwipeRelease, onDragChange: onSwipeChange})
   useLayoutEffect(() => {
     if (!isMobile || !videoFullscreen) return
     const root = document.documentElement
@@ -787,6 +789,7 @@ export function LyricsView({
   }, [stageActive, timeline.lines, timeline.biasMs, timeline.timed, timeline.holdUntilNext, timeline.source, timeline.activeChapterIndex, supplementMode, stageSelection.layout])
   const stageTextActive = Boolean(stageModel && stageSelection.primary)
   const stageState = lyricStageState(stageActive, stageSelection.reducedMotion)
+  const stageTextState = lyricStageState(stageTextActive, stageSelection.reducedMotion)
   useLayoutEffect(() => {
     const root = scrollRef.current
     if (!open || !stageActive || !stageModel || !root) {
@@ -1657,8 +1660,8 @@ export function LyricsView({
       onScroll={open && browsingLyrics ? updateBrowseLine : undefined}
       onPointerLeave={() => setHoveredLine(null)}
       className={`lyrics-scroll${timingPreview ? ' lyrics-timing-preview' : ''}`}
-      data-lyric-stage={stageState}
-      data-lyric-layout={stageActive ? stageSelection.layout : undefined}
+      data-lyric-stage={stageTextState}
+      data-lyric-layout={stageTextActive ? stageSelection.layout : undefined}
       data-browsing={browsingLyrics || undefined}
       data-following={(timeline.timed && activeIndex >= 0 && !browsingLyrics && !timingPreview) || undefined}
       style={lyricRange.windowed ? ({'--lyric-window-top': `${lyricRange.topSpacerPx}px`, '--lyric-window-bottom': `${lyricRange.bottomSpacerPx}px`} as CSSProperties) : undefined}

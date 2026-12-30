@@ -1,0 +1,15 @@
+{
+  "kind": "fixed",
+  "platforms": [
+    "mac",
+    "mac-intel",
+    "windows",
+    "windows-arm64",
+    "linux-x64-appimage",
+    "linux-x64-deb",
+    "linux-arm64-appimage",
+    "linux-arm64-deb"
+  ],
+  "summary": "修复独立插件歌词窗创建取消竞态泄漏、撤权视觉包或升级依赖包未清窗，以及 Windows Testbed 撤权未通知权威与关窗的问题。",
+  "detail": "为 plugin_window 创建流程补齐 RAII Drop Guard 与锁内活跃态复验，防止取消或并发停用泄漏窗口、绘制预算和 10 分钟配额；目录刷新与权威变更时同步重验窗口记录与纯声明视觉包舞台，安装计划按全部变更包（含升级依赖）回收窗口；Windows Testbed 控制面的 catalog.revoke、catalog.expire、deactivate 与 uninstall 统一广播 desktop_authority 并回收 worker 与插件窗口。关联 #452。"
+}

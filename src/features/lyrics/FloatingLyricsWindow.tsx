@@ -315,7 +315,7 @@ export function PluginLyricsWindow() {
   const [failedRevision, setFailedRevision] = useState<number | undefined>(undefined)
   const onStageFailure = useCallback((revision: number) => setFailedRevision(revision), [])
   const selection = builtStage && builtStage.selection.effects.length > 0 && !builtStage.selection.reducedMotion && failedRevision !== builtStage.selection.revision ? builtStage.selection : undefined
-  const stageContent =
+  const renderStage = (stageLanguage: string) =>
     selection && builtStage && frame ? (
       <PluginLyricsStage
         selection={selection}
@@ -326,7 +326,7 @@ export function PluginLyricsWindow() {
         lines={frame.lines || []}
         biasMs={frame.biasMs || 0}
         subtitles={Boolean(frame.subtitles)}
-        language={frame.language || 'original'}
+        language={stageLanguage}
         activeIndex={activeIndex}
         playing={playing}
         getPlaying={getPlaying}
@@ -338,6 +338,9 @@ export function PluginLyricsWindow() {
         onFailure={onStageFailure}
       />
     ) : null
+  const stageLanguage = frame ? effectiveFloatingLanguage(frame.lines || [], frame.language || 'original') : 'original'
+  const stageContent = renderStage(stageLanguage)
+  const originalStageContent = renderStage('original')
   return (
     <FloatingLyricsSurface
       pluginWindow
@@ -346,7 +349,7 @@ export function PluginLyricsWindow() {
       layoutParams={stage?.params}
       visualContext={stage ? {platform: stage.platform, device: stage.device} : undefined}
       visualStateToken={stage}
-      stage={selection ? {state: 'active', layout: selection.layout, overlay: !selection.primary, content: stageContent} : undefined}
+      stage={selection ? {state: 'active', layout: selection.layout, overlay: !selection.primary, content: stageContent, originalContent: originalStageContent} : undefined}
       frame={frame}
       timeMs={timeMs}
       fontSize={frame?.fontSize ?? 28}
@@ -472,6 +475,18 @@ function layoutSurfaceState(layout: FloatingLyricsLayout | undefined, viewportWi
   return {compactLayout, compactSlots, compactOriginalSlots, showDragTitle}
 }
 
+function resolveFloatingOriginalLyrics(input: {
+  readonly displayLanguage: string
+  readonly stage: {readonly overlay: boolean; readonly content: ReactNode; readonly originalContent?: ReactNode} | undefined
+  readonly defaultLyrics: ReactNode
+  readonly lineOptions: FloatingLineOptions
+  readonly compactOriginalSlots: FloatingLineSlots
+}): ReactNode {
+  if (input.displayLanguage === 'romanization') return input.defaultLyrics
+  if (input.stage && !input.stage.overlay) return input.stage.originalContent ?? input.defaultLyrics
+  return renderFloatingLines({...input.lineOptions, displayLanguage: 'original', renderSlots: input.compactOriginalSlots})
+}
+
 function floatingSurfaceContent({
   layout,
   layoutParams,
@@ -552,7 +567,7 @@ export function FloatingLyricsSurface({
   readonly frame: FloatingFrame | null
   readonly timeMs: number
   readonly clock?: () => number
-  readonly stage?: {readonly state: 'active' | 'reduced'; readonly layout: string; readonly overlay: boolean; readonly content: ReactNode}
+  readonly stage?: {readonly state: 'active' | 'reduced'; readonly layout: string; readonly overlay: boolean; readonly content: ReactNode; readonly originalContent?: ReactNode}
   readonly layout?: FloatingLyricsLayout
   readonly layoutParams?: Readonly<Record<string, unknown>>
   readonly visualContext?: FloatingWindowVisualContext
@@ -594,7 +609,7 @@ export function FloatingLyricsSurface({
   const lyricFrame = effectiveLayout && frame && !isFloatingBuiltinLayout(effectiveLayout) ? {...frame, title: '', artist: ''} : frame
   const lineOptions = {frame: lyricFrame, lines, alignment, displayLanguage, timeMs, clock, fontSize, dragStart, compact: compactLayout}
   const defaultLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactSlots})
-  const originalLyrics = displayLanguage === 'romanization' || (stage && !stage.overlay) ? defaultLyrics : renderFloatingLines({...lineOptions, displayLanguage: 'original', renderSlots: compactOriginalSlots})
+  const originalLyrics = resolveFloatingOriginalLyrics({displayLanguage, stage, defaultLyrics, lineOptions, compactOriginalSlots})
   const mainContent = floatingSurfaceContent({layout: effectiveLayout, layoutParams: effectiveLayoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
   return (
     <section

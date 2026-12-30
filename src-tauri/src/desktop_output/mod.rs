@@ -77,6 +77,8 @@ struct Service {
     url: String,
     upgrade: Option<String>,
     swap: Option<Exchange>,
+    subtitles: bool,
+    subtitle_language: String,
 }
 struct Exchange {
     session: String,
@@ -90,6 +92,10 @@ fn live(app: &AppHandle, scope: &str) -> bool {
     crate::interface::account::account_session(app.state()).is_ok_and(|s| s == scope)
 }
 impl Service {
+    fn set_subtitle_preference(&mut self, r: &Value) {
+        self.subtitles = r["enabled"].as_bool() == Some(true);
+        self.subtitle_language = r["language"].as_str().unwrap_or_default().trim().to_owned();
+    }
     fn consume_early_setting(&mut self, r: &Value) -> bool {
         // Gain is bound to the track selected when the async lookup began.
         // expectedSession alone may describe a newer playback by delivery.
@@ -554,6 +560,10 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
     let action = request["action"].as_str().ok_or("无效播放操作")?;
     if !s.account.is_empty() && !live(&app, &s.account) {
         s.stop(&app).await?;
+    }
+    if action == "subtitle-preference" {
+        s.set_subtitle_preference(&request);
+        return Ok(Value::Null);
     }
     if s.consume_early_setting(&request) {
         return Ok(Value::Null);

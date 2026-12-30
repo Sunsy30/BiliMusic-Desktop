@@ -4079,8 +4079,15 @@ function validPresentationTokens(value: string) {
   }
   return depth === 0
 }
+function isPresentationId(v: unknown): boolean {
+  if (typeof v !== 'string') return false
+  if (/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(v)) return true
+  if (v.length > 128) return false
+  const segments = v.split('.')
+  return segments.length >= 1 && segments.length <= 3 && segments.every(visualRegionSegment)
+}
 function presentationId(v: unknown) {
-  if (typeof v !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(v)) visualInvalid('presentation.id')
+  if (!isPresentationId(v)) visualInvalid('presentation.id')
 }
 
 function validatePresentationRule(raw: unknown) {

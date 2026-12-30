@@ -243,14 +243,11 @@ pub fn capture(c: &Connection, root: &Path, uid: &str) -> Result<Library, String
         }
         tables.insert(table.name.to_owned(), entries);
     }
-    let root_local_key = format!("local-sort:{}", list_preferences::COLLECTION_ROOT_ENTITY);
     let mut query = c
-        .prepare(
-            "SELECT substr(key,12),value FROM sync_info WHERE key LIKE 'local-sort:%' AND key<>?1",
-        )
+        .prepare("SELECT substr(key,12),value FROM sync_info WHERE key LIKE 'local-sort:%'")
         .map_err(db_error)?;
     let local_sort = query
-        .query_map([root_local_key], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(db_error)?
         .collect::<Result<_, _>>()
         .map_err(db_error)?;
@@ -417,7 +414,8 @@ impl Library {
                 .iter()
                 .any(|row| !playlists.contains(text(&row[0])) || !tracks.contains(text(&row[1])))
             || self.local_sort.iter().any(|(key, rule)| {
-                !key.starts_with("collection:") || !list_preferences::valid_rule(rule)
+                !list_preferences::valid_local_entity(key)
+                    || !list_preferences::valid_local_rule(rule)
             })
         {
             return Err(invalid());
@@ -590,8 +588,20 @@ fn restore_listening(
 ) -> Result<(), String> {
     statistics::init(c, root, uid)?;
     if mode == ImportMode::Overwrite {
+        let has_ranges: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='listening_ranges')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if has_ranges {
+            c.execute("DELETE FROM listening_ranges", [])
+                .map_err(db_error)?;
+        }
         c.execute_batch(
-            "DELETE FROM listening_buckets; DELETE FROM listening_source_totals;
+            "DELETE FROM listening_sessions;
+            DELETE FROM listening_buckets; DELETE FROM listening_source_totals;
             DELETE FROM listening_daily; DELETE FROM listening_totals; DELETE FROM listening_days;",
         )
         .map_err(db_error)?;

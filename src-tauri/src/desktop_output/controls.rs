@@ -51,6 +51,15 @@ pub(crate) fn command(app: &AppHandle, action: &str, value: f64) -> bool {
     true
 }
 impl Service {
+    fn lyric_lookup(&self) -> Value {
+        json!({
+            "id": self.track["id"],
+            "accountSession": self.account,
+            "offlineOnly": self.queue.header["offlineOnly"],
+            "subtitles": self.subtitles,
+            "subtitleLanguage": self.subtitle_language,
+        })
+    }
     pub(super) fn publish(&mut self, app: &AppHandle, v: &Value) {
         if !self.confirmed {
             return;
@@ -73,7 +82,7 @@ impl Service {
         self.lyric_started = true;
         crate::floating_lyrics::driver_frame(app, v, None);
         if fresh {
-            let lookup = json!({"id":self.track["id"],"accountSession":self.account,"offlineOnly":self.queue.header["offlineOnly"]});
+            let lookup = self.lyric_lookup();
             let session = self.session.clone();
             let app = app.clone();
             self.lyric_task = Some(tauri::async_runtime::spawn(async move {
@@ -123,4 +132,14 @@ fn commands_bind_to_the_current_playback() {
             .unwrap()["action"],
         "seek"
     );
+    service.track = json!({"id":"bilibili:BV1test12345:1"});
+    service.account = "acc".into();
+    service.queue.header = json!({"offlineOnly": true});
+    service.set_subtitle_preference(&json!({"enabled": true, "language": "ai-zh"}));
+    let lookup = service.lyric_lookup();
+    assert_eq!(lookup["id"], "bilibili:BV1test12345:1");
+    assert_eq!(lookup["accountSession"], "acc");
+    assert_eq!(lookup["offlineOnly"], true);
+    assert_eq!(lookup["subtitles"], true);
+    assert_eq!(lookup["subtitleLanguage"], "ai-zh");
 }

@@ -1,5 +1,6 @@
 export const AUDIO_BAND_COUNT = 16
 export const AUDIO_ANALYSIS_WARMUP_MS = 1500
+export const AUDIO_ANALYSIS_RETRY_MS = 4000
 
 export type AudioFeatureSource = 'analysis' | 'time'
 
@@ -31,12 +32,13 @@ export type AudioFeatureSample = {
 }
 
 export type AudioFeatureTap = {
-  sample(nowMs: number): AudioFeatureSample | null
+  sample(nowMs: number): AudioFeatureSample | null | undefined
   close(): void
 }
 
 export type AudioFeatureProvider = {
   readonly id: string
+  readonly taintCheck?: boolean
   open(element: HTMLMediaElement | null, bandCount: number): AudioFeatureTap | null
 }
 
@@ -335,6 +337,8 @@ export class AudioFeatureHub {
   private generation = 0
   private tapStartedAt = 0
   private tapSawSignal = false
+  private tapRetryAfter = Number.NEGATIVE_INFINITY
+  private silentRetries = 0
   private lastError: string | undefined
   private countTapsOpened = 0
   private countTapsClosed = 0
@@ -343,7 +347,6 @@ export class AudioFeatureHub {
   private countTimeFrames = 0
   private lastSource: AudioFeatureSource = 'time'
   private cachedKey = ''
-  private cachedAt = Number.NaN
   private cachedSnapshot: AudioFeatureSnapshot | undefined
 
   constructor(options: {readonly bandCount?: number; readonly now?: () => number; readonly provider?: AudioFeatureProvider} = {}) {
@@ -373,6 +376,7 @@ export class AudioFeatureHub {
     this.element = element
     this.sourceKey = elementSourceKey(element)
     this.tapDisabledFor = undefined
+    this.resetSilenceRetry()
   }
 
   setProvider(provider: AudioFeatureProvider | null): void {
@@ -382,6 +386,7 @@ export class AudioFeatureHub {
     if (provider) this.provider = provider
     else this.provider = defaultProvider
     this.tapDisabledFor = undefined
+    this.resetSilenceRetry()
   }
 
   createConsumer(): AudioFeatureConsumer {
@@ -415,8 +420,12 @@ export class AudioFeatureHub {
 
   private clearFrameCache(): void {
     this.cachedKey = ''
-    this.cachedAt = Number.NaN
     this.cachedSnapshot = undefined
+  }
+
+  private resetSilenceRetry(): void {
+    this.tapRetryAfter = Number.NEGATIVE_INFINITY
+    this.silentRetries = 0
   }
 
   private syncElementSource(): void {
@@ -427,6 +436,7 @@ export class AudioFeatureHub {
     this.closeTap()
     this.clearFrameCache()
     this.tapDisabledFor = undefined
+    this.resetSilenceRetry()
   }
 
   private frameKey(request: NormalizedRequest, state: ConsumerState, nowMs: number, externalKey?: string | number): string {
@@ -436,10 +446,9 @@ export class AudioFeatureHub {
     const playing = request.playing ? 1 : 0
     const position = Math.round(request.positionMs * 1000)
     const rate = Math.round(request.rate * 1000)
-    let frame: string | number = nowMs
     const hasStringKey = typeof externalKey === 'string' && externalKey.length > 0
     const hasNumberKey = typeof externalKey === 'number' && Number.isFinite(externalKey)
-    if (hasStringKey || hasNumberKey) frame = externalKey
+    const frame = hasStringKey || hasNumberKey ? `k:${externalKey}` : `t:${nowMs}`
     return `${this.generation}:${frame}:${visible}:${active}:${analysis}:${playing}:${position}:${rate}`
   }
 
@@ -475,11 +484,10 @@ export class AudioFeatureHub {
       return timeAudioFeatures(request.positionMs, request.playing, request.rate, this.bandCount)
     }
     const key = this.frameKey(request, state, nowMsSafe, externalKey)
-    if (this.cachedSnapshot && this.cachedKey === key && this.cachedAt === nowMsSafe) return this.cachedSnapshot
+    if (this.cachedSnapshot && this.cachedKey === key) return this.cachedSnapshot
     this.countFrames++
     const snapshot = this.snapshotForRequest(request, state, nowMsSafe)
     this.cachedKey = key
-    this.cachedAt = nowMsSafe
     this.cachedSnapshot = snapshot
     return snapshot
   }
@@ -487,6 +495,7 @@ export class AudioFeatureHub {
   private ensureTap(nowMs: number): void {
     if (this.tap) return
     if (this.tapDisabledFor === this.element) return
+    if (nowMs < this.tapRetryAfter) return
     try {
       const tap = this.provider.open(this.element, this.bandCount)
       if (!tap) {
@@ -509,6 +518,13 @@ export class AudioFeatureHub {
     this.tapDisabledFor = this.element
   }
 
+  private suspendTapForSilence(nowMs: number): void {
+    this.closeTap()
+    const backoff = AUDIO_ANALYSIS_RETRY_MS * Math.pow(2, Math.min(this.silentRetries, 3))
+    this.silentRetries++
+    this.tapRetryAfter = nowMs + backoff
+  }
+
   private readTapSample(request: NormalizedRequest, nowMs: number): AudioFeatureSnapshot | null {
     const tap = this.tap
     if (!tap) return null
@@ -516,21 +532,27 @@ export class AudioFeatureHub {
       this.closeTap()
       return null
     }
-    let raw: AudioFeatureSample | null
+    let raw: AudioFeatureSample | null | undefined
     try {
       raw = tap.sample(nowMs)
     } catch (error) {
       this.lastError = errorMessage(error)
       raw = null
     }
+    // Async providers (such as desktop core-audio metering) may warm up before their
+    // first IPC sample arrives; keep the tap alive and use time fallback for this frame.
+    if (raw === undefined) return null
     if (!raw) {
       this.disableTap()
       return null
     }
-    if (raw.energy > 0.002 || raw.peak > 0.002) this.tapSawSignal = true
-    else if (!this.tapSawSignal && nowMs - this.tapStartedAt > AUDIO_ANALYSIS_WARMUP_MS) {
-      // Cross-origin or tainted capture can yield a silent stream. Keep playback and use time fallback.
-      this.disableTap()
+    if (raw.energy > 0.002 || raw.peak > 0.002) {
+      this.tapSawSignal = true
+      this.resetSilenceRetry()
+    } else if (this.provider.taintCheck !== false && !this.tapSawSignal && nowMs - this.tapStartedAt > AUDIO_ANALYSIS_WARMUP_MS) {
+      // Cross-origin or tainted capture (or a quiet intro) can yield silence.
+      // Fall back to time features and retry later instead of permanently blacklisting the track.
+      this.suspendTapForSilence(nowMs)
       return null
     }
     this.lastSource = 'analysis'
@@ -574,6 +596,7 @@ export class AudioFeatureHub {
     this.generation++
     this.consumers.clear()
     this.tapDisabledFor = undefined
+    this.resetSilenceRetry()
     this.lastError = undefined
     this.sourceKey = elementSourceKey(this.element)
   }

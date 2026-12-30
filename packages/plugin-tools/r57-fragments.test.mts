@@ -9,7 +9,7 @@ import {expandLayoutFragments, expandLayoutJsonBytes, LayoutFragmentError} from 
 import {startVisualPreview} from './dist/preview.mjs'
 import {buildProject} from './dist/project.mjs'
 import {contract} from './dist/sdk-source.js'
-import {compileVisualSources} from './dist/vite.mjs'
+import {compileVisualSources, visualAuthoring} from './dist/vite.mjs'
 
 const sdkRoot = fileURLToPath(new URL('../plugin-sdk', import.meta.url))
 
@@ -777,4 +777,183 @@ test('derived layout adjustments[].node shares budget, checks conflicts, and rep
   const payload = (await res.json()) as {error?: {message?: string; field?: string}}
   ok(payload.error)
   match(payload.error!.field ?? '', /^adjustments\[0\]\.node/u)
+})
+
+test('fragment expansion enforces lowercase ids and 64-char max concatenated length', () => {
+  // Uppercase fragment instance id is rejected
+  throws(
+    () => expandLayoutFragments(wrapLayout({card: {root: {type: 'column', id: 'box', children: [{type: 'space', id: 'pad'}]}}}, {type: 'fragment', use: 'card', id: 'HeroCard'})),
+    err => err instanceof LayoutFragmentError && err.field === 'root.id' && /lowercase/u.test(err.message)
+  )
+
+  // Uppercase node id inside fragment is rejected
+  throws(
+    () => expandLayoutFragments(wrapLayout({card: {root: {type: 'column', id: 'BoxFrame', children: []}}}, {type: 'fragment', use: 'card', id: 'hero'})),
+    err => err instanceof LayoutFragmentError && err.field.endsWith('.id') && /lowercase/u.test(err.message)
+  )
+
+  // Uppercase override target id is rejected
+  throws(
+    () => expandLayoutFragments(wrapLayout({card: {root: {type: 'column', id: 'box', children: []}}}, {type: 'fragment', use: 'card', id: 'hero', overrides: {Box: {grow: 2}}})),
+    err => err instanceof LayoutFragmentError && /Invalid override target id/u.test(err.message)
+  )
+
+  // Concatenated id of exactly 64 chars passes
+  const exactPrefix = 'a'.repeat(30)
+  const exactLocal = 'b'.repeat(32) // 30 + 2 + 32 = 64
+  const exactExpanded = expandLayoutFragments(wrapLayout({card: {root: {type: 'space', id: exactLocal}}}, {type: 'fragment', use: 'card', id: exactPrefix})) as {root: LayoutNode}
+  equal(exactExpanded.root.id, `${exactPrefix}__${exactLocal}`)
+  equal(exactExpanded.root.id!.length, 64)
+
+  // Concatenated node id of 65 chars is rejected
+  const overLocal = 'b'.repeat(33) // 30 + 2 + 33 = 65
+  throws(
+    () => expandLayoutFragments(wrapLayout({card: {root: {type: 'space', id: overLocal}}}, {type: 'fragment', use: 'card', id: exactPrefix})),
+    err => err instanceof LayoutFragmentError && /maximum length \(64\)/u.test(err.message)
+  )
+
+  // Nested concatenated fragment instance id > 64 chars is rejected
+  throws(
+    () =>
+      expandLayoutFragments(
+        wrapLayout(
+          {
+            inner: {root: {type: 'space'}},
+            outer: {root: {type: 'fragment', use: 'inner', id: 'b'.repeat(33)}}
+          },
+          {type: 'fragment', use: 'outer', id: 'a'.repeat(30)}
+        )
+      ),
+    err => err instanceof LayoutFragmentError && /maximum length \(64\)/u.test(err.message)
+  )
+})
+
+test('fragment overrides support structured object/array padding and safeArea while keeping unsafe overrides blocked', () => {
+  const doc = wrapLayout(
+    {
+      card: {
+        params: {pad: 12},
+        root: {
+          type: 'column',
+          id: 'frame',
+          padding: 4,
+          safeArea: false,
+          children: [{type: 'space', id: 'inner', padding: 0}]
+        }
+      },
+      shell: {
+        params: {topPad: 16},
+        root: {
+          type: 'fragment',
+          use: 'card',
+          id: 'body',
+          overrides: {
+            frame: {
+              padding: {top: {$param: 'topPad'}, right: 12, bottom: 8, left: 12},
+              safeArea: {top: true, bottom: false}
+            },
+            inner: {
+              padding: [8, 16],
+              safeArea: ['top', 'bottom']
+            }
+          }
+        }
+      }
+    },
+    {type: 'fragment', use: 'shell', id: 'main', params: {topPad: 20}}
+  )
+
+  const expanded = expandLayoutFragments(doc, 'layouts/structured-override.json') as {
+    root: {id: string; padding: unknown; safeArea: unknown; children: {id: string; padding: unknown; safeArea: unknown}[]}
+  }
+  equal(expanded.root.id, 'main__body__frame')
+  deepStrictEqual(expanded.root.padding, {top: 20, right: 12, bottom: 8, left: 12})
+  deepStrictEqual(expanded.root.safeArea, {top: true, bottom: false})
+  deepStrictEqual(expanded.root.children[0].padding, [8, 16])
+  deepStrictEqual(expanded.root.children[0].safeArea, ['top', 'bottom'])
+
+  // Scalar-only override fields still reject objects/arrays
+  throws(
+    () => expandLayoutFragments(wrapLayout({card: {root: {type: 'space', id: 'frame'}}}, {type: 'fragment', use: 'card', id: 'c1', overrides: {frame: {grow: {value: 2}}}})),
+    err => err instanceof LayoutFragmentError && /finite scalar or \$param/u.test(err.message)
+  )
+
+  // Structured padding/safeArea still reject null and dangerous keys
+  throws(
+    () => expandLayoutFragments(wrapLayout({card: {root: {type: 'space', id: 'frame'}}}, {type: 'fragment', use: 'card', id: 'c1', overrides: {frame: {padding: null}}})),
+    err => err instanceof LayoutFragmentError && err.field.endsWith('.padding')
+  )
+  const poisonedOverride = JSON.parse('{"top": 8, "__proto__": {"polluted": true}}') as Record<string, unknown>
+  throws(
+    () => expandLayoutFragments(wrapLayout({card: {root: {type: 'space', id: 'frame'}}}, {type: 'fragment', use: 'card', id: 'c1', overrides: {frame: {padding: poisonedOverride}}})),
+    err => err instanceof LayoutFragmentError && /dangerous key/u.test(err.message)
+  )
+})
+
+test('Vite visualAuthoring tracks imported fragment modules across watcher events and HMR', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'r57-vite-hmr-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  await linkSdk(root)
+
+  const fragmentFile = join(root, 'src/fragments/deck.ts')
+  const sharedFile = join(root, 'shared/spacing.ts')
+  const layoutFile = join(root, 'src/layouts/player_frag.ts')
+  const outputFile = join(root, 'layouts/player_frag.json')
+
+  await writeProject(root, baseManifest('r57.vite-hmr'), {
+    'shared/spacing.ts': 'export const DECK_GAP = 8\n',
+    'src/fragments/deck.ts': `import {DECK_GAP} from '../../shared/spacing'\nexport const deckFragment = {\n  params: {gap: DECK_GAP},\n  root: {type: 'column', id: 'frame', gap: {$param: 'gap'}, children: [{type: 'space', id: 'pad'}]}\n}\n`,
+    'src/layouts/player_frag.ts': `import {deckFragment} from '../fragments/deck'\nexport default {\n  schema: 1,\n  surface: 'player',\n  platforms: ['macos'],\n  capabilities: ['visual.layout'],\n  fragments: {deck: deckFragment},\n  root: {type: 'row', id: 'shell', children: [{type: 'fragment', use: 'deck', id: 'main'}]}\n}\n`
+  })
+
+  const plugin = visualAuthoring({root, sourceDir: 'src'})
+  const watchedPaths: string[] = []
+  const listeners = new Map<string, ((file: string) => void)[]>()
+  const server = {
+    config: {root},
+    watcher: {
+      add(path: string) {
+        watchedPaths.push(path)
+      },
+      on(event: 'add' | 'change' | 'unlink', listener: (file: string) => void) {
+        const list = listeners.get(event) ?? []
+        list.push(listener)
+        listeners.set(event, list)
+      }
+    }
+  }
+
+  // Initial build registers both src/fragments/deck.ts and ../shared/spacing.ts
+  const watchFiles: string[] = []
+  await plugin.buildStart.call({addWatchFile: id => watchFiles.push(id)})
+  ok(watchFiles.includes(fragmentFile), 'buildStart must track imported fragment module')
+  ok(watchFiles.includes(sharedFile), 'buildStart must track transitive imported module')
+
+  const initial = JSON.parse(await readFile(outputFile, 'utf8')) as {root: {children: {gap?: number}[]}}
+  equal(initial.root.children[0].gap, 8)
+
+  plugin.configureServer(server)
+  ok(watchedPaths.includes(fragmentFile), 'configureServer must watch imported fragment module')
+  ok(watchedPaths.includes(sharedFile), 'configureServer must watch external imported module')
+
+  // Editing imported fragment module triggers handleHotUpdate rebuild
+  await writeFile(fragmentFile, `import {DECK_GAP} from '../../shared/spacing'\nexport const deckFragment = {\n  params: {gap: DECK_GAP + 10},\n  root: {type: 'column', id: 'frame', gap: {$param: 'gap'}, children: [{type: 'space', id: 'pad'}]}\n}\n`)
+  await plugin.handleHotUpdate({file: fragmentFile})
+  const afterHmr = JSON.parse(await readFile(outputFile, 'utf8')) as {root: {children: {gap?: number}[]}}
+  equal(afterHmr.root.children[0].gap, 18)
+
+  // Editing transitive module outside src/ triggers watcher change rebuild
+  await writeFile(sharedFile, 'export const DECK_GAP = 14\n')
+  for (const listener of listeners.get('change') ?? []) listener(sharedFile)
+  // Wait for queued rebuild via handleHotUpdate on an unrelated file or polling output
+  const deadline = Date.now() + 3000
+  let updatedGap = 18
+  while (Date.now() < deadline) {
+    const current = JSON.parse(await readFile(outputFile, 'utf8')) as {root: {children: {gap?: number}[]}}
+    updatedGap = current.root.children[0].gap ?? -1
+    if (updatedGap === 24) break
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  equal(updatedGap, 24)
+  ok(layoutFile.endsWith('player_frag.ts'))
 })

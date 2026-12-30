@@ -4,7 +4,7 @@ import type {CompiledEffect, CompiledPath, CompiledTrack} from '../visual/compil
 import {composeVisualCssGroup, reducedMotionKeepsProperty, visualPropertyGroup, type VisualElementLike, type VisualSchedulerScope, type VisualTargetAdapter, type VisualTargetBinding} from '../visual/motion'
 import {compiledPathCss, getSharedVisualScheduler, sampleCompiledPath, sampleCompiledTrack, type VisualFrameScheduler} from '../visual/sampler'
 import type {VisualRenderMode} from '../visual/executor'
-import {createVisualPresenter, getVisualSelection, subscribeVisualSelection, type VisualPresenter, type VisualRoleMount, type VisualSelectionSnapshot} from '../visual'
+import {createVisualPresenter, getVisualSelection, subscribeVisualSelection, type VisualComposition, type VisualPresenter, type VisualRoleMount, type VisualSelectionSnapshot} from '../visual'
 import type {VisualEffectiveEntry, VisualExtension} from '../visual/rules'
 import {audioInputValues, getSharedAudioFeatures, type AudioFeatureConsumer, type AudioFeatureHub, type AudioFeatureSnapshot} from '../visual/audio'
 import {createDrawingTargetAdapter, drawingTargets as drawingLayerTargets, DrawingStageSession, type DrawingBudgetLedger, type DrawingRendererFactory, type DrawingStageStats} from '../visual/drawing'
@@ -326,6 +326,7 @@ export type LyricStageControllerOptions = {
   readonly root: HTMLElement
   readonly selection: LyricStageResolution
   readonly model: LyricStageModel
+  readonly composition?: VisualComposition
   readonly extensionResolver?: (pluginId: string, digest?: string) => VisualExtension | undefined
   readonly reducedMotion?: boolean
   readonly scheduler?: VisualFrameScheduler
@@ -429,6 +430,7 @@ export class LyricStageController {
     this.visibilityDocument?.addEventListener?.('visibilitychange', this.onVisibilityChange)
     this.presenter = createVisualPresenter({
       snapshot: options.selection.snapshot,
+      ...(options.composition ? {composition: options.composition} : {}),
       ...(options.extensionResolver ? {extensionResolver: options.extensionResolver} : {}),
       ...(options.scope ? {scope: options.scope} : {}),
       ...(options.scheduler ? {scheduler: options.scheduler} : {}),

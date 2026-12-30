@@ -560,6 +560,7 @@ pub fn download_hits(
     video_ids: &[String],
     search: &str,
 ) -> rusqlite::Result<DirectoryMembership> {
+    let search = search.to_lowercase();
     let ids = serde_json::to_string(track_ids)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     let videos = serde_json::to_string(video_ids)
@@ -591,7 +592,7 @@ pub fn download_hits(
             for i in [2, 4, 5, 6, 7, 8] {
                 if row
                     .get::<_, Option<String>>(i)?
-                    .is_some_and(|v| v.to_lowercase().contains(search))
+                    .is_some_and(|v| v.to_lowercase().contains(search.as_str()))
                 {
                     matches.insert(list.clone());
                     break;
@@ -604,15 +605,44 @@ pub fn download_hits(
             hits.push((list, id, false))
         }
     }
+    let mut index = 0;
+    while index < hits.len() {
+        let start = index;
+        let list = hits[start].0.clone();
+        while index < hits.len() && hits[index].0 == list {
+            index += 1;
+        }
+        if list.starts_with("import:")
+            && let Some(order) = playlist_order::positions(c, &list)?
+        {
+            let ordered = PlaylistRepository::custom_tracks(c, &list, Some(&order))?;
+            let reordered: Vec<DirectoryHit> = ordered
+                .into_iter()
+                .filter_map(|track| {
+                    let placeholder = track.cid <= 0;
+                    if placeholder && parts.contains(&track.bvid) {
+                        Some((list.clone(), track.bvid, true))
+                    } else if !placeholder && exact.contains(&track.id) {
+                        Some((list.clone(), track.id, false))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if reordered.len() == index - start {
+                hits[start..index].clone_from_slice(&reordered);
+            }
+        }
+    }
     let mut stmt=c.prepare("SELECT folder_id,json_extract(j.value,'$.bvid'),json_extract(j.value,'$.title') FROM linked_bili_folders,json_each(videos_json) j WHERE ?1 OR json_extract(j.value,'$.bvid') IN (SELECT value FROM json_each(?2)) ORDER BY folder_id,j.key")?;
     let mut rows = stmt.query(params![!search.is_empty(), videos])?;
     while let Some(r) = rows.next()? {
         let list = format!("bili-folder:{}", r.get::<_, i64>(0)?);
         let bv = r.get::<_, Option<String>>(1)?.unwrap_or_default();
         if !search.is_empty()
-            && (bv.to_lowercase().contains(search)
+            && (bv.to_lowercase().contains(search.as_str())
                 || r.get::<_, Option<String>>(2)?
-                    .is_some_and(|s| s.to_lowercase().contains(search)))
+                    .is_some_and(|s| s.to_lowercase().contains(search.as_str())))
         {
             matches.insert(list.clone());
         }
@@ -627,6 +657,13 @@ pub fn download_page(c: &Connection, id: &str, offset: u32) -> rusqlite::Result<
     if id == FAVORITES_PLAYLIST_ID {
         return c.prepare(&format!("{FAVORITE_ORDER_CTE} {} {FAVORITE_ORDER_JOIN} WHERE f.track_id IS NOT NULL {FAVORITE_ORDER} LIMIT 256 OFFSET ?2",LibraryRepository::select_sql()))?
             .query_map(params![favorite_order::positions(c)?,offset],LibraryRepository::map_row)?.collect();
+    }
+    if id.starts_with("import:") {
+        return Ok(PlaylistRepository::tracks(c, id)?
+            .into_iter()
+            .skip(offset as usize)
+            .take(256)
+            .collect());
     }
     c.prepare(&format!("{} JOIN playlist_items pi ON pi.track_id=t.id WHERE pi.playlist_id=?1 ORDER BY pi.position,pi.track_id LIMIT 256 OFFSET ?2",LibraryRepository::select_sql()))?
     .query_map(params![id,offset],LibraryRepository::map_row)?.collect()
@@ -1001,5 +1038,86 @@ mod tests {
         assert_eq!(names, vec!["p0"]);
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[1], ("bili-folder:5".into(), bv[0].clone(), true));
+    }
+
+    #[test]
+    fn download_hits_and_page_lowercase_search_and_respect_import_playlist_order() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        let root =
+            std::env::temp_dir().join(format!("bilimusic-playlists-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let playlist_id = "import:spotify:order-test";
+        PlaylistRepository::create(&c, playlist_id, "Imported").unwrap();
+        let make = |n: i64, title: &str| TrackInput {
+            id: format!("bilibili:BV1order{n}:{n}"),
+            bvid: format!("BV1order{n}"),
+            aid: None,
+            cid: n,
+            page: 1,
+            source_title: title.into(),
+            source_title_context: None,
+            title: title.into(),
+            artist: Some("Artist".into()),
+            album: None,
+            cover_url: None,
+            duration_seconds: 120,
+            uploader_id: None,
+            uploader_name: None,
+        };
+        let t1 = make(1, "Alpha Song");
+        let t2 = make(2, "Beta Song");
+        let t3 = make(3, "Gamma Song");
+        for t in [&t1, &t2, &t3] {
+            LibraryRepository::upsert(&mut c, t).unwrap();
+        }
+        PlaylistRepository::add_tracks(
+            &c,
+            playlist_id,
+            &[t1.id.clone(), t2.id.clone(), t3.id.clone()],
+            false,
+        )
+        .unwrap();
+        // Save a custom playlist_order reversing the tracks without changing playlist_items.position.
+        let desired = vec![t3.id.clone(), t1.id.clone(), t2.id.clone()];
+        playlist_order::save(&c, &root, playlist_id, &desired).unwrap();
+
+        let (hits, names) = download_hits(
+            &c,
+            &[t1.id.clone(), t2.id.clone(), t3.id.clone()],
+            &[],
+            "BETA",
+        )
+        .unwrap();
+        assert_eq!(names, vec![playlist_id]);
+        assert_eq!(
+            hits.iter().map(|(_, id, _)| id.clone()).collect::<Vec<_>>(),
+            desired
+        );
+
+        // Uppercase BVID match in linked_bili_folders also matches case-insensitively.
+        c.execute(
+            "INSERT INTO linked_bili_folders(folder_id,owner_uid,name,videos_json,refreshed_at) VALUES(7,1,'Linked',?1,1)",
+            [r#"[{"bvid":"BV1order1","title":"MixedCase Title"}]"#],
+        )
+        .unwrap();
+        let (_, linked_matches) =
+            download_hits(&c, &[], &["BV1order1".into()], "MIXEDCASE").unwrap();
+        assert!(linked_matches.contains(&"bili-folder:7".to_owned()));
+
+        let page_ids: Vec<_> = download_page(&c, playlist_id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(page_ids, desired);
+        let offset_ids: Vec<_> = download_page(&c, playlist_id, 1)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(offset_ids, vec![t1.id.clone(), t2.id.clone()]);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

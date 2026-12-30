@@ -110,30 +110,255 @@ fn read_value(db: &Database, sql: &str) -> String {
 }
 
 #[test]
-fn local_backup_omits_device_local_root_collection_rule() {
+fn local_backup_round_trips_plays_and_root_collection_local_sorts() {
+    use crate::infrastructure::repositories::list_preferences::{self, Preference};
+
     let root = TempDirectory::new();
-    let (db, session) = database(&root, "");
+    let (db, session) = database(&root, "42");
     seed_user(&db, "Playlist");
-    crate::infrastructure::repositories::list_preferences::save(
-        &db.0.lock().unwrap(),
+    {
+        let c = db.0.lock().unwrap();
+        c.execute(
+            "INSERT INTO collection_folders(id,name,scope) VALUES('folder-1','Folder','collections')",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO linked_bili_folders(folder_id,name,owner_uid,videos_json,refreshed_at)
+             VALUES(99,'Linked','42','[]',0)",
+            [],
+        )
+        .unwrap();
+        list_preferences::save(
+            &c,
+            &[
+                Preference {
+                    entity: "collectionFolder:".into(),
+                    display_rank: None,
+                    sort_rule: Some("plays:desc".into()),
+                },
+                Preference {
+                    entity: "collectionFolder:folder-1".into(),
+                    display_rank: None,
+                    sort_rule: Some("plays:asc".into()),
+                },
+                Preference {
+                    entity: "playlist:shared".into(),
+                    display_rank: None,
+                    sort_rule: Some("plays:desc".into()),
+                },
+                Preference {
+                    entity: "collection:BV1xx411c7mD".into(),
+                    display_rank: None,
+                    sort_rule: Some("plays:asc".into()),
+                },
+                Preference {
+                    entity: "view:favorites".into(),
+                    display_rank: None,
+                    sort_rule: Some("plays:desc".into()),
+                },
+                Preference {
+                    entity: "linkedFolder:99".into(),
+                    display_rank: None,
+                    sort_rule: Some("plays:asc".into()),
+                },
+            ],
+        )
+        .unwrap();
+    }
+
+    let bundle = build(&db, &session).unwrap();
+    let exported: Value = serde_json::from_str(&bundle.backup_json).unwrap();
+    assert_eq!(exported["localSort"]["collectionFolder:"], "plays:desc");
+    assert_eq!(
+        exported["localSort"]["collectionFolder:folder-1"],
+        "plays:asc"
+    );
+    assert_eq!(exported["localSort"]["playlist:shared"], "plays:desc");
+    assert_eq!(
+        exported["localSort"]["collection:BV1xx411c7mD"],
+        "plays:asc"
+    );
+    assert_eq!(exported["localSort"]["view:favorites"], "plays:desc");
+    assert_eq!(exported["localSort"]["linkedFolder:99"], "plays:asc");
+
+    // Overwrite restore (including pre-import safety snapshot capture when dest also has plays:*)
+    let dest = TempDirectory::new();
+    let (into, dest_session) = database(&dest, "42");
+    seed_user(&into, "Before");
+    list_preferences::save(
+        &into.0.lock().unwrap(),
         &[
-            crate::infrastructure::repositories::list_preferences::Preference {
+            Preference {
                 entity: "collectionFolder:".into(),
                 display_rank: None,
-                sort_rule: Some("plays:desc".into()),
+                sort_rule: Some("name:asc".into()),
+            },
+            Preference {
+                entity: "playlist:shared".into(),
+                display_rank: None,
+                sort_rule: Some("plays:asc".into()),
             },
         ],
     )
     .unwrap();
-    let (_, backup) = export_payload_for_test(&db, &session).unwrap();
-    assert!(!backup.contains("collectionFolder:"));
+
+    // Merge keeps existing local rules and fills missing ones from backup.
+    restore_with(
+        &into,
+        || Ok(payload(&bundle)),
+        ImportMode::Merge,
+        &dest_session,
+    )
+    .unwrap();
     assert_eq!(
         read_value(
-            &db,
+            &into,
             "SELECT value FROM sync_info WHERE key='local-sort:collectionFolder:'"
         ),
-        "plays:desc"
+        "name:asc"
     );
+    assert_eq!(
+        read_value(
+            &into,
+            "SELECT value FROM sync_info WHERE key='local-sort:playlist:shared'"
+        ),
+        "plays:asc"
+    );
+    assert_eq!(
+        read_value(
+            &into,
+            "SELECT value FROM sync_info WHERE key='local-sort:collectionFolder:folder-1'"
+        ),
+        "plays:asc"
+    );
+
+    // Overwrite replaces local sorts with the backup values and captures a valid safety snapshot.
+    let result = restore_with(
+        &into,
+        || Ok(payload(&bundle)),
+        ImportMode::Overwrite,
+        &dest_session,
+    )
+    .unwrap();
+    let (snap_manifest, snap_backup) =
+        files::read_directory(Path::new(&result.safety_snapshot_path)).unwrap();
+    assert!(files::parse(&snap_manifest, &snap_backup).is_ok());
+    let snapshot_json: Value = serde_json::from_str(&snap_backup).unwrap();
+    assert_eq!(snapshot_json["localSort"]["collectionFolder:"], "name:asc");
+
+    for (key, expected) in [
+        ("local-sort:collectionFolder:", "plays:desc"),
+        ("local-sort:collectionFolder:folder-1", "plays:asc"),
+        ("local-sort:playlist:shared", "plays:desc"),
+        ("local-sort:collection:BV1xx411c7mD", "plays:asc"),
+        ("local-sort:view:favorites", "plays:desc"),
+        ("local-sort:linkedFolder:99", "plays:asc"),
+    ] {
+        assert_eq!(
+            read_value(
+                &into,
+                &format!("SELECT value FROM sync_info WHERE key='{key}'")
+            ),
+            expected
+        );
+    }
+
+    // Invalid entity or rule in localSort must still be rejected.
+    for (bad_entity, bad_rule) in [
+        ("unknown:123", "plays:desc"),
+        ("playlist:", "plays:desc"),
+        ("playlist:shared", "invalid:asc"),
+        ("linkedFolder:not-a-number", "plays:asc"),
+    ] {
+        let mut tampered: Value = serde_json::from_str(&bundle.backup_json).unwrap();
+        tampered["localSort"]
+            .as_object_mut()
+            .unwrap()
+            .insert(bad_entity.into(), json!(bad_rule));
+        let bad_backup = serde_json::to_string(&tampered).unwrap();
+        let mut manifest: Value = serde_json::from_str(&bundle.manifest_json).unwrap();
+        manifest["backupSize"] = json!(bad_backup.len());
+        manifest["backupSha256"] = json!(super::super::causal::hash(bad_backup.as_bytes()));
+        assert!(
+            files::parse(&manifest.to_string(), &bad_backup).is_err(),
+            "expected validation error for ({bad_entity}, {bad_rule})"
+        );
+    }
+}
+
+#[test]
+fn overwrite_clears_listening_sessions_and_listening_ranges() {
+    let source = TempDirectory::new();
+    let (from, from_session) = database(&source, "");
+    seed_user(&from, "Backup");
+    let bundle = build(&from, &from_session).unwrap();
+
+    let dest = TempDirectory::new();
+    let (into, session) = database(&dest, "");
+    seed_user(&into, "Local");
+    {
+        let c = into.0.lock().unwrap();
+        super::super::statistics::init(&c, &dest.0, "").unwrap();
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS listening_ranges(session TEXT NOT NULL REFERENCES listening_sessions(id) ON DELETE CASCADE, first REAL NOT NULL, last REAL NOT NULL, PRIMARY KEY(session,first));
+             INSERT INTO listening_sessions VALUES('sess-1','bilibili:BV1xx411c7mD:1',45.0,1,1700000000);
+             INSERT INTO listening_ranges VALUES('sess-1',0.0,45.0);",
+        )
+        .unwrap();
+    }
+
+    restore_with(
+        &into,
+        || Ok(payload(&bundle)),
+        ImportMode::Overwrite,
+        &session,
+    )
+    .unwrap();
+
+    let sessions: i64 = into
+        .0
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM listening_sessions", [], |r| r.get(0))
+        .unwrap();
+    let ranges: i64 = into
+        .0
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM listening_ranges", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sessions, 0);
+    assert_eq!(ranges, 0);
+}
+
+#[tokio::test]
+async fn prepare_import_owned_runs_off_async_worker_for_ready_and_staged_payloads() {
+    let root = TempDirectory::new();
+    let (db, epoch) = database(&root, "");
+    seed_user(&db, "AsyncBackup");
+    let bundle = build(&db, &epoch).unwrap();
+    let digest = files::parse(&bundle.manifest_json, &bundle.backup_json)
+        .unwrap()
+        .0
+        .backup_sha256;
+
+    for threshold in [usize::MAX, 0] {
+        let manifest = bundle.manifest_json.clone();
+        let backup = bundle.backup_json.clone();
+        let expected = digest.clone();
+        let prepared = tokio::task::spawn_blocking(move || {
+            prepare_import_owned(manifest, backup, expected, threshold)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let lib = tokio::task::spawn_blocking(move || prepared.into_library())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(lib.counts().playlists, 1);
+    }
 }
 
 #[test]

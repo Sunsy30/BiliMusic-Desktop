@@ -22,11 +22,13 @@ const PLACEMENT_KEY: &str = "floatingLyricsPlacement";
 #[derive(Default)]
 pub struct FloatingLyrics {
     frame: Mutex<Value>,
+    enabled: AtomicBool,
     locked: AtomicBool,
     ready: Mutex<Option<(u64, String)>>,
     failed: AtomicBool,
     watcher: AtomicU64,
     button: AtomicU64,
+    supervisor: AtomicU64,
     lifecycle: tokio::sync::Mutex<()>,
 }
 
@@ -251,6 +253,11 @@ impl FloatingLyrics {
     fn forget_button(&self) {
         *self.ready.lock().unwrap() = None;
     }
+    fn supervision_active(&self, serial: u64, supervisor: u64) -> bool {
+        self.enabled.load(Ordering::Acquire)
+            && self.button.load(Ordering::Acquire) == serial
+            && self.supervisor.load(Ordering::Acquire) == supervisor
+    }
 }
 
 fn validate_button(window: &WebviewWindow, document: &str) -> Result<(), String> {
@@ -301,6 +308,7 @@ async fn ensure_unlock(app: &tauri::AppHandle, floating: &WebviewWindow) -> Resu
         if !state.failed.load(Ordering::Acquire)
             && (state.ready_document().is_none() || state.acknowledged())
         {
+            start_supervisor(app.clone(), state.button.load(Ordering::Acquire));
             return Ok(());
         }
         state.forget_button();
@@ -358,21 +366,30 @@ async fn ensure_unlock(app: &tauri::AppHandle, floating: &WebviewWindow) -> Resu
             });
         }
     });
-    supervise_button(app.clone(), serial);
+    start_supervisor(app.clone(), serial);
     Ok(())
+}
+
+fn start_supervisor(app: tauri::AppHandle, serial: u64) {
+    let state = app.state::<FloatingLyrics>();
+    if !state.enabled.load(Ordering::Acquire) {
+        return;
+    }
+    let supervisor = state.supervisor.fetch_add(1, Ordering::AcqRel) + 1;
+    supervise_button(app, serial, supervisor);
 }
 
 // No frame traffic. Probe only a locked channel. A hidden WKWebView can
 // suspend timers and callbacks. A single delayed reply (e.g. sleep) is not
 // evidence of failure. A replaced document or missing control is definitive.
-fn supervise_button(app: tauri::AppHandle, serial: u64) {
+fn supervise_button(app: tauri::AppHandle, serial: u64, supervisor: u64) {
     tauri::async_runtime::spawn(async move {
         let mut misses = 0;
         let start = std::time::Instant::now();
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             let state = app.state::<FloatingLyrics>();
-            if state.button.load(Ordering::Acquire) != serial {
+            if !state.supervision_active(serial, supervisor) {
                 return;
             }
             let current = state.ready_document();
@@ -415,7 +432,7 @@ fn supervise_button(app: tauri::AppHandle, serial: u64) {
                 }
             }
             let _guard = state.lifecycle.lock().await;
-            if state.button.load(Ordering::Acquire) != serial {
+            if !state.supervision_active(serial, supervisor) {
                 return;
             }
             if state.ready_document() != current {
@@ -470,6 +487,13 @@ async fn apply_lock(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(floating) = app.get_webview_window(LYRICS) else {
         return Ok(());
     };
+    if !state.enabled.load(Ordering::Acquire) {
+        floating
+            .set_ignore_cursor_events(false)
+            .map_err(|e| e.to_string())?;
+        floating.set_resizable(true).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let locked = state.locked.load(Ordering::Acquire);
     if locked {
         ensure_unlock(app, &floating).await?;
@@ -739,6 +763,40 @@ fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
     assert_eq!(stored["lines"], json!([]));
 }
 
+#[test]
+fn supervision_stops_when_disabled_and_merged_driver_keeps_theme() {
+    use serde_json::json;
+    let state = FloatingLyrics::default();
+    assert!(!state.supervision_active(0, 0));
+    state.enabled.store(true, Ordering::Release);
+    let serial = state.button.fetch_add(1, Ordering::AcqRel) + 1;
+    let supervisor = state.supervisor.fetch_add(1, Ordering::AcqRel) + 1;
+    assert!(state.supervision_active(serial, supervisor));
+    // Disabling immediately stops button supervision polling.
+    state.enabled.store(false, Ordering::Release);
+    state.supervisor.fetch_add(1, Ordering::AcqRel);
+    assert!(!state.supervision_active(serial, supervisor));
+    // Re-enabling starts a fresh supervisor generation while keeping old tasks retired.
+    state.enabled.store(true, Ordering::Release);
+    let next_supervisor = state.supervisor.fetch_add(1, Ordering::AcqRel) + 1;
+    assert!(!state.supervision_active(serial, supervisor));
+    assert!(state.supervision_active(serial, next_supervisor));
+
+    let mut stored = Value::Null;
+    lyric_packet(
+        &mut stored,
+        json!({"driver":"drv","binding":"drv","id":"track","lines":[{"text":"line"}],"playing":true}),
+    )
+    .unwrap();
+    let merged = merge_driver(
+        &mut stored,
+        &json!({"driver":"drv","binding":"page","id":"track","timelineRevision":1,"theme":"light"}),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(merged.get("theme"), Some(&json!("light")));
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn floating_lyrics_update(
@@ -752,38 +810,41 @@ pub fn floating_lyrics_update(
     if frame.to_string().len() > 1_000_000 {
         return Err("歌词内容过长".into());
     }
-    #[cfg(bm_output)]
-    if crate::desktop_output::active() {
-        let mut stored = state.frame.lock().unwrap();
-        if stored["driver"].is_string() {
-            if !frame["document"]
-                .as_str()
-                .is_some_and(|id| crate::interface::drawing_budget::document_matches("main", id))
-            {
-                return Ok(());
+    let frame = {
+        #[cfg(bm_output)]
+        let merged = if crate::desktop_output::active() {
+            let mut stored = state.frame.lock().unwrap();
+            if stored["driver"].is_string() {
+                if !frame["document"].as_str().is_some_and(|id| {
+                    crate::interface::drawing_budget::document_matches("main", id)
+                }) {
+                    return Ok(());
+                }
+                if frame["document"] != stored["document"] {
+                    stored["timelineRevision"] = Value::Null;
+                    stored["document"] = frame["document"].clone();
+                }
+                let Some(packet) = merge_driver(&mut stored, &frame)? else {
+                    return Ok(());
+                };
+                Some(packet)
+            } else {
+                None
             }
-            if frame["document"] != stored["document"] {
-                stored["timelineRevision"] = Value::Null;
-                stored["document"] = frame["document"].clone();
-            }
-            let Some(packet) = merge_driver(&mut stored, &frame)? else {
-                return Ok(());
-            };
-            drop(stored);
-            return window
-                .app_handle()
-                .emit_to(LYRICS, "floating-lyrics-frame", packet)
-                .map_err(|e| e.to_string());
+        } else {
+            None
+        };
+        #[cfg(not(bm_output))]
+        let merged: Option<Value> = None;
+        match merged {
+            Some(packet) => packet,
+            None => lyric_packet(&mut state.frame.lock().unwrap(), frame)?,
         }
-    }
-    let frame = lyric_packet(&mut state.frame.lock().unwrap(), frame)?;
-    if frame.get("theme").is_some()
+    };
+    if let Some(theme) = frame.get("theme")
         && let Some(button) = window.app_handle().get_webview_window(UNLOCK)
     {
-        let _ = button.emit(
-            "floating-lyrics-theme",
-            frame.get("theme").cloned().unwrap_or(Value::Null),
-        );
+        let _ = button.emit("floating-lyrics-theme", theme.clone());
     }
     window
         .app_handle()
@@ -798,7 +859,9 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
     let state = app.state::<FloatingLyrics>();
     let _lifecycle = state.lifecycle.lock().await;
     if !enabled {
+        state.enabled.store(false, Ordering::Release);
         state.watcher.fetch_add(1, Ordering::AcqRel);
+        state.supervisor.fetch_add(1, Ordering::AcqRel);
         remember_placement(app);
         #[cfg(target_os = "macos")]
         {
@@ -830,10 +893,30 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
     if window.label() != "main" {
         return Err("请从主窗口开启悬浮歌词".into());
     }
+    state.enabled.store(true, Ordering::Release);
     if let Some(floating) = app.get_webview_window(LYRICS) {
-        floating.show().map_err(|e| e.to_string())?;
-        if cfg!(target_os = "macos") {
-            return Ok(());
+        if (!cfg!(target_os = "macos") || state.locked.load(Ordering::Acquire))
+            && let Err(error) = ensure_unlock(app, &floating).await
+        {
+            fail_open(app);
+            if !cfg!(target_os = "macos") {
+                state.enabled.store(false, Ordering::Release);
+                state.supervisor.fetch_add(1, Ordering::AcqRel);
+                return Err(error);
+            }
+        }
+        if let Err(error) = apply_lock(app).await {
+            fail_open(app);
+            if !cfg!(target_os = "macos") {
+                state.enabled.store(false, Ordering::Release);
+                state.supervisor.fetch_add(1, Ordering::AcqRel);
+                return Err(error);
+            }
+        }
+        if let Err(error) = floating.show().map_err(|e| e.to_string()) {
+            state.enabled.store(false, Ordering::Release);
+            state.supervisor.fetch_add(1, Ordering::AcqRel);
+            return Err(error);
         }
         let generation = state.watcher.fetch_add(1, Ordering::AcqRel) + 1;
         watch_unlock(app.clone(), generation);
@@ -858,12 +941,18 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
         .focused(false)
         .visible(false),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| {
+        state.enabled.store(false, Ordering::Release);
+        state.supervisor.fetch_add(1, Ordering::AcqRel);
+        e.to_string()
+    })?;
     if (!cfg!(target_os = "macos") || state.locked.load(Ordering::Acquire))
         && let Err(error) = ensure_unlock(app, &floating).await
     {
         fail_open(app);
         if !cfg!(target_os = "macos") {
+            state.enabled.store(false, Ordering::Release);
+            state.supervisor.fetch_add(1, Ordering::AcqRel);
             let _ = floating.close();
             return Err(error);
         }
@@ -880,6 +969,8 @@ pub async fn floating_lyrics_enable(window: WebviewWindow, enabled: bool) -> Res
             if state.watcher.load(Ordering::Acquire) != generation {
                 return;
             }
+            state.enabled.store(false, Ordering::Release);
+            state.supervisor.fetch_add(1, Ordering::AcqRel);
             let destroyed_generation = state.watcher.fetch_add(1, Ordering::AcqRel) + 1;
             {
                 state.forget_button();

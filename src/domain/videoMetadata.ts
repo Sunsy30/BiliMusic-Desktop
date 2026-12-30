@@ -41,6 +41,6 @@ function videoRow(video: SeasonVideo, uploaderId?: number, uploaderName?: string
     liked: false,
     playCount: video.playCount,
     partCount: video.parts?.length,
-    resolveParts: !video.parts?.length
+    resolveParts: !video.parts?.length || video.parts.length > 1
   })
 }
