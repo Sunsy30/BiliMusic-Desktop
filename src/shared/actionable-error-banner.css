@@ -6,7 +6,7 @@
   border: 1px solid var(--line);
   background: var(--panel);
   color: var(--ink);
-  font-size: var(--text-11, 13px);
+  font-size: var(--text-11);
   line-height: 1.5;
   text-align: left;
 }
@@ -39,7 +39,7 @@
 
 .actionable-error-title {
   display: block;
-  font-size: var(--text-12, 13px);
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink);
   word-break: break-word;
@@ -54,7 +54,7 @@
 .actionable-error-guidance {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: var(--text-10, 12px);
+  font-size: var(--text-10);
   word-break: break-word;
 }
 
@@ -76,7 +76,7 @@
   border: 1px solid var(--ui-button-border, var(--line));
   background: var(--ui-button-surface, var(--panel-raised));
   color: var(--ui-button-ink, var(--ink));
-  font-size: var(--text-10, 12px);
+  font-size: var(--text-10);
   line-height: 1.3;
   cursor: pointer;
 }
@@ -108,5 +108,5 @@
   display: block;
   margin-top: 6px;
   color: var(--muted);
-  font-size: var(--text-10, 12px);
+  font-size: var(--text-10);
 }

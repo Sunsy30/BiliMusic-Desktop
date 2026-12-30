@@ -26,10 +26,14 @@ function fallbackPlatform(): string {
   return 'linux'
 }
 
+function tauriRuntime(): boolean {
+  return typeof isTauri === 'function' && isTauri()
+}
+
 export function defaultHostCapabilities(): HostCapabilities {
   const platform = fallbackPlatform()
   const desktop = !isMobile
-  const hasTauri = isTauri()
+  const hasTauri = tauriRuntime()
   return {
     platform,
     hasSystemTray: hasTauri && desktop,
@@ -48,7 +52,7 @@ let pending: Promise<HostCapabilities> | undefined
 
 export function readHostCapabilities(): Promise<HostCapabilities> {
   if (cached) return Promise.resolve(cached)
-  if (!isTauri()) return Promise.resolve(defaultHostCapabilities())
+  if (!tauriRuntime()) return Promise.resolve(defaultHostCapabilities())
   pending ??= commands
     .hostCapabilities()
     .then(value => {
@@ -70,7 +74,7 @@ export function resetHostCapabilitiesCache() {
 export function useHostCapabilities(): HostCapabilities {
   const [capabilities, setCapabilities] = useState<HostCapabilities>(() => cached ?? defaultHostCapabilities())
   useEffect(() => {
-    if (cached || !isTauri()) return
+    if (cached || !tauriRuntime()) return
     let mounted = true
     void readHostCapabilities().then(value => {
       if (mounted) setCapabilities(value)

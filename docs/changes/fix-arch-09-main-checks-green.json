@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "修复 platform/hostCapabilities 在测试 mock 下调用 isTauri()、报错横幅字号 token 与插件设置单测断言以恢复 checks CI"
+}
