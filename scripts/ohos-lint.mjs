@@ -51,14 +51,14 @@ write('entry/oh-package.json5', '{"name": "entry", "version": "1.0.0", "main": "
 write('entry/src/main/module.json5', '{"module": {"name": "entry", "type": "entry", "srcEntry": "./ets/EntryAbility.ets"}}\n')
 
 const playerSources = join(root, 'native/ohos-player/ohos')
-for (const name of readdirSync(playerSources).filter(name => name.endsWith('.ets'))) cpSync(join(playerSources, name), join(ets, name))
+for (const name of readdirSync(playerSources).filter(name => name.endsWith('.ets'))) {
+  writeFileSync(join(ets, name), readFileSync(join(playerSources, name), 'utf8').replaceAll("'../../../src/domain/shuffle'", "'./Shuffle'"))
+}
 cpSync(join(root, 'platforms/ohos/EntryAbility.ets'), join(ets, 'EntryAbility.ets'))
 cpSync(join(root, 'platforms/ohos/PluginPages.ets'), join(ets, 'PluginPages.ets'))
 // The generated project compiles the shared deck domain as Shuffle.ets and
 // rewrites the import that points at the frontend tree.
 write('entry/src/main/ets/Shuffle.ets', readFileSync(join(root, 'src/domain/shuffle.ts'), 'utf8'))
-const queuePath = join(ets, 'NativeQueue.ets')
-writeFileSync(queuePath, readFileSync(queuePath, 'utf8').replace("'../../../src/domain/shuffle'", "'./Shuffle'"))
 cpSync(join(root, 'platforms/ohos/code-linter.json5'), join(stage, 'code-linter.json5'))
 
 const reportPath = join(stage, 'report.json')

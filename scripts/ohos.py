@@ -242,6 +242,23 @@ def overlay():
     write_text(APP / 'capabilities/default.json', json.dumps(capability, indent=2) + '\n')
 
 
+OHOS_PLAYER_ETS_FILES = (
+    'PlayerPlugin.ets',
+    'NativeQueue.ets',
+    'ResumePolicy.ets',
+    'OutputGain.ets',
+    'Artwork.ets',
+    'LocalBackup.ets',
+    'LocalMusic.ets',
+    'WebDAV.ets',
+    'NeteaseLogin.ets',
+)
+
+
+def rewrite_ohos_ets_imports(source_text):
+    return source_text.replace('../../../src/domain/shuffle', './Shuffle')
+
+
 def prepare_hap():
     project = APP / 'gen/ohos'
     if not project.exists():
@@ -265,16 +282,10 @@ def prepare_hap():
     shutil.copy2(ROOT / 'platforms/ohos/EntryAbility.ets', ets / 'EntryAbility.ets')
     shutil.copy2(ROOT / 'platforms/ohos/PluginPages.ets', ets / 'PluginPages.ets')
     shutil.copy2(ROOT / 'platforms/ohos/code-linter.json5', project / 'code-linter.json5')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/PlayerPlugin.ets', ets / 'PlayerPlugin.ets')
-    (ets / 'NativeQueue.ets').write_text((ROOT / 'native/ohos-player/ohos/NativeQueue.ets').read_text(encoding='utf-8').replace('../../../src/domain/shuffle', './Shuffle'), encoding='utf-8')
+    for name in OHOS_PLAYER_ETS_FILES:
+        source = ROOT / 'native/ohos-player/ohos' / name
+        (ets / name).write_text(rewrite_ohos_ets_imports(source.read_text(encoding='utf-8')), encoding='utf-8')
     shutil.copy2(ROOT / 'src/domain/shuffle.ts', ets / 'Shuffle.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/ResumePolicy.ets', ets / 'ResumePolicy.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/OutputGain.ets', ets / 'OutputGain.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/Artwork.ets', ets / 'Artwork.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/LocalBackup.ets', ets / 'LocalBackup.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/LocalMusic.ets', ets / 'LocalMusic.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/WebDAV.ets', ets / 'WebDAV.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/NeteaseLogin.ets', ets / 'NeteaseLogin.ets')
     native_types = entry / 'src/main/cpp/types/libbilimusic_lib'
     native_types.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / 'platforms/ohos/native.d.ts', native_types / 'Index.d.ts')

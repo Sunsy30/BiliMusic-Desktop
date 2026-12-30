@@ -9,7 +9,7 @@ export interface PlaybackBounds {
   endSeconds?: number;
 }
 
-export interface ResolvedPlaybackBounds {
+export interface ResolvedPlaybackBounds extends PlaybackBounds {
   startMs: number;
   endMs?: number;
 }
