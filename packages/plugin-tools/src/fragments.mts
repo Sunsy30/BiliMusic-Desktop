@@ -2,10 +2,13 @@ import {contract} from '../dist/sdk-source.js'
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const FRAGMENT_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u
+const FRAGMENT_NODE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/u
+const MAX_FRAGMENT_NODE_ID_LENGTH = 64
 const FRAGMENT_DEF_KEYS = new Set(['params', 'root'])
 const FRAGMENT_USE_KEYS = new Set(['type', 'use', 'id', 'params', 'slots', 'overrides'])
 const SLOT_KEYS = new Set(['type', 'name', 'fallback'])
 const SAFE_OVERRIDE_KEYS = new Set(['grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip', 'gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth', 'anchor', 'optional', 'hidden'])
+const STRUCTURED_OVERRIDE_KEYS = new Set(['padding', 'safeArea'])
 const STRUCTURAL_KEYS = new Set(['type', 'id', 'ref', 'requiredAction', 'use', 'name', 'slots', 'overrides', 'fallback', 'children'])
 
 const MAX_DOCUMENT_BYTES = contract.VISUAL.limits.documentBytes
@@ -389,6 +392,66 @@ function resolveInstanceSlots(rawSlots: unknown, path: string, source?: string):
   return slots
 }
 
+function cloneOverrideValue(value: unknown, state: CloneState, path: string): unknown {
+  chargeStep(state.ctx, path)
+  if (state.valueDepth > MAX_VALUE_DEPTH) {
+    throw new LayoutFragmentError('Override value exceeds maximum allowed depth', path, state.ctx.source)
+  }
+  if (isScalar(value)) {
+    chargeBytes(state.ctx, scalarByteLength(value, {maxBytes: state.ctx.maxBytes, path, source: state.ctx.source}), path)
+    return value
+  }
+  if (isParamRef(value)) {
+    const resolved = resolveParamRef(value, state.scope, {path, source: state.ctx.source})
+    chargeBytes(state.ctx, scalarByteLength(resolved, {maxBytes: state.ctx.maxBytes, path, source: state.ctx.source}), path)
+    return resolved
+  }
+  if (Array.isArray(value)) {
+    if (value.length > MAX_VALUE_ITEMS) {
+      throw new LayoutFragmentError('Override array exceeds maximum allowed length', path, state.ctx.source)
+    }
+    chargeBytes(state.ctx, 2, path)
+    const nextState: CloneState = {...state, valueDepth: state.valueDepth + 1}
+    return value.map((item, index) => {
+      if (index > 0) chargeBytes(state.ctx, 1, path)
+      return cloneOverrideValue(item, nextState, `${path}[${index}]`)
+    })
+  }
+  if (isPlainObject(value)) {
+    assertSafeKeys(value, path, state.ctx.source)
+    const keys = Object.keys(value)
+    if (keys.length > MAX_VALUE_ITEMS) {
+      throw new LayoutFragmentError('Override object exceeds maximum allowed keys', path, state.ctx.source)
+    }
+    chargeBytes(state.ctx, 2, path)
+    const nextState: CloneState = {...state, valueDepth: state.valueDepth + 1}
+    const copy: PlainObject = {}
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index]
+      const keyPath = `${path}.${key}`
+      if (index > 0) chargeBytes(state.ctx, 1, keyPath)
+      chargeBytes(state.ctx, stringByteLength(key, {maxBytes: state.ctx.maxBytes, path: keyPath, source: state.ctx.source}) + 1, keyPath)
+      copy[key] = cloneOverrideValue(value[key], nextState, keyPath)
+    }
+    return copy
+  }
+  throw new LayoutFragmentError('Override value must be a finite scalar, $param reference, array, or plain object', path, state.ctx.source)
+}
+
+function resolveOverrideValue(field: string, value: unknown, state: ExpandState): unknown {
+  if (!STRUCTURED_OVERRIDE_KEYS.has(field)) {
+    return resolveScalarOrParam(value, state, `Override field "${field}" must be a finite scalar or $param reference`)
+  }
+  if (isParamRef(value)) {
+    return resolveParamRef(value, state.scope, {path: state.path, source: state.ctx.source})
+  }
+  if (isScalar(value)) return value
+  if (Array.isArray(value) || isPlainObject(value)) {
+    return cloneOverrideValue(value, {scope: state.scope, ctx: state.ctx, valueDepth: 0}, state.path)
+  }
+  throw new LayoutFragmentError(`Override field "${field}" must be a finite scalar, $param reference, or structured object/array`, state.path, state.ctx.source)
+}
+
 function resolveOverridePatch(localId: string, patch: unknown, state: ExpandState): PlainObject {
   if (!isPlainObject(patch)) {
     throw new LayoutFragmentError(`Override for "${localId}" must be an object`, state.path, state.ctx.source)
@@ -401,7 +464,7 @@ function resolveOverridePatch(localId: string, patch: unknown, state: ExpandStat
     if (!SAFE_OVERRIDE_KEYS.has(field)) {
       throw new LayoutFragmentError(`Override field "${field}" is not allowed on "${localId}"`, fieldPath, state.ctx.source)
     }
-    resolvedPatch[field] = resolveScalarOrParam(value, {...state, path: fieldPath}, `Override field "${field}" must be a finite scalar or $param reference`)
+    resolvedPatch[field] = resolveOverrideValue(field, value, {...state, path: fieldPath})
   }
   return resolvedPatch
 }
@@ -416,7 +479,7 @@ function resolveInstanceOverrides(rawOverrides: unknown, state: ExpandState): Ma
   assertSafeKeys(rawOverrides, overridesPath, state.ctx.source)
   for (const [localId, patch] of Object.entries(rawOverrides)) {
     const overridePath = `${overridesPath}.${localId}`
-    if (!FRAGMENT_ID_PATTERN.test(localId)) {
+    if (!FRAGMENT_NODE_ID_PATTERN.test(localId)) {
       throw new LayoutFragmentError(`Invalid override target id "${localId}"`, overridePath, state.ctx.source)
     }
     overrides.set(localId, resolveOverridePatch(localId, patch, {...state, path: overridePath}))
@@ -444,10 +507,13 @@ function expandFragmentNode(node: PlainObject, state: ExpandState): PlainObject 
   }
   chargeInputDepth(ctx, inputDepth + 1, path)
   const instanceId = node.id
-  if (typeof instanceId !== 'string' || !FRAGMENT_ID_PATTERN.test(instanceId)) {
-    throw new LayoutFragmentError('Fragment usage requires an explicit safe string "id"', `${path}.id`, ctx.source)
+  if (typeof instanceId !== 'string' || !FRAGMENT_NODE_ID_PATTERN.test(instanceId)) {
+    throw new LayoutFragmentError(`Fragment usage requires an explicit lowercase safe string "id" (max ${MAX_FRAGMENT_NODE_ID_LENGTH} chars)`, `${path}.id`, ctx.source)
   }
   const qualifiedPrefix = scope.idPrefix ? `${scope.idPrefix}__${instanceId}` : instanceId
+  if (qualifiedPrefix.length > MAX_FRAGMENT_NODE_ID_LENGTH || !FRAGMENT_NODE_ID_PATTERN.test(qualifiedPrefix)) {
+    throw new LayoutFragmentError(`Expanded fragment instance id "${qualifiedPrefix}" exceeds maximum length (${MAX_FRAGMENT_NODE_ID_LENGTH})`, `${path}.id`, ctx.source)
+  }
   if (ctx.seenInstanceIds.has(qualifiedPrefix)) {
     throw new LayoutFragmentError(`Duplicate fragment instance id "${qualifiedPrefix}"`, `${path}.id`, ctx.source)
   }
@@ -533,6 +599,29 @@ function expandSlotNode(node: PlainObject, state: ExpandState): PlainObject {
   throw new LayoutFragmentError(`Missing required slot "${name}" for fragment "${scope.fragmentName}"`, path, ctx.source)
 }
 
+function qualifyNodeId(rawId: string, scope: Scope, meta: {path: string; source?: string}): string {
+  if (!scope.idPrefix) return rawId
+  if (!FRAGMENT_NODE_ID_PATTERN.test(rawId)) {
+    throw new LayoutFragmentError(`Fragment node id "${rawId}" must be a lowercase safe identifier (max ${MAX_FRAGMENT_NODE_ID_LENGTH} chars)`, meta.path, meta.source)
+  }
+  const resolvedId = `${scope.idPrefix}__${rawId}`
+  if (resolvedId.length > MAX_FRAGMENT_NODE_ID_LENGTH || !FRAGMENT_NODE_ID_PATTERN.test(resolvedId)) {
+    throw new LayoutFragmentError(`Expanded fragment node id "${resolvedId}" exceeds maximum length (${MAX_FRAGMENT_NODE_ID_LENGTH})`, meta.path, meta.source)
+  }
+  return resolvedId
+}
+
+function commitNodeId(resolvedId: string, out: PlainObject, state: ExpandState): void {
+  const {ctx, path} = state
+  if (ctx.seenNodeIds.has(resolvedId)) {
+    throw new LayoutFragmentError(`Duplicate layout node id "${resolvedId}"`, `${path}.id`, ctx.source)
+  }
+  ctx.seenNodeIds.add(resolvedId)
+  out.id = resolvedId
+  const idMeta: ByteLimitMeta = {maxBytes: ctx.maxBytes, path: `${path}.id`, source: ctx.source}
+  chargeBytes(ctx, stringByteLength('id', idMeta) + stringByteLength(resolvedId, idMeta) + 2, idMeta.path)
+}
+
 function resolveNodeId(node: PlainObject, out: PlainObject, state: ExpandState): string | undefined {
   const {scope, ctx, path, isFragmentRoot} = state
   if (Object.hasOwn(node, 'id') && node.id !== undefined) {
@@ -542,25 +631,13 @@ function resolveNodeId(node: PlainObject, out: PlainObject, state: ExpandState):
     if (typeof node.id !== 'string' || !node.id) {
       throw new LayoutFragmentError('Layout node "id" must be a non-empty string', `${path}.id`, ctx.source)
     }
-    const resolvedId = scope.idPrefix ? `${scope.idPrefix}__${node.id}` : node.id
-    if (ctx.seenNodeIds.has(resolvedId)) {
-      throw new LayoutFragmentError(`Duplicate layout node id "${resolvedId}"`, `${path}.id`, ctx.source)
-    }
-    ctx.seenNodeIds.add(resolvedId)
-    out.id = resolvedId
-    const idMeta: ByteLimitMeta = {maxBytes: ctx.maxBytes, path: `${path}.id`, source: ctx.source}
-    chargeBytes(ctx, stringByteLength('id', idMeta) + stringByteLength(resolvedId, idMeta) + 2, idMeta.path)
+    const resolvedId = qualifyNodeId(node.id, scope, {path: `${path}.id`, source: ctx.source})
+    commitNodeId(resolvedId, out, state)
     return node.id
   }
   if (scope.fragmentName === undefined) return undefined
   if (isFragmentRoot && scope.idPrefix) {
-    if (ctx.seenNodeIds.has(scope.idPrefix)) {
-      throw new LayoutFragmentError(`Duplicate layout node id "${scope.idPrefix}"`, `${path}.id`, ctx.source)
-    }
-    ctx.seenNodeIds.add(scope.idPrefix)
-    out.id = scope.idPrefix
-    const idMeta: ByteLimitMeta = {maxBytes: ctx.maxBytes, path: `${path}.id`, source: ctx.source}
-    chargeBytes(ctx, stringByteLength('id', idMeta) + stringByteLength(scope.idPrefix, idMeta) + 2, idMeta.path)
+    commitNodeId(scope.idPrefix, out, state)
     return undefined
   }
   throw new LayoutFragmentError('Fragment node requires an explicit string "id"', `${path}.id`, ctx.source)

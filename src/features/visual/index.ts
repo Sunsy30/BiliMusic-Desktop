@@ -318,6 +318,7 @@ export {
   collectTransitiveVisualReferences,
   emptyVisualIntents,
   emptyVisualSelection,
+  findVisualComponentEntry,
   mergePresetDocument,
   normalizeVisualChoice,
   normalizeVisualIntents,

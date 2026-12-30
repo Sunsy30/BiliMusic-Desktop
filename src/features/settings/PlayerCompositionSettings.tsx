@@ -552,6 +552,7 @@ function CompositionCategoryPanel({
                 hiddenRegions={hiddenRegions}
                 onLayoutChoice={editor.setLayoutChoice}
                 onSelectRegion={editor.setSelectedRegion}
+                canMoveRegion={editor.canMoveRegion}
                 onMove={editor.moveRegion}
                 onRemove={editor.removeRegion}
                 onRestoreRegion={editor.restoreRegion}
@@ -586,6 +587,7 @@ function CompositionCategoryPanel({
               hiddenRegions={hiddenRegions}
               onLayoutChoice={editor.setLayoutChoice}
               onSelectRegion={editor.setSelectedRegion}
+              canMoveRegion={editor.canMoveRegion}
               onMove={editor.moveRegion}
               onRemove={editor.removeRegion}
               onRestoreRegion={editor.restoreRegion}

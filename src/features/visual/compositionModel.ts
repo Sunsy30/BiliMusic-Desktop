@@ -79,19 +79,38 @@ export function normalizeCompositionParams(value: unknown): Record<string, Visua
   return inspected.ok ? inspected.value : {}
 }
 
+function mergeScopedParams(existing: Record<string, VisualLayoutValue>, incoming: Readonly<Record<string, VisualLayoutValue>>, strict: boolean): Record<string, VisualLayoutValue> | undefined {
+  const combined: Record<string, VisualLayoutValue> = {...existing, ...incoming}
+  if (Object.keys(combined).length <= 64) return combined
+  return strict ? undefined : Object.fromEntries(Object.entries(combined).slice(0, 64))
+}
+
+function addScopedParamsEntry(mergedScopes: Record<string, Record<string, VisualLayoutValue>>, scope: string, incoming: Readonly<Record<string, VisualLayoutValue>>, strict: boolean): boolean {
+  if (!hasOwn(mergedScopes, scope)) {
+    if (Object.keys(mergedScopes).length >= 64) return !strict
+    mergedScopes[scope] = {...incoming}
+    return true
+  }
+  const merged = mergeScopedParams(mergedScopes[scope], incoming, strict)
+  if (!merged) return false
+  mergedScopes[scope] = merged
+  return true
+}
+
 function parseCompositionParamsByScope(value: unknown, strict: boolean): Inspected<Record<string, Readonly<Record<string, VisualLayoutValue>>>> {
   if (!plain(value)) return {ok: true, value: {}}
-  const rawEntries = Object.entries(value)
-  if (rawEntries.length > 64 && strict) return {ok: false}
-  const result: Record<string, Readonly<Record<string, VisualLayoutValue>>> = {}
-  for (const [rawScope, rawParams] of rawEntries.slice(0, 64)) {
+  const mergedScopes: Record<string, Record<string, VisualLayoutValue>> = {}
+  for (const [rawScope, rawParams] of Object.entries(value)) {
     if (DANGEROUS.has(rawScope)) continue
     const scope = rawScope === 'floating' ? 'desktop@floating' : rawScope
     if (!isValidVisualDeviceKey(scope)) continue
     const params = parseCompositionParams(rawParams, strict)
     if (!params.ok) return {ok: false}
-    if (Object.keys(params.value).length) result[scope] = Object.freeze(params.value)
+    if (!Object.keys(params.value).length) continue
+    if (!addScopedParamsEntry(mergedScopes, scope, params.value, strict)) return {ok: false}
   }
+  const result: Record<string, Readonly<Record<string, VisualLayoutValue>>> = {}
+  for (const [scope, params] of Object.entries(mergedScopes)) result[scope] = Object.freeze(params)
   return {ok: true, value: result}
 }
 

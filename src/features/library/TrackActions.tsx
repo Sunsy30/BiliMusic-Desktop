@@ -49,7 +49,7 @@ function actionIcon(action: TrackAction): ReactNode {
     case 'play-next':
       return <ListMusic size={15} />
     case 'favorite':
-      return <Heart size={15} fill="none" />
+      return <Heart size={15} fill={action.label === '取消喜欢' ? 'currentColor' : 'none'} />
     case 'add-to-playlist':
       return <FolderPlus size={15} />
     case 'open-parts':

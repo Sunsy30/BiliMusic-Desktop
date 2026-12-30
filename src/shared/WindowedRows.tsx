@@ -307,32 +307,64 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   )
 }
 
+function measureFlexItemWidth(host: HTMLElement, coverHeight: number) {
+  let maxCard = 0
+  const cards = host.querySelectorAll<HTMLElement>('[data-gallery-line] > *')
+  const limit = Math.min(cards.length, 8)
+  for (let i = 0; i < limit; i++) {
+    const card = cards[i]
+    const rectWidth = card.getBoundingClientRect().width || card.offsetWidth
+    const rawRatio = card.style.getPropertyValue('--library-cover-ratio') || getComputedStyle(card).getPropertyValue('--library-cover-ratio')
+    const ratio = parseFloat(rawRatio)
+    const estimated = Number.isFinite(ratio) && ratio > 0 ? coverHeight * ratio + 64 : 0
+    const cardWidth = Math.max(rectWidth, estimated)
+    if (cardWidth > maxCard) maxCard = cardWidth
+  }
+  return maxCard > 0 ? maxCard : coverHeight + 64
+}
+
 // Measure a complete flex line, not each cell as a vertical row. The inner
 // flex container can still wrap oversized artwork without clipping it.
 export function GalleryRows<T>(props: Readonly<Omit<Props<T>, 'children'> & {children: (row: T) => ReactNode}>) {
   const {rows, identity, container, children, pinnedKey, ...rest} = props
+  const fallbackContainer = useRef<HTMLDivElement | null>(null)
+  const hostContainer = container ?? fallbackContainer
   const [columns, setColumns] = useState(1)
+  const hasRows = rows.length > 0
   useLayoutEffect(() => {
-    const host = container?.current
-    if (!host || typeof ResizeObserver === 'undefined') return
+    const host = hostContainer.current
+    if (!host) return
     const update = () => {
       const style = getComputedStyle(host)
       const height = parseFloat(style.getPropertyValue('--library-cover-height'))
       const gap = parseFloat(style.columnGap) || 0
       if (!host.clientWidth) return
       const tracks = style.gridTemplateColumns?.split(' ').filter(Boolean).length || 1
-      setColumns(style.display === 'flex' && height ? Math.max(1, Math.floor((host.clientWidth + gap) / (height + 64 + gap))) : tracks)
+      const itemWidth = style.display === 'flex' && height ? measureFlexItemWidth(host, height) : 0
+      setColumns(itemWidth > 0 ? Math.max(1, Math.floor((host.clientWidth + gap) / (itemWidth + gap))) : tracks)
     }
-    const observer = new ResizeObserver(update)
-    observer.observe(host)
     update()
-    return () => observer.disconnect()
-  }, [container])
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
+    observer?.observe(host)
+    const mutations =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(records => {
+            if (records.some(record => record.target instanceof HTMLElement && record.target.parentElement?.hasAttribute('data-gallery-line'))) update()
+          })
+    mutations?.observe(host, {subtree: true, attributes: true, attributeFilter: ['style']})
+    if (!observer) window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      mutations?.disconnect()
+      if (!observer) window.removeEventListener('resize', update)
+    }
+  }, [hostContainer, hasRows])
   const lines = useMemo(() => Array.from({length: Math.ceil(rows.length / columns)}, (_, i) => rows.slice(i * columns, (i + 1) * columns)), [rows, columns])
   const lineKey = (line: readonly T[]) => identity(line[0])
   const pinned = pinnedKey === undefined ? undefined : lines.find(line => line.some(row => identity(row) === pinnedKey))
   return (
-    <WindowedRows {...rest} rowGroup container={container} rows={lines} identity={lineKey} pinnedKey={pinned && lineKey(pinned)} estimate={rest.estimate ?? 68}>
+    <WindowedRows {...rest} rowGroup container={hostContainer} rows={lines} identity={lineKey} pinnedKey={pinned && lineKey(pinned)} estimate={rest.estimate ?? 68}>
       {(line, _index, measure) => (
         <div {...measure} data-gallery-line="" style={{display: 'inherit', gridColumn: '1/-1', gridTemplateColumns: 'inherit', flexWrap: 'wrap', gap: 'inherit', width: '100%', minWidth: 0}}>
           {line.map(children)}

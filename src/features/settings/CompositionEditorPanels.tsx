@@ -1,5 +1,6 @@
-import {useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {AlertCircle, Check, ChevronRight, Download, Info, Layers, MoreHorizontal, Plus, RotateCcw, Settings2, SlidersHorizontal, X} from '../../shared/icons'
+import {isTopOverlay, registerOverlay} from '../../shared/overlayStack'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {CompositionDiffPanel, CompositionParamsPanel} from './CompositionPanels'
@@ -203,11 +204,19 @@ export function CompositionMoreMenu({
 }>) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const close = (restoreFocus = false) => {
+  const close = useCallback((restoreFocus = false) => {
     setOpen(false)
     if (restoreFocus) trigger.current?.focus({preventScroll: true})
-  }
+  }, [])
+  useLayoutEffect(() => {
+    if (!open || !menu.current) return
+    const unregister = registerOverlay(menu.current, () => close(true))
+    const first = menu.current.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    first?.focus({preventScroll: true})
+    return unregister
+  }, [open, close])
   useEffect(() => {
     if (!open) return
     const pointer = (event: PointerEvent) => {
@@ -215,6 +224,8 @@ export function CompositionMoreMenu({
     }
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      if (menu.current && !isTopOverlay(menu.current)) return
+      event.preventDefault()
       event.stopPropagation()
       close(true)
     }
@@ -224,7 +235,7 @@ export function CompositionMoreMenu({
       document.removeEventListener('pointerdown', pointer)
       document.removeEventListener('keydown', keydown)
     }
-  }, [open])
+  }, [open, close])
   const run = (action: () => void) => {
     close()
     trigger.current?.focus({preventScroll: true})
@@ -237,7 +248,7 @@ export function CompositionMoreMenu({
         <span>更多</span>
       </button>
       {open && (
-        <div className="composition-more-menu" role="menu" aria-label="更多搭配操作">
+        <div ref={menu} className="composition-more-menu" role="menu" aria-label="更多搭配操作" data-overflow-panel>
           <button type="button" className="ui-btn ui-btn-ghost composition-more-item" role="menuitem" disabled={disabled || !canRedo} aria-label="重做下一步搭配修改" data-focus="composition-more-redo" onClick={() => run(onRedo)}>
             <RotateCcw size={15} aria-hidden="true" />
             重做

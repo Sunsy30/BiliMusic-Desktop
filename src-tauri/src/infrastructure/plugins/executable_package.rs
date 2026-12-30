@@ -1185,6 +1185,7 @@ fn package_path(path: &str) -> bool {
     if path == "manifest.json" {
         return true;
     }
+    let lower_path = path.to_ascii_lowercase();
     if !path.split_once('/').is_some_and(|(root, _)| {
         matches!(
             root,
@@ -1199,7 +1200,8 @@ fn package_path(path: &str) -> bool {
                 | "presets"
         )
     }) || path.len() > 240
-        || path.to_ascii_lowercase().ends_with(".bmplugin")
+        || lower_path.ends_with(".bmplugin")
+        || lower_path.ends_with(".zip")
     {
         return false;
     }
@@ -1207,12 +1209,13 @@ fn package_path(path: &str) -> bool {
         let lower = segment.to_ascii_lowercase();
         let stem = lower.split('.').next().unwrap_or_default();
         !segment.is_empty()
+            && segment.len() <= 120
             && !segment.starts_with('.')
             && !segment.ends_with('.')
             && !matches!(stem, "con" | "prn" | "aux" | "nul")
             && !(stem.len() == 4
                 && (stem.starts_with("com") || stem.starts_with("lpt"))
-                && stem.as_bytes()[3].is_ascii_digit())
+                && matches!(stem.as_bytes()[3], b'1'..=b'9'))
             && segment
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))

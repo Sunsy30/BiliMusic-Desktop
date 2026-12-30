@@ -1,4 +1,4 @@
-use super::{DesktopRelease, Platform, schema, verify_executable};
+use super::{DesktopRelease, Platform, schema, valid_stage_style, verify_executable};
 use semver::Version;
 use serde_json::Value;
 use std::{
@@ -208,6 +208,59 @@ fn r49_parity_fixture_release_selection_matches_old_and_new_hosts() {
         assert_eq!(
             installable, expected_installable,
             "{id}: installable release"
+        );
+    }
+}
+
+#[test]
+fn r49_parity_fixture_archive_paths_and_long_stage_node_ids_match_host_installer() {
+    let data = fixture();
+    let cases = data["archivePathCases"]
+        .as_array()
+        .expect("fixture archivePathCases array");
+    assert!(cases.len() >= 8);
+    let mut ids = BTreeSet::new();
+    for case in cases {
+        let id = case["id"].as_str().expect("archive path case id");
+        assert!(
+            ids.insert(id.to_owned()),
+            "duplicate archivePathCases id {id}"
+        );
+        let manifest = &case["manifest"];
+        let files = &case["files"];
+        let expected = case["expected"]["accepted"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{id} expected.accepted boolean"));
+        let bytes = archive_bytes(manifest, files, None);
+        let release = release_from(manifest, &bytes);
+        let plugin_id = manifest["id"].as_str().expect("manifest id");
+        let plugin = verify_executable(&bytes, plugin_id, &release);
+        assert_eq!(
+            plugin.is_some(),
+            expected,
+            "{id} must match shared archive path parity expectation in Rust installer"
+        );
+    }
+
+    let valid_81 =
+        "section_alpha_12345678901234567890123456.panel_beta_12345678901234567890123456789";
+    let valid_128 = format!("{}.{}", "a".repeat(64), "b".repeat(63));
+    let valid_three_128 = format!("{}.{}.{}", "a".repeat(42), "b".repeat(42), "c".repeat(42));
+    let invalid_single_65 = "a".repeat(65);
+    let invalid_multi_129 = format!("{}.{}", "a".repeat(64), "b".repeat(64));
+    assert_eq!(valid_81.len(), 81);
+    assert_eq!(valid_128.len(), 128);
+    assert_eq!(valid_three_128.len(), 128);
+    for node in [valid_81, valid_128.as_str(), valid_three_128.as_str()] {
+        assert!(
+            valid_stage_style(node, "lyrics.currentText", "color", "#4fa3a5"),
+            "expected valid_stage_style to accept valid multi-segment node id {node}"
+        );
+    }
+    for node in [invalid_single_65.as_str(), invalid_multi_129.as_str()] {
+        assert!(
+            !valid_stage_style(node, "lyrics.currentText", "color", "#4fa3a5"),
+            "expected valid_stage_style to reject invalid node id {node}"
         );
     }
 }

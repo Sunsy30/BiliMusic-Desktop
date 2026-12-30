@@ -46,12 +46,14 @@ export type VisualNavigationDescriptor = {
   readonly mode?: VisualRenderMode
   readonly selection?: VisualSelectionSnapshot
   readonly onCommit?: () => void
+  readonly onRelease?: () => void
   readonly onError?: (error: unknown, context?: string) => void
   readonly label?: string
 }
 
 export type VisualNavigationSettleOptions = {
   readonly commit?: boolean
+  readonly commitAt?: 'start' | 'end'
   readonly durationMs?: number
   readonly easing?: 'linear' | 'ease-out' | 'cubic-out'
   readonly release?: boolean
@@ -347,6 +349,7 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
     let commitCount = 0
     let cancelCount = 0
     let commitCallbackCalled = false
+    let commitPending = false
     let executor: VisualEffectExecutor | undefined
     let decorationExecutor: VisualEffectExecutor | undefined
     let artworkMount: VisualRoleMount | undefined
@@ -671,6 +674,14 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
       navigationLayer = undefined
       if (current === session) current = undefined
       reducePriority()
+      commitPending = false
+      if (currentDescriptor.onRelease) {
+        try {
+          currentDescriptor.onRelease()
+        } catch (error) {
+          reportError(error, 'release')
+        }
+      }
       let outcome = 'released'
       if (cancelled) outcome = 'cancelled'
       else if (committed) outcome = 'committed'
@@ -703,6 +714,10 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
       const commitOnSettle = settleCommit
       cancelSettle()
       applyProgress(target, duration > 0 ? 'settle' : 'direct')
+      if (commitPending && commitOnSettle && !cancelled) {
+        commitPending = false
+        markCommitted()
+      }
       if (duration > 0) {
         const elapsed = Math.max(0, now() - settleStart)
         pushSample(metrics.settleDurationsMs, elapsed)
@@ -866,6 +881,11 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
       settle,
       confirm(confirmOptions = {}) {
         if (released || cancelled) return
+        if (confirmOptions.commitAt === 'end') {
+          commitPending = true
+          settle(true, confirmOptions)
+          return
+        }
         markCommitted()
         settle(true, confirmOptions)
       },

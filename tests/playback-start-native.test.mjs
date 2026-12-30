@@ -45,3 +45,14 @@ test('iOS native start policy compiles and executes the same shared cases', {ski
     await rm(folder, {recursive: true, force: true})
   }
 })
+
+test('macOS desktop output policy safely handles missing duration without failing', {skip: process.platform !== 'darwin'}, async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'bilimusic-desktop-output-'))
+  try {
+    await writeFile(join(folder, 'main.swift'), await readFile('tests/native/desktop-output/main.swift', 'utf8'))
+    const output = runSwiftFixture(folder, ['src-tauri/macos/Policy.swift', 'native/ios-player/ios/Sources/ShuffleDeck.swift', 'native/ios-player/ios/Sources/QueueOrder.swift', 'native/ios-player/ios/Sources/ResumePolicy.swift'])
+    assert.match(output, /desktop output policy cases passed/)
+  } finally {
+    await rm(folder, {recursive: true, force: true})
+  }
+})

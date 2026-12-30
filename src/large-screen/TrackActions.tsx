@@ -250,7 +250,7 @@ export function LargeTrackActions({
   const multipartCard = multipart && (track.resolveParts === true || (!playlistId && (Boolean(linked) || effectiveRowPrimary === 'detail')))
   const actionTrack = multipartCard ? {...track, resolveParts: true} : track
   const canEdit = !multipartCard && (!track.resolveParts || (Boolean(linked) && Boolean(track.partCount || detail.data)))
-  const canFavorite = !multipartCard && !track.resolveParts && playlistId !== FAVORITES_PLAYLIST_ID
+  const canFavorite = !multipartCard && !track.resolveParts && (playlistId !== FAVORITES_PLAYLIST_ID || track.liked)
   const capabilities = playlistCapabilities({items: [actionTrack.resolveParts ? {kind: 'video', bvid: actionTrack.source.bvid, title: actionTrack.title} : {kind: 'track', track: actionTrack}]}, {[track.source.bvid]: track.partCount || detail.data?.parts.length || 0})
   const refresh = () => {
     void client.invalidateQueries({queryKey: accountQueryKey('library')})
@@ -293,6 +293,13 @@ export function LargeTrackActions({
     void usePlayerStore.getState().playFromList([target], target.id)
     close()
   }
+  const changeFavorite = async () => {
+    if (playlistId !== FAVORITES_PLAYLIST_ID) return onFavorite(track)
+    await removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, track.id)
+    if (epoch !== accountEpoch()) return
+    usePlayerStore.getState().updateTrack({...track, liked: false})
+    refresh()
+  }
   const buildAvailability = (): TrackActionCallbacks => ({
     play: actionAvailable,
     playNext: actionAvailable,
@@ -322,7 +329,7 @@ export function LargeTrackActions({
         usePlayerStore.getState().playNext([actionTrack])
         close()
       },
-      favorite: when(canFavorite, () => run(() => onFavorite(track))),
+      favorite: when(canFavorite, () => run(changeFavorite)),
       addToPlaylist: () => setPage('playlists'),
       openUploader,
       openParts: when(partsAvailable, () => {

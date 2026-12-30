@@ -181,29 +181,12 @@ function LegacyMiniLayout({
   )
 }
 
-function MiniVolumeGroup(props: {
-  readonly open: boolean
-  readonly accessoryVisible: boolean
-  readonly layoutSurface?: ResolvedVisualSurface
-  readonly Accessory?: ComponentType<import('./VisualVolumeControl').PlayerVolumeProps>
-  readonly lyricsVisible: boolean
-  readonly setLyricsVisible: Dispatch<SetStateAction<boolean>>
-  readonly busy: boolean
-  readonly triggerRef: RefObject<HTMLButtonElement | null>
-  readonly onToggle: () => void
-  readonly onClose: () => void
-  readonly onRestore: () => void
-  readonly onFavorite: () => void
-  readonly favoritePending: boolean
-  readonly onQueue: () => void
-  readonly onAccessoryAvailable: (available: boolean) => void
-}) {
-  const {open, accessoryVisible, layoutSurface, Accessory, lyricsVisible, setLyricsVisible, busy, triggerRef, onToggle, onClose, onRestore, onFavorite, favoritePending, onQueue, onAccessoryAvailable} = props
-  const current = usePlayerStore(state => state.current)
+function MiniVolumeGroup(props: {readonly open: boolean; readonly accessoryVisible: boolean; readonly hasLayoutSurface: boolean; readonly triggerRef: RefObject<HTMLButtonElement | null>; readonly onToggle: () => void}) {
+  const {open, accessoryVisible, hasLayoutSurface, triggerRef, onToggle} = props
   const volume = usePlayerStore(state => state.volume)
   const volumeWheel = useVolumeWheel()
   const panel = useRef<HTMLDivElement>(null)
-  const visible = open && !accessoryVisible && !layoutSurface
+  const visible = open && !accessoryVisible && !hasLayoutSurface
   const present = usePanelPresence(visible, 110)
   usePanelReveal(panel, visible)
   return (
@@ -211,20 +194,37 @@ function MiniVolumeGroup(props: {
       <button ref={triggerRef} type="button" title="音量" aria-label="音量" aria-expanded={open} onClick={onToggle}>
         <Volume2 size={18} />
       </button>
-      {present && !accessoryVisible && !layoutSurface && (
+      {present && !accessoryVisible && !hasLayoutSurface && (
         <div className="mini-volume-panel" ref={panel} inert={!open}>
           <RangeControl data-playback-space-range aria-label="迷你播放器音量" min={0} max={1} step={0.01} value={volume} onChange={event => usePlayerStore.getState().setVolume(Number(event.target.value))} />
           <small>{Math.round(volume * 100)}%</small>
         </div>
       )}
-      {open && (layoutSurface || Accessory) && (
-        <div className="mini-volume-accessory">
-          {layoutSurface ? (
-            <LegacyMiniLayout layoutSurface={layoutSurface} lyricsVisible={lyricsVisible} onBack={onClose} onRestore={onRestore} onQueue={onQueue} onFavorite={onFavorite} favoritePending={favoritePending} />
-          ) : (
-            Accessory && <Accessory surface="mini-player" setLyrics={setLyricsVisible} onAvailable={onAccessoryAvailable} disabled={busy || !current} />
-          )}
-        </div>
+    </div>
+  )
+}
+
+function MiniVolumeAccessory(props: {
+  readonly layoutSurface?: ResolvedVisualSurface
+  readonly Accessory?: ComponentType<import('./VisualVolumeControl').PlayerVolumeProps>
+  readonly lyricsVisible: boolean
+  readonly setLyricsVisible: Dispatch<SetStateAction<boolean>>
+  readonly busy: boolean
+  readonly onClose: () => void
+  readonly onRestore: () => void
+  readonly onFavorite: () => void
+  readonly favoritePending: boolean
+  readonly onQueue: () => void
+  readonly onAccessoryAvailable: (available: boolean) => void
+}) {
+  const {layoutSurface, Accessory, lyricsVisible, setLyricsVisible, busy, onClose, onRestore, onFavorite, favoritePending, onQueue, onAccessoryAvailable} = props
+  const hasCurrent = usePlayerStore(state => Boolean(state.current))
+  return (
+    <div className="mini-volume-accessory">
+      {layoutSurface ? (
+        <LegacyMiniLayout layoutSurface={layoutSurface} lyricsVisible={lyricsVisible} onBack={onClose} onRestore={onRestore} onQueue={onQueue} onFavorite={onFavorite} favoritePending={favoritePending} />
+      ) : (
+        Accessory && <Accessory surface="mini-player" setLyrics={setLyricsVisible} onAvailable={onAccessoryAvailable} disabled={busy || !hasCurrent} />
       )}
     </div>
   )
@@ -284,7 +284,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
   useEffect(() => {
     if (!volumeOpen) return
     const close = (event: PointerEvent) => {
-      if (!(event.target as Element).closest('.mini-volume-group, .mini-player-controls, .mini-window-actions')) setVolumeOpen(false)
+      if (!(event.target as Element).closest('.mini-volume-group, .mini-volume-accessory, .mini-player-controls, .mini-window-actions')) setVolumeOpen(false)
     }
     window.addEventListener('pointerdown', close)
     return () => window.removeEventListener('pointerdown', close)
@@ -315,25 +315,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
     transport: <MiniTransport />,
     queue: <MiniQueueButton busy={busy} open={queueOpen} triggerRef={queueTrigger} onToggle={toggleQueue} />,
     lyrics_toggle: <MiniLyricsButton busy={busy} visible={lyricsVisible} onToggle={toggleLyrics} />,
-    volume: (
-      <MiniVolumeGroup
-        open={volumeOpen}
-        accessoryVisible={accessoryVisible}
-        layoutSurface={layoutSurface}
-        Accessory={Accessory}
-        lyricsVisible={lyricsVisible}
-        setLyricsVisible={setLyricsVisible}
-        busy={busy}
-        triggerRef={volumeTrigger}
-        onToggle={toggleVolume}
-        onClose={closeVolume}
-        onRestore={() => onRestore()}
-        onFavorite={onFavorite}
-        favoritePending={favoritePending}
-        onQueue={openQueueFromVolume}
-        onAccessoryAvailable={setAccessoryVisible}
-      />
-    ),
+    volume: <MiniVolumeGroup open={volumeOpen} accessoryVisible={accessoryVisible} hasLayoutSurface={Boolean(layoutSurface)} triggerRef={volumeTrigger} onToggle={toggleVolume} />,
     progress: <MiniProgress />
   }
   const windowCallbacks = {
@@ -369,6 +351,21 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
           className={windowBuiltin ? 'builtin-mini-layout' : 'external-mini-layout'}
         />
       ) : null}
+      {windowBuiltin && volumeOpen && (layoutSurface || Accessory) && (
+        <MiniVolumeAccessory
+          layoutSurface={layoutSurface}
+          Accessory={Accessory}
+          lyricsVisible={lyricsVisible}
+          setLyricsVisible={setLyricsVisible}
+          busy={busy}
+          onClose={closeVolume}
+          onRestore={() => onRestore()}
+          onFavorite={onFavorite}
+          favoritePending={favoritePending}
+          onQueue={openQueueFromVolume}
+          onAccessoryAvailable={setAccessoryVisible}
+        />
+      )}
       {queueOpen && <MiniQueue />}
     </section>
   )

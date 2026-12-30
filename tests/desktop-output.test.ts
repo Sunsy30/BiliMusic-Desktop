@@ -145,3 +145,70 @@ test('a control issued before page load needs a document and cannot escape untag
     vi.resetModules()
   }
 })
+
+test('core-audio metering survives first-frame async warmup and falls back to browser capture on web handoff', async () => {
+  vi.resetModules()
+  vi.stubGlobal('__BM_DESKTOP_OUTPUT__', true)
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  vi.stubGlobal('__BM_DOCUMENT__', 'doc')
+  vi.stubGlobal('window', new EventTarget())
+  try {
+    bridge.invoke.mockReset()
+    bridge.invoke.mockResolvedValue(null)
+    const audioMod = await import('../src/features/visual/audio')
+    const hub = audioMod.getSharedAudioFeatures()
+    hub.reset()
+    const desktopMod = await import('../src/features/player/desktopOutput')
+    // Wait for initial async provider registration to finish.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const consumer = hub.createConsumer()
+    const req = {visible: true, playing: true, positionMs: 500, rate: 1, needsBands: true, needsEnergy: true, needsPeak: true, allowAnalysis: true}
+
+    // Frame 1: meter(true) IPC is in flight and levels are still empty; tap must stay open and not disable itself.
+    const first = consumer.sample(req, 10)
+    expect(first.source).toBe('time')
+    expect(hub.stats().analysisActive).toBe(true)
+    expect(hub.stats().tapsOpened).toBe(1)
+    expect(hub.stats().tapsClosed).toBe(0)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(bridge.invoke.mock.calls.filter(([, payload]) => payload?.request?.action === 'analysis').map(([, payload]) => payload.request.value)).toEqual([1])
+
+    // Async meter event arrives from native engine -> next frame immediately switches to live analysis.
+    const meter = [...Array.from({length: 16}, () => 0.42), 0.55, 0.77]
+    desktopMod.receive({engineInstanceId: 'mac', sessionId: 's1', id: 'track-1', sequence: 1, sourceRevision: 1, position: 1, status: 'playing', meter} as NativeAudioState & {meter: number[]})
+    const live = consumer.sample(req, 26)
+    expect(live.source).toBe('analysis')
+    expect(live.energy).toBeCloseTo(0.55, 5)
+    expect(live.peak).toBeCloseTo(0.77, 5)
+    expect(live.bands[0]).toBeCloseTo(0.42, 5)
+
+    // Quiet native passage (>1.5s of zeros) must not falsely blacklist core-audio.
+    const quiet = Array.from({length: 18}, () => 0)
+    desktopMod.receive({engineInstanceId: 'mac', sessionId: 's1', id: 'track-1', sequence: 2, sourceRevision: 1, position: 3, status: 'playing', meter: quiet} as NativeAudioState & {meter: number[]})
+    expect(consumer.sample(req, 2500).source).toBe('analysis')
+    expect(hub.stats().analysisActive).toBe(true)
+
+    // Handoff to web output closes core-audio tap (meter(false)) and restores default browser capture provider.
+    const ownerEvents = vi.fn()
+    window.addEventListener('bilimusic-desktop-owner', ownerEvents)
+    desktopMod.selectDesktopOutput(false)
+    expect(ownerEvents).toHaveBeenCalledTimes(1)
+    expect(hub.stats().analysisActive).toBe(false)
+    expect(hub.stats().tapsClosed).toBe(1)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(bridge.invoke.mock.calls.filter(([, payload]) => payload?.request?.action === 'analysis').map(([, payload]) => payload.request.value)).toEqual([1, 0])
+
+    // Switching back to desktop output re-registers core-audio and can open a new tap cleanly.
+    desktopMod.selectDesktopOutput(true)
+    const afterReturn = consumer.sample(req, 3000)
+    expect(afterReturn.source).toBe('time')
+    expect(hub.stats().analysisActive).toBe(true)
+    expect(hub.stats().tapsOpened).toBe(2)
+
+    consumer.dispose()
+    hub.reset()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
+})

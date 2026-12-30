@@ -31,8 +31,12 @@ export function saveForeground(scope: Scope, view: Foreground) {
   return {...scope, route: view.route, anchor: view.anchor}
 }
 export type Checkpoint = NonNullable<ReturnType<typeof saveForeground>>
+export type ViewOwner = {epoch: number; document?: string; route: string}
 export function sameOwner(saved: Checkpoint, current?: Scope) {
   return !!current && saved.epoch === current.epoch && saved.document === current.document && saved.session === current.session && saved.engine === current.engine && saved.track === current.track && saved.revision === current.revision
+}
+export function sameViewOwner(saved: Checkpoint, current: ViewOwner) {
+  return !!current.document && saved.epoch === current.epoch && saved.document === current.document && saved.route === current.route
 }
 export function canDestroy(modules: readonly RuntimeModuleId[], pending: readonly string[]) {
   return pending.length === 0 && modules.every(id => taskOwnership[id] === 'native')
