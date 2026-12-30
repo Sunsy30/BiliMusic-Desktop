@@ -1,16 +1,17 @@
 import {useSyncExternalStore} from 'react'
 import {isPublicVisualParamKey, isPublicVisualScalar, isVisualRegionId, normalizeVisualLayoutTree, type VisualLayoutNode, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
 import {emptyVisualComposition, inspectCompositionLayouts, inspectCompositionParams, inspectCompositionParamsByScope, normalizeVisualComposition, visualCompositionLayoutKey, VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, type VisualComposition} from './compositionModel'
-import {hasVisualLayoutAdjustmentLayers, inspectVisualLayoutAdjustments, normalizeVisualRegionAdjustment, parseVisualLayoutAdjustmentKey, visualAdjustmentScopeChain, visualLayoutAdjustmentKey, type VisualAdjustmentContext, type VisualRegionAdjustment} from './layoutAdjustments'
+import {hasVisualLayoutAdjustmentLayers, inspectVisualLayoutAdjustments, normalizeVisualRegionAdjustment, parseVisualLayoutAdjustmentKey, visualAdjustmentScopeChain, visualLayoutAdjustmentKey, visualLayoutReferenceKey, type VisualAdjustmentContext, type VisualRegionAdjustment} from './layoutAdjustments'
 import {isValidVisualDeviceKey, resolveVisualDeviceContext, visualDeviceKeys, visualDeviceLookupKeys} from './device'
 import {inspectVisualIntents, normalizeVisualIntents, normalizeVisualTarget, parseVisualReference, VISUAL_LIMITS, withVisualPreference, type VisualChoice, type VisualIntents, type VisualSelectionSnapshot} from './rules'
 import {commitVisualState, configureVisualStateStore, getVisualState, subscribeVisualState} from './storage'
 import {withoutScopedVisualInstanceParams} from './instanceParams'
 import {countVisualInstanceParamValues, inspectVisualInstanceParamScopes, inspectVisualLegacyParamOwners, parseVisualInstanceParamEntryKey, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
-import {countVisualOptionParamValues, resolveVisualEffectiveAppearance, resolveVisualEffectiveParams as resolveUnifiedVisualParams, visualOptionWritesToFlatParams, withoutScopedVisualOptionParams, type VisualOptionParamScopes} from './optionBindings'
+import {BUILTIN_PLAYER_OPTIONS, countVisualOptionParamValues, resolveVisualEffectiveAppearance, resolveVisualEffectiveParams as resolveUnifiedVisualParams, visualActivePresetOptions, visualOptionWritesToFlatParams, withoutScopedVisualOptionParams, type VisualOptionParamScopes} from './optionBindings'
 import {inspectVisualOptionParams} from './optionParamsModel'
 import {countVisualButtonBindingValues, inspectVisualButtonBindings, type VisualButtonBindingScopes} from './buttonBindingsModel'
 import {withoutScopedVisualButtonBindings} from './buttonBindings'
+import {VISUAL_LAYOUT_TOKEN_PARAM_KEYS} from './slotContract'
 
 export {VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, normalizeVisualComposition}
 export {VISUAL_COMPOSITION_STORAGE_KEY} from './compositionModel'
@@ -1711,7 +1712,18 @@ export function choiceText(value: unknown): string {
 
 type BuiltinDraftContext = {readonly device: string; readonly window: string; readonly platform: string}
 
-function maskInheritedAdjustmentsDraft(draft: VisualCompositionState, original: VisualCompositionState, context: BuiltinDraftContext): VisualCompositionState {
+const LYRIC_SCALE_TARGET_SURFACES: ReadonlySet<string> = new Set(['player', 'compact-player', 'lyrics', 'large-screen', 'floating-lyrics'])
+const LAYOUT_TOKEN_RESET_KEYS: ReadonlySet<string> = new Set([...VISUAL_LAYOUT_TOKEN_PARAM_KEYS, VISUAL_LYRIC_SCALE_PARAM])
+
+function visualScopeChainKeys(context: BuiltinDraftContext): readonly string[] {
+  const scopeKey = visualCompositionScopeKey({scope: 'device', device: context.device, window: context.window, platform: context.platform})
+  const chain = visualAdjustmentScopeChain({platform: context.platform, device: context.device, window: context.window})
+  const keys = new Set<string>(chain)
+  for (const key of scopeMatchKeys(scopeKey, context.device)) keys.add(key)
+  return [...keys]
+}
+
+function maskInheritedAdjustmentsDraft(draft: VisualCompositionState, original: VisualCompositionState, context: BuiltinDraftContext, targetFilter?: string): VisualCompositionState {
   const scopeKey = visualCompositionScopeKey({scope: 'device', device: context.device, window: context.window, platform: context.platform})
   const chain = visualAdjustmentScopeChain({platform: context.platform, device: context.device, window: context.window})
   const index = chain.indexOf(scopeKey)
@@ -1722,6 +1734,7 @@ function maskInheritedAdjustmentsDraft(draft: VisualCompositionState, original: 
   for (const [key, list] of Object.entries(original.composition.adjustments ?? {})) {
     const parsed = parseVisualLayoutAdjustmentKey(key)
     if (!parsed || !lower.has(parsed.scope)) continue
+    if (targetFilter && parsed.target !== targetFilter) continue
     for (const adjustment of list) {
       if (adjustment.op === 'restore') continue
       const restoreKey = `${parsed.target}|${parsed.layoutRef}|${adjustment.region}`
@@ -1741,7 +1754,156 @@ function maskInheritedAdjustmentsDraft(draft: VisualCompositionState, original: 
   return result
 }
 
-export function createBuiltinDefaultDraft(current: VisualCompositionState, context: BuiltinDraftContext): VisualCompositionState {
+function optionIdsForLayoutTarget(target: string, snapshot?: VisualSelectionSnapshot): ReadonlySet<string> {
+  const ids = new Set<string>()
+  const surface = target.startsWith('layout:') ? target.slice('layout:'.length) : ''
+  if (LYRIC_SCALE_TARGET_SURFACES.has(surface)) ids.add(VISUAL_LYRIC_SCALE_PARAM)
+  const declarations = [...BUILTIN_PLAYER_OPTIONS, ...visualActivePresetOptions(snapshot)]
+  for (const option of declarations) {
+    if (option.bindings.some(binding => binding.target === target)) ids.add(option.id)
+  }
+  return ids
+}
+
+function pruneCompOptionEntries(byComp: VisualOptionParamScopes[string], optionIds: ReadonlySet<string>): Record<string, Record<string, VisualLayoutValue>> {
+  const nextByComp: Record<string, Record<string, VisualLayoutValue>> = {}
+  for (const [compRef, entries] of Object.entries(byComp)) {
+    const nextEntries: Record<string, VisualLayoutValue> = {}
+    for (const [key, value] of Object.entries(entries)) {
+      if (!optionIds.has(key)) nextEntries[key] = value
+    }
+    if (Object.keys(nextEntries).length) nextByComp[compRef] = nextEntries
+  }
+  return nextByComp
+}
+
+function pruneOptionParamsForScopes(optionParams: VisualOptionParamScopes | undefined, scopeKeys: readonly string[], optionIds?: ReadonlySet<string>): VisualOptionParamScopes | undefined {
+  if (!optionParams) return undefined
+  const scopeSet = new Set(scopeKeys)
+  const next: Record<string, Record<string, Record<string, VisualLayoutValue>>> = {}
+  for (const [scope, byComp] of Object.entries(optionParams)) {
+    if (!scopeSet.has(scope)) {
+      next[scope] = Object.fromEntries(Object.entries(byComp).map(([ref, entries]) => [ref, {...entries}]))
+      continue
+    }
+    if (!optionIds) continue
+    const nextByComp = pruneCompOptionEntries(byComp, optionIds)
+    if (Object.keys(nextByComp).length) next[scope] = nextByComp
+  }
+  return Object.keys(next).length ? next : undefined
+}
+
+function pruneInstanceParamsForScopes(instanceParams: VisualInstanceParamScopes | undefined, scopeKeys: readonly string[], target?: string): VisualInstanceParamScopes | undefined {
+  if (!instanceParams) return undefined
+  const scopeSet = new Set(scopeKeys)
+  const next: Record<string, Record<string, Record<string, VisualLayoutValue>>> = {}
+  for (const [scope, byEntry] of Object.entries(instanceParams)) {
+    if (!scopeSet.has(scope)) {
+      next[scope] = Object.fromEntries(Object.entries(byEntry).map(([entryKey, params]) => [entryKey, {...params}]))
+      continue
+    }
+    if (!target) continue
+    const nextByEntry: Record<string, Record<string, VisualLayoutValue>> = {}
+    for (const [entryKey, params] of Object.entries(byEntry)) {
+      const parsed = parseVisualInstanceParamEntryKey(entryKey)
+      if (parsed?.target === target) continue
+      nextByEntry[entryKey] = {...params}
+    }
+    if (Object.keys(nextByEntry).length) next[scope] = nextByEntry
+  }
+  return Object.keys(next).length ? next : undefined
+}
+
+function pruneCompButtonBindings(byComp: VisualButtonBindingScopes[string], surface: string): Record<string, VisualButtonBindingScopes[string][string]> {
+  const nextByComp: Record<string, VisualButtonBindingScopes[string][string]> = {}
+  for (const [compRef, bySurface] of Object.entries(byComp)) {
+    const nextBySurface: Record<string, VisualButtonBindingScopes[string][string][string]> = {}
+    for (const [surfaceKey, byLayout] of Object.entries(bySurface)) {
+      if (surfaceKey !== surface) nextBySurface[surfaceKey] = byLayout
+    }
+    if (Object.keys(nextBySurface).length) nextByComp[compRef] = nextBySurface
+  }
+  return nextByComp
+}
+
+function pruneButtonBindingsForScopes(buttonBindings: VisualButtonBindingScopes | undefined, scopeKeys: readonly string[], surface?: string): VisualButtonBindingScopes | undefined {
+  if (!buttonBindings) return undefined
+  const scopeSet = new Set(scopeKeys)
+  const next: Record<string, VisualButtonBindingScopes[string]> = {}
+  for (const [scope, byComp] of Object.entries(buttonBindings)) {
+    if (!scopeSet.has(scope)) {
+      next[scope] = byComp
+      continue
+    }
+    if (!surface) continue
+    const nextByComp = pruneCompButtonBindings(byComp, surface)
+    if (Object.keys(nextByComp).length) next[scope] = nextByComp
+  }
+  return Object.keys(next).length ? next : undefined
+}
+
+function pruneScopedLayoutTokenParams(paramsByScope: VisualComposition['paramsByScope'], scopeKeys: readonly string[]): Record<string, Readonly<Record<string, VisualLayoutValue>>> | undefined {
+  if (!paramsByScope) return undefined
+  const scopeSet = new Set(scopeKeys)
+  const next: Record<string, Readonly<Record<string, VisualLayoutValue>>> = {}
+  for (const [scope, entries] of Object.entries(paramsByScope)) {
+    if (!scopeSet.has(scope)) {
+      next[scope] = entries
+      continue
+    }
+    const filtered: Record<string, VisualLayoutValue> = {}
+    for (const [key, value] of Object.entries(entries)) {
+      if (!LAYOUT_TOKEN_RESET_KEYS.has(key)) filtered[key] = value
+    }
+    if (Object.keys(filtered).length) next[scope] = Object.freeze(filtered)
+  }
+  return Object.keys(next).length ? next : undefined
+}
+
+/** Cross-scope atomic draft builder for restoring one layout target (`layout:<surface>`)
+ * to built-in defaults. Masks inherited scope-chain adjustments (global -> platform ->
+ * device -> window) and clears surface-associated optionParams (including hide rules),
+ * instanceParams, buttonBindings, active layout-token params and legacy builtin overrides
+ * while preserving unrelated surfaces, global intents and other devices. */
+export function createBuiltinTargetRestoreDraft(current: VisualCompositionState, context: BuiltinDraftContext, targetInput: string, snapshot?: VisualSelectionSnapshot): VisualCompositionState {
+  const target = normalizeVisualTarget(targetInput)
+  if (!target || !target.startsWith('layout:')) return current
+  const surface = target.slice('layout:'.length)
+  const builtinFamily = `builtin/${surface}`
+  const scopeKey = visualCompositionScopeKey({scope: 'device', device: context.device, window: context.window, platform: context.platform})
+  const activeKeys = scopeMatchKeys(scopeKey, context.device)
+  const chainKeys = visualScopeChainKeys(context)
+  const intents = withVisualPreference(current.intents, 'device', target, {kind: 'builtin'}, scopeKey)
+  const layouts = removeLayoutEntries(current.composition.layouts, key => {
+    if (layoutEntryTarget(key) !== target) return false
+    const entryScope = layoutEntryDevice(key)
+    if (activeKeys.includes(entryScope)) return true
+    if (!chainKeys.includes(entryScope)) return false
+    const entry = current.composition.layouts[key]
+    return visualLayoutReferenceKey(entry?.layoutRef) === builtinFamily
+  })
+  const adjustments = removeAdjustmentEntries(current.composition.adjustments ?? {}, parsed => parsed.target === target && activeKeys.includes(parsed.scope))
+  const optionIds = optionIdsForLayoutTarget(target, snapshot)
+  const optionParams = pruneOptionParamsForScopes(current.composition.optionParams, chainKeys, optionIds)
+  const instanceParams = pruneInstanceParamsForScopes(current.composition.instanceParams, chainKeys, target)
+  const buttonBindings = pruneButtonBindingsForScopes(current.composition.buttonBindings, chainKeys, surface)
+  const paramsByScope = pruneScopedLayoutTokenParams(current.composition.paramsByScope, activeKeys)
+  const composition = normalizeVisualComposition({
+    version: 1,
+    params: current.composition.params,
+    layouts,
+    ...(paramsByScope ? {paramsByScope} : {}),
+    ...(instanceParams ? {instanceParams} : {}),
+    ...(current.composition.legacyParamOwners ? {legacyParamOwners: current.composition.legacyParamOwners} : {}),
+    ...(optionParams ? {optionParams} : {}),
+    ...(buttonBindings ? {buttonBindings} : {}),
+    ...(Object.keys(adjustments).length ? {adjustments} : {})
+  })
+  const baseDraft = visualCompositionDraft(intents, composition, 'device', context.device, {window: context.window, platform: context.platform})
+  return maskInheritedAdjustmentsDraft(baseDraft, current, context, target)
+}
+
+export function createBuiltinDefaultDraft(current: VisualCompositionState, context: BuiltinDraftContext, options: {readonly clearInheritedRules?: boolean} = {}): VisualCompositionState {
   const baseDraft = visualCompositionDraft(current.intents, current.composition, 'device', context.device, {window: context.window, platform: context.platform})
   const cleared = restoreVisualScopeDraft(baseDraft, {scope: 'device', device: context.device, window: context.window, platform: context.platform})
   const preset = withScopedDraftPreset(
@@ -1754,5 +1916,22 @@ export function createBuiltinDefaultDraft(current: VisualCompositionState, conte
       platform: context.platform
     }
   )
-  return maskInheritedAdjustmentsDraft(preset, current, context)
+  const masked = maskInheritedAdjustmentsDraft(preset, current, context)
+  if (!options.clearInheritedRules) return masked
+  const chainKeys = visualScopeChainKeys(context)
+  const optionParams = pruneOptionParamsForScopes(masked.composition.optionParams, chainKeys)
+  const instanceParams = pruneInstanceParamsForScopes(masked.composition.instanceParams, chainKeys)
+  const buttonBindings = pruneButtonBindingsForScopes(masked.composition.buttonBindings, chainKeys)
+  const composition = normalizeVisualComposition({
+    version: 1,
+    params: masked.composition.params,
+    layouts: masked.composition.layouts,
+    ...(masked.composition.paramsByScope ? {paramsByScope: masked.composition.paramsByScope} : {}),
+    ...(instanceParams ? {instanceParams} : {}),
+    ...(masked.composition.legacyParamOwners ? {legacyParamOwners: masked.composition.legacyParamOwners} : {}),
+    ...(optionParams ? {optionParams} : {}),
+    ...(buttonBindings ? {buttonBindings} : {}),
+    ...(masked.composition.adjustments ? {adjustments: masked.composition.adjustments} : {})
+  })
+  return {...masked, composition}
 }

@@ -64,6 +64,7 @@ export {
   resolveEffectiveVisualParams,
   resolveVisualParamsWithSources,
   createBuiltinDefaultDraft,
+  createBuiltinTargetRestoreDraft,
   restoreVisualScopeDraft,
   setVisualComposition,
   subscribeVisualComposition,
@@ -465,4 +466,5 @@ export {
 
 export {useVisualLyricScale} from './lyricScale'
 export {isSafeVisualStyleValue, normalizeVisualStyleOverride, normalizeVisualStyleOverrides, visualStylePropertyKind, type VisualStyleOverride} from './layoutPartRules'
+export {VISUAL_LAYOUT_TOKEN_PARAM_KEYS, VISUAL_NODE_SLOTS, VISUAL_SURFACE_OVERRIDE_CSS_VARS, VISUAL_SURFACE_OVERRIDE_DATA_ATTRS, hasExplicitVisualLayoutTokens, visualSlotForNodeId, visualSurfaceContractAttributes, type VisualSurfaceContractAttributes, type VisualSurfaceContractInput} from './slotContract'
 export type {VisualOptionBinding, VisualOptionCondition, VisualOptionDeclaration} from '../../../packages/plugin-sdk/contract.mjs'

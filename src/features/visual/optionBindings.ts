@@ -244,20 +244,32 @@ export function visualOptionWritesToFlatParams(snapshot: VisualSelectionSnapshot
   return optionIsAssigned(item.declaration, item)
 }
 
-function resolveOptionTable(composition: VisualComposition, compositionRef: string | undefined, optionId: string, declaration: VisualOptionDeclaration, scopeChain: readonly string[]): {readonly value: VisualLayoutValue; readonly source: 'default' | 'override'; readonly scope?: string} | undefined {
+function findScopedOptionValue(scoped: Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>, references: readonly string[], optionId: string, declaration: VisualOptionDeclaration): VisualLayoutValue | undefined {
+  for (const reference of references) {
+    const entry = scoped[reference]
+    if (!entry || !hasOwn(entry, optionId)) continue
+    const candidate = entry[optionId]
+    if (isVisualOptionValueCompatible(declaration, candidate)) return candidate
+  }
+  return undefined
+}
+
+function resolveOptionTable(
+  snapshot: VisualSelectionSnapshot | undefined,
+  composition: VisualComposition,
+  compositionRef: string | undefined,
+  optionId: string,
+  declaration: VisualOptionDeclaration,
+  scopeChain: readonly string[]
+): {readonly value: VisualLayoutValue; readonly source: 'default' | 'override'; readonly scope?: string} | undefined {
   let override: {readonly value: VisualLayoutValue; readonly scope: string} | undefined
   const references = compositionRef ? [compositionRef] : [VISUAL_OPTION_PARAM_WILDCARD_REF]
   for (const scope of scopeChain) {
+    if (hasExplicitBuiltinPreset(snapshot, scope)) override = undefined
     const scoped = composition.optionParams?.[scope]
     if (!scoped) continue
-    for (const reference of references) {
-      const entry = scoped[reference]
-      if (!entry || !hasOwn(entry, optionId)) continue
-      const candidate = entry[optionId]
-      if (!isVisualOptionValueCompatible(declaration, candidate)) continue
-      override = {value: candidate, scope}
-      break
-    }
+    const candidate = findScopedOptionValue(scoped, references, optionId, declaration)
+    if (candidate !== undefined) override = {value: candidate, scope}
   }
   if (override) return {value: override.value, source: 'override', scope: override.scope}
   if (declaration.default !== undefined && isVisualOptionValueCompatible(declaration, declaration.default)) return {value: declaration.default, source: 'default'}
@@ -343,7 +355,7 @@ function resolveOptionValues(snapshot: VisualSelectionSnapshot | undefined, comp
   const scopeChain = visualAdjustmentScopeChain(contextFromSnapshot(snapshot, context))
   const resolved = new Map<string, ResolvedOptionState>()
   for (const option of options) {
-    const found = resolveOptionTable(composition, compositionRef, option.id, option, scopeChain)
+    const found = resolveOptionTable(snapshot, composition, compositionRef, option.id, option, scopeChain)
     resolved.set(option.id, {
       value: found?.value ?? visualOptionDefaultValue(option),
       source: found?.source ?? 'default',

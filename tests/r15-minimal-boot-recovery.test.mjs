@@ -1088,3 +1088,88 @@ test('both window entries defer normal app and boot modules until after the reco
   assert.match(largeScreen, /import\('\.\/LargeScreenApp'\)/)
   assert.match(largeScreen, /import\('\.\.\/runtime\/bootAssembly'\)/)
 })
+
+test('U-03 (reset): RecoveryShell resets playback composition, icon theme and boot theme cache, and safe mode purges boot theme cache', async t => {
+  const dom = installDom()
+  t.after(() => removeDom(dom))
+  const testing = await import('@testing-library/react')
+  const calls = []
+  globalThis.r15Test = {
+    isTauri: () => true,
+    invoke: async (cmd, args) => {
+      calls.push([cmd, args])
+      return null
+    },
+    copyText: async () => {}
+  }
+  t.after(() => {
+    delete globalThis.r15Test
+  })
+
+  localStorage.setItem('bilimusic.visual.state.v2', '{"version":2,"revision":5,"intents":{"version":1,"regions":{},"devices":{},"global":{"layout:player":"bad/layouts/player"}},"composition":{"version":1,"params":{},"layouts":{}}}')
+  localStorage.setItem('bilimusic.visual.state.v2.lock', '{"owner":"stale","expires":9999999999}')
+  localStorage.setItem('bilimusic.visual.intents.v1', '{"version":1}')
+  localStorage.setItem('bilimusic.visual.composition.v1', '{"version":1}')
+  localStorage.setItem('bilimusic-safe-area-providers', '["bad.pkg"]')
+  localStorage.setItem('bilimusic-extension-theme', 'broken.theme:dark')
+  localStorage.setItem('bilimusic-extension-theme-boot', '{"v":1,"plugin":"broken.theme","themeId":"dark"}')
+  document.documentElement.dataset.extensionTheme = 'broken.theme'
+  document.documentElement.dataset.themePaint = 'canvas'
+  document.documentElement.style.setProperty('--cyan', '#ff0000')
+  const styleNode = document.createElement('style')
+  styleNode.dataset.extensionThemeStyles = ''
+  styleNode.textContent = 'body { color: red; }'
+  document.head.append(styleNode)
+
+  const view = testing.render(createElement(runtime.RecoveryShell, {status: runtime.defaultStartupBootStatus()}))
+  await testing.act(async () => {
+    testing.fireEvent.click(view.getByRole('button', {name: '开启插件安全模式'}))
+  })
+  assert.deepEqual(calls, [['extension_set_safe_mode', {enabled: true}]])
+  assert.equal(localStorage.getItem('bilimusic-extension-theme-boot'), null)
+  assert.equal(localStorage.getItem('bilimusic-extension-theme'), 'broken.theme:dark')
+  assert.equal(document.documentElement.dataset.extensionTheme, undefined)
+  assert.equal(document.documentElement.dataset.themePaint, undefined)
+  assert.equal(document.documentElement.style.getPropertyValue('--cyan'), '')
+  assert.ok(document.querySelector('style[data-extension-theme-styles]') === null)
+
+  // Repopulate boot cache and click "重置播放搭配与外观" to verify full appearance + composition + icon theme reset.
+  localStorage.setItem('bilimusic-extension-theme-boot', '{"v":1,"plugin":"broken.theme","themeId":"dark"}')
+  await testing.act(async () => {
+    testing.fireEvent.click(view.getByRole('button', {name: '重置播放搭配与外观'}))
+  })
+  assert.deepEqual(calls, [
+    ['extension_set_safe_mode', {enabled: true}],
+    ['plugin_select_icon_theme', {selection: null}]
+  ])
+  assert.equal(localStorage.getItem('bilimusic.visual.state.v2'), null)
+  assert.equal(localStorage.getItem('bilimusic.visual.state.v2.lock'), null)
+  assert.equal(localStorage.getItem('bilimusic.visual.intents.v1'), null)
+  assert.equal(localStorage.getItem('bilimusic.visual.composition.v1'), null)
+  assert.equal(localStorage.getItem('bilimusic-safe-area-providers'), null)
+  assert.equal(localStorage.getItem('bilimusic-extension-theme'), 'default')
+  assert.equal(localStorage.getItem('bilimusic-extension-theme-boot'), null)
+  assert.match(view.getByRole('status').textContent, /已重置播放搭配、扩展主题与图标主题/)
+  view.unmount()
+
+  // Icon theme IPC failure is reported honestly while still clearing local visual & theme storage.
+  localStorage.setItem('bilimusic.visual.state.v2', '{"version":2}')
+  localStorage.setItem('bilimusic-extension-theme', 'broken.theme:dark')
+  localStorage.setItem('bilimusic-extension-theme-boot', '{"v":1}')
+  globalThis.r15Test = {
+    isTauri: () => true,
+    invoke: async () => {
+      throw new Error('registry unavailable')
+    },
+    copyText: async () => {}
+  }
+  const failView = testing.render(createElement(runtime.RecoveryShell, {status: runtime.defaultStartupBootStatus()}))
+  await testing.act(async () => {
+    testing.fireEvent.click(failView.getByRole('button', {name: '重置播放搭配与外观'}))
+  })
+  assert.equal(localStorage.getItem('bilimusic.visual.state.v2'), null)
+  assert.equal(localStorage.getItem('bilimusic-extension-theme'), 'default')
+  assert.equal(localStorage.getItem('bilimusic-extension-theme-boot'), null)
+  assert.match(failView.getByRole('status').textContent, /未能重置图标主题.*重试/)
+  failView.unmount()
+})
