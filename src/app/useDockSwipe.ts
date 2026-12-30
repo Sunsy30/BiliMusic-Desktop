@@ -1,10 +1,15 @@
-import {useCallback, useLayoutEffect, useRef, type AnimationEvent as ReactAnimationEvent, type PointerEvent as ReactPointerEvent} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useRef, type AnimationEvent as ReactAnimationEvent, type PointerEvent as ReactPointerEvent} from 'react'
 import {isMobile} from '../services/platform'
 import {swipeAxis, trackSwipeDirection} from '../shared/gestureRelease'
 
 export type DockSwipePhase = 'idle' | 'dragging' | 'enter-left' | 'enter-right'
 
 const DOCK_SWIPE_CLASSES = ['dock-swipe-idle', 'dock-swipe-dragging', 'dock-swipe-enter-left', 'dock-swipe-enter-right'] as const
+const DOCK_SWIPE_ENTER_FALLBACK_MS = 350
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
 
 type ActiveGesture = {
   id: number
@@ -45,18 +50,46 @@ export function useDockSwipe({currentId, onNext, onPrevious}: Options) {
   const dockSwitch = useRef<{from: string; direction: number; expires: number} | undefined>(undefined)
   const phaseRef = useRef<DockSwipePhase>('idle')
   const dockHostRef = useRef<HTMLElement | null>(null)
+  const enterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const setPhase = useCallback((phase: DockSwipePhase, explicitHost?: HTMLElement | null) => {
-    phaseRef.current = phase
-    syncSwipeClasses(explicitHost ?? dockHostRef.current ?? (typeof document !== 'undefined' ? document : null), phase)
+  const clearEnterTimer = useCallback(() => {
+    if (enterTimerRef.current !== null) {
+      clearTimeout(enterTimerRef.current)
+      enterTimerRef.current = null
+    }
   }, [])
+
+  const setPhase = useCallback(
+    (phase: DockSwipePhase, explicitHost?: HTMLElement | null) => {
+      clearEnterTimer()
+      phaseRef.current = phase
+      const host = explicitHost ?? dockHostRef.current ?? (typeof document !== 'undefined' ? document : null)
+      syncSwipeClasses(host, phase)
+      if (phase === 'enter-left' || phase === 'enter-right') {
+        enterTimerRef.current = setTimeout(() => {
+          enterTimerRef.current = null
+          if (phaseRef.current === 'enter-left' || phaseRef.current === 'enter-right') {
+            phaseRef.current = 'idle'
+            syncSwipeClasses(dockHostRef.current ?? (typeof document !== 'undefined' ? document : null), 'idle')
+          }
+        }, DOCK_SWIPE_ENTER_FALLBACK_MS)
+      }
+    },
+    [clearEnterTimer]
+  )
+
+  useEffect(() => clearEnterTimer, [clearEnterTimer])
 
   useLayoutEffect(() => {
     const pending = dockSwitch.current
     if (!pending || currentId === pending.from) return
     dockSwitch.current = undefined
     if (currentId && !dockGesture.current && performance.now() < pending.expires) {
-      setPhase(pending.direction < 0 ? 'enter-left' : 'enter-right')
+      if (prefersReducedMotion()) {
+        setPhase('idle')
+      } else {
+        setPhase(pending.direction < 0 ? 'enter-left' : 'enter-right')
+      }
     }
   }, [currentId, setPhase])
 

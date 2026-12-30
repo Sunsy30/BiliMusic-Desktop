@@ -776,7 +776,18 @@
 }
 
 :root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar {
-  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+}
+
+:root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar > .lyrics-close,
+:root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar > [data-region='player.back'] > button {
+  grid-area: 1 / 1;
+}
+
+:root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar .lyrics-actions {
+  grid-area: 1 / 3;
+  justify-self: end;
+  flex-wrap: nowrap;
 }
 
 :root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar[data-duplicate-preview] {
