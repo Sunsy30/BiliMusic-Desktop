@@ -11,6 +11,15 @@ mod install;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "platform boundary is wired into callers in SC3b/SC3c"
+    )
+)]
+mod platform;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod process;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod profile;

@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "定义 testbed 平台适配层最小 trait 与 Windows 包装器，保持现有行为不变。",
+  "detail": "新增 testbed/platform/mod.rs：Platform（平台标识、host API 版本、profile/生产数据根、SC3a 启动能力表含 SC5 LaunchCapabilities）、ProfileStore（私有目录/文件加固、marker 读写、per-profile 锁、目录/句柄身份、进程存活、归属确认后的 reset）、ProcessGuard/ParentMonitor（Job Object 与父进程句柄）、FrontendDescriptor（Windows 保持 kind:none 且 frontendCdp:false）与 LaunchEntry 最小定义（boxed-future dyn 签名，无实现）；platform/windows 委托现有 profile.rs/process.rs Windows 原语；platform/mod.rs 按目标 cfg 选择唯一适配器；profile.rs 仅将既有原语提升为 pub(crate)，未改调用方与 Windows 行为。"
+}

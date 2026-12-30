@@ -171,7 +171,7 @@ fn read_lock_content(file: &File) -> Result<Vec<u8>, TestbedError> {
 }
 
 #[cfg(unix)]
-fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError> {
+pub(crate) fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError> {
     let Some(meta) = symlink_meta(path)? else {
         return Ok(false);
     };
@@ -202,7 +202,7 @@ fn handle_identity(file: &File) -> Result<(u32, u64), TestbedError> {
 }
 
 #[cfg(target_os = "windows")]
-fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError> {
+pub(crate) fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError> {
     let Some(meta) = symlink_meta(path)? else {
         return Ok(false);
     };
@@ -217,13 +217,13 @@ fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError>
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
-fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError> {
+pub(crate) fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError> {
     let _ = handle;
     Ok(symlink_meta(path)?.is_some_and(|meta| meta.is_file() && !is_link_or_reparse(&meta)))
 }
 
 #[cfg(target_os = "windows")]
-fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
+pub(crate) fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_READ_ATTRIBUTES: u32 = 0x80;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -247,7 +247,7 @@ fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedErro
 }
 
 #[cfg(unix)]
-fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
+pub(crate) fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
     use std::os::unix::fs::MetadataExt;
     let meta = symlink_meta(directory)?
         .ok_or_else(|| TestbedError::init("profile directory is missing"))?;
@@ -258,7 +258,7 @@ fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedErro
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
-fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
+pub(crate) fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
     let _ = directory;
     Err(TestbedError::init(
         "profile directory inspection is not supported",
@@ -501,7 +501,7 @@ impl SecurityContext {
     }
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -516,7 +516,7 @@ fn production_identifiers() -> [&'static str; 4] {
     ]
 }
 
-fn production_roots(home: &Option<PathBuf>) -> Vec<PathBuf> {
+pub(crate) fn production_roots(home: &Option<PathBuf>) -> Vec<PathBuf> {
     let mut bases: Vec<PathBuf> = Vec::new();
     #[cfg(target_os = "windows")]
     {
@@ -791,7 +791,9 @@ fn create_private_directory(path: &Path) -> Result<(), TestbedError> {
     harden_private_directory(path)
 }
 
-fn read_marker_if_present(directory: &Path) -> Result<Option<ProfileMarker>, TestbedError> {
+pub(crate) fn read_marker_if_present(
+    directory: &Path,
+) -> Result<Option<ProfileMarker>, TestbedError> {
     let marker_path = directory.join(PROFILE_MARKER);
     let Some(meta) = symlink_meta(&marker_path)? else {
         let entries = fs::read_dir(directory)
@@ -830,7 +832,7 @@ fn read_marker_if_present(directory: &Path) -> Result<Option<ProfileMarker>, Tes
         .ok_or_else(|| TestbedError::init("profile marker is invalid or belongs to another mode"))
 }
 
-fn initialize_marker(directory: &Path) -> Result<(ProfileMarker, bool), TestbedError> {
+pub(crate) fn initialize_marker(directory: &Path) -> Result<(ProfileMarker, bool), TestbedError> {
     let marker = ProfileMarker {
         profile_id: random_hex(24)?,
         created_at: now_iso8601(),
@@ -877,7 +879,10 @@ fn initialize_marker(directory: &Path) -> Result<(ProfileMarker, bool), TestbedE
     }
 }
 
-fn ensure_private_directory(path: &Path, parent: Option<&Path>) -> Result<(), TestbedError> {
+pub(crate) fn ensure_private_directory(
+    path: &Path,
+    parent: Option<&Path>,
+) -> Result<(), TestbedError> {
     if let Some(meta) = symlink_meta(path)? {
         if is_link_or_reparse(&meta) || !meta.is_dir() {
             return Err(TestbedError::init(
@@ -1244,7 +1249,7 @@ pub(crate) fn reset_testbed_profile(
 }
 
 #[cfg(target_os = "windows")]
-fn process_is_alive(pid: u32) -> bool {
+pub(crate) fn process_is_alive(pid: u32) -> bool {
     use windows::Win32::{
         Foundation::CloseHandle,
         System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
@@ -1269,7 +1274,7 @@ fn process_is_alive(pid: u32) -> bool {
 }
 
 #[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
-fn process_is_alive(pid: u32) -> bool {
+pub(crate) fn process_is_alive(pid: u32) -> bool {
     if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
