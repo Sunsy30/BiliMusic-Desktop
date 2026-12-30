@@ -3281,6 +3281,7 @@ export type Report_Deserialize = {
 	libraryError?: string | null,
 	statistics: boolean,
 	statisticsError?: string | null,
+	nextDueMs?: number | null,
 };
 
 export type Report_Serialize = {
@@ -3288,6 +3289,7 @@ export type Report_Serialize = {
 	libraryError: string | null,
 	statistics: boolean,
 	statisticsError: string | null,
+	nextDueMs?: number,
 };
 
 export type Revocation = {

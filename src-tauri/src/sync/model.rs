@@ -2,11 +2,69 @@ use crate::infrastructure::repositories::lyrics::LyricBiasSource;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 
 pub const MAX_BYTES: usize = 3 * 1024 * 1024;
 pub const HISTORY_LIMIT: usize = 200;
 pub(super) const COLLECTION_PROGRESS_LIMIT: usize = 2000;
 pub const MISSING_TRACK: &str = "同步记录缺少歌曲";
+
+struct CountingWriter {
+    len: usize,
+    limit: Option<usize>,
+    exceeded: bool,
+}
+
+impl io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.len = self.len.saturating_add(buf.len());
+        if let Some(limit) = self.limit
+            && self.len > limit
+        {
+            self.exceeded = true;
+            return Err(io::Error::other("serialized byte limit exceeded"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub enum SerializedSizeError {
+    LimitExceeded,
+    Encode,
+}
+
+/// Measure exact compact JSON byte length without allocating an intermediate `Vec<u8>`.
+pub fn serialized_byte_len<T: Serialize>(value: &T) -> Result<usize, serde_json::Error> {
+    let mut counter = CountingWriter {
+        len: 0,
+        limit: None,
+        exceeded: false,
+    };
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.len)
+}
+
+/// Measure exact compact JSON byte length without allocating an intermediate `Vec<u8>`,
+/// short-circuiting immediately once `limit` bytes are exceeded.
+pub fn serialized_byte_len_bounded<T: Serialize>(
+    value: &T,
+    limit: usize,
+) -> Result<usize, SerializedSizeError> {
+    let mut counter = CountingWriter {
+        len: 0,
+        limit: Some(limit),
+        exceeded: false,
+    };
+    match serde_json::to_writer(&mut counter, value) {
+        Ok(()) => Ok(counter.len),
+        Err(_) if counter.exceeded => Err(SerializedSizeError::LimitExceeded),
+        Err(_) => Err(SerializedSizeError::Encode),
+    }
+}
 
 fn has_progress_parent(reference: &str, contains: impl Fn(&str) -> bool) -> bool {
     contains(reference)
@@ -219,6 +277,10 @@ impl Snapshot {
         restored
     }
     pub fn validate(&self, uid: &str) -> Result<(), String> {
+        self.validate_with_size(uid).map(|_| ())
+    }
+
+    pub fn validate_with_size(&self, uid: &str) -> Result<usize, String> {
         if self.schema != 1
             || self.uid != uid
             || uid.is_empty()
@@ -226,14 +288,13 @@ impl Snapshot {
         {
             return Err("同步资料库账号或版本不匹配".into());
         }
-        if self.records.len() > 22_000
-            || serde_json::to_vec(self)
-                .map_err(|_| "同步数据编码失败")?
-                .len()
-                > MAX_BYTES
-        {
+        if self.records.len() > 22_000 {
             return Err("同步数据超过3MB或记录数上限".into());
         }
+        let bytes = serialized_byte_len_bounded(self, MAX_BYTES).map_err(|err| match err {
+            SerializedSizeError::LimitExceeded => "同步数据超过3MB或记录数上限".to_owned(),
+            SerializedSizeError::Encode => "同步数据编码失败".to_owned(),
+        })?;
         let mut counts = BTreeMap::<&str, usize>::new();
         for (key, r) in &self.records {
             let allowed: &[&str] = match r.kind.as_str() {
@@ -422,7 +483,7 @@ impl Snapshot {
                 return Err(format!("{kind}超过同步数量上限{limit}"));
             }
         }
-        Ok(())
+        Ok(bytes)
     }
 }
 pub fn track_identity(id: &str) -> Option<(&str, i64)> {

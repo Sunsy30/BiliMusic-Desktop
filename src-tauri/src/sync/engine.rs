@@ -1054,7 +1054,7 @@ fn outcome(view: &View, conflicts: Vec<Conflict>, changed: bool) -> Outcome {
         chapters_error: None,
         favorite_order_error: None,
         records: view.snapshot.records.len(),
-        bytes: serde_json::to_vec(view).map_or(0, |v| v.len()),
+        bytes: super::model::serialized_byte_len(view).unwrap_or(0),
         changed,
     }
 }

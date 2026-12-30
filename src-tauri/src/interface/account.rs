@@ -119,6 +119,7 @@ pub async fn bili_qr_login_poll(
             })
             .await
             .map_err(CommandError::database)?;
+        sync.reset_caches();
         tauri::Manager::state::<crate::infrastructure::media_proxy::MediaProxy>(&app)
             .end_account()
             .await;
@@ -230,6 +231,7 @@ pub async fn bili_logout(
         .commit_session_cookie(None, || database.switch(None, None))
         .await
         .map_err(CommandError::database)?;
+    sync.reset_caches();
     tauri::Manager::state::<crate::infrastructure::media_proxy::MediaProxy>(&app)
         .end_account()
         .await;

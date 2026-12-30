@@ -22,7 +22,7 @@ impl Domain {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum Hint {
@@ -185,10 +185,13 @@ impl Scheduler {
         }
     }
     pub fn due(&self, d: Domain, now: u64) -> bool {
+        self.next_due_at(d).is_some_and(|due_at| now >= due_at)
+    }
+    pub fn next_due_at(&self, d: Domain) -> Option<u64> {
         let i = index(d);
         let s = &self.slots[i];
-        if s.blocked || now < self.limited_until || now < self.retry_at[i] {
-            return false;
+        if s.blocked {
+            return None;
         }
         let gap = s.last_attempt.map_or(0, |t| t.saturating_add(MIN_GAP));
         let dirty = s.dirty_first.map(|first| {
@@ -196,7 +199,40 @@ impl Scheduler {
                 .saturating_add(30 * SECOND)
                 .min(s.dirty_last.saturating_add(10 * SECOND))
         });
-        now >= gap && now >= dirty.map_or(s.next_poll, |t| t.min(s.next_poll))
+        let cadence = dirty.map_or(s.next_poll, |t| t.min(s.next_poll));
+        Some(
+            self.limited_until
+                .max(self.retry_at[i])
+                .max(gap)
+                .max(cadence),
+        )
+    }
+    pub fn next_background_due_at(
+        &self,
+        library_enabled: bool,
+        statistics_enabled: bool,
+        bulk_import: bool,
+        now: u64,
+    ) -> Option<u64> {
+        let library = library_enabled
+            .then(|| {
+                self.next_due_at(Domain::Library).map(|due| {
+                    if bulk_import {
+                        let checkpoint = self.bulk_checkpoint.unwrap_or(now);
+                        due.max(checkpoint.saturating_add(180 * SECOND))
+                    } else {
+                        due
+                    }
+                })
+            })
+            .flatten();
+        let statistics = statistics_enabled
+            .then(|| self.next_due_at(Domain::Statistics))
+            .flatten();
+        match (library, statistics) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
     pub fn start(&mut self, d: Domain, now: u64) {
         let s = &mut self.slots[index(d)];

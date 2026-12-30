@@ -1,0 +1,8 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "云同步快照导出改为 WAL 只读连接池单次批量查询与零重复序列化，并将后台同步升级为事件驱动单飞调度（零空闲轮询）。",
+  "detail": "重写 sync::storage::export 消除 2N+1 逐曲 SQL 查询并采用无分配计数写入避免双次全量快照序列化，sync_status 改为异步 spawn_blocking 与只读快照缓存；歌单列表与详情封面改为窗口函数与定向 LIMIT 1 查询，不再为取首曲封面物化整张导入歌单；移除前端 1 秒 setInterval 轮询并实现同账号单飞合并，Rust 侧维护按会话隔离的内存调度缓存与 write_dirty_version 短路，在未到期且无数据库变更时不加锁不读盘并返回精确 nextDueMs 单次唤醒截止时间。关联 #469（ARCH-08、D-04、D-06）。"
+}
