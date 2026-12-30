@@ -94,14 +94,64 @@ impl BilibiliProvider {
                     .append_pair("page_size", "20");
             }
             _ => {
-                let salt = self.wbi_salt(false).await?;
-                let timestamp = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                url.set_query(Some(&creator_video_query(
-                    mid, keyword, page, order, timestamp, &salt,
-                )));
+                let epoch = self.catalog_epoch.load(Ordering::Acquire);
+                let web_origin = Url::parse(WEB_ORIGIN).unwrap();
+                let build_url = |salt: &str| {
+                    let timestamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let mut signed = self.api_url("/x/space/wbi/arc/search");
+                    signed.set_query(Some(&creator_video_query(
+                        mid, keyword, page, order, timestamp, salt,
+                    )));
+                    signed
+                };
+                let (salt, from_cache) = self.wbi_salt_cached(false).await?;
+                let signed = build_url(&salt);
+                let stage = requests::Stage::for_url(&signed);
+                let data: Value = match self
+                    .get_data_for(
+                        signed,
+                        stage,
+                        RequestPriority::Foreground,
+                        Some(web_origin.clone()),
+                    )
+                    .await
+                {
+                    Ok(data) => data,
+                    Err(error) if from_cache && wbi::is_retryable_failure(&error) => {
+                        self.invalidate_wbi_salt(epoch).await;
+                        let fresh = self.wbi_salt_fresh(false).await?;
+                        let retry_url = build_url(&fresh);
+                        match self
+                            .get_data_for(
+                                retry_url,
+                                stage,
+                                RequestPriority::Foreground,
+                                Some(web_origin),
+                            )
+                            .await
+                        {
+                            Ok(data) => data,
+                            Err(retry_error) => {
+                                if retry_error.is_request_restricted()
+                                    || wbi::is_retryable_failure(&retry_error)
+                                {
+                                    self.invalidate_wbi_salt(epoch).await;
+                                }
+                                return Err(retry_error);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if error.is_request_restricted() || wbi::is_retryable_failure(&error) {
+                            self.invalidate_wbi_salt(epoch).await;
+                        }
+                        return Err(error);
+                    }
+                };
+                return Ok(json!({"data":data,"page":page}));
             }
         }
         let stage = requests::Stage::for_url(&url);

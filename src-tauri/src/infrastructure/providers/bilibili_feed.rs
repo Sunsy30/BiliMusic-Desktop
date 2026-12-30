@@ -27,15 +27,44 @@ impl BilibiliProvider {
         if session.is_none() {
             return Err(ProviderError::NotAuthenticated);
         }
-        let salt = self.wbi_salt(true).await?;
+        let (salt, from_cache) = self.wbi_salt_cached(true).await?;
         self.check_request_epoch(epoch)?;
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let mut url = self.api_url(FEED_PATH);
-        url.set_query(Some(&feed_query(page, timestamp, &salt)));
-        let data = self.get_data(url).await?;
+        let build_url = |salt: &str| {
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let mut url = self.api_url(FEED_PATH);
+            url.set_query(Some(&feed_query(page, timestamp, salt)));
+            url
+        };
+        let url = build_url(&salt);
+        let data = match self.get_data(url).await {
+            Ok(data) => data,
+            Err(error) if from_cache && wbi::is_retryable_failure(&error) => {
+                self.invalidate_wbi_salt(epoch).await;
+                let fresh = self.wbi_salt_fresh(true).await?;
+                self.check_request_epoch(epoch)?;
+                let retry_url = build_url(&fresh);
+                match self.get_data(retry_url).await {
+                    Ok(data) => data,
+                    Err(retry_error) => {
+                        if retry_error.is_request_restricted()
+                            || wbi::is_retryable_failure(&retry_error)
+                        {
+                            self.invalidate_wbi_salt(epoch).await;
+                        }
+                        return Err(retry_error);
+                    }
+                }
+            }
+            Err(error) => {
+                if error.is_request_restricted() || wbi::is_retryable_failure(&error) {
+                    self.invalidate_wbi_salt(epoch).await;
+                }
+                return Err(error);
+            }
+        };
         self.check_request_epoch(epoch)?;
         Ok(data)
     }
