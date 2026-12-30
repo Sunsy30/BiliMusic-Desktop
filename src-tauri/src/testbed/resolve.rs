@@ -4,7 +4,6 @@
 //! `install`. A request is answered by a result header followed immediately
 //! by one binary frame on the same connection; only one exchange is in flight
 //! at a time because the session handles requests sequentially.
-// The `install` slice consumes the resolved package bytes.
 
 use super::host::CommandError;
 use crate::infrastructure::plugins::testbed_sha256;
@@ -19,7 +18,6 @@ pub(crate) const RESOLVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResolveSource {
-    #[cfg_attr(not(test), expect(dead_code, reason = "wired by the install slice"))]
     Override,
     Fallback,
 }
@@ -298,7 +296,6 @@ impl<'a> PackageResolver<'a> {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "wired by the install slice"))]
     pub(crate) async fn resolve(
         &mut self,
         plugin_id: &str,
