@@ -4,6 +4,7 @@ import {listenGlobalShortcuts, syncGlobalShortcuts, showMainWindow} from '../ser
 import {setFloatingLyrics, useFloatingLyrics} from '../services/floatingLyrics'
 import {isMobile} from '../services/platform'
 import {useShortcutStore} from '../services/shortcuts'
+import {isImeComposing} from '../shared/ime'
 import {installMouseShortcuts} from '../shared/installMouseShortcuts'
 import {suppressBrowserContextMenu} from '../shared/nativeTextEditing'
 import {dispatchBack} from '../shared/overlayStack'
@@ -79,7 +80,7 @@ export function installWindowShortcuts() {
   }
   const handler = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null
-    if (event.defaultPrevented || event.isComposing || target?.closest?.(shortcutEditor)) return
+    if (event.defaultPrevented || isImeComposing(event) || target?.closest?.(shortcutEditor)) return
     if (event.key === 'BrowserBack') {
       if (dispatchBack()) event.preventDefault()
       return

@@ -515,12 +515,16 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
                 if (layer && typeof document.elementsFromPoint === 'function') {
                   underlying = document.elementsFromPoint(clientX, clientY).find(node => !layer.contains(node)) ?? null
                 } else if (layer && typeof document.elementFromPoint === 'function') {
-                  const prevPointerEvents = layer.style.pointerEvents
+                  const scrim = event.currentTarget
+                  const prevLayerPointerEvents = layer.style.pointerEvents
+                  const prevScrimPointerEvents = scrim.style.pointerEvents
                   layer.style.pointerEvents = 'none'
+                  scrim.style.pointerEvents = 'none'
                   try {
                     underlying = document.elementFromPoint(clientX, clientY)
                   } finally {
-                    layer.style.pointerEvents = prevPointerEvents
+                    layer.style.pointerEvents = prevLayerPointerEvents
+                    scrim.style.pointerEvents = prevScrimPointerEvents
                   }
                 }
                 closeMenu()

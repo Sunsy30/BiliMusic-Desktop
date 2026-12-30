@@ -1,6 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {Search, X} from './icons'
 import {focusSearch} from './focusSearch'
+import {isImeComposing} from './ime'
 import {cancelStageScrollRestore} from './restoreScroll'
 import type {Track} from '../domain/track'
 
@@ -79,7 +80,7 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
             value={query}
             onChange={event => change(event.target.value)}
             onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return
+              if (isImeComposing(event.nativeEvent)) return
               if (event.key === 'Escape') {
                 event.preventDefault()
                 event.stopPropagation()

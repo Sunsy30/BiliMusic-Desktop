@@ -6,6 +6,13 @@ import {installOverlayBack} from '../src/shared/overlayStack'
 
 const fixture = vi.hoisted(() => {
   const seek = vi.fn()
+  const listeners = new Set<() => void>()
+  let lines = [
+    {timeMs: 0, text: '第一句歌词'},
+    {timeMs: 2000, text: '第二句歌词'},
+    {timeMs: 5000, text: '第三句歌词'},
+    {timeMs: 9000, text: '第四句歌词'}
+  ]
   const state: Record<string, unknown> = {
     current: {
       id: 'bilibili:BV1lyrics:1',
@@ -31,20 +38,34 @@ const fixture = vi.hoisted(() => {
     seek,
     toggle: () => undefined
   }
-  return {state, seek}
+  const setState = (patch: Record<string, unknown>) => {
+    fixture.state = {...fixture.state, ...patch}
+    for (const listener of listeners) listener()
+  }
+  const setLines = (next: Array<{timeMs: number; text: string}>) => {
+    lines = next
+  }
+  const getLines = () => lines
+  return {state, seek, listeners, setState, setLines, getLines}
 })
 
 vi.mock('../src/features/player/playerStore', async () => {
   const React = await import('react')
   function usePlayerStore<T>(selector: (state: Record<string, unknown>) => T): T {
     return React.useSyncExternalStore(
-      () => () => undefined,
+      listener => {
+        fixture.listeners.add(listener)
+        return () => fixture.listeners.delete(listener)
+      },
       () => selector(fixture.state),
       () => selector(fixture.state)
     )
   }
   usePlayerStore.getState = () => fixture.state
-  usePlayerStore.subscribe = () => () => undefined
+  usePlayerStore.subscribe = (listener: () => void) => {
+    fixture.listeners.add(listener)
+    return () => fixture.listeners.delete(listener)
+  }
   return {
     usePlayerStore,
     logicalPlaybackIdentity: () => 0,
@@ -58,22 +79,19 @@ vi.mock('@tauri-apps/api/event', () => ({listen: async () => () => undefined}))
 vi.mock('../src/features/player/keepAwake', () => ({lyricsKeepAwakeActive: () => false, useKeepScreenAwake: () => undefined}))
 vi.mock('../src/services/desktopApi', async importOriginal => {
   const original = await importOriginal<Record<string, unknown>>()
-  const lines = [
-    {timeMs: 0, text: '第一句歌词'},
-    {timeMs: 2000, text: '第二句歌词'},
-    {timeMs: 5000, text: '第三句歌词'},
-    {timeMs: 9000, text: '第四句歌词'}
-  ]
   return {
     ...original,
     getComments: async () => ({items: [], next: 1, isEnd: true, total: 0}),
-    getStoredLyrics: async () => ({
-      trackId: 'bilibili:BV1lyrics:1',
-      provider: 'local',
-      rawText: lines.map(line => `[00:0${Math.floor(line.timeMs / 1000)}.00]${line.text}`).join('\n'),
-      parsedJson: JSON.stringify(lines),
-      biasMs: 0
-    }),
+    getStoredLyrics: async () => {
+      const lines = fixture.getLines()
+      return {
+        trackId: (fixture.state.current as {id: string}).id,
+        provider: 'local',
+        rawText: lines.map(line => `[${String(Math.floor(line.timeMs / 60000)).padStart(2, '0')}:${String(Math.floor((line.timeMs % 60000) / 1000)).padStart(2, '0')}.00]${line.text}`).join('\n'),
+        parsedJson: JSON.stringify(lines),
+        biasMs: 0
+      }
+    },
     getDanmaku: async () => [],
     getVideoSource: async () => ({videoUrl: '', codecs: '', diagnostic: {}}),
     saveLyrics: async (item: unknown) => item
@@ -118,9 +136,9 @@ function mountLyrics() {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     writable: true,
-    value: vi.fn(() => ({
-      matches: true,
-      media: '',
+    value: vi.fn((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
       onchange: null,
       addListener: () => {},
       removeListener: () => {},
@@ -156,6 +174,13 @@ function mountLyrics() {
 
 afterEach(() => {
   fixture.seek.mockReset()
+  fixture.state = {...fixture.state, progressSeconds: 2}
+  fixture.setLines([
+    {timeMs: 0, text: '第一句歌词'},
+    {timeMs: 2000, text: '第二句歌词'},
+    {timeMs: 5000, text: '第三句歌词'},
+    {timeMs: 9000, text: '第四句歌词'}
+  ])
   cleanup()
   vi.restoreAllMocks()
   vi.useRealTimers()
@@ -241,7 +266,7 @@ describe('U-09: LyricsView manual browsing, ResizeObserver, biasOpen pause, and 
     nowSpy.mockRestore()
   })
 
-  test('biasOpen pauses the 6s browsing auto-return timer', async () => {
+  test('opening bias editor via ActionMenu pauses the 6s browsing auto-return timer', async () => {
     const {view} = mountLyrics()
     await waitFor(() => {
       expect(view.container.querySelectorAll('.lyric-scroll-content p').length).toBe(4)
@@ -249,24 +274,58 @@ describe('U-09: LyricsView manual browsing, ResizeObserver, biasOpen pause, and 
     const scroll = view.container.querySelector('.lyrics-scroll') as HTMLDivElement
     vi.useFakeTimers()
 
-    // Open bias calibration controls via the timing button if present, or verify browsing stays active while biasOpen
-    const biasButton = view.container.querySelector<HTMLButtonElement>('button[aria-label*="偏移"], button[aria-label*="时间"], button[title*="偏移"]')
+    // Enter browsing mode via wheel
     fireEvent.wheel(scroll)
     expect(scroll.dataset.browsing).toBe('true')
 
-    if (biasButton) {
-      fireEvent.click(biasButton)
-      act(() => {
-        vi.advanceTimersByTime(10_000)
-      })
-      // Must remain in browsing mode while calibrating offset
-      expect(scroll.dataset.browsing).toBe('true')
-    } else {
-      // Fallback: after 7s without biasOpen, auto-return resets browsing
-      act(() => {
-        vi.advanceTimersByTime(7_000)
-      })
-      expect(scroll.dataset.browsing).toBeUndefined()
-    }
+    // Open ActionMenu and assert "调整歌词时间" menuitem exists (no silent fallback)
+    const menuTrigger = view.getByRole('button', {name: '歌词页面更多操作'})
+    fireEvent.click(menuTrigger)
+    const biasItem = view.getByRole('menuitem', {name: '调整歌词时间'})
+    expect(biasItem).toBeTruthy()
+    fireEvent.click(biasItem)
+
+    // Verify timing preview / biasOpen is active and browsing stays active past 6s
+    expect(scroll.classList.contains('lyrics-timing-preview')).toBe(true)
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(scroll.dataset.browsing).toBe('true')
+  })
+
+  test('windowed lyric follow shift does not falsely trigger browsingLyrics', async () => {
+    let rowOffsetBase = 0
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset?.lyricIndex !== undefined) return rowOffsetBase + Number(this.dataset.lyricIndex) * 72
+      return 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset?.lyricIndex !== undefined ? 60 : 400
+    })
+    const longLines = Array.from({length: 360}, (_, index) => ({
+      timeMs: index * 1000,
+      text: `长歌词第 ${index} 句`
+    }))
+    fixture.setLines(longLines)
+    // Start at line 119 (window start = 20) and advance to 120 (window start shifts to 60)
+    fixture.state = {...fixture.state, progressSeconds: 119.1}
+    const {view} = mountLyrics()
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-lyric-index]').length).toBeGreaterThan(20)
+    })
+    const scroll = view.container.querySelector('.lyrics-scroll') as HTMLDivElement
+    Object.defineProperty(scroll, 'clientHeight', {configurable: true, value: 400})
+    Object.defineProperty(scroll, 'scrollHeight', {configurable: true, value: 30_000})
+
+    // Place scrollTop near line 119 (8462px) so spring animate stays non-instant and ONLY useLyricWindow shifts scrollTop by +288px
+    scroll.scrollTop = 8462
+    rowOffsetBase = 288
+    act(() => {
+      fixture.setState({progressSeconds: 120.1})
+    })
+    expect(scroll.scrollTop).toBe(8462 + 288)
+    // Simulate browser firing native scroll event for the programmatic scrollTop written by useLyricWindow
+    fireEvent.scroll(scroll)
+    expect(scroll.dataset.browsing).toBeUndefined()
   })
 })

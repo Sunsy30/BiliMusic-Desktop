@@ -15,6 +15,7 @@ import {useTrackActions} from '../src/features/library/trackActionStore'
 import {CollectionDialog} from '../src/shared/CollectionDialog'
 import {ListBackToTop} from '../src/shared/ListBackToTop'
 import {ListSearch} from '../src/shared/ListSearch'
+import {StageContent} from '../src/shared/StageContent'
 import {dismissActiveBackMode, dispatchBack, hasActiveOverlay, installOverlayBack, isTopOverlay, registerOverlay} from '../src/shared/overlayStack'
 import {restoreStageScrollSnapshot} from '../src/shared/restoreScroll'
 import {useLocateCurrentRow} from '../src/shared/useLocateCurrentRow'
@@ -122,10 +123,16 @@ describe('U-01: search input Escape & IME composition guards', () => {
       const input = screen.getByRole('searchbox') as HTMLInputElement
       input.focus()
 
-      // IME composition active: Escape must not clear or blur
+      // IME composition active (isComposing or Safari/WebKit keyCode 229): Escape must not clear or blur
       const imeEsc = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true})
       Object.defineProperty(imeEsc, 'isComposing', {value: true})
       input.dispatchEvent(imeEsc)
+      expect(input.value).toBe('初音')
+      expect(document.activeElement).toBe(input)
+
+      const webkitImeEsc = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true})
+      Object.defineProperty(webkitImeEsc, 'keyCode', {value: 229})
+      input.dispatchEvent(webkitImeEsc)
       expect(input.value).toBe('初音')
       expect(document.activeElement).toBe(input)
       windowEsc.mockClear()
@@ -165,29 +172,6 @@ describe('U-01: search input Escape & IME composition guards', () => {
 
 describe('U-02: multi-select and organizer back-stack registration', () => {
   test('useTrackSelection registers visible selection mode without polluting overlay layers', () => {
-    function Harness({stageVisible, listActive}: {readonly stageVisible: boolean; readonly listActive: boolean}) {
-      const selection = useTrackSelection(sampleTracks)
-      return (
-        <StageVisible.Provider value={stageVisible}>
-          <ListActivity.Provider value={listActive}>
-            <button type="button" onClick={selection.enter}>
-              enter
-            </button>
-            <span data-testid="selecting">{String(selection.selecting)}</span>
-          </ListActivity.Provider>
-        </StageVisible.Provider>
-      )
-    }
-
-    function Inner({stageVisible, listActive}: {readonly stageVisible: boolean; readonly listActive: boolean}) {
-      return (
-        <StageVisible.Provider value={stageVisible}>
-          <ListActivity.Provider value={listActive}>
-            <SelectionView />
-          </ListActivity.Provider>
-        </StageVisible.Provider>
-      )
-    }
     function SelectionView() {
       const selection = useTrackSelection(sampleTracks)
       return (
@@ -199,9 +183,17 @@ describe('U-02: multi-select and organizer back-stack registration', () => {
         </div>
       )
     }
+    function Inner({stageVisible, listActive}: {readonly stageVisible: boolean; readonly listActive: boolean}) {
+      return (
+        <StageVisible.Provider value={stageVisible}>
+          <ListActivity.Provider value={listActive}>
+            <SelectionView />
+          </ListActivity.Provider>
+        </StageVisible.Provider>
+      )
+    }
 
     const view = render(<Inner stageVisible={true} listActive={true} />)
-    expect(Harness).toBeDefined()
     expect(view.getByTestId('selecting').textContent).toBe('false')
     fireEvent.click(view.getByRole('button', {name: 'enter'}))
     expect(view.getByTestId('selecting').textContent).toBe('true')
@@ -555,7 +547,7 @@ describe('U-06: programmatic scrolls cancel active StageScrollPreserver restore'
 })
 
 describe('U-07: text scale layout guards and virtual list cache invalidation', () => {
-  test('WindowedRows invalidates and re-measures row heights on bilimusic-text-scale even after background pause', () => {
+  test('WindowedRows invalidates and re-measures row heights across real React <Activity mode="hidden"> via StageContent', () => {
     let rowHeight = 64
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400)
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
@@ -568,15 +560,15 @@ describe('U-07: text scale layout guards and virtual list cache invalidation', (
 
     function Harness({visible}: {readonly visible: boolean}) {
       return (
-        <StageVisible.Provider value={visible}>
-          <div
-            className="stage-scroll"
-            data-testid="scroller"
-            ref={node => {
-              if (node) node.getBoundingClientRect = () => ({top: 0, left: 0, right: 400, bottom: 300, width: 400, height: 300, x: 0, y: 0, toJSON: () => ({})})
-            }}
-            style={{height: 300, overflowY: 'auto'}}
-          >
+        <div
+          className="stage-scroll"
+          data-testid="scroller"
+          ref={node => {
+            if (node) node.getBoundingClientRect = () => ({top: 0, left: 0, right: 400, bottom: 300, width: 400, height: 300, x: 0, y: 0, toJSON: () => ({})})
+          }}
+          style={{height: 300, overflowY: 'auto'}}
+        >
+          <StageContent active={visible} visible={visible}>
             <WindowedRows rows={rows} identity={row => row.id} estimate={64}>
               {(row, _index, measure) => (
                 <div
@@ -594,8 +586,8 @@ describe('U-07: text scale layout guards and virtual list cache invalidation', (
                 </div>
               )}
             </WindowedRows>
-          </div>
-        </StageVisible.Provider>
+          </StageContent>
+        </div>
       )
     }
 
@@ -604,36 +596,32 @@ describe('U-07: text scale layout guards and virtual list cache invalidation', (
     const host = scroller.firstElementChild as HTMLElement
     host.getBoundingClientRect = () => ({top: 0, left: 0, right: 400, bottom: 300, width: 400, height: 300, x: 0, y: 0, toJSON: () => ({})})
 
-    // Pause view: total height at 100% scale (80 * 64 = 5120px)
-    view.rerender(<Harness visible={false} />)
-    const paused100 = host.querySelector<HTMLElement>('[data-window-spacer]')
-    expect(paused100).toBeTruthy()
-    expect(Number.parseFloat(paused100!.style.height)).toBe(80 * 64)
+    // Confirm initial trailing spacer at 100% scale (rows are 64px)
+    const initialAfter = host.querySelector<HTMLElement>('[data-window-spacer]')
+    expect(initialAfter).toBeTruthy()
+    const initialSpacerHeight = Number.parseFloat(initialAfter!.style.height)
+    expect(initialSpacerHeight).toBeGreaterThan(3000)
 
-    // Change text scale to 150% while view is paused in background
-    rowHeight = 96
+    // Hide inside real React <Activity mode="hidden"> (tears down component effects!)
+    view.rerender(<Harness visible={false} />)
+    rowHeight = 110
     document.documentElement.style.setProperty('--text-scale', '1.5')
     act(() => {
       window.dispatchEvent(new Event('bilimusic-text-scale'))
     })
 
-    // Even before resuming, cache is invalidated and paused total updates to 150% estimate (80 * 96 = 7680px)
-    const paused150 = host.querySelector<HTMLElement>('[data-window-spacer]')
-    expect(paused150).toBeTruthy()
-    expect(Number.parseFloat(paused150!.style.height)).toBe(80 * 96)
-
-    // Resume view with actual measured rowHeight = 110px (larger than estimate 96px) -> re-measures mounted rows immediately
-    rowHeight = 110
+    // Return to <Activity mode="visible">: module-level revision notifies WindowedRows to invalidate & re-measure at 110px
     view.rerender(<Harness visible={true} />)
-    view.rerender(<Harness visible={false} />)
-    const pausedMeasured = host.querySelector<HTMLElement>('[data-window-spacer]')
-    expect(pausedMeasured).toBeTruthy()
-    expect(Number.parseFloat(pausedMeasured!.style.height)).toBeGreaterThan(80 * 96)
+    const resumedAfter = host.querySelector<HTMLElement>('[data-window-spacer]')
+    expect(resumedAfter).toBeTruthy()
+    const resumedSpacerHeight = Number.parseFloat(resumedAfter!.style.height)
+    // At 150% scale (estimate 96px + measured visible rows 110px), total height jumps by >2000px over initial 100%
+    expect(resumedSpacerHeight).toBeGreaterThan(initialSpacerHeight + 2000)
 
     document.documentElement.style.removeProperty('--text-scale')
   })
 
-  test('GalleryRows recalculates column count on bilimusic-text-scale', () => {
+  test('GalleryRows recalculates column count after bilimusic-text-scale fires while hidden in <Activity>', () => {
     const rows = Array.from({length: 6}, (_, index) => ({id: `card-${index}`}))
     let coverHeight = '100px'
     const originalGetComputedStyle = window.getComputedStyle
@@ -653,18 +641,20 @@ describe('U-07: text scale layout guards and virtual list cache invalidation', (
       return base
     })
 
-    function Harness() {
+    function Harness({visible}: {readonly visible: boolean}) {
       const ref = useRef<HTMLDivElement | null>(null)
       return (
         <div className="stage-scroll" style={{height: 400, overflowY: 'auto'}}>
-          <GalleryRows container={ref} className="gallery-host" rows={rows} identity={row => row.id}>
-            {row => <div key={row.id}>{row.id}</div>}
-          </GalleryRows>
+          <StageContent active={visible} visible={visible}>
+            <GalleryRows container={ref} className="gallery-host" rows={rows} identity={row => row.id}>
+              {row => <div key={row.id}>{row.id}</div>}
+            </GalleryRows>
+          </StageContent>
         </div>
       )
     }
 
-    const view = render(<Harness />)
+    const view = render(<Harness visible={true} />)
     const host = view.container.querySelector('.gallery-host') as HTMLElement
     Object.defineProperty(host, 'clientWidth', {configurable: true, value: 400})
     act(() => {
@@ -673,11 +663,13 @@ describe('U-07: text scale layout guards and virtual list cache invalidation', (
     // coverHeight=100 => itemWidth=164 => floor(400/164)=2 columns => 3 lines
     expect(host.querySelectorAll('[data-gallery-line]').length).toBe(3)
 
-    // Scale up coverHeight so only 1 column fits => 6 lines
+    // Hide in <Activity mode="hidden">, fire bilimusic-text-scale while hidden, then resume
+    view.rerender(<Harness visible={false} />)
     coverHeight = '220px'
     act(() => {
       window.dispatchEvent(new Event('bilimusic-text-scale'))
     })
+    view.rerender(<Harness visible={true} />)
     expect(host.querySelectorAll('[data-gallery-line]').length).toBe(6)
   })
 

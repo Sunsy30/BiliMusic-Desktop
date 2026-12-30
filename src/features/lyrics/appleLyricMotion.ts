@@ -284,5 +284,9 @@ export function createLyricSpringController() {
 
   const isProgrammaticScroll = (top: number) => lastCommittedTop !== null && Math.abs(top - lastCommittedTop) <= 2
 
-  return {animate, releaseForUserScroll, stop, isProgrammaticScroll}
+  const noteScrollTop = (top: number) => {
+    lastCommittedTop = top
+  }
+
+  return {animate, releaseForUserScroll, stop, isProgrammaticScroll, noteScrollTop}
 }

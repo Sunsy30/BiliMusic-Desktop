@@ -24,12 +24,15 @@ function updatePageStack() {
 
 // A navigation page, with its own scroll view and fixed layout.
 // Keeping the previous page mounted preserves drafts and the search position.
-export function MobilePage({title, onBack, actions, children, scrollContent = true, className = ''}: {title: string; onBack: () => void; actions?: ReactNode; children?: ReactNode; scrollContent?: boolean; className?: string}) {
+export function MobilePage({title, onBack, actions, children, scrollContent = true, className = '', dismissible = true, closeLocked = false}: {title: string; onBack: () => void; actions?: ReactNode; children?: ReactNode; scrollContent?: boolean; className?: string; dismissible?: boolean; closeLocked?: boolean}) {
   const backdrop = useContext(PageBackdrop)
   const [closing, setClosing] = useState(false)
   const layer = useRef<HTMLElement>(null)
   const back = useRef(onBack)
   back.current = onBack
+  const canDismiss = dismissible && !closeLocked
+  const canDismissRef = useRef(canDismiss)
+  canDismissRef.current = canDismiss
   const closeSession = useRef<VisualNavigationSession | undefined>(undefined)
   useLayoutEffect(
     () => () => {
@@ -40,6 +43,7 @@ export function MobilePage({title, onBack, actions, children, scrollContent = tr
     []
   )
   const close = (timing?: SlideTiming) => {
+    if (!canDismissRef.current) return
     const page = layer.current
     if (!page || page.hasAttribute('data-page-closing')) return
     if (document.activeElement instanceof HTMLElement && page.contains(document.activeElement)) document.activeElement.blur()
@@ -125,7 +129,7 @@ export function MobilePage({title, onBack, actions, children, scrollContent = tr
   }, [])
   const header = (
     <header className="mobile-page-header">
-      <button type="button" aria-label="返回" onClick={() => close()}>
+      <button type="button" aria-label="返回" disabled={!canDismiss} onClick={() => close()}>
         <ChevronLeft size={24} />
       </button>
       <h2>{title}</h2>
@@ -135,7 +139,7 @@ export function MobilePage({title, onBack, actions, children, scrollContent = tr
   return createPortal(
     <>
       <div className="mobile-page-scrim" aria-hidden="true" onClick={() => close()} />
-      <PageFrame ref={layer} className={`mobile-page ${className}`} data-mobile-page data-edge-back role="dialog" aria-modal="true" aria-label={title}>
+      <PageFrame ref={layer} className={`mobile-page ${className}`} data-mobile-page data-edge-back={canDismiss ? '' : undefined} role="dialog" aria-modal="true" aria-label={title}>
         {backdrop}
         {header}
         <div className={scrollContent ? 'mobile-page-content' : 'mobile-page-content mobile-page-content-expanded'}>

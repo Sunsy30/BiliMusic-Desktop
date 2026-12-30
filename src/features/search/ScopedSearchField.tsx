@@ -1,5 +1,6 @@
 import {useRef, useState} from 'react'
 import {Search, X} from '../../shared/icons'
+import {isImeComposing} from '../../shared/ime'
 
 export function ScopedSearchField({value, onChange, creator = false, className = ''}: {readonly value: string; readonly onChange: (value: string) => void; readonly creator?: boolean; readonly className?: string}) {
   const composing = useRef(false)
@@ -31,7 +32,7 @@ export function ScopedSearchField({value, onChange, creator = false, className =
           else onChange(event.target.value)
         }}
         onKeyDown={event => {
-          if (composing.current || event.nativeEvent.isComposing) return
+          if (composing.current || isImeComposing(event.nativeEvent)) return
           if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()

@@ -396,6 +396,7 @@ export function LyricsView({
   const springRef = useRef<ReturnType<typeof createLyricSpringController> | null>(null)
   if (!springRef.current) springRef.current = createLyricSpringController()
   const releaseFollowMotion = useCallback(() => springRef.current?.releaseForUserScroll(), [])
+  const noteProgrammaticScroll = useCallback((top: number) => springRef.current?.noteScrollTop(top), [])
   const prevActiveRef = useRef(-1)
   const anchorRatio = lyricAnchorRatio(compact)
   const anchorRatioRef = useRef(anchorRatio)
@@ -857,7 +858,7 @@ export function LyricsView({
   useLayoutEffect(() => {
     anchorRatioRef.current = effectiveAnchorRatio
   }, [effectiveAnchorRatio])
-  const lyricRange = useLyricWindow(displayLines, timingPreview ? (hoveredLine ?? activeIndex) : activeIndex, browsingLyrics, scrollRef, compact ? 60 : 72, effectiveAnchorRatio, releaseFollowMotion)
+  const lyricRange = useLyricWindow(displayLines, timingPreview ? (hoveredLine ?? activeIndex) : activeIndex, browsingLyrics, scrollRef, compact ? 60 : 72, effectiveAnchorRatio, releaseFollowMotion, noteProgrammaticScroll)
   useLayoutEffect(() => {
     if (!open || !stageActive) return
     // A paused seek or virtual-window remount has no animation frame to

@@ -1,6 +1,6 @@
 import {resources} from './listResources'
 import {StageVisible} from './useListMotion'
-import {useContext, Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
+import {useContext, Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer, type Range, type VirtualItem, type Virtualizer} from '@tanstack/react-virtual'
 import {cancelStageScrollRestore} from './restoreScroll'
 import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
@@ -28,6 +28,10 @@ type Props<T> = {
 const focusSelector = '[data-row-primary],button:not([disabled]),[tabindex="0"]'
 const indexOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>('[data-index]')?.dataset.index : undefined)
 
+let textScaleRevision = 0
+let textScaleListenerInstalled = false
+const textScaleListeners = new Set<() => void>()
+
 function readTextScaleFactor() {
   if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return 1
   const raw = document.documentElement.style.getPropertyValue('--text-scale') || getComputedStyle(document.documentElement).getPropertyValue('--text-scale')
@@ -35,14 +39,31 @@ function readTextScaleFactor() {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
 }
 
+function ensureTextScaleListener() {
+  if (textScaleListenerInstalled || typeof window === 'undefined') return
+  textScaleListenerInstalled = true
+  window.addEventListener('bilimusic-text-scale', () => {
+    textScaleRevision += 1
+    for (const listener of textScaleListeners) listener()
+  })
+}
+
+function subscribeTextScale(listener: () => void) {
+  ensureTextScaleListener()
+  textScaleListeners.add(listener)
+  return () => {
+    textScaleListeners.delete(listener)
+  }
+}
+
+function getTextScaleRevision() {
+  ensureTextScaleListener()
+  return textScaleRevision
+}
+
 function useTextScaleState() {
-  const [state, setState] = useState(() => ({revision: 0, factor: readTextScaleFactor()}))
-  useLayoutEffect(() => {
-    const onScale = () => setState(previous => ({revision: previous.revision + 1, factor: readTextScaleFactor()}))
-    window.addEventListener('bilimusic-text-scale', onScale)
-    return () => window.removeEventListener('bilimusic-text-scale', onScale)
-  }, [])
-  return state
+  const revision = useSyncExternalStore(subscribeTextScale, getTextScaleRevision, () => 0)
+  return {revision, factor: readTextScaleFactor()}
 }
 
 function useGeometry(host: HTMLDivElement | null, scaleRevision: number, visible: boolean) {
@@ -194,12 +215,12 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     scrollMargin: margin,
     gap
   })
-  const lastScale = useRef(scaleRevision)
+  const lastScale = useRef({revision: scaleRevision, factor: textScaleFactor})
   const staleScale = useRef(false)
   useLayoutEffect(() => {
-    const scaleChanged = lastScale.current !== scaleRevision
+    const scaleChanged = lastScale.current.revision !== scaleRevision || lastScale.current.factor !== textScaleFactor
     if (scaleChanged) {
-      lastScale.current = scaleRevision
+      lastScale.current = {revision: scaleRevision, factor: textScaleFactor}
       staleScale.current = true
     }
     if (!staleScale.current) return
@@ -211,7 +232,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     for (const child of host.querySelectorAll<HTMLElement>(':scope > [data-index]')) {
       virtual.measureElement(child)
     }
-  }, [scaleRevision, visible, active, host, virtual, margin, gap, revealed])
+  }, [scaleRevision, textScaleFactor, visible, active, host, virtual, margin, gap, revealed])
   useLayoutEffect(() => {
     // Reordering may look like a backward scroll. Preserve the first visible
     // item when measurements of fully hidden rows above it change.
@@ -379,6 +400,7 @@ export function GalleryRows<T>(props: Readonly<Omit<Props<T>, 'children'> & {chi
   const hostContainer = container ?? fallbackContainer
   const [columns, setColumns] = useState(1)
   const visible = useContext(StageVisible)
+  const {revision: scaleRevision, factor: textScaleFactor} = useTextScaleState()
   const hasRows = rows.length > 0
   useLayoutEffect(() => {
     const host = hostContainer.current
@@ -402,15 +424,13 @@ export function GalleryRows<T>(props: Readonly<Omit<Props<T>, 'children'> & {chi
             if (records.some(record => record.target instanceof HTMLElement && record.target.parentElement?.hasAttribute('data-gallery-line'))) update()
           })
     mutations?.observe(host, {subtree: true, attributes: true, attributeFilter: ['style']})
-    window.addEventListener('bilimusic-text-scale', update)
     if (!observer) window.addEventListener('resize', update)
     return () => {
       observer?.disconnect()
       mutations?.disconnect()
-      window.removeEventListener('bilimusic-text-scale', update)
       if (!observer) window.removeEventListener('resize', update)
     }
-  }, [hostContainer, hasRows, visible])
+  }, [hostContainer, hasRows, visible, scaleRevision, textScaleFactor])
   const lines = useMemo(() => Array.from({length: Math.ceil(rows.length / columns)}, (_, i) => rows.slice(i * columns, (i + 1) * columns)), [rows, columns])
   const lineKey = (line: readonly T[]) => identity(line[0])
   const pinned = pinnedKey === undefined ? undefined : lines.find(line => line.some(row => identity(row) === pinnedKey))
