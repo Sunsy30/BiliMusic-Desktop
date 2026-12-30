@@ -206,6 +206,10 @@ mod tests {
         assert_eq!(next["id"], "b");
         let p=transport(json!({"action":"play","position":50,"automaticResume":{"durationSeconds":90,"thresholdSeconds":100,"introSeconds":3,"enabled":true}})).await.unwrap();
         assert_eq!(p["position"], 3);
+        let unknown = transport(json!({"action":"play","position":85,"automaticResume":{"durationSeconds":0,"thresholdSeconds":600,"collection":false,"enabled":true}})).await.unwrap();
+        assert_eq!(unknown["position"], 0);
+        let unknown_intro = transport(json!({"action":"play","position":85,"automaticResume":{"durationSeconds":0,"thresholdSeconds":600,"introSeconds":5,"collection":false,"enabled":true}})).await.unwrap();
+        assert_eq!(unknown_intro["position"], 5);
         let r=transport(json!({"action":"target","items":[{"id":"a"},{"id":"b"}],"current":"a","direction":1,"shuffled":true})).await.unwrap();
         assert_eq!(r["id"], "b");
         assert_eq!(r["deck"]["history"], json!(["a", "b"]));

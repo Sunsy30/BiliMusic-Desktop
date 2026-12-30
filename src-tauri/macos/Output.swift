@@ -46,10 +46,7 @@ public func dispatchOutput(_ raw: UnsafePointer<CChar>) -> UnsafeMutablePointer<
                let bytes = try? JSONSerialization.data(withJSONObject: raw) {
                 policy = try? JSONDecoder().decode(AutomaticResumePolicy.self, from: bytes)
             }
-            guard let start = try? playbackStartPosition(args["position"] as? Double ?? 0,
-                                                         duration: policy?.durationSeconds ?? 0, policy: policy)
-            else { return nil }
-            response["position"] = start
+            response["position"] = desktopStartPosition(args["position"] as? Double ?? 0, policy: policy)
         }
         guard let data = try? JSONSerialization.data(withJSONObject: response),
               let result = String(data: data, encoding: .utf8) else { return nil }
