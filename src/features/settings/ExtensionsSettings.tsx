@@ -16,6 +16,7 @@ import {
   pluginMarketCategories,
   pluginMarketCategory,
   pluginPermissionLabel,
+  pluginPermissionRisk,
   pluginPlatformLabels,
   pluginReleases,
   pluginSortLabels,
@@ -31,6 +32,7 @@ import {
 } from '../../services/pluginRegistry'
 import {ExtensionCommands} from '../plugins/Contributions'
 import {hasExtensionHost, useDesktopExtensions} from '../plugins/host'
+import {describePluginPermissionScope} from '../plugins/pluginPermissionScope'
 import {DiagnosticTimeline} from './DiagnosticTimeline'
 import {beginCompositionInstall, type InstalledComposition} from './installedComposition'
 import {PluginInstallPlan} from './PluginInstallPlan'
@@ -135,7 +137,7 @@ export function ExtensionsSettings({pluginId, onOpenPlugin, visible = true}: Rea
         </span>
         {installed && (
           <span className="plugin-status" data-active={isPluginActive(installed)}>
-            {updates.has(entry.id) ? '更新至 ' + updates.get(entry.id) : installedStatus(installed)}
+            {updates.has(entry.id) ? '更新至 ' + updates.get(entry.id) : installedStatus(installed, snapshot)}
           </span>
         )}
         <ChevronRight aria-hidden="true" className="plugin-entry-chevron" size={18} />
@@ -265,7 +267,13 @@ function pluginAuthor(entry: PluginEntry, snapshot?: PluginSnapshot) {
   return snapshot?.catalog?.authors.find(author => author.id === entry.author)?.name ?? (entry.author === 'bilimusic' ? 'BiliMusic' : entry.author)
 }
 
-function installedStatus(installed?: InstalledPlugin) {
+function missingRequiredPluginPermissions(installed: InstalledPlugin | undefined, snapshot: PluginSnapshot | undefined) {
+  if (!installed?.executable || !snapshot) return []
+  const installedRelease = installed.entry.releases.find(item => item.version === installed.package.version)
+  return applicablePluginPermissions(installedRelease, snapshot.platform).filter(permission => permission.required !== false && supportsPluginPermission(snapshot, permission.name, installedRelease) && !(installed.grants?.some(grant => grant.name === permission.name) ?? false))
+}
+
+function installedStatus(installed?: InstalledPlugin, snapshot?: PluginSnapshot) {
   if (!installed) return ''
   if (installed.revoked) return '已撤回'
   if (installed.authorityIssue === 'dependencyMissing') return '需要的插件依赖暂不可用'
@@ -274,7 +282,7 @@ function installedStatus(installed?: InstalledPlugin) {
   if (installed.authorityIssue === 'trustChanged') return '等待新版签名目录'
   if (installed.authorityIssue === 'invalid') return '目录校验失败'
   if (installed.authorityIssue === 'unavailable') return '插件目录暂不可用'
-  if (!installed.trusted) return '待验证'
+  if (!installed.trusted) return missingRequiredPluginPermissions(installed, snapshot).length > 0 ? '缺少必需权限' : '待验证'
   if (!installed.compatible) return '当前设备不兼容'
   return installed.enabled ? '已启用' : '已停用'
 }
@@ -299,7 +307,9 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
   const ready = snapshot?.status === 'online' || snapshot?.status === 'cached'
   const installedRelease = installed?.entry.releases.find(item => item.version === installed.package.version)
   const release = target ?? installedRelease ?? releases?.latest
-  const repair = installed && !installed.trusted && target?.version === installed.package.version
+  const missingRequired = missingRequiredPluginPermissions(installed, snapshot)
+  const needsRequiredPermission = Boolean(installed && !installed.revoked && !installed.trusted && !installed.authorityIssue && missingRequired.length > 0)
+  const repair = Boolean(installed && !installed.trusted && !needsRequiredPermission && target?.version === installed.package.version)
   const needsConsent = target && snapshot ? applicablePluginPermissions(target, snapshot.platform).filter(permission => supportsPluginPermission(snapshot, permission.name, target)) : []
   const reviewPermissions = needsConsent.length > 0 && !installed
   const active = isPluginActive(installed)
@@ -307,9 +317,18 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
   const webViewVersion = snapshot?.webViewVersion ? '为 ' + snapshot.webViewVersion : '版本无法识别'
   const webViewDetail = minimum && `需要 WebView ${minimum} 或更高版本，当前${webViewVersion}`
   const unavailable = releases?.incompatible === 'webView' && webViewDetail ? webViewDetail : releases?.incompatible ? compatibilityMessages[releases.incompatible] : ''
-  const status = installedStatus(installed) || unavailable || (!releases?.latest ? '暂无可用版本' : '')
+  const status = installedStatus(installed, snapshot) || unavailable || (!releases?.latest ? '暂无可用版本' : '')
   const {install, setEnabled, uninstall, rate, grantPermission, revokePermission, rollback, clearError, reportError} = usePluginStore.getState()
   const permissions = snapshot ? applicablePluginPermissions(installedRelease, snapshot.platform) : []
+  const grantMissingRequired = async (previous: HTMLElement) => {
+    let grantedAny = false
+    for (const permission of missingRequired) {
+      const accepted = await grantPermission(entry.id, permission)
+      if (!accepted) break
+      grantedAny = true
+    }
+    if (grantedAny) focusAfterAction(previous)
+  }
   const developmentError = usePluginStore(state => state.developmentErrors?.[entry.id])
   const [applied, setApplied] = useState<InstalledComposition>()
   const installWithComposition = async (version: string, action: () => Promise<boolean>) => {
@@ -410,25 +429,45 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
         {installed?.executable && permissions.length > 0 && (
           <section className="plugin-section" data-host-trusted="">
             <h3>管理权限</h3>
+            {needsRequiredPermission && (
+              <p className="plugin-permission-warning" role="status">
+                缺少必需权限（{missingRequired.map(pluginPermissionLabel).join('、')}），插件已暂停运行；请重新勾选对应权限授权，无需重新安装。
+              </p>
+            )}
             <ul className="plugin-permission-list">
               {permissions.map(permission => {
-                const granted = installed.grants?.some(item => item.name === permission.name) ?? false
+                const grantedGrant = installed.grants?.find(item => item.name === permission.name)
+                const granted = Boolean(grantedGrant)
                 const supported = supportsPluginPermission(snapshot, permission.name, installedRelease)
+                const highRisk = pluginPermissionRisk(permission) === 'high'
+                const scopes = describePluginPermissionScope(granted ? grantedGrant?.scope : permission.scope, permission.name)
                 return (
-                  <li key={permission.name}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={granted}
-                        disabled={Boolean(busy) || (!granted && !supported)}
-                        onChange={() => {
-                          if (granted) void revokePermission(entry.id, permission.name)
-                          else void grantPermission(entry.id, permission)
-                        }}
-                      />
-                      {pluginPermissionLabel(permission)}
-                    </label>
-                    {!supported ? <small>{(permission.name === 'views.open' && webViewDetail) || (permission.name === 'mcp.serve' && 'MCP 服务尚未在当前版本提供') || '当前设备暂不支持'}</small> : permission.required !== false && <small>运行所需</small>}
+                  <li key={permission.name} className="plugin-permission-item">
+                    <div className="plugin-permission-row">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={granted}
+                          disabled={Boolean(busy) || (!granted && !supported)}
+                          onChange={() => {
+                            if (granted) void revokePermission(entry.id, permission.name)
+                            else void grantPermission(entry.id, permission)
+                          }}
+                        />
+                        {pluginPermissionLabel(permission)}
+                      </label>
+                      {highRisk && (
+                        <span className="plugin-permission-risk" data-risk="high">
+                          高风险
+                        </span>
+                      )}
+                      {!supported ? <small>{(permission.name === 'views.open' && webViewDetail) || (permission.name === 'mcp.serve' && 'MCP 服务尚未在当前版本提供') || '当前设备暂不支持'}</small> : permission.required !== false && <small>运行所需</small>}
+                    </div>
+                    {scopes.map(({label, value, unrestricted}, index) => (
+                      <span className="plugin-permission-scope" data-unrestricted={unrestricted ? 'true' : undefined} key={index}>
+                        <span>{label}</span> {value}
+                      </span>
+                    ))}
                   </li>
                 )
               })}
@@ -474,30 +513,48 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
       </DialogScrollRegion>
       {plannedVersion && <PluginInstallPlan downgradeFrom={history.some(row => row.version === plannedVersion) ? installed?.package.version : undefined} target={entry.id} version={plannedVersion} install={installWithComposition} onClose={() => setPlannedVersion(undefined)} />}
       <footer className="plugin-detail-actions" ref={actions}>
-        {target && ready && (
+        {needsRequiredPermission && (!target || target.version === installed?.package.version) ? (
           <button
             className="plugin-primary"
             type="button"
             data-theme-part="button"
             data-theme-variant="primary"
-            data-focus={`plugin-install-${entry.id}`}
-            data-host-trusted={reviewPermissions ? '' : undefined}
+            data-focus={`plugin-authorize-${entry.id}`}
+            data-host-trusted=""
             disabled={Boolean(busy)}
             onClick={event => {
-              const previous = event.currentTarget
-              if (target.dependencies?.some(edge => !edge.platforms || (snapshot && edge.platforms.includes(snapshot.platform)))) {
-                clearError()
-                setPlannedVersion(target.version)
-                return
-              }
-              void installWithComposition(target.version, () => install(entry.id, target.version)).then(installed => {
-                if (!installed) return
-                focusAfterAction(previous)
-              })
+              void grantMissingRequired(event.currentTarget)
             }}
           >
-            {busy === entry.id ? (repair ? '重新安装中…' : installed ? '更新中…' : '安装中…') : installed?.revoked ? '恢复可用版本' : repair ? '重新安装' : installed ? '更新' : reviewPermissions ? '确认安装' : '安装'}
+            {busy === entry.id ? '授权中…' : '授予必需权限'}
           </button>
+        ) : (
+          target &&
+          ready && (
+            <button
+              className="plugin-primary"
+              type="button"
+              data-theme-part="button"
+              data-theme-variant="primary"
+              data-focus={`plugin-install-${entry.id}`}
+              data-host-trusted={reviewPermissions ? '' : undefined}
+              disabled={Boolean(busy)}
+              onClick={event => {
+                const previous = event.currentTarget
+                if (target.dependencies?.some(edge => !edge.platforms || (snapshot && edge.platforms.includes(snapshot.platform)))) {
+                  clearError()
+                  setPlannedVersion(target.version)
+                  return
+                }
+                void installWithComposition(target.version, () => install(entry.id, target.version)).then(installed => {
+                  if (!installed) return
+                  focusAfterAction(previous)
+                })
+              }}
+            >
+              {busy === entry.id ? (repair ? '重新安装中…' : installed ? '更新中…' : '安装中…') : installed?.revoked ? '恢复可用版本' : repair ? '重新安装' : installed ? '更新' : reviewPermissions ? '确认安装' : '安装'}
+            </button>
+          )
         )}
         {installed && (
           <>

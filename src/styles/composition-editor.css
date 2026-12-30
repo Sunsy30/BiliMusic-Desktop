@@ -3135,6 +3135,37 @@
   cursor: pointer;
 }
 
+.composition-preview-button-slots {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.composition-preview-button-slot {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.composition-preview-button-slot:focus {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.composition-preview-button-slot:focus:not(:focus-visible) {
+  outline: none;
+}
+
 @keyframes composition-btn-swap-flash {
   0% {
     box-shadow: inset 0 0 0 2px var(--cyan);

@@ -79,14 +79,20 @@ export function CompositionLyricsPanel({
   scalePercent,
   disabled,
   resetAvailable,
+  gestureKey = 'lyric-scale',
   onChange,
-  onReset
+  onReset,
+  onGestureStart,
+  onGestureEnd
 }: Readonly<{
   scalePercent: number
   disabled: boolean
   resetAvailable: boolean
+  gestureKey?: string
   onChange: (percent: number) => void
   onReset: () => void
+  onGestureStart?: (key: string) => void
+  onGestureEnd?: () => void
 }>) {
   const value = Math.max(100, Math.min(130, Math.round(scalePercent)))
   return (
@@ -96,7 +102,22 @@ export function CompositionLyricsPanel({
           <label htmlFor="composition-lyric-scale">歌词字号</label>
           <output htmlFor="composition-lyric-scale">{value}%</output>
         </div>
-        <input id="composition-lyric-scale" type="range" min={100} max={130} step={5} value={value} disabled={disabled} aria-label="歌词字号" data-focus="composition-lyric-scale" onChange={event => onChange(Number(event.target.value))} />
+        <input
+          id="composition-lyric-scale"
+          type="range"
+          min={100}
+          max={130}
+          step={5}
+          value={value}
+          disabled={disabled}
+          aria-label="歌词字号"
+          data-focus="composition-lyric-scale"
+          onPointerDown={() => onGestureStart?.(gestureKey)}
+          onPointerUp={onGestureEnd}
+          onPointerCancel={onGestureEnd}
+          onBlur={onGestureEnd}
+          onChange={event => onChange(Number(event.target.value))}
+        />
       </div>
       <div className="composition-lyric-actions">
         <span>100%–130%</span>
@@ -124,8 +145,11 @@ export function CompositionAdvancedPanel({
   paramsTitle,
   values,
   overridden,
+  optionsPending = false,
   onChangeParam,
   onRestoreComposition,
+  onGestureStart,
+  onGestureEnd,
   diffs,
   locked,
   onResetDefaults,
@@ -143,8 +167,11 @@ export function CompositionAdvancedPanel({
   paramsTitle?: string
   values: Readonly<Record<string, VisualLayoutValue | undefined>>
   overridden: Readonly<Record<string, boolean>>
-  onChangeParam: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  optionsPending?: boolean
+  onChangeParam: (param: DeclaredParam, value: VisualLayoutValue | null, options?: {readonly coalesce?: boolean}) => void
   onRestoreComposition?: () => void
+  onGestureStart?: (key: string) => void
+  onGestureEnd?: () => void
   diffs: readonly CompositionDiffItem[]
   locked: boolean
   onResetDefaults: () => void
@@ -168,7 +195,20 @@ export function CompositionAdvancedPanel({
         </p>
       )}
       {params.length > 0 && (
-        <CompositionParamsPanel params={params} title={paramsTitle} values={values} overridden={overridden} resetKey={`${contextKey}|${previewDevice}|${scope}|${readOnlyPreview ? '1' : '0'}`} defaultAdvancedOpen onChange={onChangeParam} disabled={locked} onRestoreComposition={onRestoreComposition} />
+        <CompositionParamsPanel
+          params={params}
+          title={paramsTitle}
+          values={values}
+          overridden={overridden}
+          resetKey={`${contextKey}|${previewDevice}|${scope}|${readOnlyPreview ? '1' : '0'}`}
+          defaultAdvancedOpen
+          onChange={onChangeParam}
+          disabled={locked}
+          pending={optionsPending}
+          onRestoreComposition={onRestoreComposition}
+          onGestureStart={onGestureStart}
+          onGestureEnd={onGestureEnd}
+        />
       )}
       <div className="composition-advanced-actions">
         <button type="button" className="ui-btn ui-btn-secondary" disabled={locked} aria-label="恢复默认内置搭配" data-focus="composition-reset-default" onClick={onResetDefaults}>
@@ -312,8 +352,11 @@ export type CompositionPickerPanelProps = {
   readonly params: readonly DeclaredParam[]
   readonly values: Readonly<Record<string, VisualLayoutValue | undefined>>
   readonly overridden: Readonly<Record<string, boolean>>
-  readonly onChangeParam: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  readonly optionsPending?: boolean
+  readonly onChangeParam: (param: DeclaredParam, value: VisualLayoutValue | null, options?: {readonly coalesce?: boolean}) => void
   readonly onRestoreComposition?: () => void
+  readonly onGestureStart?: (key: string) => void
+  readonly onGestureEnd?: () => void
   readonly work: CompositionWorkSummary
   readonly onSelectDefault: () => void
   readonly onSelectMine: () => void
@@ -485,10 +528,13 @@ export function CompositionPickerPanel(props: CompositionPickerPanelProps) {
           overridden={props.overridden}
           title="基础微调"
           disabled={props.readOnly}
+          pending={props.optionsPending}
           resetKey={`${props.contextKey ?? ''}|${props.previewDevice ?? ''}|${props.scope ?? 'device'}|${props.readOnly ? '1' : '0'}`}
           defaultAdvancedOpen={false}
           onChange={props.onChangeParam}
           onRestoreComposition={props.onRestoreComposition}
+          onGestureStart={props.onGestureStart}
+          onGestureEnd={props.onGestureEnd}
         />
       )}
 

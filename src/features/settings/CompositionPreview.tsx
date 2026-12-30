@@ -536,24 +536,95 @@ function collectHighlightIds(selectedPosition: string | undefined, highlightedPo
   return ids
 }
 
-function measureButtonHighlightBoxes(stage: HTMLElement, content: HTMLElement, dimensions: PreviewDimensions, fittedScale: number, selectedPosition: string | undefined, highlightedPositions: readonly string[], buttonBindings?: ResolvedButtonBindings): ButtonHighlightBox[] {
-  const ids = collectHighlightIds(selectedPosition, highlightedPositions)
-  if (!ids.size) return []
-  const stageRect = stage.getBoundingClientRect()
-  const scaleX = stageRect.width > 0 ? stageRect.width / dimensions.width : fittedScale
-  const scaleY = stageRect.height > 0 ? stageRect.height / dimensions.height : fittedScale
-  if (!Number.isFinite(scaleX) || scaleX <= 0 || !Number.isFinite(scaleY) || scaleY <= 0) return []
-  const highlightedSet = new Set(highlightedPositions)
+type ButtonSlotBox = ButtonHighlightBox & {
+  readonly label: string
+  readonly positioned: boolean
+}
+
+type OverlayMeasureMetrics = {
+  readonly stageRect: DOMRect
+  readonly scaleX: number
+  readonly scaleY: number
+  readonly validScale: boolean
+  readonly selectedPosition: string | undefined
+  readonly highlightedSet: ReadonlySet<string>
+  readonly buttonBindings?: ResolvedButtonBindings
+}
+
+function measureButtonHighlights(content: HTMLElement, metrics: OverlayMeasureMetrics, highlightedPositions: readonly string[]): ButtonHighlightBox[] {
+  if (!metrics.validScale) return []
   const boxes: ButtonHighlightBox[] = []
-  for (const id of ids) {
-    const target = resolveHighlightTarget(content, id, buttonBindings)
-    const box = target ? buildHighlightBox(target, stageRect, scaleX, scaleY, id, selectedPosition, highlightedSet) : undefined
+  for (const id of collectHighlightIds(metrics.selectedPosition, highlightedPositions)) {
+    const target = resolveHighlightTarget(content, id, metrics.buttonBindings)
+    const box = target ? buildHighlightBox(target, metrics.stageRect, metrics.scaleX, metrics.scaleY, id, metrics.selectedPosition, metrics.highlightedSet) : undefined
     if (box) boxes.push(box)
   }
   return boxes
 }
 
-function stopHitPropagation(event: ReactPointerEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>) {
+function buildButtonSlotBox(content: HTMLElement, metrics: OverlayMeasureMetrics, id: string, labelText: string): ButtonSlotBox {
+  const label = `选择按钮位置：${labelText}`
+  const target = resolveHighlightTarget(content, id, metrics.buttonBindings)
+  const measured = metrics.validScale && target ? buildHighlightBox(target, metrics.stageRect, metrics.scaleX, metrics.scaleY, id, metrics.selectedPosition, metrics.highlightedSet) : undefined
+  if (measured) return {...measured, label, positioned: true}
+  return {
+    id,
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    selected: id === metrics.selectedPosition,
+    swapped: metrics.highlightedSet.has(id),
+    label,
+    positioned: false
+  }
+}
+
+function collectButtonSlotEntries(content: HTMLElement, buttonBindings?: ResolvedButtonBindings): readonly {readonly id: string; readonly labelText: string}[] {
+  const entries: {readonly id: string; readonly labelText: string}[] = []
+  const seen = new Set<string>()
+  const push = (id: string, labelText: string) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    entries.push({id, labelText})
+  }
+  for (const pos of buttonBindings?.positions ?? []) {
+    push(pos.id, pos.label || pos.id)
+  }
+  for (const node of Array.from(content.querySelectorAll<HTMLElement>('[data-button-position]'))) {
+    const id = node.getAttribute('data-button-position')
+    if (id) push(id, node.getAttribute('aria-label') || id)
+  }
+  return entries
+}
+
+function measureButtonOverlay(
+  stage: HTMLElement,
+  content: HTMLElement,
+  dimensions: PreviewDimensions,
+  fittedScale: number,
+  selectedPosition: string | undefined,
+  highlightedPositions: readonly string[],
+  buttonBindings?: ResolvedButtonBindings
+): {readonly highlights: ButtonHighlightBox[]; readonly slots: ButtonSlotBox[]} {
+  const stageRect = stage.getBoundingClientRect()
+  const scaleX = stageRect.width > 0 ? stageRect.width / dimensions.width : fittedScale
+  const scaleY = stageRect.height > 0 ? stageRect.height / dimensions.height : fittedScale
+  const metrics: OverlayMeasureMetrics = {
+    stageRect,
+    scaleX,
+    scaleY,
+    validScale: Number.isFinite(scaleX) && scaleX > 0 && Number.isFinite(scaleY) && scaleY > 0,
+    selectedPosition,
+    highlightedSet: new Set(highlightedPositions),
+    buttonBindings
+  }
+  const highlights = measureButtonHighlights(content, metrics, highlightedPositions)
+  const slots = collectButtonSlotEntries(content, buttonBindings).map(entry => buildButtonSlotBox(content, metrics, entry.id, entry.labelText))
+  return {highlights, slots}
+}
+
+function stopHitPropagation(event: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>) {
   event.stopPropagation()
 }
 
@@ -569,6 +640,7 @@ function PreviewFrame({
   highlightedButtonPositions = EMPTY_HIGHLIGHT_POSITIONS,
   onSelectButtonPosition,
   buttonBindings,
+  layoutSignature,
   children
 }: Readonly<{
   readonly device: string
@@ -582,12 +654,14 @@ function PreviewFrame({
   readonly highlightedButtonPositions?: readonly string[]
   readonly onSelectButtonPosition?: (positionId: string) => void
   readonly buttonBindings?: ResolvedButtonBindings
+  readonly layoutSignature?: string
   readonly children: ReactNode
 }>) {
   const stageRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
-  const [highlightBoxes, setHighlightBoxes] = useState<readonly ButtonHighlightBox[]>([])
-  const visibleHighlightBoxes = buttonBindingEditing ? highlightBoxes : []
+  const [overlay, setOverlay] = useState<{readonly highlights: readonly ButtonHighlightBox[]; readonly slots: readonly ButtonSlotBox[]}>({highlights: [], slots: []})
+  const visibleHighlightBoxes = buttonBindingEditing ? overlay.highlights : []
+  const visibleSlotBoxes = buttonBindingEditing ? overlay.slots : []
   useLayoutEffect(() => {
     if (!buttonBindingEditing) return
     let rafId: number | undefined
@@ -595,7 +669,7 @@ function PreviewFrame({
       const stage = stageRef.current
       const content = contentRef.current
       if (!stage || !content) return
-      setHighlightBoxes(measureButtonHighlightBoxes(stage, content, dimensions, fittedScale, selectedButtonPosition, highlightedButtonPositions, buttonBindings))
+      setOverlay(measureButtonOverlay(stage, content, dimensions, fittedScale, selectedButtonPosition, highlightedButtonPositions, buttonBindings))
     }
     const scheduleMeasure = () => {
       if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
@@ -608,18 +682,25 @@ function PreviewFrame({
         queueMicrotask(measure)
       }
     }
-    scheduleMeasure()
+    measure()
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleMeasure) : undefined
+    if (resizeObserver) {
+      if (stageRef.current) resizeObserver.observe(stageRef.current)
+      if (contentRef.current) resizeObserver.observe(contentRef.current)
+    }
     if (typeof window === 'undefined') {
       return () => {
+        resizeObserver?.disconnect()
         if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
       }
     }
     window.addEventListener('resize', scheduleMeasure)
     return () => {
+      resizeObserver?.disconnect()
       if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
       window.removeEventListener('resize', scheduleMeasure)
     }
-  }, [buttonBindingEditing, selectedButtonPosition, highlightedButtonPositions, dimensions, fittedScale, buttonBindings])
+  }, [buttonBindingEditing, selectedButtonPosition, highlightedButtonPositions, dimensions, scale, fittedScale, buttonBindings, layoutSignature])
   const handleHitClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault()
     event.stopPropagation()
@@ -681,6 +762,38 @@ function PreviewFrame({
                 </div>
               )}
               <div className="composition-preview-button-hit-layer" data-button-hit-layer="true" aria-hidden="true" onPointerDown={stopHitPropagation} onPointerUp={stopHitPropagation} onMouseDown={stopHitPropagation} onClick={handleHitClick} />
+              {visibleSlotBoxes.length > 0 && (
+                <div className="composition-preview-button-slots" role="group" aria-label="可配置按钮预览位置">
+                  {visibleSlotBoxes.map(slot => (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      className={`composition-preview-button-slot${slot.selected ? ' is-selected' : ''}`}
+                      data-button-hit-slot={slot.id}
+                      aria-label={slot.label}
+                      aria-pressed={slot.selected}
+                      style={
+                        slot.positioned
+                          ? {
+                              left: `${slot.left}px`,
+                              top: `${slot.top}px`,
+                              width: `${slot.width}px`,
+                              height: `${slot.height}px`
+                            }
+                          : undefined
+                      }
+                      onPointerDown={stopHitPropagation}
+                      onPointerUp={stopHitPropagation}
+                      onMouseDown={stopHitPropagation}
+                      onClick={event => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        onSelectButtonPosition?.(slot.id)
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             children
@@ -783,6 +896,7 @@ export function CompositionPreview({
     }),
     [page, buttonBindingEditing, device, dimensions.height, dimensions.width, onSelectButtonPosition, onSelectRegion, scale, selectedButtonPosition, selectedRegion, surface, target]
   )
+  const layoutSignature = useMemo(() => (buttonBindingEditing ? JSON.stringify({composition: state.composition, target, device, scale, revision: snapshot.revision}) : ''), [buttonBindingEditing, state.composition, target, device, scale, snapshot.revision])
   const frameProps = {
     device,
     surface,
@@ -794,7 +908,8 @@ export function CompositionPreview({
     selectedButtonPosition,
     highlightedButtonPositions,
     onSelectButtonPosition,
-    buttonBindings
+    buttonBindings,
+    layoutSignature
   }
   if (surface === FLOATING_LAYOUT_SURFACE) {
     const model = buildFloatingLayoutModel(snapshot, state.composition)

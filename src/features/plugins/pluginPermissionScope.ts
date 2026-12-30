@@ -1,6 +1,6 @@
 import {applicationRoutes} from './serviceRoutes'
 
-type ScopeLine = {label: string; value: string}
+export type ScopeLine = {label: string; value: string; unrestricted?: boolean}
 
 const scopeLabels = new Map(
   Object.entries({
@@ -13,7 +13,8 @@ const scopeLabels = new Map(
     types: '类型',
     origins: '网站',
     commands: '命令',
-    contracts: '接口'
+    contracts: '接口',
+    renderers: '页面渲染方式'
   })
 )
 
@@ -24,6 +25,7 @@ const scopeValues = new Map<string, Map<string, string>>(
     kinds: {video: '视频', recording: '歌曲', lyrics: '歌词', saved: '已保存的歌曲', favorites: '我喜欢', recent: '最近播放', playlist: '歌单'},
     targets: {local: '本地歌单', linked: '关联收藏夹', collection: '收藏', favorite: '我喜欢', recent: '最近播放'},
     fields: {title: '歌名', artist: '歌手', album: '专辑', artwork: '封面', lines: '歌词正文', offsetMs: '歌词偏移'},
+    renderers: {standard: '标准页面', webview: 'WebView 页面'},
     actions: {
       play: '播放指定歌曲',
       resume: '继续播放',
@@ -57,26 +59,53 @@ const scopeValues = new Map<string, Map<string, string>>(
   }).map(([key, values]) => [key, new Map(Object.entries(values))])
 )
 
+// Permissions that accept optional scope restrictions in packages/plugin-sdk/contract.mjs.
+// Omitting scope grants unrestricted access across all actions/fields/types/targets/durations.
+const SCOPABLE_PERMISSIONS = new Set([
+  'player.control',
+  'player.queue.write',
+  'catalog.search',
+  'library.read',
+  'library.write',
+  'metadata.read',
+  'metadata.write',
+  'lyrics.read',
+  'lyrics.write',
+  'downloads.manage',
+  'files.read',
+  'files.write',
+  'clipboard.read',
+  'clipboard.write',
+  'audio.capture',
+  'audio.current',
+  'audio.decode'
+])
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }
 
-export function describePluginPermissionScope(scope: unknown): ScopeLine[] {
-  if (!isRecord(scope)) return []
-  return Object.entries(scope).flatMap(([key, value]): ScopeLine[] => {
-    if (key === 'allow' && Array.isArray(value)) {
-      return value.flatMap(rule => {
-        if (!isRecord(rule) || typeof rule.origin !== 'string' || typeof rule.pathPrefix !== 'string' || !Array.isArray(rule.methods)) return []
-        return [{label: rule.methods.join(' / '), value: rule.origin + rule.pathPrefix}]
+export function describePluginPermissionScope(scope: unknown, permissionName?: string): ScopeLine[] {
+  const lines = isRecord(scope)
+    ? Object.entries(scope).flatMap(([key, value]): ScopeLine[] => {
+        if (key === 'allow' && Array.isArray(value)) {
+          return value.flatMap(rule => {
+            if (!isRecord(rule) || typeof rule.origin !== 'string' || typeof rule.pathPrefix !== 'string' || !Array.isArray(rule.methods)) return []
+            return [{label: rule.methods.join(' / '), value: rule.origin + rule.pathPrefix}]
+          })
+        }
+        if (key === 'maxDurationMs' && typeof value === 'number') {
+          return [{label: '最长时长', value: `${value / 1000} 秒`}]
+        }
+        if (Array.isArray(value) && value.every(item => typeof item === 'string')) {
+          const labels = scopeValues.get(key)
+          return [{label: scopeLabels.get(key) ?? key, value: value.map(item => labels?.get(item) ?? item).join('、')}]
+        }
+        return []
       })
-    }
-    if (key === 'maxDurationMs' && typeof value === 'number') {
-      return [{label: '最长时长', value: `${value / 1000} 秒`}]
-    }
-    if (Array.isArray(value) && value.every(item => typeof item === 'string')) {
-      const labels = scopeValues.get(key)
-      return [{label: scopeLabels.get(key) ?? key, value: value.map(item => labels?.get(item) ?? item).join('、')}]
-    }
-    return []
-  })
+    : []
+  if (!lines.length && permissionName && SCOPABLE_PERMISSIONS.has(permissionName)) {
+    return [{label: '作用范围', value: '无范围限制', unrestricted: true}]
+  }
+  return lines
 }

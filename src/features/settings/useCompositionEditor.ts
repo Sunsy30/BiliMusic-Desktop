@@ -513,21 +513,80 @@ function prepareEditorCommit(next: VisualCompositionState, baseline: EditorBasel
   })
 }
 
+const DRAFT_COALESCE_WINDOW_MS = 800
+
+type DraftChangeOptions = {
+  readonly coalesceKey?: string
+}
+
+type DraftHistoryState = {
+  readonly draftState: VisualCompositionState
+  readonly past: readonly VisualCompositionState[]
+  readonly future: readonly VisualCompositionState[]
+}
+
 function useDraftHistory(hostState: VisualCompositionState, refreshBaseline: () => void) {
-  const [draftState, setDraftState] = useState<VisualCompositionState>(() => hostState)
-  const [past, setPast] = useState<VisualCompositionState[]>([])
-  const [future, setFuture] = useState<VisualCompositionState[]>([])
+  const initialHistory: DraftHistoryState = {draftState: hostState, past: [], future: []}
+  const [history, setHistory] = useState<DraftHistoryState>(() => initialHistory)
+  const historyRef = useRef<DraftHistoryState>(history)
   const [notice, setNotice] = useState('')
+  const coalesceRef = useRef<{key: string; timestamp: number} | null>(null)
+  const gestureKeyRef = useRef<string | null>(null)
+
+  const commitHistory = useCallback((next: DraftHistoryState) => {
+    historyRef.current = next
+    setHistory(next)
+  }, [])
+
+  const beginGesture = useCallback((key: string) => {
+    if (!key) return
+    coalesceRef.current = null
+    gestureKeyRef.current = key
+  }, [])
+
+  const endGesture = useCallback(() => {
+    gestureKeyRef.current = null
+    coalesceRef.current = null
+  }, [])
+
   const changeDraftState = useCallback(
-    (next: VisualCompositionState) => {
+    (next: VisualCompositionState, options?: DraftChangeOptions) => {
+      const current = historyRef.current
       const normalized = normalizeEditorState(next)
-      if (JSON.stringify(draftState) === JSON.stringify(normalized)) return
-      setPast(stack => [...stack.slice(-49), draftState])
-      setFuture([])
-      setDraftState(normalized)
+      const nextSerialized = JSON.stringify(normalized)
+      if (JSON.stringify(current.draftState) === nextSerialized) return
+      const key = options?.coalesceKey
+      if (key) {
+        const now = Date.now()
+        const hasEntry = coalesceRef.current?.key === key
+        const sameGesture = hasEntry && gestureKeyRef.current === key
+        const sameWindow = hasEntry && now - coalesceRef.current!.timestamp <= DRAFT_COALESCE_WINDOW_MS
+        if ((sameGesture || sameWindow) && current.past.length > 0) {
+          const previous = current.past[current.past.length - 1]
+          if (JSON.stringify(previous) === nextSerialized) {
+            coalesceRef.current = null
+            commitHistory({draftState: normalized, past: current.past.slice(0, -1), future: []})
+            setNotice('')
+            return
+          }
+          coalesceRef.current = {key, timestamp: now}
+          commitHistory({draftState: normalized, past: current.past, future: []})
+          setNotice('')
+          return
+        }
+        coalesceRef.current = {key, timestamp: now}
+      } else {
+        coalesceRef.current = null
+        gestureKeyRef.current = null
+      }
+      commitHistory({
+        draftState: normalized,
+        past: [...current.past.slice(-49), current.draftState],
+        future: []
+      })
       setNotice('')
     },
-    [draftState]
+    [commitHistory]
   )
   const changeDraft = useCallback(
     (next: VisualCompositionState) => {
@@ -536,35 +595,59 @@ function useDraftHistory(hostState: VisualCompositionState, refreshBaseline: () 
     [changeDraftState]
   )
   const undo = useCallback(() => {
-    if (!past.length) return
-    setDraftState(past[past.length - 1])
-    setPast(past.slice(0, -1))
-    setFuture([draftState, ...future].slice(0, 50))
+    coalesceRef.current = null
+    gestureKeyRef.current = null
+    const current = historyRef.current
+    if (!current.past.length) return
+    commitHistory({
+      draftState: current.past[current.past.length - 1],
+      past: current.past.slice(0, -1),
+      future: [current.draftState, ...current.future].slice(0, 50)
+    })
     setNotice('')
-  }, [past, draftState, future])
+  }, [commitHistory])
   const redo = useCallback(() => {
-    if (!future.length) return
-    setDraftState(future[0])
-    setFuture(future.slice(1))
-    setPast([...past.slice(-49), draftState])
+    coalesceRef.current = null
+    gestureKeyRef.current = null
+    const current = historyRef.current
+    if (!current.future.length) return
+    commitHistory({
+      draftState: current.future[0],
+      past: [...current.past.slice(-49), current.draftState],
+      future: current.future.slice(1)
+    })
     setNotice('')
-  }, [past, draftState, future])
+  }, [commitHistory])
   const discardDraft = useCallback(() => {
-    setDraftState(hostState)
-    setPast([])
-    setFuture([])
+    coalesceRef.current = null
+    gestureKeyRef.current = null
+    commitHistory({draftState: hostState, past: [], future: []})
     setNotice('')
     refreshBaseline()
-  }, [hostState, refreshBaseline])
-  const replaceDraft = useCallback((next: VisualCompositionState) => {
-    setDraftState(normalizeEditorState(next))
-  }, [])
-  const resetHistory = useCallback((next: VisualCompositionState) => {
-    setDraftState(normalizeEditorState(next))
-    setPast([])
-    setFuture([])
-  }, [])
-  return {draftState, past, future, notice, setNotice, changeDraftState, changeDraft, undo, redo, discardDraft, replaceDraft, resetHistory}
+  }, [commitHistory, hostState, refreshBaseline])
+  const resetHistory = useCallback(
+    (next: VisualCompositionState) => {
+      coalesceRef.current = null
+      gestureKeyRef.current = null
+      commitHistory({draftState: normalizeEditorState(next), past: [], future: []})
+    },
+    [commitHistory]
+  )
+  return {
+    draftState: history.draftState,
+    past: history.past,
+    future: history.future,
+    notice,
+    setNotice,
+    beginGesture,
+    endGesture,
+    changeDraftState,
+    changeDraft,
+    undo,
+    redo,
+    discardDraft,
+    resetHistory
+  }
 }
 
 type PreviewRequest = {
@@ -1119,7 +1202,7 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
       }
     }
   }, [])
-  const {draftState, past, future, notice, setNotice, changeDraftState, undo, redo, discardDraft: discardDraftHistory, replaceDraft, resetHistory} = useDraftHistory(lockedHostState, refreshBaseline)
+  const {draftState, past, future, notice, setNotice, beginGesture, endGesture, changeDraftState, undo, redo, discardDraft: discardDraftHistory, resetHistory} = useDraftHistory(lockedHostState, refreshBaseline)
   const availableTargets = useMemo(() => availableTargetsFor(currentPlatform, currentDevice), [currentPlatform, currentDevice])
   const readOnlyPreview = readOnlyPreviewFor(currentDevice, previewDevice)
   const editWindow = editWindowFor(previewDevice, currentDevice, currentWindow)
@@ -1303,12 +1386,12 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     if (applyingRef.current) cancelPendingApply()
     setScope(value)
   }
-  const updateComposition = (next: VisualCompositionState) => {
+  const updateComposition = (next: VisualCompositionState, options?: DraftChangeOptions) => {
     if (readOnlyPreview) return
     if (applyingRef.current) cancelPendingApply()
     const snapshot = preview.snapshot ?? hostSnapshot
     const composition = lockVisualLegacyParamOwners(snapshot, next.composition, {context: {platform: currentPlatform, device: previewDevice, window: editWindow}})
-    changeDraftState(composition === next.composition ? next : {...next, composition})
+    changeDraftState(composition === next.composition ? next : {...next, composition}, options)
   }
   const canMoveRegion = (id: string, direction: -1 | 1) => Boolean(effectiveRoot && findMoveAnchor(effectiveRoot, id, direction))
   const moveRegion = (id: string, direction: -1 | 1) => {
@@ -1364,7 +1447,7 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
       setLayoutTargetValue(defaultTargetFor(currentPlatform, currentDevice, currentWindow, compactViewport), false)
     }
   }
-  const changeOption = (paramOrId: DeclaredParam | string, value: VisualLayoutValue | null) => {
+  const changeOption = (paramOrId: DeclaredParam | string, value: VisualLayoutValue | null, options?: {readonly coalesce?: boolean}) => {
     if (readOnlyPreview || !preview.fresh) return
     const param = typeof paramOrId === 'string' ? optionState.params.find(item => item.optionId === paramOrId) : paramOrId
     const optionId = param?.optionId ?? (typeof paramOrId === 'string' ? paramOrId : undefined)
@@ -1381,19 +1464,21 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
         platform: editContext.platform,
         compositionRef,
         declaration: option
-      })
+      }),
+      options?.coalesce ? {coalesceKey: param?.instanceId ?? `option:${optionId}`} : undefined
     )
   }
-  const changeParam = (paramOrKey: DeclaredParam | string, value: VisualLayoutValue | null) => {
+  const isOptionParamTarget = (paramOrKey: DeclaredParam | string) => {
+    if (typeof paramOrKey !== 'string') return Boolean(paramOrKey.option)
+    return optionState.params.some(item => item.optionId === paramOrKey) || activeOptions.some(item => item.id === paramOrKey)
+  }
+  const changeParam = (paramOrKey: DeclaredParam | string, value: VisualLayoutValue | null, options?: {readonly coalesce?: boolean}) => {
     if (readOnlyPreview) return
-    if (typeof paramOrKey !== 'string' && paramOrKey.option) {
-      changeOption(paramOrKey, value)
+    if (isOptionParamTarget(paramOrKey)) {
+      changeOption(paramOrKey, value, options)
       return
     }
-    if (typeof paramOrKey === 'string' && (optionState.params.some(item => item.optionId === paramOrKey) || activeOptions.some(item => item.id === paramOrKey))) {
-      changeOption(paramOrKey, value)
-      return
-    }
+    const draftOptions = options?.coalesce ? {coalesceKey: typeof paramOrKey === 'string' ? `param:${paramOrKey}` : paramOrKey.instanceId} : undefined
     if (typeof paramOrKey !== 'string') {
       if (value !== null && !isEditorParamValueCompatible(paramOrKey, value)) return
       if (paramOrKey.identity) {
@@ -1404,13 +1489,14 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
             window: editContext.window,
             platform: editContext.platform,
             declaration: paramOrKey
-          })
+          }),
+          draftOptions
         )
         return
       }
     }
     const key = typeof paramOrKey === 'string' ? paramOrKey : paramOrKey.id
-    updateComposition(createParamDraft(draftView, editContext, key, value))
+    updateComposition(createParamDraft(draftView, editContext, key, value), draftOptions)
   }
   const clearLyricScaleOptionOverride = (state: VisualCompositionState): VisualCompositionState => {
     const lyricOption = optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM)
@@ -1426,12 +1512,13 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     if (getScopedDraftOptionParam(state, VISUAL_LYRIC_SCALE_PARAM, optionScope) === undefined) return state
     return withScopedDraftOptionParam(state, VISUAL_LYRIC_SCALE_PARAM, null, optionScope)
   }
+  const customLyricScaleOption = !isBuiltinCompositionSnapshot(preview.snapshot) ? optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM && Boolean(item.option)) : undefined
+  const lyricScaleGestureKey = customLyricScaleOption?.instanceId ?? 'lyric-scale'
   const changeLyricScale = (scale: number) => {
     if (readOnlyPreview) return
     const normalized = normalizeVisualLyricScale(scale)
-    const lyricOption = optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM)
-    if (lyricOption?.option && !isBuiltinCompositionSnapshot(preview.snapshot)) {
-      changeOption(lyricOption, normalized)
+    if (customLyricScaleOption) {
+      changeOption(customLyricScaleOption, normalized, {coalesce: true})
       return
     }
     const scopeOptions = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}
@@ -1443,7 +1530,7 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     // already stored at this scope (possibly overriding a non-100% inherited
     // value) must stay explicit, so only clear when the baseline has none.
     const clearsEdit = normalized === 1 && !hasExplicitBaseline && Math.abs(inheritedBaseline - 1) < 1e-9
-    updateComposition(clearLyricScaleOptionOverride(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, clearsEdit ? null : normalized)))
+    updateComposition(clearLyricScaleOptionOverride(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, clearsEdit ? null : normalized)), {coalesceKey: lyricScaleGestureKey})
   }
   const resetLyricScale = () => {
     if (readOnlyPreview) return
@@ -1496,7 +1583,7 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
           if (activePreparedRef.current === prepared) activePreparedRef.current = undefined
         },
         onApplied: () => {
-          replaceDraft(visualCompositionState(getVisualIntents(), getVisualComposition()))
+          resetHistory(visualCompositionState(getVisualIntents(), getVisualComposition()))
           refreshBaseline()
           setNotice('已应用当前搭配，播放与队列保持不变')
         },
@@ -1668,6 +1755,10 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     previewSnapshot: preview.snapshot,
     previewError: preview.error,
     preparing: preview.preparing,
+    previewFresh: preview.fresh,
+    lyricScaleGestureKey,
+    beginGesture,
+    endGesture,
     layoutSurface,
     regionTemplates,
     layoutResolution,

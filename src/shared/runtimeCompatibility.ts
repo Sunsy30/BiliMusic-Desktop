@@ -23,6 +23,81 @@ if (typeof Object.hasOwn !== 'function') {
   })
 }
 
+function expandReplaceString(source: string, search: string, position: number, replacement: string): string {
+  if (!replacement.includes('$')) return replacement
+  let result = ''
+  for (let index = 0; index < replacement.length; index += 1) {
+    const ch = replacement[index]
+    if (ch !== '$' || index + 1 >= replacement.length) {
+      result += ch
+      continue
+    }
+    const next = replacement[index + 1]
+    if (next === '$') {
+      result += '$'
+      index += 1
+    } else if (next === '&') {
+      result += search
+      index += 1
+    } else if (next === '`') {
+      result += source.slice(0, position)
+      index += 1
+    } else if (next === "'") {
+      result += source.slice(position + search.length)
+      index += 1
+    } else {
+      result += ch
+    }
+  }
+  return result
+}
+
+type ReplaceValue = string | ((substring: string, ...args: unknown[]) => string)
+
+function applyReplaceValue(source: string, search: string, position: number, replaceValue: ReplaceValue): string {
+  return typeof replaceValue === 'function' ? String(replaceValue(search, position, source)) : expandReplaceString(source, search, position, String(replaceValue))
+}
+
+function replaceAllEmpty(source: string, replaceValue: ReplaceValue): string {
+  let out = ''
+  for (let index = 0; index <= source.length; index += 1) {
+    out += applyReplaceValue(source, '', index, replaceValue)
+    if (index < source.length) out += source[index]
+  }
+  return out
+}
+
+function replaceAllSubstring(source: string, search: string, replaceValue: ReplaceValue): string {
+  let out = ''
+  let cursor = 0
+  let match = source.indexOf(search, cursor)
+  while (match !== -1) {
+    out += source.slice(cursor, match)
+    out += applyReplaceValue(source, search, match, replaceValue)
+    cursor = match + search.length
+    match = source.indexOf(search, cursor)
+  }
+  return out + source.slice(cursor)
+}
+
+if (typeof String.prototype.replaceAll !== 'function') {
+  Object.defineProperty(String.prototype, 'replaceAll', {
+    configurable: true,
+    writable: true,
+    value: function replaceAll(this: string | null | undefined, searchValue: string | RegExp, replaceValue: ReplaceValue) {
+      if (this == null) throw new TypeError('String.prototype.replaceAll called on null or undefined')
+      const source = String(this)
+      if (searchValue instanceof RegExp || Object.prototype.toString.call(searchValue) === '[object RegExp]') {
+        const regex = searchValue as RegExp
+        if (!regex.global) throw new TypeError('String.prototype.replaceAll called with a non-global RegExp argument')
+        return source.replace(regex, replaceValue as never)
+      }
+      const search = String(searchValue)
+      return search.length === 0 ? replaceAllEmpty(source, replaceValue) : replaceAllSubstring(source, search, replaceValue)
+    }
+  })
+}
+
 function resolveGlobalObject(): Record<string, unknown> | undefined {
   if (typeof globalThis === 'object' && globalThis) return globalThis
   if (typeof self === 'object' && self) return self as unknown as Record<string, unknown>
@@ -94,5 +169,43 @@ for (const ctor of [typeof Element === 'function' ? Element : undefined, typeof 
       value: replaceChildrenFallback
     })
   }
+}
+
+if (typeof Element === 'function' && Element.prototype && typeof Element.prototype.toggleAttribute !== 'function') {
+  Object.defineProperty(Element.prototype, 'toggleAttribute', {
+    configurable: true,
+    writable: true,
+    value: function toggleAttribute(this: Element, qualifiedName: string, force?: boolean): boolean {
+      const name = String(qualifiedName)
+      if (force === undefined) {
+        if (this.hasAttribute(name)) {
+          this.removeAttribute(name)
+          return false
+        }
+        this.setAttribute(name, '')
+        return true
+      }
+      if (force) {
+        if (!this.hasAttribute(name)) this.setAttribute(name, '')
+        return true
+      }
+      this.removeAttribute(name)
+      return false
+    }
+  })
+}
+
+if (typeof HTMLElement === 'function' && HTMLElement.prototype && !('inert' in HTMLElement.prototype)) {
+  Object.defineProperty(HTMLElement.prototype, 'inert', {
+    configurable: true,
+    enumerable: true,
+    get(this: HTMLElement): boolean {
+      return this.hasAttribute('inert')
+    },
+    set(this: HTMLElement, value: unknown) {
+      if (value) this.setAttribute('inert', '')
+      else this.removeAttribute('inert')
+    }
+  })
 }
 export {}
