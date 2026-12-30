@@ -402,7 +402,11 @@ export class LyricStageController {
   private audioNeeds: AudioNeeds = {needed: false, bands: false, energy: false, peak: false}
   private readonly drawingOptions: StageDrawingOptions
   private readonly visibilityDocument: Document
+  private readonly visibilityWindow: (Window & typeof globalThis) | null | undefined
   private readonly onVisibilityChange: () => void
+  private readonly onTrayHide: () => void
+  private readonly onTrayWake: () => void
+  private trayHidden = false
   private hidden = false
   private painting = false
   private repaintAfterFallback = false
@@ -422,12 +426,26 @@ export class LyricStageController {
     this.audioHub = options.audioHub ?? getSharedAudioFeatures()
     this.drawingOptions = options.drawing ?? {}
     this.visibilityDocument = this.root.ownerDocument
+    this.visibilityWindow = this.visibilityDocument?.defaultView ?? (typeof window !== 'undefined' ? window : undefined)
     this.hidden = this.visibilityDocument?.visibilityState === 'hidden'
     this.onVisibilityChange = () => {
-      const hidden = this.visibilityDocument?.visibilityState === 'hidden'
-      this.setHidden(hidden)
+      const docHidden = this.visibilityDocument?.visibilityState === 'hidden'
+      if (!docHidden) this.trayHidden = false
+      this.setHidden(docHidden || this.trayHidden)
+    }
+    this.onTrayHide = () => {
+      this.trayHidden = true
+      this.setHidden(true)
+    }
+    this.onTrayWake = () => {
+      this.trayHidden = false
+      this.setHidden(this.visibilityDocument?.visibilityState === 'hidden')
     }
     this.visibilityDocument?.addEventListener?.('visibilitychange', this.onVisibilityChange)
+    this.visibilityWindow?.addEventListener?.('bm-main-tray', this.onTrayHide)
+    this.visibilityWindow?.addEventListener?.('pagehide', this.onTrayHide)
+    this.visibilityWindow?.addEventListener?.('bm-main-recall', this.onTrayWake)
+    this.visibilityWindow?.addEventListener?.('pageshow', this.onTrayWake)
     this.presenter = createVisualPresenter({
       snapshot: options.selection.snapshot,
       ...(options.composition ? {composition: options.composition} : {}),
@@ -894,6 +912,10 @@ export class LyricStageController {
     this.destroyed = true
     this.stop()
     this.visibilityDocument?.removeEventListener?.('visibilitychange', this.onVisibilityChange)
+    this.visibilityWindow?.removeEventListener?.('bm-main-tray', this.onTrayHide)
+    this.visibilityWindow?.removeEventListener?.('pagehide', this.onTrayHide)
+    this.visibilityWindow?.removeEventListener?.('bm-main-recall', this.onTrayWake)
+    this.visibilityWindow?.removeEventListener?.('pageshow', this.onTrayWake)
     this.audioConsumer?.dispose()
     this.audioConsumer = undefined
     for (const execution of this.executions) execution.bridge?.destroy()
