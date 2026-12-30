@@ -2,7 +2,7 @@
 // the testbed arguments explicitly and keep normal startup untouched.
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod control;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod host;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;

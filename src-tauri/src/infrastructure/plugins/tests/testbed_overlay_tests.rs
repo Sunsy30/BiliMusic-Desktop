@@ -325,3 +325,158 @@ fn testbed_lifecycle_and_state_track_installed_packages() {
         ));
     });
 }
+
+#[test]
+fn testbed_control_operations_broadcast_desktop_authority_changes() {
+    run(async {
+        let directory = TemporaryRegistry::new();
+        let registry = overlay(&directory);
+        let id = "demo.authority";
+        registry
+            .testbed_add_local_package(&valid(id, "1.0.0"), Some(id))
+            .unwrap();
+        let plan = preview_plan(&registry, id).await.unwrap();
+        let consent = PlanConsent {
+            id: plan.id,
+            target: id.into(),
+            version: Version::new(1, 0, 0),
+            omitted: BTreeSet::new(),
+            grants: BTreeMap::new(),
+        };
+        let unchanged = |_, _, storage| async move { Ok(storage) };
+        registry
+            .apply_install_plan(consent, "first", unchanged, || Ok(()))
+            .await
+            .unwrap();
+
+        let mut authority = registry.desktop_authority_changes();
+        assert!(!authority.has_changed().unwrap());
+
+        // 1) deactivate notifies desktop_authority
+        registry.testbed_set_active(id, false).await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+
+        // Re-enable before revocation test
+        registry.testbed_set_active(id, true).await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+
+        // 2) catalog.revoke notifies desktop_authority
+        registry
+            .testbed_revoke_local_package(id, &Version::new(1, 0, 0))
+            .unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+
+        // 3) uninstall notifies desktop_authority
+        registry.testbed_uninstall(id, true).await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+
+        // 4) catalog.expire notifies desktop_authority
+        registry.testbed_expire_catalog().unwrap();
+        assert!(authority.has_changed().unwrap());
+    });
+}
+
+#[test]
+fn apply_install_plan_with_changed_reports_upgraded_dependencies() {
+    run(async {
+        let directory = TemporaryRegistry::new();
+        let registry = overlay(&directory);
+        let (base_id, app_id) = ("demo.base", "demo.app");
+        registry
+            .testbed_add_local_package(&valid(base_id, "1.0.0"), Some(base_id))
+            .unwrap();
+        registry
+            .testbed_add_local_package(
+                &package(
+                    app_id,
+                    "1.0.0",
+                    2,
+                    json!([]),
+                    json!([{"id": base_id, "range": "^1.0"}]),
+                    "code/main.js",
+                ),
+                Some(app_id),
+            )
+            .unwrap();
+        let unchanged = |_, _, storage| async move { Ok(storage) };
+        let initial_plan = registry
+            .preview_install_plan(
+                app_id,
+                &Version::new(1, 0, 0),
+                &BTreeSet::new(),
+                "first",
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        let (_, initial_changed) = registry
+            .apply_install_plan_with_changed(
+                PlanConsent {
+                    id: initial_plan.id,
+                    target: app_id.into(),
+                    version: Version::new(1, 0, 0),
+                    omitted: BTreeSet::new(),
+                    grants: BTreeMap::new(),
+                },
+                "first",
+                unchanged,
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert!(initial_changed.contains(&app_id.to_owned()));
+        assert!(initial_changed.contains(&base_id.to_owned()));
+
+        // Publish upgraded dependency 1.2.0 and target 2.0.0 requiring ^1.2.
+        registry
+            .testbed_add_local_package(&valid(base_id, "1.2.0"), Some(base_id))
+            .unwrap();
+        registry
+            .testbed_add_local_package(
+                &package(
+                    app_id,
+                    "2.0.0",
+                    2,
+                    json!([]),
+                    json!([{"id": base_id, "range": "^1.2"}]),
+                    "code/main.js",
+                ),
+                Some(app_id),
+            )
+            .unwrap();
+        let upgrade_plan = registry
+            .preview_install_plan(
+                app_id,
+                &Version::new(2, 0, 0),
+                &BTreeSet::new(),
+                "first",
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        let (_, upgrade_changed) = registry
+            .apply_install_plan_with_changed(
+                PlanConsent {
+                    id: upgrade_plan.id,
+                    target: app_id.into(),
+                    version: Version::new(2, 0, 0),
+                    omitted: BTreeSet::new(),
+                    grants: BTreeMap::new(),
+                },
+                "first",
+                unchanged,
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert!(upgrade_changed.contains(&app_id.to_owned()));
+        assert!(
+            upgrade_changed.contains(&base_id.to_owned()),
+            "upgraded dependency id must be returned so its open plugin windows are released"
+        );
+    });
+}
