@@ -127,6 +127,7 @@ export const commands = {
 	mediaSetSubtitlePreference: (language: string | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("media_set_subtitle_preference", { language }, options),
 	collectionProgress: (reference: string, options?: InvokeOptions) => __TAURI_INVOKE<CollectionProgress_Serialize | null>("collection_progress", { reference }, options),
 	playbackCheckpoint: (trackId: string, scope: string, options?: InvokeOptions) => __TAURI_INVOKE<PlaybackCheckpoint | null>("playback_checkpoint", { trackId, scope }, options),
+	mobilePlaybackPlan: (request: MobilePlaybackPlanRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MobilePlaybackPlanResponse_Serialize>("mobile_playback_plan", { request }, options),
 	playbackPosition: (trackId: string, seconds: number | null, observedAt: number | null, scope: string | null, collectionRef: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("playback_position", { trackId, seconds, observedAt, scope, collectionRef }, options),
 	playbackRouteDecision: (url: string, accepted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("playback_route_decision", { url, accepted }, options),
 	trackPlaybackPlan: (trackId: string, refresh: boolean | null, preferOnline: boolean | null, offlineOnly: boolean | null, loudness: PlaybackLoudnessOptions | null, options?: InvokeOptions) => __TAURI_INVOKE<PlaybackPlan_Serialize>("track_playback_plan", { trackId, refresh, preferOnline, offlineOnly, loudness }, options),
@@ -2406,6 +2407,149 @@ export type MetadataPatch_Serialize = {
 	artist: string | null,
 	album: string | null,
 	coverUrl: string | null,
+};
+
+/**
+ *  Wire-compatible trim bounds accepted from frontend mirrors (`nativeQueue.ts`),
+ *  native players (Android/iOS/OHOS), and Rust background resolution.
+ */
+export type MobileBoundsInput = MobileBoundsInput_Serialize | MobileBoundsInput_Deserialize;
+
+/**
+ *  Wire-compatible trim bounds accepted from frontend mirrors (`nativeQueue.ts`),
+ *  native players (Android/iOS/OHOS), and Rust background resolution.
+ */
+export type MobileBoundsInput_Deserialize = {
+	startMs?: number | null,
+	endMs?: number | null,
+	introMs?: number | null,
+	outroMs?: number | null,
+	introSeconds?: number | null,
+	endSeconds?: number | null,
+	outroSeconds?: number | null,
+};
+
+/**
+ *  Wire-compatible trim bounds accepted from frontend mirrors (`nativeQueue.ts`),
+ *  native players (Android/iOS/OHOS), and Rust background resolution.
+ */
+export type MobileBoundsInput_Serialize = {
+	startMs?: number,
+	endMs?: number,
+	introMs?: number,
+	outroMs?: number,
+	introSeconds?: number | null,
+	endSeconds?: number | null,
+	outroSeconds?: number | null,
+};
+
+/**
+ *  Normalized trim bounds emitted to mobile native players (`D-09`).
+ * 
+ *  Carries both millisecond (`startMs`/`endMs`, matching `playback_core::bounds`)
+ *  and second (`introSeconds`/`endSeconds`, matching `AutomaticResumePolicy`) fields.
+ */
+export type MobileBoundsPlan = MobileBoundsPlan_Serialize | MobileBoundsPlan_Deserialize;
+
+/**
+ *  Normalized trim bounds emitted to mobile native players (`D-09`).
+ * 
+ *  Carries both millisecond (`startMs`/`endMs`, matching `playback_core::bounds`)
+ *  and second (`introSeconds`/`endSeconds`, matching `AutomaticResumePolicy`) fields.
+ */
+export type MobileBoundsPlan_Deserialize = {
+	startMs: number,
+	endMs?: number | null,
+	introSeconds: number | null,
+	endSeconds?: number | null,
+	prefetchTriggerMs?: number | null,
+};
+
+/**
+ *  Normalized trim bounds emitted to mobile native players (`D-09`).
+ * 
+ *  Carries both millisecond (`startMs`/`endMs`, matching `playback_core::bounds`)
+ *  and second (`introSeconds`/`endSeconds`, matching `AutomaticResumePolicy`) fields.
+ */
+export type MobileBoundsPlan_Serialize = {
+	startMs: number,
+	endMs?: number,
+	introSeconds: number | null,
+	endSeconds?: number | null,
+	prefetchTriggerMs?: number,
+};
+
+/**
+ *  Planning request shared by Tauri IPC (`mobile_playback_plan`), Android native
+ *  channel, iOS C-FFI, and HarmonyOS N-API (`ARCH-06`).
+ */
+export type MobilePlaybackPlanRequest = MobilePlaybackPlanRequest_Serialize | MobilePlaybackPlanRequest_Deserialize;
+
+/**
+ *  Planning request shared by Tauri IPC (`mobile_playback_plan`), Android native
+ *  channel, iOS C-FFI, and HarmonyOS N-API (`ARCH-06`).
+ */
+export type MobilePlaybackPlanRequest_Deserialize = {
+	durationMs?: number,
+	savedPositionMs?: number | null,
+	explicitPositionMs?: number | null,
+	currentPositionMs?: number | null,
+	restart?: boolean,
+	refresh?: boolean,
+	local?: boolean,
+	resumeEnabled?: boolean,
+	resumeThresholdMs?: number,
+	collection?: boolean,
+	recoveryAttempted?: boolean,
+	desiredPlaying?: boolean,
+	offlineOnly?: boolean,
+	provider?: string | null,
+	bounds?: MobileBoundsInput_Deserialize | null,
+};
+
+/**
+ *  Planning request shared by Tauri IPC (`mobile_playback_plan`), Android native
+ *  channel, iOS C-FFI, and HarmonyOS N-API (`ARCH-06`).
+ */
+export type MobilePlaybackPlanRequest_Serialize = {
+	durationMs: number,
+	savedPositionMs?: number,
+	explicitPositionMs?: number,
+	currentPositionMs?: number,
+	restart: boolean,
+	refresh: boolean,
+	local: boolean,
+	resumeEnabled: boolean,
+	resumeThresholdMs: number,
+	collection: boolean,
+	recoveryAttempted: boolean,
+	desiredPlaying: boolean,
+	offlineOnly: boolean,
+	provider?: string,
+	bounds?: MobileBoundsInput_Serialize,
+};
+
+/**  Canonical mobile playback execution plan produced by `playback_core` (`ARCH-06`). */
+export type MobilePlaybackPlanResponse = MobilePlaybackPlanResponse_Serialize | MobilePlaybackPlanResponse_Deserialize;
+
+/**  Canonical mobile playback execution plan produced by `playback_core` (`ARCH-06`). */
+export type MobilePlaybackPlanResponse_Deserialize = {
+	bounds?: MobileBoundsPlan_Deserialize | null,
+	startPositionMs: number,
+	resumedFromCheckpoint: boolean,
+	shouldSkipToEnd: boolean,
+	allowBackgroundRecovery: boolean,
+	recoveryPositionMs: number,
+};
+
+/**  Canonical mobile playback execution plan produced by `playback_core` (`ARCH-06`). */
+export type MobilePlaybackPlanResponse_Serialize = {
+	bounds?: MobileBoundsPlan_Serialize,
+	startPositionMs: number,
+	resumedFromCheckpoint: boolean,
+	shouldSkipToEnd: boolean,
+	allowBackgroundRecovery: boolean,
+	recoveryPositionMs: number,
 };
 
 export type NativeConnection = {

@@ -114,11 +114,16 @@ test('manual metadata remains authoritative and an entry cannot present a differ
   assert.equal(track.coverUrl, 'https://custom.test/image')
   assert.equal(a.withTrackTitle({...raw(), importedEntry: {...entry, trackId: 'other'}}).title, stored.title)
 })
-test('native queues carry source records and playlist context rather than overwriting source metadata', async () => {
+test('native queues preserve catalog presentation alongside source metadata and playlist context (D-02)', async () => {
   reset()
-  const envelope = await a.nativeQueueEnvelope([a.withTrackTitle(raw())], 'all', false, 0)
-  assert.equal(envelope.tracks[0].title, stored.title)
-  assert.equal(envelope.tracks[0].coverUrl, stored.coverUrl)
+  const presented = a.withTrackTitle(raw())
+  const envelope = await a.nativeQueueEnvelope([presented], 'all', false, 0)
+  assert.equal(envelope.tracks[0].title, '呓语')
+  assert.equal(envelope.tracks[0].artist, '毛不易')
+  assert.equal(envelope.tracks[0].album, '小王')
+  assert.equal(envelope.tracks[0].coverUrl, entry.song.coverUrl)
+  assert.equal(envelope.tracks[0].importedSourceMetadata.title, stored.title)
+  assert.equal(envelope.tracks[0].importedSourceMetadata.coverUrl, stored.coverUrl)
   assert.equal(envelope.tracks[0].importedEntry.entryId, entry.entryId)
 })
 test('source replacement updates the same queue slot/current immediately; paused playback stays paused', () => {

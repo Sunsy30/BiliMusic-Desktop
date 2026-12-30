@@ -16,7 +16,14 @@ import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { webview } from '@kit.ArkWeb';
 import { Artwork } from './Artwork';
-import { AutomaticResumePolicy, playbackStartPosition } from './ResumePolicy';
+import {
+  AutomaticResumePolicy,
+  PlaybackBounds,
+  ResolvedPlaybackBounds,
+  playbackStartPosition,
+  resolvePlaybackBounds,
+  shouldAdvanceAtEffectiveEnd,
+} from './ResumePolicy';
 import { putWebDAV, WebDAVUpload } from './WebDAV';
 import { LocalBackupArgs, pickLocalBackup } from './LocalBackup';
 import { LocalMusicArgs, pickLocalMusic } from './LocalMusic';
@@ -37,7 +44,7 @@ interface Args {
   rate?: number; seamless?: boolean; action?: string; value?: number | string; accountSession?: string;
   keepSystemInsets?: boolean;
   key?: string; remove?: boolean;
-  automaticResume?: AutomaticResumePolicy; preserveSession?: boolean; request?: number;
+  automaticResume?: AutomaticResumePolicy; bounds?: PlaybackBounds; preserveSession?: boolean; recovery?: boolean; request?: number;
 }
 interface PlaybackCapabilities {autonomousQueue: boolean; seamlessSourceSwitch: boolean; nativeSleepTimer: boolean; snapshotRebind: boolean}
 interface ExpansionPage {expansionOffset:number; engineInstanceId:string; expansionVersion:number; expandedEntries:Record<string, QueueTrack[]>}
@@ -45,6 +52,7 @@ interface Snapshot {
   expansionVersion?: number; hasExpansions?: boolean;
   capabilities: PlaybackCapabilities;
   awaitingHandoff?: boolean; engineInstanceId: string; sessionId: string; diagnosticId?: string; sourceRevision: number; autonomousQueue: boolean; queueVersion: number; track?: QueueTrack; expandedEntries?: Record<string, QueueTrack[]>;
+  recoveryAttempted?: boolean; initialErrorCode?: string;
   id: string; status: string; position: number; duration: number; rate: number;
   sleepDeadline: number; sleepDuration: number; sleepExpired: boolean; sleepAfterTrack: boolean;
   stopped: boolean; error?: string; errorCode?: string; action?: string; floatingLyricsEnabled?: boolean; revision?: number; sequence?: number; seekRevision?: number;
@@ -64,7 +72,7 @@ interface DiagnosticEnvironment {
 }
 interface PlaybackDiagnosticEvent {
   operation: string; area: string; step: string; outcome: string; engine: string;
-  bvid: string; cid: number; elapsedMs: number; code?: string;
+  bvid: string; cid: number; elapsedMs: number; code?: string; initialCode?: string;
 }
 interface PlaybackDiagnosticPayload { accountSession: string; event: PlaybackDiagnosticEvent }
 interface Handoff { shuffleState?:ShuffleState; ticket:string; owner:string; position:number }
@@ -80,6 +88,12 @@ interface ResumeCheckpointReply { position?: number | null }
 
 function mediaErrorCode(code?: number): string | undefined {
   return typeof code === 'number' && Number.isSafeInteger(code) ? `ohos_media:${code}` : undefined;
+}
+
+function isRecoverableMediaError(code?: number): boolean {
+  if (typeof code !== 'number' || !Number.isSafeInteger(code)) return false;
+  // AVErrorCode IO/timeout and HTTP/network 4xx/5xx stream expiry range.
+  return code === 5400103 || code === 5400104 || (code >= 5411001 && code <= 5411011);
 }
 
 type SystemTheme = 'light' | 'dark';
@@ -140,25 +154,58 @@ export class PlayerPlugin {
     if (remote && (!track || this.queue.key(track) === this.queue.currentKey(this.id))) return;
     if (direction < 0 && (!track || this.queue.key(track) === this.queue.currentKey(this.id))) {
       const position = this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0;
-      if (position > 0) await this.control({action:'seek',value:0});
+      const startMs = this.activeBounds()?.startMs ?? 0;
+      if (position > startMs) await this.control({action:'seek',value:startMs / 1000});
       return;
     }
     if (!track) { await this.control({action:'pause'}); return; }
+    await this.resolveTrack(track, ended, false);
+  }
+
+  private recover(initialCode: string): boolean {
+    if (this.destroyed || !this.desiredPlaying || this.recoveryAttempted) return false;
+    if (this.queue.isOfflineOnly()) return false;
+    const track = this.queue.find(this.id);
+    if (!track || track.source.provider !== 'bilibili') return false;
+    const accountSession = this.playbackAccount || this.queue.accountSession;
+    if (!accountSession || accountSession !== this.queue.accountSession) return false;
+    const position = this.pendingSeek >= 0
+      ? this.pendingSeek / 1000
+      : this.prepared && this.player && Number.isFinite(this.player.currentTime) && this.player.currentTime > 0
+        ? this.player.currentTime / 1000
+        : this.requestedStartPosition;
+    this.recoveryAttempted = true;
+    if (!this.initialErrorCode) this.initialErrorCode = initialCode;
+    this.diagnostic('recovery', 'started', initialCode);
+    void this.resolveTrack(track, false, true, Math.max(0, position));
+    return true;
+  }
+
+  private async resolveTrack(track: QueueTrack, ended: boolean, refresh: boolean = false, position?: number): Promise<void> {
     const accountSession = this.playbackAccount || this.queue.accountSession;
     if (accountSession !== this.queue.accountSession) { await this.control({action:'pause'}); return; }
     this.cancelResumeSeek();
     this.cancelResolution(); this.cancelSourceSwitch?.(); this.cancelPreparation?.();
     this.accountListening(true);
-    this.sessionId = util.generateRandomUUID(true);
-    this.beginDiagnostic();
-    this.lyricVersion += 1; this.lyricId = '';
-    const previous=this.player; this.player=null; this.pendingSeek=-1;
+    if (!refresh) {
+      this.recoveryAttempted = false;
+      this.initialErrorCode = '';
+      this.sessionId = util.generateRandomUUID(true);
+      this.beginDiagnostic();
+      this.lyricVersion += 1; this.lyricId = '';
+      this.awaitingHandoff = true;
+    } else {
+      this.diagnosticPlaying = false;
+    }
+    const previous = this.player; this.player = null; this.pendingSeek = -1; this.prepared = false;
     const request = this.nativeRequest;
-    this.awaitingHandoff=true;
     this.queue.select(track);
     this.resolvingSelection = { track, ended };
-    this.setTrackMetadata(track.id, track.title, track.artist, track.album, track.durationSeconds);
-    this.status = 'buffering'; this.error = ''; this.desiredPlaying = true;
+    this.currentBounds = refresh ? (track.bounds ?? this.currentBounds) : track.bounds;
+    if (!refresh) {
+      this.setTrackMetadata(track.id, track.displayTitle || track.title, track.artist, track.album, track.durationSeconds);
+    }
+    this.status = 'buffering'; this.error = ''; this.errorCode = ''; this.desiredPlaying = true;
     this.mediaRevision += 1; this.emit(); void this.setMetadata(this.mediaRevision);
     try {
       // Keep the system playback task alive across the silent resolution gap.
@@ -168,9 +215,11 @@ export class PlayerPlugin {
       const result = await new Promise<ResolveResult>((resolve) => {
         this.pendingResolve = resolve;
         this.resolveTimer = setTimeout(()=>{ if(request===this.nativeRequest) {native.bilimusicOhosCancelResolve();this.receiveResolution({request,data:JSON.stringify({error:'后台加载超时，请重新播放',errorCode:'source_timeout'} as ResolveResult)});} },25000);
-        const payload = this.queue.payload(track, ended);
+        const payload = this.queue.payload(track, ended, refresh, position);
         payload.accountSession = accountSession;
         payload.diagnosticId = this.diagnosticId;
+        payload.firstStart = refresh && this.awaitingHandoff;
+        if (this.initialErrorCode) payload.initialErrorCode = this.initialErrorCode;
         payload.subtitles = this.subtitlesEnabled;
         payload.subtitleLanguage = this.subtitleLanguage;
         payload.subtitleRevision = this.subtitleRevision;
@@ -188,12 +237,34 @@ export class PlayerPlugin {
         this.desiredPlaying = false; this.emit(); await this.stopBackground();
         return;
       }
+      const nextBounds = result.bounds ?? result.track.bounds ?? (refresh ? this.currentBounds : track.bounds);
+      if (nextBounds && !result.track.bounds) result.track.bounds = nextBounds;
       this.queue.resolved(result);
       if (result.lyrics?.lines.length) {
         this.applyLyricTimeline({action:'update',id:result.track.id,lines:result.lyrics.lines,biasMs:result.lyrics.biasMs,lrc:result.lyrics.rawText,subtitles:result.lyrics.subtitles}, true);
       }
-      await this.play({handoff:result.handoff,id:result.track.id,title:result.track.title,artist:result.track.artist,album:result.track.album,durationSeconds:result.track.durationSeconds,coverUrl:result.track.coverUrl,url:result.url,upgradeUrl:result.upgradeUrl,position:result.position,
-        loudnessGainDb:result.loudnessGainDb,automaticResume:result.automaticResume,collectionRef:this.queue.collectionRef,rate:this.rate,volume:this.volume,playing:true,preserveSession:true,accountSession});
+      await this.play({
+        handoff: result.handoff,
+        id: result.track.id,
+        title: result.track.displayTitle || result.track.title,
+        artist: result.track.artist,
+        album: result.track.album,
+        durationSeconds: result.track.durationSeconds,
+        coverUrl: result.track.coverUrl,
+        url: result.url,
+        upgradeUrl: result.upgradeUrl,
+        position: result.position ?? position,
+        loudnessGainDb: result.loudnessGainDb,
+        automaticResume: result.automaticResume,
+        bounds: nextBounds,
+        collectionRef: this.queue.collectionRef,
+        rate: this.rate,
+        volume: this.volume,
+        playing: true,
+        preserveSession: true,
+        recovery: refresh,
+        accountSession,
+      });
     } catch(error) {
       if(request!==this.nativeRequest || !this.desiredPlaying) return;
       this.resolvingSelection = null;
@@ -278,6 +349,12 @@ export class PlayerPlugin {
   private destroyed: boolean = false;
   private error: string = '';
   private errorCode: string = '';
+  private initialErrorCode: string = '';
+  private recoveryAttempted: boolean = false;
+  private prepared: boolean = false;
+  private didFinishTrack: boolean = false;
+  private requestedStartPosition: number = 0;
+  private currentBounds: PlaybackBounds | undefined = undefined;
   private artwork: Artwork = new Artwork();
   private artworkReady: Promise<void> = Promise.resolve();
   private mediaRevision: number = 0;
@@ -316,16 +393,7 @@ export class PlayerPlugin {
     this.systemTitleLyrics = preferences.getPreferencesSync(context, {name:'bilimusic-media'}).getSync('lyricTitle',false) === true;
     this.timer = setInterval(() => {
       this.accountListening();
-      if (this.player?.state === 'playing' && (this.status === 'playing' || this.status === 'buffering')) {
-        const position = this.player.currentTime;
-        if (position > this.watchdogPosition + 10 && this.watchdogPosition >= 0) this.mediaAdvancedAt = Date.now();
-        this.watchdogPosition = position;
-        if (Date.now() - this.mediaAdvancedAt >= 12000) {
-          this.accountListening(true); this.desiredPlaying = false; this.setPlaybackError('音频缓冲超时，请重试', 'audio_stalled');
-          this.player.pause().catch(() => {});
-          hilog.warn(0xB110, 'BiliMusicPlayer', 'Playback stalled; revision=%{public}d', this.mediaRevision);
-        }
-      }
+      this.checkPlaybackTick();
       if (this.sleepingAt > 0 && Date.now() >= this.sleepingAt) {
         this.sleepingAt = 0; this.sleepExpired = true;
         this.enqueueControl('pause');
@@ -334,6 +402,42 @@ export class PlayerPlugin {
       this.emit();
     }, 1000);
     this.lyricTimer = setInterval(() => { this.setMetadata(this.mediaRevision).catch(() => {}); },250);
+  }
+
+  private activeBounds(durationMs?: number): ResolvedPlaybackBounds | undefined {
+    const raw = this.queue.find(this.id)?.bounds ?? this.currentBounds;
+    const total = durationMs ?? (this.player && this.player.duration > 0 ? this.player.duration : this.listedDuration);
+    return resolvePlaybackBounds(raw, total);
+  }
+
+  private checkPlaybackTick(): void {
+    if (!this.player || !this.desiredPlaying) return;
+    if (this.player.state === 'playing' && this.status === 'playing' && this.pendingSeek < 0 &&
+        !this.initialPositionPending && !this.didFinishTrack) {
+      const durationMs = this.player.duration > 0 ? this.player.duration : this.listedDuration;
+      if (shouldAdvanceAtEffectiveEnd(this.player.currentTime, durationMs, this.activeBounds(durationMs))) {
+        this.didFinishTrack = true;
+        this.accountListening(true, true);
+        this.status = 'paused';
+        this.previousPosition = -1;
+        this.player.pause().catch(() => {});
+        this.emit();
+        void this.advance(1, true);
+        return;
+      }
+    }
+    if (this.player.state === 'playing' && (this.status === 'playing' || this.status === 'buffering')) {
+      const position = this.player.currentTime;
+      if (position > this.watchdogPosition + 10 && this.watchdogPosition >= 0) this.mediaAdvancedAt = Date.now();
+      this.watchdogPosition = position;
+      if (Date.now() - this.mediaAdvancedAt >= 12000) {
+        hilog.warn(0xB110, 'BiliMusicPlayer', 'Playback stalled; revision=%{public}d', this.mediaRevision);
+        if (this.recover('audio_stalled')) return;
+        this.accountListening(true); this.desiredPlaying = false; this.setPlaybackError('音频缓冲超时，请重试', 'audio_stalled');
+        this.player.pause().catch(() => {});
+        void this.stopBackground().catch(() => {});
+      }
+    }
   }
 
   // ArkWeb keeps prefers-color-scheme light unless its dark mode is on, so the
@@ -512,6 +616,19 @@ export class PlayerPlugin {
           } else if (selection && current) {
             selection.track = current;
           }
+          const active = this.id ? this.queue.find(this.id) : undefined;
+          if (active) {
+            this.currentBounds = active.bounds;
+            const nextTitle = active.displayTitle || active.title || 'BiliMusic';
+            const nextArtist = active.artist ?? '';
+            const nextAlbum = active.album ?? '';
+            if (nextTitle !== this.title || nextArtist !== this.artist || nextAlbum !== this.album) {
+              this.title = nextTitle;
+              this.artist = nextArtist;
+              this.album = nextAlbum;
+              void this.setMetadata(this.mediaRevision);
+            }
+          }
         }
         native.tauriOhosPluginResponse(request.id, true, JSON.stringify(new EmptyResult()));
       }
@@ -656,7 +773,7 @@ export class PlayerPlugin {
   }
 
   private snapshot(): Snapshot {
-    return { awaitingHandoff:this.awaitingHandoff || undefined, capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expansionVersion:this.queue.pagedExpansions ? this.queue.expansionVersion : undefined,hasExpansions:this.queue.pagedExpansions ? this.queue.hasExpansions : undefined,expandedEntries:this.queue.pagedExpansions ? undefined : this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
+    return { awaitingHandoff:this.awaitingHandoff || undefined, capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expansionVersion:this.queue.pagedExpansions ? this.queue.expansionVersion : undefined,hasExpansions:this.queue.pagedExpansions ? this.queue.hasExpansions : undefined,expandedEntries:this.queue.pagedExpansions ? undefined : this.queue.expanded,recoveryAttempted:this.recoveryAttempted || undefined,initialErrorCode:this.initialErrorCode || undefined,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
       duration: Math.max(0, (this.player?.duration ?? 0) / 1000), rate: this.rate,
       sleepDeadline: this.sleepingAt, sleepDuration: this.sleepDuration, sleepExpired: this.sleepExpired, sleepAfterTrack: this.sleepAfterTrack,
       stopped: this.player === null, error: this.error || undefined, errorCode: this.error ? this.errorCode || undefined : undefined };
@@ -682,6 +799,7 @@ export class PlayerPlugin {
       event: {
         operation: this.diagnosticId, area: 'playback', step, outcome, engine: 'ohos-avplayer',
         bvid: track[1], cid: Number(track[2]), elapsedMs: Math.max(0, Date.now() - this.diagnosticStarted), code,
+        initialCode: this.initialErrorCode || undefined,
       },
     };
     try { native.bilimusicOhosDiagnostic(JSON.stringify(payload)); } catch (_) {}
@@ -700,6 +818,7 @@ export class PlayerPlugin {
     if (this.status === 'playing' && !this.diagnosticPlaying) {
       this.diagnosticPlaying = true;
       this.diagnostic('start', 'succeeded');
+      if (this.recoveryAttempted) this.diagnostic('recovery', 'succeeded');
     }
     const state = this.snapshot(); state.action = action;
     native.bilimusicOhosState(JSON.stringify(state));
@@ -1016,7 +1135,12 @@ export class PlayerPlugin {
     this.resumeAfterInterruption = false; this.interruptionRevision += 1; this.focusDucked = false;
     this.cancelSourceSwitch?.();
     const revision = ++this.mediaRevision;
+    if (!args.recovery) { this.recoveryAttempted = false; this.initialErrorCode = ''; }
     if (!args.preserveSession) this.beginDiagnostic(args.diagnosticId);
+    this.didFinishTrack = false;
+    this.prepared = false;
+    this.requestedStartPosition = args.position ?? 0;
+    this.currentBounds = args.bounds ?? this.queue.find(args.id)?.bounds;
     this.desiredPlaying = args.playing !== false;
     this.pendingUpgradeUrl = /^http:\/\/127\.0\.0\.1:\d+\//.test(args.upgradeUrl ?? '') ? args.upgradeUrl! : '';
     this.upgradeAfterPosition = (args.position ?? 0) * 1000 + 750;
@@ -1060,8 +1184,16 @@ export class PlayerPlugin {
       player.on('error', error => {
         if (this.player !== player) return;
         hilog.error(0xB110, 'BiliMusicPlayer', 'AVPlayer error code=%{public}d', error.code);
-        clearTimeout(timeout); this.accountListening(true);
-        this.setPlaybackError('音频加载失败，请重新播放', mediaErrorCode(error.code) ?? 'audio_prepare_failed'); this.emit();
+        const code = mediaErrorCode(error.code) ?? 'audio_prepare_failed';
+        clearTimeout(timeout);
+        if (isRecoverableMediaError(error.code) && this.recover(code)) {
+          resolve();
+          return;
+        }
+        this.accountListening(true);
+        this.desiredPlaying = false;
+        this.setPlaybackError('音频加载失败，请重新播放', code); this.emit();
+        void this.stopBackground().catch(() => {});
         reject(error);
       });
       // AVPlayer retains one callback per event. Register preparation and live
@@ -1071,7 +1203,7 @@ export class PlayerPlugin {
         hilog.info(0xB110, 'BiliMusicPlayer', 'AVPlayer state=%{public}s', state);
         try {
           if (state === 'initialized') { await player.prepare(); return; }
-          if (state === 'prepared') { this.diagnostic('media-ready', 'succeeded'); clearTimeout(timeout); resolve(); return; }
+          if (state === 'prepared') { this.prepared = true; this.diagnostic('media-ready', 'succeeded'); clearTimeout(timeout); resolve(); return; }
           if (state === 'playing') {
             this.status = 'playing';
             this.awaitingHandoff=false;
@@ -1085,6 +1217,8 @@ export class PlayerPlugin {
           }
           else if (state === 'paused') { this.accountListening(true, this.status === 'playing'); this.status = 'paused'; }
           else if (state === 'completed') {
+            if (this.didFinishTrack) return;
+            this.didFinishTrack = true;
             this.accountListening(true, true); this.status = 'paused'; this.previousPosition = -1;
             this.emit(); void this.advance(1,true); return;
           }
@@ -1096,8 +1230,29 @@ export class PlayerPlugin {
       });
       player.url = args.url ?? '';
     }); } catch(error) { if(revision !== this.mediaRevision) return; throw error as Error; } finally { this.cancelPreparation=null; }
+    if (revision !== this.mediaRevision || this.player !== player) return;
     this.applyOutput(); this.applyRate(this.rate);
-    const position = playbackStartPosition(args.position ?? 0, player.duration / 1000, args.automaticResume);
+    const durationMs = player.duration > 0 ? player.duration : this.listedDuration;
+    const resolvedBounds = this.activeBounds(durationMs);
+    let effectivePolicy: AutomaticResumePolicy | undefined = args.automaticResume;
+    if (effectivePolicy && resolvedBounds) {
+      const introFromBounds = resolvedBounds.startMs / 1000;
+      const endFromBounds = resolvedBounds.endMs !== undefined ? resolvedBounds.endMs / 1000 : undefined;
+      effectivePolicy = {
+        enabled: effectivePolicy.enabled,
+        thresholdSeconds: effectivePolicy.thresholdSeconds,
+        collection: effectivePolicy.collection,
+        durationSeconds: effectivePolicy.durationSeconds,
+        introSeconds: Math.max(effectivePolicy.introSeconds ?? 0, introFromBounds),
+        endSeconds: endFromBounds !== undefined
+          ? (effectivePolicy.endSeconds !== undefined ? Math.min(effectivePolicy.endSeconds, endFromBounds) : endFromBounds)
+          : effectivePolicy.endSeconds,
+      };
+    }
+    let position = playbackStartPosition(args.position ?? 0, player.duration / 1000, effectivePolicy);
+    if (!effectivePolicy && !args.recovery && position === 0 && resolvedBounds && resolvedBounds.startMs > 0) {
+      position = resolvedBounds.startMs / 1000;
+    }
     this.upgradeAfterPosition = position * 1000 + 750;
     if (position > 0) {
       this.pendingSeek = position * 1000;
@@ -1141,7 +1296,7 @@ export class PlayerPlugin {
     let ready: (()=>void) | null=null;let failed: ((error:Error)=>void) | null=null;let seekDone: ((position:number)=>void) | null=null;
     const cancel=()=>{cancelled=true;failed?.(new Error('音质切换已取消'));};this.cancelSourceSwitch=cancel;
     const valid=():boolean=>!cancelled && this.player===original && this.mediaRevision===revision && this.seekRevision===seek;
-    candidate.on('error',error=>{if(this.player===candidate){this.setPlaybackError('音频加载失败，请重新播放',mediaErrorCode(error.code) ?? 'audio_prepare_failed');this.emit();}else failed?.(new Error('新音源无法播放，已保留原音质'));});
+    candidate.on('error',error=>{if(this.player===candidate){const code=mediaErrorCode(error.code) ?? 'audio_prepare_failed';if(isRecoverableMediaError(error.code) && this.recover(code))return;this.desiredPlaying=false;this.setPlaybackError('音频加载失败，请重新播放',code);this.emit();void this.stopBackground().catch(() => {});}else failed?.(new Error('新音源无法播放，已保留原音质'));});
     candidate.on('audioInterrupt',event=>this.audioInterrupted(candidate,event));
     candidate.on('seekDone', position => {
       seekDone?.(position);
@@ -1149,7 +1304,7 @@ export class PlayerPlugin {
       if (this.player === candidate) { this.didSeek(candidate, position); this.emit(); }
     });
     candidate.on('stateChange',async state=>{
-      if(this.player===candidate){if(state==='playing')this.status='playing';else if(state==='paused'){this.accountListening(true, this.status==='playing');this.status='paused';}else if(state==='completed'){this.accountListening(true, true);this.status='paused';this.emit();void this.advance(1,true);return;}this.emit();return;}
+      if(this.player===candidate){if(state==='playing')this.status='playing';else if(state==='paused'){this.accountListening(true, this.status==='playing');this.status='paused';}else if(state==='completed'){if(this.didFinishTrack)return;this.didFinishTrack=true;this.accountListening(true, true);this.status='paused';this.previousPosition=-1;this.emit();void this.advance(1,true);return;}this.emit();return;}
       if(cancelled)return;
       try{if(state==='initialized')await candidate.prepare();else if(state==='prepared')ready?.();else if(state==='error')failed?.(new Error('新音源无法播放，已保留原音质'));}catch(error){failed?.(new Error(String(error)));}
     });
@@ -1243,9 +1398,16 @@ export class PlayerPlugin {
 
   private async resume(userRequested: boolean): Promise<void> {
     const player = this.player;
-    const position = this.restartAfterSleep ? 0 : userRequested && player && this.status === 'paused' && this.pendingSeek < 0 &&
+    const durationMs = player && player.duration > 0 ? player.duration : this.listedDuration;
+    const bounds = this.activeBounds(durationMs);
+    const effectiveEndMs = bounds?.endMs ?? durationMs;
+    const atEffectiveEnd = player !== null && effectiveEndMs > 0 && player.currentTime >= effectiveEndMs - 250;
+    const shouldRestart = this.restartAfterSleep || this.didFinishTrack || atEffectiveEnd;
+    const restartSeconds = (bounds?.startMs ?? 0) / 1000;
+    const position = shouldRestart ? restartSeconds : userRequested && player && this.status === 'paused' && this.pendingSeek < 0 &&
       this.cancelSourceSwitch === null ? this.newerResumePosition(player) : undefined;
     this.restartAfterSleep = false;
+    this.didFinishTrack = false;
     this.desiredPlaying = true;
     this.mediaAdvancedAt = Date.now();
     this.watchdogPosition = -1;
@@ -1337,6 +1499,7 @@ export class PlayerPlugin {
       }
       case 'seek':
         this.restartAfterSleep = false;
+        this.didFinishTrack = false;
         this.seekRevision += 1;
         if (this.finishResumeSeek !== null) this.desiredPlaying = false;
         this.finishResumeSeek?.();
@@ -1426,7 +1589,9 @@ export class PlayerPlugin {
     if (this.positionObservedAt <= 0 || !force && now - this.positionSavedAt < 15000) return;
     this.positionSavedAt = now;
     const position = this.observedPositionMs / 1000, duration = player.duration / 1000;
-    const saved = position < 1 || (duration > 0 && position >= duration - 1) ? 0 : position;
+    const effectiveEndMs = this.activeBounds(player.duration > 0 ? player.duration : this.listedDuration)?.endMs;
+    const effectiveEnd = effectiveEndMs !== undefined ? effectiveEndMs / 1000 : duration;
+    const saved = this.didFinishTrack || position < 1 || (effectiveEnd > 0 && position >= effectiveEnd - 1) ? 0 : position;
     const sample: ListeningSample = {
       accountSession, trackId: this.id, position: saved, observedAt: this.positionObservedAt,
       collectionRef: this.collectionRef || undefined,

@@ -260,6 +260,14 @@ class PlaybackService : MediaSessionService() {
     private var requestedStartPosition = 0.0
     private var initialResumePolicy: AutomaticResumePolicy? = null
     private var resumeDuringResolution: AutomaticResumePolicy? = null
+    private var explicitBounds: PlaybackBounds? = null
+
+    private fun currentBounds(durationSeconds: Double = playbackDuration): PlaybackBounds? {
+        val raw = parsePlaybackBounds(nativeTrack?.optJSONObject("bounds")) ?: explicitBounds
+        val hasDuration = durationSeconds.isFinite() && durationSeconds > 0.0
+        val durationMs = if (hasDuration) (durationSeconds * 1000.0).toLong() else 0L
+        return resolvePlaybackBounds(raw, durationMs)
+    }
 
     fun attachController() {
         controller?.let { controllerListener?.invoke(it) }
@@ -293,6 +301,7 @@ class PlaybackService : MediaSessionService() {
         var metadataChanged = false
         queue.find(id)?.let { track ->
             nativeTrack = track
+            explicitBounds = parsePlaybackBounds(track.optJSONObject("bounds"))
             val nextTitle = track.mediaText("title").ifBlank { "BiliMusic" }
             val nextArtist = track.mediaText("artist")
             val nextAlbum = track.mediaText("album")
@@ -439,7 +448,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun seekToStart() {
         samplePlaybackPosition()
-        if (lastPosition > 0) control("seek", 0.0)
+        val startSeconds = (currentBounds()?.startMs ?: 0L) / 1000.0
+        if (lastPosition != startSeconds) control("seek", startSeconds)
     }
 
     // A single queued item still supports restarting from the system media card.
@@ -712,6 +722,7 @@ class PlaybackService : MediaSessionService() {
                     collection = it.optBoolean("collection")
                     durationSeconds = it.optDouble("durationSeconds", 0.0)
                     introSeconds = it.optDouble("introSeconds", 0.0)
+                    endSeconds = it.optDouble("endSeconds", 0.0)
                 }
             } ?: resumeDuringResolution
         automatic?.takeIf { explicitPosition == null }?.let {
@@ -722,6 +733,12 @@ class PlaybackService : MediaSessionService() {
                 .putExtra("resumeCollection", it.collection)
                 .putExtra("resumeDuration", it.durationSeconds)
                 .putExtra("resumeIntroSeconds", it.introSeconds)
+                .putExtra("resumeEndSeconds", it.endSeconds)
+        }
+        parsePlaybackBounds(result.optJSONObject("bounds") ?: track.optJSONObject("bounds"))?.let { bounds ->
+            if (bounds.startMs > 0L) intent.putExtra("boundsStartMs", bounds.startMs)
+            bounds.endMs?.takeIf { it > 0L }?.let { intent.putExtra("boundsEndMs", it) }
+            bounds.outroMs?.takeIf { it > 0L }?.let { intent.putExtra("boundsOutroMs", it) }
         }
         load(intent, waitingForFocus = focusResume.pending, nativeResolution = true)
     }
@@ -763,7 +780,9 @@ class PlaybackService : MediaSessionService() {
         if (observed || (status == "playing" && media.isPlaying)) {
             val position = runCatching { media.currentPosition / 1000.0 }.getOrNull() ?: return
             val duration = runCatching { media.duration / 1000.0 }.getOrDefault(0.0)
-            observedPosition = if (didFinishTrack || position < 1.0 || (duration > 0 && position >= duration - 1.0)) 0.0 else position
+            val effectiveEnd = currentBounds(duration)?.endMs?.div(1000.0) ?: duration
+            val atEnd = effectiveEnd > 0 && position >= effectiveEnd - 1.0
+            observedPosition = if (didFinishTrack || position < 1.0 || atEnd) 0.0 else position
             positionObservedAt = System.currentTimeMillis()
         }
         if (positionObservedAt == 0L) return
@@ -950,6 +969,18 @@ class PlaybackService : MediaSessionService() {
                         12_000
                     ) {
                         if (!recover()) fail("音频缓冲超时，请重试", "audio_stalled")
+                        return
+                    }
+                }
+                if (status == "playing" && prepared && !seeking && !didFinishTrack) {
+                    val posMs = runCatching { player?.currentPosition ?: -1L }.getOrDefault(-1L)
+                    val durMs = (playbackDuration * 1000.0).toLong()
+                    if (posMs >= 0L && shouldAdvanceAtEffectiveEnd(posMs, durMs, currentBounds(playbackDuration))) {
+                        didFinishTrack = true
+                        savePosition(force = true, observed = true)
+                        accountListening(true)
+                        cancelSourceSwitch()
+                        if (!expireSleepIfNeeded()) advance(1, ended = true)
                         return
                     }
                 }
@@ -1345,6 +1376,15 @@ class PlaybackService : MediaSessionService() {
         outputGain.plan(intent.getDoubleExtra("loudnessGainDb", 0.0))
         prepareArtwork(intent.getStringExtra("coverUrl"))
         requestedStartPosition = intent.getDoubleExtra("position", 0.0)
+        val boundsStartMs = intent.getLongExtra("boundsStartMs", 0L).coerceAtLeast(0L)
+        val boundsEndMs = intent.getLongExtra("boundsEndMs", 0L).takeIf { it > 0L }
+        val boundsOutroMs = intent.getLongExtra("boundsOutroMs", 0L).takeIf { it > 0L }
+        explicitBounds =
+            if (boundsStartMs > 0L || boundsEndMs != null || boundsOutroMs != null) {
+                PlaybackBounds(startMs = boundsStartMs, endMs = boundsEndMs, outroMs = boundsOutroMs)
+            } else {
+                null
+            }
         val automaticResume = intent.getBooleanExtra("automaticResume", false)
         lastPosition = if (automaticResume) 0.0 else requestedStartPosition
         lastDuration = metadataDuration
@@ -1373,6 +1413,7 @@ class PlaybackService : MediaSessionService() {
                         collection = intent.getBooleanExtra("resumeCollection", false)
                         durationSeconds = intent.getDoubleExtra("resumeDuration", 0.0)
                         introSeconds = intent.getDoubleExtra("resumeIntroSeconds", 0.0)
+                        endSeconds = intent.getDoubleExtra("resumeEndSeconds", 0.0)
                     }
                 } else {
                     null
@@ -1472,11 +1513,25 @@ class PlaybackService : MediaSessionService() {
     private fun prepareTimeline(media: AndroidAudioEngine): Boolean {
         diagnostic("media-ready", "succeeded")
         lastDuration = media.duration.takeIf { it > 0 }?.div(1000.0) ?: metadataDuration
-        val position =
-            runCatching { playbackStartPosition(requestedStartPosition, lastDuration, initialResumePolicy) }.getOrElse {
+        val bounds = currentBounds(lastDuration)
+        val effectivePolicy =
+            initialResumePolicy?.also { policy ->
+                val introFromBounds = (bounds?.startMs ?: 0L) / 1000.0
+                if (introFromBounds > policy.introSeconds) policy.introSeconds = introFromBounds
+                val endFromBounds = bounds?.endMs?.div(1000.0) ?: 0.0
+                if (endFromBounds > 0.0 && (policy.endSeconds <= 0.0 || endFromBounds < policy.endSeconds)) {
+                    policy.endSeconds = endFromBounds
+                }
+            }
+        var position =
+            runCatching { playbackStartPosition(requestedStartPosition, lastDuration, effectivePolicy) }.getOrElse {
                 fail(it.message ?: "无法读取视频总时长", "duration_unavailable")
                 return false
             }
+        val canApplyIntro = effectivePolicy == null && !userPositionSeek && !recoveryAttempted
+        if (canApplyIntro && requestedStartPosition == 0.0 && bounds != null && bounds.startMs > 0L) {
+            position = bounds.startMs / 1000.0
+        }
         prepared = true
         initialResumePolicy = null
         lastPosition = position
@@ -1944,11 +1999,12 @@ class PlaybackService : MediaSessionService() {
         }
         if (media != null && prepared && !seeking) {
             if (didFinishTrack || media.state == Player.STATE_ENDED) {
+                val startMs = currentBounds()?.startMs ?: 0L
                 didFinishTrack = false
-                lastPosition = 0.0
+                lastPosition = startMs / 1000.0
                 seeking = true
                 status = "buffering"
-                media.seekTo(0)
+                media.seekTo(startMs)
             } else if (!startReadyMedia(media)) {
                 return
             }

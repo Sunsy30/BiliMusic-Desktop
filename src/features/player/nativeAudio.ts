@@ -7,6 +7,7 @@ import {addPluginListener, invoke} from '@tauri-apps/api/core'
 import type {Track} from '../../domain/track'
 import type {DiagnosticSource} from '../../services/diagnostics'
 import {createNativeClock} from './nativeClock'
+import {resolveNativePlaybackBounds} from './nativeQueue'
 import type {AutomaticResumePolicy} from './resumePolicy'
 
 import type {NativeAudioState as State} from './contracts'
@@ -53,8 +54,10 @@ export function createNativeAudio(plugin: string, bind?: (callback: (state: Stat
   async function play(track: Track, url: string, position: number, volume: number, playing = true, collectionRef?: string, rate = 1, seamless = false, upgradeUrl?: string, automaticResume?: AutomaticResumePolicy, loudnessGainDb = 0, diagnosticId?: string, accountSession?: string, playbackSource?: DiagnosticSource) {
     await ready
     const audioFocus = useAudioFocusSettings.getState()
+    const bounds = resolveNativePlaybackBounds(track)
     await invoke(`plugin:${plugin}|play`, {
       ...mediaMetadata(track),
+      ...(bounds ? {bounds} : {}),
       ...(accountSession ? {accountSession} : {}),
       ...(diagnosticId ? {diagnosticId} : {}),
       ...(plugin === 'android-player' && playbackSource ? {playbackSource} : {}),

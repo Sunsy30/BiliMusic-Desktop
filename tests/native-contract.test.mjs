@@ -61,6 +61,31 @@ FileHandle.standardOutput.write(try JSONEncoder().encode(state))
     assert.deepEqual(actual.track, fixture.track)
     assert.equal(actual.errorCode, 'ios_media:NSURLErrorDomain:-1009')
     for (const key of ['engineInstanceId', 'sessionId', 'sourceRevision', 'sequence']) assert.equal(actual[key], fixture[key])
+
+    // Verify iOS Codable roundtrip preserves importedPresentation (D-02) and trim bounds (D-09).
+    await writeFile(
+      join(dir, 'main.swift'),
+      `import Foundation
+let sample = """
+{"id":"bilibili:BV1x:1","source":{"provider":"bilibili","bvid":"BV1x","cid":1,"page":1},"title":"呓语","displayTitle":"呓语","titleOverridden":false,"artist":"毛不易","album":"小王","coverUrl":"https://music.test/album","durationSeconds":240,"liked":false,"importedEntry":{"entryId":"e1","playlistId":"import:qq","order":0,"song":{"sourceId":"qq:1","title":"呓语","artists":["毛不易"],"album":"小王","coverUrl":"https://music.test/album"},"trackId":"bilibili:BV1x:1","mode":"automatic","revision":"r1"},"importedSourceMetadata":{"title":"原始录屏","displayTitle":"原始录屏","coverUrl":"https://bili.test/raw"},"bounds":{"startMs":10000,"endMs":225000,"introSeconds":10,"endSeconds":225}}
+"""
+let track = try JSONDecoder().decode(QueueTrack.self, from: Data(sample.utf8))
+precondition(track.title == "呓语")
+precondition(track.artist == "毛不易")
+precondition(track.importedEntry?.entryId == "e1")
+precondition(track.importedSourceMetadata?.title == "原始录屏")
+precondition(track.bounds?.startMs == 10000 && track.bounds?.endMs == 225000)
+let encoded = try JSONEncoder().encode(track)
+let roundtripped = try JSONDecoder().decode(QueueTrack.self, from: encoded)
+precondition(roundtripped.importedSourceMetadata == track.importedSourceMetadata)
+precondition(roundtripped.bounds == track.bounds)
+print("ios importedPresentation + bounds roundtrip passed")
+`
+    )
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- test helper intentionally uses PATH
+    execFileSync('xcrun', ['swiftc', 'native/ios-player/ios/Sources/PlaybackContract.swift', join(dir, 'main.swift'), '-o', join(dir, 'contract-d02')], {stdio: 'pipe'})
+    const d02Out = execFileSync(join(dir, 'contract-d02'), [], {encoding: 'utf8'})
+    assert.match(d02Out, /ios importedPresentation \+ bounds roundtrip passed/)
   } finally {
     await rm(dir, {recursive: true, force: true})
   }
