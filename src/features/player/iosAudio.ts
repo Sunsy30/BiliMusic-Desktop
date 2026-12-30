@@ -104,7 +104,7 @@ export async function playIOSAudio(track: Track, url: string, position: number, 
 export const controlIOSAudio = (action: NativeControlAction, value = 0, settingsRevision?: number, playback?: {id: string; session?: string}) => invoke('plugin:ios-player|control', {action, value, ...playback, ...(settingsRevision !== undefined ? {settingsRevision} : {})})
 export const snapshotIOSAudio = async () => {
   const observed = order.latest
-  const state = await invoke<IOSAudioState>('plugin:ios-player|snapshot')
+  const state = await invoke<IOSAudioState>('plugin:ios-player|snapshot', {expansionProtocol: 1})
   const serviceStopped = isDetachedServiceStopped(state)
   const accepted = serviceStopped ? order.retireIfCurrent(observed) : order.accept(state)
   if (!accepted) return order.latest ? normalizeNativeSnapshot(order.latest) : {stopped: true}

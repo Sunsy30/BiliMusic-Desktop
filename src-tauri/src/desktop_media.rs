@@ -27,6 +27,10 @@ pub fn emit_action(
     action: &'static str,
     seconds: f64,
 ) -> tauri::Result<()> {
+    #[cfg(bm_output)]
+    if crate::desktop_output::command(app, action, seconds) {
+        return Ok(());
+    }
     app.emit_to(
         "main",
         "desktop-media-command",
@@ -95,6 +99,53 @@ pub fn desktop_media_update(app: tauri::AppHandle, snapshot: MediaSnapshot) -> R
         let _ = (&app, &snapshot);
         return Ok(());
     }
+    #[cfg(bm_output)]
+    {
+        if let Ok(mut theme) = THEME.lock() {
+            *theme = snapshot.track.theme.clone()
+        }
+        if crate::desktop_output::active() {
+            return Ok(());
+        }
+    }
+    publish(app, snapshot)
+}
+#[cfg(bm_output)]
+static THEME: Mutex<String> = Mutex::new(String::new());
+#[cfg(bm_output)]
+pub(crate) fn publish_driver(
+    app: &tauri::AppHandle,
+    t: &serde_json::Value,
+    v: &serde_json::Value,
+    metadata_changed: bool,
+) {
+    let text = |k: &str| t[k].as_str().unwrap_or_default().to_owned();
+    let track = crate::tray_player::Snapshot {
+        id: t["id"].as_str().map(str::to_owned),
+        title: text("title"),
+        artist: text("artist"),
+        cover_url: t["coverUrl"].as_str().map(str::to_owned),
+        duration: v["duration"].as_f64().unwrap_or_default(),
+        position: v["position"].as_f64().unwrap_or_default(),
+        playing: v["status"] == "playing",
+        advancing: v["advancing"] == true,
+        rate: v["rate"].as_f64().unwrap_or(1.),
+        captured_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        theme: THEME.lock().map(|t| t.clone()).unwrap_or_default(),
+    };
+    let _ = publish(
+        app.clone(),
+        MediaSnapshot {
+            track,
+            album: text("album"),
+            metadata_changed,
+        },
+    );
+}
+fn publish(app: tauri::AppHandle, snapshot: MediaSnapshot) -> Result<(), String> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
         crate::tray_player::update(&handle, &snapshot.track);
@@ -134,4 +185,42 @@ pub fn desktop_media_update(app: tauri::AppHandle, snapshot: MediaSnapshot) -> R
         });
     })
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn desktop_audio(
+    window: tauri::WebviewWindow,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("仅限主播放页面".into());
+    }
+    #[cfg(bm_output)]
+    // Journal queries are read-only. Queue pages carry their own validated
+    // owner. Native media keys bypass this WebView boundary.
+    if !matches!(
+        request["action"].as_str(),
+        Some("queue" | "queuePage" | "bindingChanges")
+    ) && request["sender"].as_str().is_none()
+    {
+        return Err("缺少播放窗口身份".into());
+    }
+    #[cfg(bm_output)]
+    if request["action"] == "parkView"
+        && (window.is_visible().unwrap_or(true)
+            || !matches!(
+                std::env::var("BILIMUSIC_TRAY_GRACE").as_deref(),
+                Ok("30" | "120")
+            ))
+    {
+        return Ok(serde_json::Value::Bool(false));
+    }
+    #[cfg(bm_output)]
+    return crate::desktop_output::dispatch(window.app_handle().clone(), request).await;
+    #[cfg(not(bm_output))]
+    {
+        let _ = request;
+        Err("当前设备使用网页音频".into())
+    }
 }

@@ -2,6 +2,7 @@ import {useContext, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import {flushSync} from 'react-dom'
 import {isMobile} from '../services/platform'
 import {ListSkeleton} from './ListSkeleton'
+import {StageContent} from './StageContent'
 import {ListActivity} from './useListMotion'
 import {usePageMotion} from './pageMotion'
 import {SegmentedTabs, type TabOption, type TabsVariant} from './SegmentedTabs'
@@ -34,6 +35,8 @@ export function SwipeTabPages<T extends string>({
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const [peer, setPeer] = useState<T>()
+  const tap = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const pageActive = useContext(ListActivity)
   const activeIndex = tabs.findIndex(tab => tab.id === value)
   usePageMotion(panel, isMobile ? '' : value, isMobile ? 0 : activeIndex, false, undefined, pageActive)
@@ -49,10 +52,31 @@ export function SwipeTabPages<T extends string>({
     return () => node?.removeEventListener('bilimusic-tab-swipe', select)
   }, [activeIndex, tabs, onChange])
 
+  // The gesture owner updates this attribute only at start, reversal and
+  // settlement. Never schedule React updates on pointer movement.
+  useLayoutEffect(() => {
+    const node = viewport.current
+    if (!node || !isMobile) return
+    const update = () => {
+      const dir = node.getAttribute('data-navigation-drag')
+      clearTimeout(tap.current)
+      const offset = dir === 'next' ? 1 : -1
+      setPeer(dir ? tabs[activeIndex + offset]?.id : undefined)
+    }
+    const observer = new MutationObserver(update)
+    observer.observe(node, {attributes: true, attributeFilter: ['data-navigation-drag']})
+    return () => observer.disconnect()
+  }, [activeIndex, tabs])
+  useLayoutEffect(() => () => clearTimeout(tap.current), [])
   const choose = (next: T) => {
     const node = viewport.current
     node?.dispatchEvent(new Event('bilimusic-tab-swipe-interrupt'))
     node?.setAttribute('data-animate-tab-tap', '')
+    if (node) {
+      clearTimeout(tap.current)
+      setPeer(value)
+      tap.current = setTimeout(() => setPeer(undefined), 200)
+    }
     const session = beginNavigationGesture({
       kind: 'tab',
       intent: 'tab',
@@ -105,7 +129,7 @@ export function SwipeTabPages<T extends string>({
           return (
             <section className="swipe-pane" key={id} data-swipe-position={position} inert={position !== 0} data-distant={Math.abs(position) > 1 || undefined} aria-hidden={position ? true : undefined} style={{'--pane-index': index} as CSSProperties}>
               <div className="segmented-panel swipe-pane-content" id={paneId} role="tabpanel" aria-labelledby={`${idPrefix}-${id}`}>
-                <SwipePaneBody active={pageActive && position === 0} label={label} render={() => renderPanel(id, pageActive && position === 0)} />
+                <SwipePaneBody visible={pageActive && (position === 0 || id === peer)} active={pageActive && position === 0} label={label} render={() => renderPanel(id, pageActive && position === 0)} />
               </div>
             </section>
           )
@@ -115,7 +139,7 @@ export function SwipeTabPages<T extends string>({
   )
 }
 
-function SwipePaneBody({active, label, render}: {readonly active: boolean; readonly label: string; readonly render: () => ReactNode}) {
+function SwipePaneBody({active, visible, label, render}: {readonly visible: boolean; readonly active: boolean; readonly label: string; readonly render: () => ReactNode}) {
   const [visited, setVisited] = useState(active)
   useLayoutEffect(() => {
     if (active) setVisited(true)
@@ -124,7 +148,9 @@ function SwipePaneBody({active, label, render}: {readonly active: boolean; reado
   return (
     <div className="swipe-pane-body">
       {visited || active ? (
-        <ListActivity.Provider value={active}>{render()}</ListActivity.Provider>
+        <StageContent active={active} visible={visible}>
+          {render()}
+        </StageContent>
       ) : (
         <div className="swipe-pane-placeholder" aria-hidden="true">
           <ListSkeleton label={`正在读取${label}`} immediate />

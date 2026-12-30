@@ -277,6 +277,11 @@ try {
   const mounted = await waitFor(page, `document.readyState === 'complete' && Boolean(document.querySelector('.large-shell, .rail-button'))`)
   check('the car edition mounts on Chromium 66', mounted)
 
+  // This native injection bypasses the frontend build target.
+  const documentScript = readFileSync(join(root, 'src-tauri/src/interface/drawing_document.js'), 'utf8')
+  await page.evaluate(documentScript.replace('__BM_SESSION_ID__', 'car-probe'))
+  check('native drawing session reaches Chromium 66', await page.evaluate("window.__BM_DOCUMENT__ === 'car-probe'"))
+
   const shell = await page.evaluate(`(() => {
     const root = document.querySelector('#root')
     return {

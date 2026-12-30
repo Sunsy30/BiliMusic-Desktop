@@ -45,6 +45,7 @@ struct PlayerSnapshot: Encodable {
     var capabilities = PlaybackCapabilities()
     var engineInstanceId = ""
     var sessionId = ""
+    var awaitingHandoff: Bool?
     var diagnosticId: String?
     var sourceRevision: Int64 = 0
     var autonomousQueue = false
@@ -64,6 +65,8 @@ struct PlayerSnapshot: Encodable {
     var seekRevision = 0
     var advancing = false
     var recoveryAttempted = false
+    var expansionVersion: Int64?
+    var hasExpansions: Bool?
     var expandedEntries: [String: [QueueTrack]]?
     var sleepDeadline: Double = 0
     var sleepDuration: Double = 0

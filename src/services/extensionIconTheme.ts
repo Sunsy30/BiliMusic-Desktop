@@ -1,5 +1,5 @@
 import {invoke} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../shared/documentEvents'
 import {create} from 'zustand'
 import {validateIconThemeDocument, type IconThemeDocument} from '../../packages/plugin-sdk/theme.mjs'
 
@@ -46,6 +46,24 @@ export function createExtensionIconTheme() {
 }
 
 export function installAuxiliaryIconTheme() {
+  let stop: (() => void) | undefined
+  const sync = () => {
+    if ((window as Window & {__BM_PANEL_HIDDEN__?: boolean}).__BM_PANEL_HIDDEN__) {
+      stop?.()
+      stop = undefined
+    } else {
+      stop ??= subscribeAuxiliaryIconTheme()
+    }
+  }
+  sync()
+  window.addEventListener('bm-panel-visibility', sync)
+  return () => {
+    window.removeEventListener('bm-panel-visibility', sync)
+    stop?.()
+  }
+}
+
+function subscribeAuxiliaryIconTheme() {
   let revision = 0
   let stopped = false
   const refresh = () => {

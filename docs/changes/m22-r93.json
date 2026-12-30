@@ -1,0 +1,11 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "linux-x64-deb",
+    "linux-x64-appimage",
+    "linux-arm64-deb",
+    "linux-arm64-appimage"
+  ],
+  "summary": "为 Linux 实验输出接入 ALSA 端点与路由核验。",
+  "detail": "复用桌面播放服务与 R82 端点适配，默认走系统 PCM，固定设备排除易变卡号、虚拟路由别名。持有独占流时避免重复探测，切源失败保留原音源位置。产品默认仍为网页音频。"
+}

@@ -47,6 +47,8 @@ pub(crate) struct DrawingBudget {
     limit_bytes: u64,
     total_bytes: u64,
     peak_bytes: u64,
+    documents: BTreeMap<String, String>,
+    generations: BTreeMap<String, u64>,
     windows: BTreeMap<String, WindowLease>,
     retired_sessions: HashSet<String>,
     retired_order: VecDeque<String>,
@@ -58,6 +60,8 @@ impl DrawingBudget {
             limit_bytes,
             total_bytes: 0,
             peak_bytes: 0,
+            documents: BTreeMap::new(),
+            generations: BTreeMap::new(),
             windows: BTreeMap::new(),
             retired_sessions: HashSet::new(),
             retired_order: VecDeque::new(),
@@ -129,14 +133,72 @@ impl DrawingBudget {
         if label.is_empty() {
             return 0;
         }
+        self.documents.remove(label);
         self.retire_window(label)
     }
 
+    #[cfg(target_os = "macos")]
+    fn take_failed_main(&mut self) -> bool {
+        let attached = self.documents.contains_key("main");
+        self.release_window("main");
+        attached
+    }
+
     pub(crate) fn release_all_windows(&mut self) {
+        self.documents.clear();
+        self.generations.clear();
         let labels: Vec<String> = self.windows.keys().cloned().collect();
         for label in labels {
             self.retire_window(&label);
         }
+    }
+
+    #[cfg(desktop)]
+    fn attach(&mut self, label: &str, generation: u64) {
+        self.release_window(label);
+        self.generations.insert(label.to_owned(), generation);
+    }
+
+    #[cfg(desktop)]
+    fn detach(&mut self, label: &str, generation: u64) {
+        if self.generations.get(label) == Some(&generation) {
+            self.generations.remove(label);
+            self.release_window(label);
+        }
+    }
+
+    // Issued by a native load callback, never by the first IPC to arrive.
+    fn document_event(
+        &mut self,
+        label: &str,
+        owner: Option<u64>,
+        finished: bool,
+    ) -> Option<String> {
+        if self.generations.get(label).copied() != owner {
+            return None;
+        }
+        if !finished {
+            self.release_window(label);
+            return None;
+        }
+        let session = self.documents.entry(label.into()).or_insert_with(|| {
+            let nonce = uuid::Uuid::new_v4();
+            owner.map_or_else(|| nonce.to_string(), |id| format!("{id}:{nonce}"))
+        });
+        Some(session.clone())
+    }
+
+    fn document_lease(
+        &mut self,
+        label: &str,
+        session: &str,
+        sequence: u64,
+        bytes: u64,
+    ) -> DrawingBudgetReply {
+        if self.documents.get(label).map(String::as_str) != Some(session) {
+            return self.reply(0, 0, false, false, true);
+        }
+        self.lease(label, session, sequence, bytes)
     }
 
     pub(crate) fn lease(
@@ -147,6 +209,16 @@ impl DrawingBudget {
         bytes: u64,
     ) -> DrawingBudgetReply {
         if label.is_empty() || session.is_empty() {
+            return self.reply(0, 0, false, false, true);
+        }
+        if let Some(generation) = self.generations.get(label) {
+            if !session
+                .split_once(':')
+                .is_some_and(|(id, _)| id.parse::<u64>().ok() == Some(*generation))
+            {
+                return self.reply(0, 0, false, false, true);
+            }
+        } else if session.contains(':') {
             return self.reply(0, 0, false, false, true);
         }
         if self.retired_sessions.contains(session) {
@@ -209,6 +281,104 @@ fn budget_guard() -> MutexGuard<'static, DrawingBudget> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn generation(label: &str) -> Option<u64> {
+    budget_guard().generations.get(label).copied()
+}
+
+#[cfg(desktop)]
+pub(crate) fn document_matches(label: &str, document: &str) -> bool {
+    budget_guard()
+        .documents
+        .get(label)
+        .is_some_and(|id| id == document)
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn drawing_document_closed(window: WebviewWindow, session: String) {
+    let mut budget = budget_guard();
+    if budget.documents.get(window.label()) == Some(&session) {
+        budget.release_window(window.label());
+    }
+}
+
+pub(crate) fn page_event(
+    view: &tauri::Webview,
+    owner: Option<u64>,
+    event: tauri::webview::PageLoadEvent,
+) {
+    let label = view.label();
+    let session = budget_guard().document_event(
+        label,
+        owner,
+        matches!(event, tauri::webview::PageLoadEvent::Finished),
+    );
+    if let Some(id) = session {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if label == "main" {
+            #[cfg(target_os = "macos")]
+            RETRY_ON_RECALL.store(false, Ordering::Release);
+            static FIRST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            if FIRST.get_or_init(|| id.clone()) == &id {
+                let _ = view.eval(format!("window.__BM_FIRST_DOCUMENT__='{id}'"));
+            }
+        }
+        // IDs contain only the native generation and a UUID.
+        let _ = view.eval(include_str!("drawing_document.js").replace("__BM_SESSION_ID__", &id));
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn terminated(view: &tauri::Webview) {
+    #[cfg(target_os = "macos")]
+    if view.label() == "main" && crate::desktop_output::installed(view.app_handle()) {
+        WINDOW_CLEANUP_EPOCH.fetch_add(1, Ordering::AcqRel);
+        let reload = budget_guard().take_failed_main();
+        if reload && let Some(host) = view.try_state::<crate::interface::mcp_host::McpHost>() {
+            host.cancel_prompts();
+        }
+        // A second termination before Finished must not start a parallel
+        // reload. Leave one retry for an explicit recall instead.
+        if !reload || view.reload().is_err() {
+            RETRY_ON_RECALL.store(true, Ordering::Release);
+        }
+        return;
+    }
+    release_window(view.label());
+    #[cfg(target_os = "ios")]
+    if view.label() == "main" {
+        crate::ios_playback::retire_document();
+        // Re-enter the ordinary listener + snapshot bootstrap, never issue play.
+        let _ = view.reload();
+    }
+}
+
+// Only the main view mounts the standard-page host and owns resource handles.
+// A presentation view gets no decoded/page pool of its own. Its drawing requests
+// share the existing application pool and carry a native window incarnation.
+#[cfg(desktop)]
+pub(crate) fn build_auxiliary(
+    builder: tauri::WebviewWindowBuilder<'_, tauri::Wry, tauri::AppHandle>,
+) -> tauri::Result<WebviewWindow> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+    let window = builder
+        .on_page_load(move |w, p| page_event(w.as_ref(), Some(generation), p.event()))
+        .initialization_script(format!(
+            "Object.defineProperty(window,'__BM_VIEW_GENERATION__',{{value:'{generation}'}})"
+        ))
+        .build()?;
+    let label = window.label().to_owned();
+    budget_guard().attach(&label, generation);
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            budget_guard().detach(&label, generation);
+        }
+    });
+    Ok(window)
+}
+
 pub(crate) fn release_window(label: &str) {
     if label.is_empty() {
         return;
@@ -255,7 +425,7 @@ fn lease_plugin_window(
             if WINDOW_CLEANUP_EPOCH.load(Ordering::Acquire) != epoch {
                 return None;
             }
-            Some(budget.lease(label, session, sequence, bytes))
+            Some(budget.document_lease(label, session, sequence, bytes))
         });
         match leased {
             None => return Err("窗口已关闭".into()),
@@ -290,7 +460,7 @@ pub fn drawing_budget_lease(
         if WINDOW_CLEANUP_EPOCH.load(Ordering::Acquire) != epoch {
             continue;
         }
-        return Ok(budget.lease(&label, &session, sequence, bytes));
+        return Ok(budget.document_lease(&label, &session, sequence, bytes));
     }
     Err("窗口状态已变化".into())
 }
@@ -472,6 +642,54 @@ mod tests {
         assert_eq!(budget.total_bytes(), 4 * MIB);
     }
 
+    #[cfg(desktop)]
+    #[test]
+    fn stale_window_cannot_charge_or_release_replacement() {
+        let mut b = DrawingBudget::new(64 * MIB);
+        b.attach("lyrics", 1);
+        assert!(b.lease("lyrics", "1:first", 1, 100).applied);
+        b.attach("lyrics", 2);
+        assert!(b.lease("lyrics", "2:next", 1, 200).applied);
+        b.detach("lyrics", 1);
+        assert!(b.lease("lyrics", "1:unseen", 1, 0).revoked);
+        assert!(b.lease("lyrics", "stale", 2, 0).revoked);
+        assert_eq!(b.total_bytes(), 200);
+        b.detach("lyrics", 2);
+        assert_eq!(b.total_bytes(), 0);
+        assert!(b.lease("lyrics", "2:late", 3, 200).revoked);
+    }
+
+    #[test]
+    fn reload_reclaims_without_new_request_and_rejects_unseen_old_documents() {
+        for label in ["main", "floating-lyrics", "plugin-lyrics-test"] {
+            let mut b = DrawingBudget::new(64 * MIB);
+            let owner = if label == "main" {
+                None
+            } else {
+                b.generations.insert(label.into(), 7);
+                Some(7)
+            };
+            let first = b.document_event(label, owner, true).unwrap();
+            assert!(b.document_lease(label, &first, 1, 4 * MIB).applied);
+            b.document_event(label, owner, false);
+            assert_eq!(b.total_bytes(), 0);
+            let delayed = b.document_event(label, owner, true).unwrap();
+            b.document_event(label, owner, false);
+            let now = b.document_event(label, owner, true).unwrap();
+            assert!(b.document_lease(label, &now, 1, 4 * MIB).applied);
+            for old in [first, delayed] {
+                assert!(b.document_lease(label, &old, 1, 2 * MIB).revoked);
+                assert!(b.document_lease(label, &old, 9, 0).revoked);
+            }
+            b.document_event(label, Some(3), false);
+            assert_eq!(b.total_bytes(), 4 * MIB);
+            assert!(b.document_lease(label, &now, 2, 5 * MIB).applied);
+            b.release_window(label);
+            assert!(b.document_lease(label, &now, 3, MIB).revoked);
+            assert_eq!(b.total_bytes(), 0);
+        }
+    }
+
     #[test]
     fn invalid_requests_are_rejected() {
         assert!(validate_request("", 1).is_err());
@@ -514,4 +732,30 @@ mod tests {
             64 * MIB
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+static RETRY_ON_RECALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn retry_on_recall(view: &tauri::WebviewWindow) {
+    let missing = !budget_guard().documents.contains_key("main");
+    if RETRY_ON_RECALL.swap(false, Ordering::AcqRel) && missing && view.reload().is_err() {
+        RETRY_ON_RECALL.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn one_reconnection_per_failed_main_and_no_old_lease() {
+    let mut b = DrawingBudget::new(1024);
+    let old = b.document_event("main", None, true).unwrap();
+    assert!(b.take_failed_main());
+    assert!(!b.take_failed_main());
+    let next = b.document_event("main", None, true).unwrap();
+    assert_ne!(next, old);
+    assert!(!b.document_lease("main", &old, 1, 512).applied);
+    assert!(b.document_lease("main", &next, 1, 512).applied);
+    assert!(b.take_failed_main());
+    assert_eq!(b.total_bytes(), 0);
 }

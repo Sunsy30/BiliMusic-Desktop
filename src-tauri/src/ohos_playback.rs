@@ -102,6 +102,7 @@ pub fn bilimusic_ohos_resume_checkpoint(payload: String) -> String {
 static RESOLVE_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[napi_derive_ohos::napi]
 pub fn bilimusic_ohos_cancel_resolve() {
+    crate::native_playback::cancel_handoff();
     RESOLVE_REQUEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 #[napi_derive_ohos::napi]
@@ -110,6 +111,7 @@ pub fn bilimusic_ohos_resolve(request: u32, payload: String) {
     let token = RESOLVE_REQUEST
         .fetch_add(1, Ordering::SeqCst)
         .wrapping_add(1);
+    crate::native_playback::cancel_handoff();
     let Some(app) = APP.lock().unwrap().clone() else {
         return;
     };

@@ -940,7 +940,10 @@ test('closing page directory does not cancel admitted queue read in shared pool'
   queueDir.close()
 })
 
-test('late consumer cannot extend underlying timeout budget', async () => {
+test('late consumer cannot extend underlying timeout budget', async t => {
+  // The directory captures Date.now at construction. Install a fixed clock
+  // before opening it so a slow runner cannot consume part of the 80 ms.
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 1_800_000_000_000})
   const {directory, state, page, entry} = await openCursorSnapshot()
   const pending = pendingMethod(state, 'resolve')
   const started = Date.now()
@@ -949,19 +952,24 @@ test('late consumer cannot extend underlying timeout budget', async () => {
   const underlyingContext = pending[0].args[3]
   const underlying = pending[0].args[2]
   const deadline = underlyingContext.deadlineMs
-  assert.ok(deadline - started >= 75 && deadline - started <= 100, `initial deadline ${deadline - started}`)
-  await delay(40)
+  assert.equal(deadline - started, 80)
+  t.mock.timers.tick(40)
   const p2 = directory.resolve(page, 'find', entry, 'play', {timeoutMs: 5000})
   assert.equal(pending.length, 1)
   assert.equal(pending[0].args[3].deadlineMs, deadline)
-  const settled = await Promise.allSettled([p1, p2])
+  const result = Promise.allSettled([p1, p2])
+  t.mock.timers.tick(39)
+  assert.equal(underlying.aborted, false)
+  t.mock.timers.tick(1)
+  const settled = await result
   const elapsed = Date.now() - started
   assert.equal(settled[0].status, 'rejected')
   assert.equal(settled[0].reason.code, 'timeout')
   assert.equal(settled[1].status, 'rejected')
   assert.equal(settled[1].reason.code, 'timeout')
   assert.equal(underlying.aborted, true)
-  assert.ok(elapsed >= 65 && elapsed < 500, `elapsed ${elapsed}`)
+  assert.equal(elapsed, 80)
+  t.mock.timers.reset()
   pending[0].resolve({kind: 'unavailable'})
   await flush()
   directory.close()

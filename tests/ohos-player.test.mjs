@@ -283,6 +283,10 @@ function setup(config = {colorMode: 1}) {
           if (request.method === 'GET') {
             artworkRequests.push({url: request.url, options: request, request: session})
             const reply = await h.artworkReply(request.url)
+            if (request.destination) {
+              for (const part of reply.chunks ?? [reply.result]) await request.destination(part)
+              return {statusCode: reply.responseCode}
+            }
             return {statusCode: reply.responseCode, body: reply.result}
           }
           uploads.push(request)
@@ -2154,6 +2158,53 @@ test('HarmonyOS reports the system colour mode and pushes configuration changes 
     h.plugin.onConfigurationUpdate({})
     assert.equal(h.themes.length, 2)
   } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('cover reception stops at the first over-budget chunk before decoding', async () => {
+  const h = setup()
+  h.mock.artworkReply = async () => ({responseCode: 200, chunks: [new ArrayBuffer(4 * 1024 * 1024), new ArrayBuffer(1)]})
+  try {
+    await h.command('play', {id: 'a', url: 'http://127.0.0.1:1234/audio', coverUrl: 'https://example.org/a'})
+    await h.plugin.artworkReady
+    assert.equal(h.pixels.length, 0)
+    assert.equal(h.artworkRequests[0].request.destroyed, true)
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('a stalled AVSession receives one latest successor and survives a background pressure cycle', async () => {
+  const h = setup()
+  let release
+  try {
+    await h.command('play', {id: 'a', url: 'http://127.0.0.1:1234/audio'})
+    await h.plugin.metadataTasks
+    const titles = []
+    h.plugin.session.setAVMetadata = async m => {
+      titles.push(m.title)
+      if (titles.length === 1)
+        await new Promise(resolve => {
+          release = resolve
+        })
+    }
+    h.plugin.title = 'first'
+    const task = h.plugin.setMetadata(h.plugin.mediaRevision)
+    await new Promise(setImmediate)
+    for (let i = 0; i < 30; i++) {
+      h.plugin.title = String(i)
+      assert.equal(h.plugin.setMetadata(h.plugin.mediaRevision), task)
+    }
+    h.plugin.visibility(false)
+    h.plugin.pressure(2)
+    h.plugin.visibility(true)
+    release()
+    await task
+    await h.plugin.setMetadata(h.plugin.mediaRevision)
+    assert.deepEqual(titles, ['first', '29'])
+  } finally {
+    release?.()
     await h.plugin.destroy()
   }
 })

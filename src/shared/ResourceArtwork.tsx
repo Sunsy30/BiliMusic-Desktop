@@ -1,3 +1,4 @@
+import {resources} from './listResources'
 import {useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {artworkQueue, type ArtworkSource} from './artworkQueue'
 import type {ReleaseArtwork} from './artworkCache'
@@ -114,7 +115,7 @@ export function ResourceArtwork({
             update()
           },
           // Expand around the clipping scroller, not just the outer viewport.
-          {root: findScrollRoot(element), rootMargin: '240px'}
+          {root: findScrollRoot(element), rootMargin: resources.margin}
         )
       )
       for (const watcher of watchers) watcher.observe(element)

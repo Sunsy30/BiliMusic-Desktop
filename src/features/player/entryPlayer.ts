@@ -53,6 +53,7 @@ type Ports = {
   read: () => State & {status?: string; current?: Track | null}
   commit: (queue: EntryQueue, options: Install) => void
   play: (track: Track, start?: PlaybackStart) => Promise<void>
+  selecting?: () => void
   waiting: () => void
   stopped: (error?: unknown) => void
   paused?: () => void
@@ -287,6 +288,10 @@ export class EntryPlayer {
       }
     }
   }
+  confirmSelection() {
+    const q = this.queue
+    if (q?.current && q.requested?.includes(q.current)) this.commit({...q, requested: q.requested.filter(id => id !== q.current)})
+  }
   adoptNative(snapshot: NonNullable<NativeAudioState['track']>) {
     const pending = this.prepareNativeSnapshot(snapshot)
     return pending?.ready ? pending.apply() : undefined
@@ -470,6 +475,7 @@ export class EntryPlayer {
     const q = this.queue
     const row = q?.entries.find(r => r.queueEntryId === id && !r.hidden)
     if (!q || !row) return false
+    this.ports.selecting?.()
     this.notePlayIntent()
     this.stop(id)
     const source = row.sourceId ? this.sources.get(row.sourceId) : undefined
@@ -497,7 +503,7 @@ export class EntryPlayer {
     const selected = {
       ...q,
       current: id,
-      requested: q.requested?.filter(r => r !== id),
+      requested: this.ports.selecting ? q.requested : q.requested?.filter(r => r !== id),
       entries: q.entries.map(r => {
         if (r.track) return r
         if (r === row) return {...r, status: 'resolving' as const}

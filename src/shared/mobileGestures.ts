@@ -149,6 +149,7 @@ export function installMobileGestures() {
         indicator?.element.style.removeProperty('transform')
       }
       drag.preview?.style.removeProperty('clip-path')
+      drag.preview?.dispatchEvent(new Event('bm-preview-end'))
       owner.removeAttribute('data-navigation-drag')
       owner.removeAttribute('data-swipe-settling')
       track.style.removeProperty('--navigation-drag-x')
@@ -285,6 +286,7 @@ export function installMobileGestures() {
         // Keep the app wallpaper visible through both routes. Clip only the
         // previous page's content to the strip uncovered by the foreground.
         const preview = back && track !== owner ? (owner.querySelector<HTMLElement>(':scope > .stage-back-preview') ?? undefined) : undefined
+        preview?.dispatchEvent(new Event('bm-preview-start'))
         const session = beginDragVisualSession({owner, track, preview, width, back})
         press.dragging = {owner, track, back, width, preview, base: -index * width, offset: 0, paintedOffset: 0, releaseLists: holdListUpdates(), indicator: indicator && step ? {element: indicator, base: index * step, step} : undefined, ...(session ? {session} : {})}
       }

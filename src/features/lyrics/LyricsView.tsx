@@ -25,7 +25,7 @@ import {clearFloatingLyricsError, useFloatingLyrics} from '../../services/floati
 import {WordLyric} from './WordLyric'
 import {useLyricClockIndex} from './useLyricClockIndex'
 import {touchDirection, type TouchDirection} from '../../shared/touchDirection'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {useCompactLayout, useTabletWidth} from '../../shared/useCompactLayout'
 import {useVisualLyricScale} from '../visual/lyricScale'
 import {SleepStatus} from '../player/SleepStatus'

@@ -1,3 +1,5 @@
+import {desktopAvailable, desktopOutput} from './desktopOutput'
+import {observeListeningSeek} from './listeningSeek'
 import {isLocalTrackId} from '../../domain/track'
 import {invoke} from '@tauri-apps/api/core'
 import {isMobile} from '../../services/platform'
@@ -6,7 +8,21 @@ import {randomUuid} from '../../shared/randomUuid'
 import {playbackClock, usePlayerStore} from './playerStore'
 
 export function startListeningStatistics() {
-  if (!inDesktopShell || isMobile) return // Mobile players count inside their native playback services.
+  if (!inDesktopShell || isMobile) return
+  if (!desktopAvailable) return pageStatistics()
+  let dispose: ReturnType<typeof pageStatistics>
+  function select() {
+    dispose?.()
+    dispose = desktopOutput ? undefined : pageStatistics()
+  }
+  select()
+  window.addEventListener('bilimusic-desktop-owner', select)
+  return () => {
+    window.removeEventListener('bilimusic-desktop-owner', select)
+    dispose?.()
+  }
+}
+function pageStatistics() {
   let sessionId = randomUuid()
   if (!sessionId) return
   let scope: string | undefined,
@@ -32,11 +48,18 @@ export function startListeningStatistics() {
     const now = performance.now(),
       nextPosition = playbackClock()
     if (current.status === 'playing') {
-      seconds += Math.max(0, Math.min((now - last) / 1000, (nextPosition - position) / current.rate))
+      const elapsed = (now - last) / 1000
+      const advanced = (nextPosition - position) / current.rate
+      if (advanced >= 0 && advanced <= elapsed + 0.5) seconds += Math.min(elapsed, advanced)
     }
     last = now
     position = nextPosition
   }
+  const stopSeeking = observeListeningSeek(target => {
+    tick()
+    flush()
+    position = target
+  })
   const unsubscribe = usePlayerStore.subscribe(next => {
     if (next.current?.id !== current.current?.id || next.status !== current.status || next.rate !== current.rate) {
       tick()
@@ -71,6 +94,7 @@ export function startListeningStatistics() {
   window.addEventListener('pagehide', pageHidden)
   window.addEventListener('bilimusic-account-changing', accountChanging)
   return () => {
+    stopSeeking()
     unsubscribe()
     window.clearInterval(timer)
     window.removeEventListener('bilimusic-account-changed', accountChanged)

@@ -5,6 +5,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const outfile = resolve(process.argv[2])
 const outputDir = dirname(outfile)
 const outputs = [
+  {entry: 'scripts/desktop-policy.mjs', target: resolve(outputDir, 'desktop-policy.js')},
   {entry: 'scripts/queue-ranker.mjs', target: outfile},
   {
     contents: "import {validateQueuePayload} from './scripts/queue-validation.mjs'\nglobalThis.queueRankValidation = message => JSON.stringify(validateQueuePayload(JSON.parse(message)) ?? null)\n",

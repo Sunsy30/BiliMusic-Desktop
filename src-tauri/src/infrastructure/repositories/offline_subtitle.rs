@@ -123,7 +123,13 @@ impl OfflineSubtitleRepository {
             .unwrap_or_default())
     }
 
-    #[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
+    #[cfg(any(
+        test,
+        bm_output,
+        target_os = "android",
+        target_os = "ios",
+        target_env = "ohos"
+    ))]
     pub fn preferred_lines(
         c: &Connection,
         bvid: &str,

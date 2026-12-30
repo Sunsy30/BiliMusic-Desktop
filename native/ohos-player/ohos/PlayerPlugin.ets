@@ -1,3 +1,4 @@
+import { ShuffleState } from '../../../src/domain/shuffle';
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { OutputGain } from './OutputGain';
 import { common, Configuration, Want, wantAgent } from '@kit.AbilityKit';
@@ -26,6 +27,8 @@ import { NativeQueue, QueueUpdate, QueueTrack, ResolveResult, NotificationLyricL
 interface ResolvingSelection { track: QueueTrack; ended: boolean }
 interface Request { id: number; plugin: string; command: string; payload: string }
 interface Args {
+  expansionOffset?: number; expansionProtocol?: number;
+  handoff?: string;
   data?: string; diagnosticId?: string; url?: string; upgradeUrl?: string; id?: string; title?: string; artist?: string;
   album?: string; coverUrl?: string; durationSeconds?: number;
   mixWithOthersEnabled?: boolean; mixWithOthersRevision?: number;
@@ -37,9 +40,11 @@ interface Args {
   automaticResume?: AutomaticResumePolicy; preserveSession?: boolean; request?: number;
 }
 interface PlaybackCapabilities {autonomousQueue: boolean; seamlessSourceSwitch: boolean; nativeSleepTimer: boolean; snapshotRebind: boolean}
+interface ExpansionPage {expansionOffset:number; engineInstanceId:string; expansionVersion:number; expandedEntries:Record<string, QueueTrack[]>}
 interface Snapshot {
+  expansionVersion?: number; hasExpansions?: boolean;
   capabilities: PlaybackCapabilities;
-  engineInstanceId: string; sessionId: string; diagnosticId?: string; sourceRevision: number; autonomousQueue: boolean; queueVersion: number; track?: QueueTrack; expandedEntries?: Record<string, QueueTrack[]>;
+  awaitingHandoff?: boolean; engineInstanceId: string; sessionId: string; diagnosticId?: string; sourceRevision: number; autonomousQueue: boolean; queueVersion: number; track?: QueueTrack; expandedEntries?: Record<string, QueueTrack[]>;
   id: string; status: string; position: number; duration: number; rate: number;
   sleepDeadline: number; sleepDuration: number; sleepExpired: boolean; sleepAfterTrack: boolean;
   stopped: boolean; error?: string; errorCode?: string; action?: string; floatingLyricsEnabled?: boolean; revision?: number; sequence?: number; seekRevision?: number;
@@ -62,7 +67,9 @@ interface PlaybackDiagnosticEvent {
   bvid: string; cid: number; elapsedMs: number; code?: string;
 }
 interface PlaybackDiagnosticPayload { accountSession: string; event: PlaybackDiagnosticEvent }
+interface Handoff { shuffleState?:ShuffleState; ticket:string; owner:string; position:number }
 interface ListeningSample {
+  handoff?: Handoff;
   accountSession: string; trackId: string; seconds?: number; position?: number;
   observedAt: number; sessionId?: string; collectionRef?: string;
 }
@@ -100,7 +107,7 @@ export class PlayerPlugin {
   private cancelResolution(keepSelection: boolean = false): void {
     if (!keepSelection) this.resolvingSelection = null;
     this.nativeRequest += 1;
-    native.bilimusicOhosCancelResolve();
+    if (!keepSelection || this.resolvingSelection) native.bilimusicOhosCancelResolve();
     clearTimeout(this.resolveTimer);
     const pending = this.pendingResolve; this.pendingResolve = null;
     pending?.({error:'播放已取消'});
@@ -144,9 +151,10 @@ export class PlayerPlugin {
     this.accountListening(true);
     this.sessionId = util.generateRandomUUID(true);
     this.beginDiagnostic();
-    this.lyricId = '';
+    this.lyricVersion += 1; this.lyricId = '';
     const previous=this.player; this.player=null; this.pendingSeek=-1;
     const request = this.nativeRequest;
+    this.awaitingHandoff=true;
     this.queue.select(track);
     this.resolvingSelection = { track, ended };
     this.setTrackMetadata(track.id, track.title, track.artist, track.album, track.durationSeconds);
@@ -184,7 +192,7 @@ export class PlayerPlugin {
       if (result.lyrics?.lines.length) {
         this.applyLyricTimeline({action:'update',id:result.track.id,lines:result.lyrics.lines,biasMs:result.lyrics.biasMs,lrc:result.lyrics.rawText,subtitles:result.lyrics.subtitles}, true);
       }
-      await this.play({id:result.track.id,title:result.track.title,artist:result.track.artist,album:result.track.album,durationSeconds:result.track.durationSeconds,coverUrl:result.track.coverUrl,url:result.url,upgradeUrl:result.upgradeUrl,position:result.position,
+      await this.play({handoff:result.handoff,id:result.track.id,title:result.track.title,artist:result.track.artist,album:result.track.album,durationSeconds:result.track.durationSeconds,coverUrl:result.track.coverUrl,url:result.url,upgradeUrl:result.upgradeUrl,position:result.position,
         loudnessGainDb:result.loudnessGainDb,automaticResume:result.automaticResume,collectionRef:this.queue.collectionRef,rate:this.rate,volume:this.volume,playing:true,preserveSession:true,accountSession});
     } catch(error) {
       if(request!==this.nativeRequest || !this.desiredPlaying) return;
@@ -195,6 +203,7 @@ export class PlayerPlugin {
       this.desiredPlaying=false; this.emit(); await this.stopBackground();
     }
   }
+  private awaitingHandoff: boolean = false;
   private context: common.UIAbilityContext;
   private player: media.AVPlayer | null = null;
   private session: avSession.AVSession | null = null;
@@ -292,6 +301,10 @@ export class PlayerPlugin {
   private seekRevision: number = 0;
   private pendingSeek: number = -1;
   private currentMetadata: avSession.AVMetadata | null = null;
+  private metadataPending: boolean = false;
+  private metadataRunning: boolean = false;
+  private lyricVersion: number = 0;
+  private visible: boolean = true;
   private metadataTasks: Promise<void> = Promise.resolve();
   private sessionPositionPending: boolean = false;
   private sessionPositionInFlight: boolean = false;
@@ -596,7 +609,19 @@ export class PlayerPlugin {
 
   private async command(command: string, args: Args): Promise<Object> {
     if (command === 'lyrics') return this.lyrics(JSON.parse(args.data ?? '{}') as LyricsPayload);
-    if (command === 'snapshot') return this.snapshot();
+    if (command === 'snapshot') {
+      if (args.expansionOffset !== undefined && args.expansionOffset >= 0) {
+        const page:ExpansionPage = {expansionOffset:args.expansionOffset,engineInstanceId:this.engineInstanceId,expansionVersion:this.queue.expansionVersion,expandedEntries:this.queue.expansionPage(args.expansionOffset)};
+        return page;
+      }
+      const state = this.snapshot();
+      if (args.expansionProtocol !== 1) {
+        state.expandedEntries = this.queue.expanded;
+        state.expansionVersion = undefined;
+        state.hasExpansions = undefined;
+      }
+      return state;
+    }
     if (command === 'secret') return this.secret(args);
     if (command === 'observe_listening') { this.listeningObserved = true; return new EmptyResult(); }
     if (command === 'open_url') {
@@ -611,7 +636,7 @@ export class PlayerPlugin {
   }
 
   private snapshot(): Snapshot {
-    return { capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expandedEntries:this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
+    return { awaitingHandoff:this.awaitingHandoff || undefined, capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expansionVersion:this.queue.pagedExpansions ? this.queue.expansionVersion : undefined,hasExpansions:this.queue.pagedExpansions ? this.queue.hasExpansions : undefined,expandedEntries:this.queue.pagedExpansions ? undefined : this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
       duration: Math.max(0, (this.player?.duration ?? 0) / 1000), rate: this.rate,
       sleepDeadline: this.sleepingAt, sleepDuration: this.sleepDuration, sleepExpired: this.sleepExpired, sleepAfterTrack: this.sleepAfterTrack,
       stopped: this.player === null, error: this.error || undefined, errorCode: this.error ? this.errorCode || undefined : undefined };
@@ -712,6 +737,7 @@ export class PlayerPlugin {
       if (fromBackground) return;
       throw new Error('歌词内容过大');
     }
+    this.lyricVersion += 1;
     this.lyricId = args.id ?? ''; this.lyricText = lrc.replace(/[♪♫♬♩🎵🎶]/g,'');
     this.lyricLines = (args.lines ?? []).filter(line => Number.isFinite(line.timeMs) && typeof line.text === 'string');
     this.lyricBias = Number.isFinite(args.biasMs) ? args.biasMs ?? 0 : 0; this.lyricSubtitles = args.subtitles === true;
@@ -897,8 +923,35 @@ export class PlayerPlugin {
     this.metadataSignature = ''; this.metadataRetryAt = 0; this.coverRevision += 1;
   }
 
+  visibility(visible: boolean): void {
+    if (this.destroyed || this.visible === visible) return;
+    this.visible = visible;
+    if (visible) { this.emit(); void this.setMetadata(this.mediaRevision); }
+  }
+
+  pressure(level: number): void {
+    // Keep current artwork and the live lyric timeline. Only stale publication
+    // history can be dropped without affecting system controls.
+    if (level > 0 && !this.visible && !this.currentMetadata?.singleLyricText) this.currentMetadata = null;
+  }
+
   private setMetadata(revision: number): Promise<void> {
+    if (revision !== this.mediaRevision || this.destroyed) return this.metadataTasks;
+    this.metadataPending = true;
+    if (this.metadataRunning) return this.metadataTasks;
+    this.metadataRunning = true;
     this.metadataTasks = this.metadataTasks.catch(() => {}).then(async () => {
+      try {
+        while (this.metadataPending && !this.destroyed) {
+          this.metadataPending = false;
+          await this.publishMetadata(this.mediaRevision);
+        }
+      } finally { this.metadataRunning = false; }
+    });
+    return this.metadataTasks;
+  }
+
+  private async publishMetadata(revision: number): Promise<void> {
       if (revision !== this.mediaRevision || this.destroyed || !this.session || !this.id) return;
       // Build from live authoritative state when the queued task executes. A
       // lyric update queued before image decoding must never erase that image.
@@ -908,10 +961,10 @@ export class PlayerPlugin {
       const actualDuration = this.player?.duration ?? 0;
       const duration = actualDuration > 0 ? actualDuration : this.listedDuration;
       const lyric = this.lyricId === this.id ? this.lyricText : '';
-      const neighbors = this.queue.sessionNeighbors(this.id);
       const signature = JSON.stringify([revision, this.id, title, artist, this.album, duration, this.coverRevision,
-        lyric, currentLine, neighbors.previous, neighbors.next]);
+        this.lyricVersion, currentLine, this.queue.owner, this.queue.version, this.queue.expansionVersion]);
       if(signature === this.metadataSignature || Date.now() < this.metadataRetryAt) return;
+      const neighbors = this.queue.sessionNeighbors(this.id);
       const merged: avSession.AVMetadata = { assetId: this.id, title, artist, duration, lyric };
       if (this.album) merged.album = this.album;
       if (currentLine || this.currentMetadata?.singleLyricText) merged.singleLyricText = currentLine;
@@ -921,15 +974,14 @@ export class PlayerPlugin {
       // An explicitly present undefined image rejects the entire media card.
       if(this.cover !== undefined) merged.mediaImage=this.cover;
       try {
+        this.artwork.beginRead(this.cover);
         await this.session.setAVMetadata(merged);
-        if(revision === this.mediaRevision) { this.currentMetadata=merged;this.metadataSignature=signature; }
+        if(!this.destroyed && revision === this.mediaRevision) { this.currentMetadata=merged;this.metadataSignature=signature; }
       } catch(error) {
         if (revision !== this.mediaRevision || this.destroyed) return;
         this.metadataRetryAt=Date.now()+2000;
         hilog.warn(0xB110,'BiliMusicPlayer','Media metadata update failed; code=%{public}d',(error as BusinessError).code ?? -1);
-      }
-    });
-    return this.metadataTasks;
+      } finally { this.artwork.endRead(); }
   }
 
   private async play(args: Args): Promise<void> {
@@ -964,7 +1016,7 @@ export class PlayerPlugin {
     if (revision !== this.mediaRevision) return;
     await this.ensureSession(revision);
     if (revision !== this.mediaRevision) return;
-    this.queue.observe(args.id);
+    if (!args.preserveSession) this.awaitingHandoff=false;
     this.mediaAdvancedAt = Date.now(); this.watchdogPosition = -1;
     this.rate = args.rate ?? 1; this.volume = Math.max(0,Math.min(1,args.volume ?? 1));
     this.outputGain.plan(args.loudnessGainDb ?? 0);
@@ -1000,7 +1052,17 @@ export class PlayerPlugin {
         try {
           if (state === 'initialized') { await player.prepare(); return; }
           if (state === 'prepared') { this.diagnostic('media-ready', 'succeeded'); clearTimeout(timeout); resolve(); return; }
-          if (state === 'playing') this.status = 'playing';
+          if (state === 'playing') {
+            this.status = 'playing';
+            this.awaitingHandoff=false;
+            this.queue.observe(args.id);
+            if (args.handoff && this.playbackAccount === this.queue.accountSession) {
+              const receipt:Handoff = { shuffleState:this.queue.snapshotDeck(), ticket:args.handoff, owner:this.engineInstanceId + ':' + this.sessionId, position:Math.max(0, player.currentTime / 1000) };
+              const sample:ListeningSample = { accountSession:this.playbackAccount, trackId:this.id, observedAt:Date.now(), handoff:receipt };
+              args.handoff = undefined;
+              native.bilimusicOhosListening(JSON.stringify(sample));
+            }
+          }
           else if (state === 'paused') { this.accountListening(true, this.status === 'playing'); this.status = 'paused'; }
           else if (state === 'completed') {
             this.accountListening(true, true); this.status = 'paused'; this.previousPosition = -1;
@@ -1209,6 +1271,7 @@ export class PlayerPlugin {
     if (args.action === 'pause' || args.action === 'stop' || args.action === 'prepare' || args.action === 'interruptionPause') this.playbackIntent += 1;
     switch (args.action) {
       case 'prepare': {
+        this.awaitingHandoff = false;
         this.cancelResumeSeek();
         this.cancelResolution(); this.cancelPreparation?.(); this.accountListening(true);
         this.playbackAccount = ''; this.initialPositionPending = true;
@@ -1235,6 +1298,7 @@ export class PlayerPlugin {
         if (this.player?.state === 'playing') await this.player.pause();
         await this.stopBackground(); break;
       case 'stop': {
+        this.awaitingHandoff = false;
         this.sleepAfterTrack = false; this.sleepingAt = 0; this.sleepExpired = false;
         this.pendingUpgradeUrl = '';
         this.desiredPlaying = false;
@@ -1318,8 +1382,8 @@ export class PlayerPlugin {
       // Ignore seeks and large scheduling gaps; listening time never counts a jump.
       if (elapsed <= 5 && advanced <= elapsed + 0.5) this.listeningSeconds += Math.min(advanced, elapsed);
     } else {
+      // A pause, buffer or seek breaks sampling, not the logical play.
       this.flushListening(this.previousAccount, this.previousId, now);
-      this.sessionId = util.generateRandomUUID(true);
     }
     this.previousAccount = accountSession; this.previousId = this.id; this.previousPosition = position; this.previousAt = now;
     if (flush || this.listeningSeconds >= 15) this.flushListening(accountSession, this.id, now);

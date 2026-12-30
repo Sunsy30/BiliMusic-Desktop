@@ -1,5 +1,7 @@
 # BiliMusic Plugin SDK
 
+1.13.0 支持声明独立壁纸 `contributes.wallpapers` 和日志配置 `console.inspectHooks`，补充标准页按钮的取消操作类型。使用这些新能力时，清单须声明 `minAppVersion` 不低于 `0.6.6`。
+
 1.12.0 新增页签按钮 `button[tab]` 和工具栏按钮 `button[toolbar]`，可分别设置样式。使用任一新变体时，清单须声明 `minAppVersion` 不低于 `0.6.5`。
 
 1.11.0 在 `@bilimusic/plugin-sdk/theme` 中提供[主题部件与受控样式](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_PARTS.md)的类型和校验函数。使用封面外框、曲目行、当前播放状态、主播放按钮等新增部件和状态时，清单须声明 `minAppVersion` 不低于 `0.6.5`。

@@ -17,6 +17,33 @@ internal class NativeQueue {
     var tracks: List<JSONObject> = emptyList()
         private set
     val expanded = JSONObject()
+    var pagedExpansions = false
+        private set
+    var expansionVersion = 0L
+        private set
+
+    fun expansionPage(offset: Int): JSONObject {
+        val page = JSONObject()
+        var skip = offset
+        var left = 512
+        for (id in expanded.keys()) {
+            val parts = expanded.getJSONArray(id)
+            val count = maxOf(1, parts.length())
+            if (skip >= count) {
+                skip -= count
+                continue
+            }
+            val end = minOf(count, skip + left)
+            val slice = JSONArray()
+            for (i in skip until minOf(parts.length(), end)) slice.put(parts.get(i))
+            page.put(id, slice)
+            left -= end - skip
+            skip = 0
+            if (left == 0) break
+        }
+        return page
+    }
+
     private var cursor = ""
 
     fun currentKey(media: String): String {
@@ -35,7 +62,18 @@ internal class NativeQueue {
     }
 
     private var repeatMode = "all"
-    private val shuffle = ShuffleDeck()
+    private var shuffle = ShuffleDeck()
+    private var proposed: Pair<String, ShuffleDeck>? = null
+
+    fun snapshotDeck() = if (shuffled) JSONObject(shuffle.snapshot()) else null
+
+    private fun restoreDeck(deck: JSONObject) {
+        fun rows(key: String): List<String> {
+            val items = deck.optJSONArray(key) ?: return emptyList()
+            return (0 until items.length()).map { items.optString(it) }
+        }
+        if (deck.optInt("version") == 1) shuffle.restore(rows("remaining"), rows("played"), rows("history"), deck.optInt("cursor", -1))
+    }
 
     private data class NextEntry(
         val id: String,
@@ -84,6 +122,8 @@ internal class NativeQueue {
             owner = nextOwner
         }
         version = nextVersion
+        pagedExpansions = data.optInt("expansionProtocol") == 1
+        expansionVersion++
         if (nextSession != accountSession) {
             expanded
                 .keys()
@@ -91,7 +131,11 @@ internal class NativeQueue {
                 .toList()
                 .forEach { expanded.remove(it) }
         }
-        if (nextSession != accountSession || shuffled != data.optBoolean("shuffled")) shuffle.reset()
+        if (nextSession != accountSession || shuffled != data.optBoolean("shuffled")) {
+            proposed = null
+            shuffle.reset()
+            if (nextSession != accountSession && data.optBoolean("shuffled")) data.optJSONObject("shuffleState")?.let { restoreDeck(it) }
+        }
         accountSession = nextSession
         val keep = incoming.filter { it.optBoolean("resolveParts") }.map { it.getString("id") }.toSet()
         expanded
@@ -174,12 +218,14 @@ internal class NativeQueue {
             if (direction > 0) {
                 val requested = playNext.firstNotNullOfOrNull { if (it.id != id) find(it.id) else null }
                 if (requested != null) {
-                    observe(id)
-                    observe(requested.queueKey())
+                    proposed = null
                     return requested
                 }
             }
-            return find(shuffle.target(shuffleItems(), id, direction) ?: "")
+            val draft = shuffle.fork()
+            val key = draft.target(shuffleItems(), id, direction) ?: return null
+            proposed = key to draft
+            return find(key)
         }
         val visible = tracks.map { it.queueKey() }
         val sequence = if (index >= 0) visible else entryOrder
@@ -205,6 +251,8 @@ internal class NativeQueue {
             consumedNext[id] = entry.ticket
             playNext = playNext.filterNot { it.id == id }
         }
+        proposed?.takeIf { it.first == id }?.let { shuffle = it.second }
+        proposed = null
         if (shuffled) shuffle.observe(shuffleItems(), id)
     }
 
@@ -248,7 +296,8 @@ internal class NativeQueue {
     fun skip(entry: String): JSONObject? {
         val index = tracks.indexOfFirst { it.queueKey() == entry }
         tracks = tracks.filter { it.queueKey() != entry }
-        expanded.remove(entry)
+        expansionVersion++
+        if (pagedExpansions && index >= 0) expanded.put(entry, JSONArray()) else expanded.remove(entry)
         return if (tracks.isEmpty() ||
             (index >= tracks.size && repeatMode != "all")
         ) {
@@ -271,6 +320,7 @@ internal class NativeQueue {
         val inherited = origins.optJSONArray(entry) ?: JSONArray()
         for (i in 0 until parts.length()) origins.put(parts.getJSONObject(i).getString("id"), inherited)
         expanded.put(entry, parts)
+        expansionVersion++
         entryOrder =
             entryOrder.flatMap {
                 if (it ==

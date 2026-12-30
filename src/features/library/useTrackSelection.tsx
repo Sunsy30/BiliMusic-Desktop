@@ -1,14 +1,14 @@
+import {useStageState, type StageRestore} from '../../shared/stageRestore'
 import {resolveSelectedTracks} from './linkedSelection'
 import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {BatchMatchButton} from './BatchMatchButton'
 import {LinkedMatchButton} from './LinkedMatchControls'
-import {accountEpoch} from '../../services/accountScope'
-import {useEffect, useRef, useState} from 'react'
+import {useSelectionOperation} from './useSelectionOperation'
+import {useState} from 'react'
 import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
 import {Download, EyeOff, FolderPlus, ListPlus, SkipForward, Trash2} from '../../shared/icons'
 import type {Track} from '../../domain/track'
-import {commandErrorMessage} from '../../services/desktopApi'
 import {useDownloadBatch} from '../downloads/downloadBatch'
 import {chooseDownload} from '../downloads/downloadRequest'
 import {downloadSelectionMessage, prepareDownloadSelection} from '../downloads/downloadSelection'
@@ -16,9 +16,9 @@ import type {ResolveSelectedTracks} from './linkedSelection'
 import {playbackIntent, usePlayerStore} from '../player/playerStore'
 import {chooseTrackPlaylist} from './trackActionStore'
 
-export function useTrackSelection(tracks: Track[]) {
-  const [selecting, setSelecting] = useState(false)
-  const [ids, setIds] = useState<Set<string>>(() => new Set())
+export function useTrackSelection(tracks: Track[], visit?: StageRestore) {
+  const [selecting, setSelecting] = useStageState(visit, 'selecting', () => false)
+  const [ids, setIds] = useStageState(visit, 'ids', () => new Set())
   const selected = tracks.filter(track => ids.has(track.id))
   const toggle = (id: string) =>
     setIds(existing => {
@@ -89,15 +89,8 @@ export function BatchTrackActions({
   const downloading = useDownloadBatch(state => state.busy)
   const [trimTracks, setTrimTracks] = useState<Track[]>()
   const [message, setMessage] = useState('')
-  const [removing, setRemoving] = useState(false)
+  const {busy: removing, run} = useSelectionOperation(setMessage, linkedFolderId)
   const [confirmRemove, setConfirmRemove] = useState<Track[]>()
-  const alive = useRef(false)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
   const openTrim = (tracks: Track[], failed: number) => {
     if (failed || !tracks.length) setMessage('部分曲目无法读取，请调整选择后重试')
     else setTrimTracks(tracks)
@@ -108,33 +101,26 @@ export function BatchTrackActions({
     chooseDownload(result.tracks)
     setMessage(downloadSelectionMessage(failed + result.failed, result.tracks.length))
   }
-  const apply = async (target: 'trim' | 'queue' | 'playlist' | 'download') => {
-    const epoch = accountEpoch()
-    const intent = playbackIntent()
-    const current = () => alive.current && accountEpoch() === epoch
-    setRemoving(true)
-    setMessage('')
-    try {
+  const apply = (target: 'trim' | 'queue' | 'playlist' | 'download') =>
+    run(current => {
+      const intent = playbackIntent()
       const resolve = resolveTracks ?? (target === 'trim' ? trimResolver(selected) : undefined)
-      const resolved = resolve ? await resolve(selected, current) : {tracks: selected, failed: 0}
-      if (!resolved || !current()) return
-      const {tracks, failed} = resolved
-      if (target === 'trim') return openTrim(tracks, failed)
-      if (target === 'download') return await openDownload(tracks, failed, current)
-      if (tracks.length) {
-        if (target === 'playlist') onChoosePlaylist(tracks)
-        else if (intent === playbackIntent()) {
-          usePlayerStore.getState().playNext(tracks)
-          setMessage(`已将 ${tracks.length} 首设为下一首播放`)
+      const applyResolved = (resolved: Awaited<ReturnType<ResolveSelectedTracks>>) => {
+        if (!resolved || !current()) return
+        const {tracks, failed} = resolved
+        if (target === 'trim') return openTrim(tracks, failed)
+        if (target === 'download') return openDownload(tracks, failed, current)
+        if (tracks.length) {
+          if (target === 'playlist') onChoosePlaylist(tracks)
+          else if (intent === playbackIntent()) {
+            usePlayerStore.getState().playNext(tracks)
+            setMessage(`已将 ${tracks.length} 首设为下一首播放`)
+          }
         }
+        if (failed) setMessage(`${failed} 个视频未能读取可用分 P`)
       }
-      if (failed) setMessage(`${failed} 个视频未能读取可用分 P`)
-    } catch (cause) {
-      if (current()) setMessage(commandErrorMessage(cause))
-    } finally {
-      if (current()) setRemoving(false)
-    }
-  }
+      return resolve ? resolve(selected, current).then(applyResolved) : applyResolved({tracks: selected, failed: 0})
+    })
   return (
     <>
       <div className={toolbarClass} role="group" aria-label="曲目选择">
@@ -160,14 +146,7 @@ export function BatchTrackActions({
               icon={<EyeOff />}
               disabled={removing}
               onClick={() => {
-                setRemoving(true)
-                void onHide(selected)
-                  .catch(e => {
-                    setMessage(commandErrorMessage(e))
-                  })
-                  .finally(() => {
-                    setRemoving(false)
-                  })
+                void run(() => onHide(selected))
               }}
             />
           )}
