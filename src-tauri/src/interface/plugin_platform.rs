@@ -802,7 +802,7 @@ impl DirectAdapter {
         Self { methods, handler }
     }
 
-    fn handles(&self, method: &str) -> bool {
+    pub(super) fn handles(&self, method: &str) -> bool {
         self.methods.contains(&method)
     }
 
@@ -817,39 +817,8 @@ impl DirectAdapter {
     }
 }
 
-struct DirectRegistry {
-    adapters: Vec<DirectAdapter>,
-}
-
-impl Default for DirectRegistry {
-    fn default() -> Self {
-        Self {
-            adapters: {
-                #[cfg(desktop)]
-                {
-                    vec![
-                        super::plugin_blob::direct_adapter(),
-                        super::plugin_window::direct_adapter(),
-                    ]
-                }
-                #[cfg(not(desktop))]
-                {
-                    vec![super::plugin_blob::direct_adapter()]
-                }
-            },
-        }
-    }
-}
-
-impl DirectRegistry {
-    fn find(&self, method: &str) -> Option<&DirectAdapter> {
-        self.adapters.iter().find(|adapter| adapter.handles(method))
-    }
-}
-
-/// Host-only debug switch for the Blob direct path. It is read from the host
-/// process at startup, defaults to off, and is sampled once per new request;
-/// plugins and frontend payloads cannot modify it.
+/// Host-only debug switch kept for diagnostics compatibility; headless
+/// capabilities now route directly through [`HostCapabilityRouter`] by default.
 const BLOB_DIRECT_DEBUG_ENV: &str = "BILIMUSIC_DEBUG_BLOB_DIRECT";
 
 fn blob_direct_debug_from_env() -> bool {
@@ -858,7 +827,7 @@ fn blob_direct_debug_from_env() -> bool {
 
 pub(super) struct FrontendBridge {
     pending: Arc<Mutex<PendingState>>,
-    direct: DirectRegistry,
+    router: super::plugin_capability_router::HostCapabilityRouter,
     blob_direct_debug: AtomicBool,
 }
 
@@ -866,7 +835,7 @@ impl Default for FrontendBridge {
     fn default() -> Self {
         Self {
             pending: Arc::new(Mutex::new(PendingState::default())),
-            direct: DirectRegistry::default(),
+            router: super::plugin_capability_router::HostCapabilityRouter::default(),
             blob_direct_debug: AtomicBool::new(blob_direct_debug_from_env()),
         }
     }
@@ -878,20 +847,13 @@ impl FrontendBridge {
         self.blob_direct_debug.store(enabled, Ordering::Release);
     }
 
+    #[allow(dead_code)]
     pub(super) fn blob_direct_debug(&self) -> bool {
         self.blob_direct_debug.load(Ordering::Acquire)
     }
 
     fn direct_adapter(&self, call: &PluginCall) -> Option<&DirectAdapter> {
-        if !normal_logical_context(call) {
-            return None;
-        }
-        if call.method.starts_with("window.") {
-            return self.direct.find(&call.method);
-        }
-        self.blob_direct_debug()
-            .then(|| self.direct.find(&call.method))
-            .flatten()
+        self.router.find_adapter(call)
     }
 
     fn reserve_direct(&self, instance: &str) -> Result<DirectLease, PluginFailure> {
@@ -945,34 +907,7 @@ impl FrontendBridge {
             }
             return super::plugin_storage::queue_read(app, owner, call).await;
         }
-        if call.method == "statistics.query" {
-            let registry = app.state::<PluginRegistry>();
-            super::plugin_statistics::authorize(
-                &owner.grants,
-                registry.plugin_statistics_available(),
-            )?;
-            if !statistics_dispatch_valid(owner) || !owner.is_current(app).await? {
-                return Err(stale_context());
-            }
-            let application = app.clone();
-            let account = owner.account().to_owned();
-            let args = call.args;
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                super::plugin_statistics::query(&application, &account, args)
-            })
-            .await
-            .map_err(|_| internal())?;
-            if *call.cancelled.borrow() {
-                return Err(cancelled());
-            }
-            if !statistics_dispatch_valid(owner) || !owner.is_current(app).await? {
-                return Err(stale_context());
-            }
-            return result;
-        }
-        // Sample the host-only debug switch once per new request. Once a
-        // direct adapter is selected, its error is returned to the worker
-        // unchanged; a failed direct call is never replayed over the bridge.
+        // 1. Registered direct adapters (`blob.*`, `window.*`).
         if let Some(adapter) = self.direct_adapter(&call) {
             let lease = self.reserve_direct(&owner.instance)?;
             let started = timeline_enabled(app).then(Instant::now);
@@ -1013,6 +948,96 @@ impl FrontendBridge {
             }
             return result;
         }
+        // 2. Headless Rust HostCapabilityRouter (`http.request`, `files.*`, `storage.*`,
+        //    `mcp.*`, `statistics.query`, `settings.read`, `library.*`, `catalog.*`,
+        //    `metadata.read`, `lyrics.read`, `downloads.list`, `player.*`).
+        if self.router.classify(&call) == super::plugin_capability_router::RouteDecision::DirectRust
+        {
+            if call.method == "statistics.query" && !statistics_dispatch_valid(owner) {
+                return Err(stale_context());
+            }
+            let lease = self.reserve_direct(&owner.instance)?;
+            let started = timeline_enabled(app).then(Instant::now);
+            let key = call.operation.clone();
+            let subject = timeline_subject(&call.method);
+            let plugin_id = owner.id.clone();
+            if started.is_some() {
+                record_timeline(
+                    app,
+                    TimelineRecord {
+                        key: &key,
+                        event: "host-call",
+                        subject,
+                        outcome: "started",
+                        plugin_id: Some(&plugin_id),
+                        ..Default::default()
+                    },
+                );
+            }
+            let executed = self.router.execute(app, owner, &mut call).await;
+            drop(lease);
+            match executed {
+                Ok(Some(value)) => {
+                    if call.method == "statistics.query" && !statistics_dispatch_valid(owner) {
+                        return Err(stale_context());
+                    }
+                    if let Some(started) = started {
+                        let bytes = timeline_reply_bytes(&value);
+                        record_timeline(
+                            app,
+                            TimelineRecord {
+                                key: &key,
+                                event: "reply",
+                                subject,
+                                outcome: "succeeded",
+                                duration: Some(started.elapsed()),
+                                bytes,
+                                round_trips: Some(1),
+                                plugin_id: Some(&plugin_id),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    return Ok(value);
+                }
+                Err(error) => {
+                    if let Some(started) = started {
+                        record_timeline(
+                            app,
+                            TimelineRecord {
+                                key: &key,
+                                event: "reply",
+                                subject,
+                                outcome: timeline_outcome(Some(&error)),
+                                code: Some(timeline_code(&error)),
+                                duration: Some(started.elapsed()),
+                                round_trips: Some(1),
+                                plugin_id: Some(&plugin_id),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    return Err(error);
+                }
+                Ok(None) => {
+                    // Dynamic fallback to frontend bridge (e.g. linked remote playlist
+                    // or inactive desktop output).
+                }
+            }
+        }
+        // 3. UI-interactive / view-mounting fallback to the `"main"` window.
+        // Fail fast with a structured error if `"main"` window is not alive so
+        // headless callers never hang waiting for SDK_CALL_TIMEOUT.
+        if app.get_webview_window("main").is_none() {
+            return Err(PluginFailure::new(
+                "unavailable",
+                "主窗口当前不可用，无法执行界面操作",
+            ));
+        }
+        let resolved_handles =
+            self.router
+                .handles()
+                .extract_for_args(&owner.instance, owner.account(), &call.args);
         let request = uuid::Uuid::new_v4().to_string();
         let (reply, mut receiver) = oneshot::channel();
         let mut context = call
@@ -1099,22 +1124,24 @@ impl FrontendBridge {
             request: &request,
             instance: &owner.instance,
         };
-        app.emit_to(
-            "main",
-            RPC_EVENT,
-            json!({
-                "request": request,
-                "plugin": &owner.id,
-                "version": &owner.version,
-                "instance": &owner.instance,
-                "method": call.method,
-                "args": call.args,
-                "context": context,
-                "manifest": &owner.manifest,
-                "grants": &owner.grants,
-            }),
-        )
-        .map_err(|_| internal())?;
+        let mut rpc_payload = json!({
+            "request": request,
+            "plugin": &owner.id,
+            "version": &owner.version,
+            "instance": &owner.instance,
+            "method": call.method,
+            "args": call.args,
+            "context": context,
+            "manifest": &owner.manifest,
+            "grants": &owner.grants,
+        });
+        if !resolved_handles.is_empty()
+            && let Some(map) = rpc_payload.as_object_mut()
+        {
+            map.insert("resolvedHandles".into(), Value::Object(resolved_handles));
+        }
+        app.emit_to("main", RPC_EVENT, rpc_payload)
+            .map_err(|_| internal())?;
         // The budget starts unpaused. Only an explicit wait window from the
         // frontend (confirmation/prompt visible) pauses it; the rest of the
         // RPC and its local SDK limit keep counting normally.
@@ -1206,6 +1233,7 @@ impl FrontendBridge {
                 .calls
                 .retain(|_, call| call.owner.instance != instance);
         }
+        self.router.handles().clear_instance(instance);
     }
 }
 
@@ -1429,6 +1457,14 @@ impl PluginHost {
         request: &str,
         method: &str,
     ) -> Result<Arc<Owner>, PluginFailure> {
+        self.pending_owner_any(request, &[method])
+    }
+
+    pub(super) fn pending_owner_any(
+        &self,
+        request: &str,
+        methods: &[&str],
+    ) -> Result<Arc<Owner>, PluginFailure> {
         self.bridge
             .pending
             .lock()
@@ -1436,7 +1472,8 @@ impl PluginHost {
             .calls
             .get(request)
             .filter(|pending| {
-                pending.method == method && pending.owner.active.load(Ordering::Acquire)
+                methods.contains(&pending.method.as_str())
+                    && pending.owner.active.load(Ordering::Acquire)
             })
             .map(|pending| pending.owner.clone())
             .ok_or_else(cancelled)
@@ -1709,6 +1746,9 @@ impl PluginHost {
         // Invalidate `owner.active` before releasing windows so a concurrent
         // `window.create` acquiring the windows lock afterwards cannot register.
         self.deactivate_owner(owner);
+        if let Some(leases) = app.try_state::<super::plugin_io::FileLeases>() {
+            leases.revoke_instance(&owner.instance);
+        }
         #[cfg(desktop)]
         {
             super::plugin_window::release_instance(app, &owner.instance);
@@ -4369,19 +4409,16 @@ mod tests {
     }
 
     #[test]
-    fn blob_direct_selection_is_opt_in_and_limited_to_normal_chunk_contexts() {
+    fn blob_direct_selection_routes_normal_contexts_directly_and_excludes_non_normal_contexts() {
         let host = PluginHost::default();
         let bridge = &host.bridge;
-        assert!(!host.blob_direct_debug(), "host debug switch defaults off");
         let read = plugin_call(
             "command",
             "blob.read",
             json!({"context": {"trigger": "menu"}}),
         );
         let write = plugin_call("view", "blob.write", json!({}));
-        assert!(bridge.direct_adapter(&read).is_none());
-        host.set_blob_direct_debug(true);
-        assert!(host.blob_direct_debug());
+        // ARCH-01: headless blob capabilities route directly through HostCapabilityRouter by default.
         assert!(bridge.direct_adapter(&read).is_some());
         assert!(bridge.direct_adapter(&write).is_some());
         for (invocation, method, context) in [
@@ -4393,6 +4430,12 @@ mod tests {
             ),
             ("tool", "blob.read", json!({})),
             ("activate", "blob.write", json!({"reason": "command"})),
+            ("command", "blob.finish", json!({})),
+            ("command", "blob.put", json!({})),
+            ("command", "blob.createUpload", json!({})),
+            ("command", "blob.delete", json!({})),
+            ("command", "blob.openRead", json!({})),
+            ("command", "blob.usage", json!({})),
         ] {
             assert!(
                 bridge
@@ -4402,11 +4445,6 @@ mod tests {
             );
         }
         for (invocation, method, context) in [
-            ("command", "blob.finish", json!({})),
-            ("command", "blob.put", json!({})),
-            ("command", "blob.createUpload", json!({})),
-            ("command", "blob.delete", json!({})),
-            ("command", "blob.openRead", json!({})),
             (
                 "extension",
                 "blob.read",
@@ -4429,8 +4467,9 @@ mod tests {
                 "{invocation} {method}"
             );
         }
+        host.set_blob_direct_debug(true);
+        assert!(host.blob_direct_debug());
         host.set_blob_direct_debug(false);
-        assert!(bridge.direct_adapter(&read).is_none());
     }
 
     #[test]

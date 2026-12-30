@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "插件与 MCP 无界面能力接入 Rust 内部直通总线，文件访问改为原生租约授权并支持账号绑定 MCP 持久化凭证。",
+  "detail": "新增 Rust HostCapabilityRouter 直通处理无界面插件 SDK 与内置 MCP 能力，消除主 WebView 往返并避免主窗口不可用时挂起；plugin_io 改为 Rust 原生文件对话框签发受限租约（兼容合法软链接、阻止路径穿越与伪造 HTTP scope），plugins 管理命令补齐主窗口校验；MCP 服务令牌按账号持久化保存并在切号失效时提示重新生成；修复内置 MCP 本地曲目 provider 误报、分页游标校验及取消透传。关联 #469（ARCH-01、D-05、D-08、L-20）。"
+}

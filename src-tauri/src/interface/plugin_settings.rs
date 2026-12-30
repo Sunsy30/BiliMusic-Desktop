@@ -10,7 +10,59 @@ use crate::{
     plugin_runtime::PluginFailure,
 };
 use std::sync::atomic::Ordering;
-use tauri::{State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+
+pub(super) async fn execute_direct(
+    app: &AppHandle,
+    owner: &super::plugin_platform::Owner,
+    cancelled: &tokio::sync::watch::Receiver<bool>,
+    update: Option<SettingsUpdate>,
+) -> Result<serde_json::Value, PluginFailure> {
+    let registry = app.state::<PluginRegistry>();
+    let database = app.state::<Database>();
+    let (account, partition) = current_storage_account(&database).map_err(storage_failure)?;
+    let package = registry
+        .active_executable(&owner.id)
+        .await
+        .ok_or_else(|| storage_failure(PluginError::StaleContext))?;
+    if owner.account() != account
+        || owner.storage_identity() != (package.digest.as_str(), package.grants.as_slice())
+    {
+        return Err(storage_failure(PluginError::StaleContext));
+    }
+    let config = package
+        .manifest
+        .contributes
+        .get("configuration")
+        .ok_or_else(|| PluginFailure::new("not_found", "插件未声明设置"))?;
+    let config = Configuration::parse(config).map_err(storage_failure)?;
+    let snapshot = registry
+        .access_private(
+            &owner.id,
+            &package.digest,
+            &package.grants,
+            || {
+                let guard = lock_storage_account(&database, &account)?;
+                if !owner.active.load(Ordering::Acquire) || *cancelled.borrow() {
+                    return Err(PluginError::StaleContext);
+                }
+                Ok(guard)
+            },
+            |storage| match update {
+                Some(update) => {
+                    storage
+                        .settings
+                        .update(&config, &partition, &account, &package.digest, update)
+                }
+                None => Ok(storage
+                    .settings
+                    .read(&config, &partition, &account, &package.digest)),
+            },
+        )
+        .await
+        .map_err(storage_failure)?;
+    serde_json::to_value(snapshot).map_err(|_| PluginFailure::new("internal", "插件设置序列化失败"))
+}
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]

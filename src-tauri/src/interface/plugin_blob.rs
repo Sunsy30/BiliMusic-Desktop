@@ -239,6 +239,12 @@ impl Blobs {
 }
 
 pub(super) fn direct_adapter() -> super::plugin_platform::DirectAdapter {
+    direct::router_adapter()
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(super) fn chunk_direct_adapter() -> super::plugin_platform::DirectAdapter {
     direct::adapter()
 }
 

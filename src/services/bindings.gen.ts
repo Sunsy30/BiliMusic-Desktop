@@ -235,11 +235,13 @@ export const commands = {
 	extensionPostView: (instance: string, view: string, event: string, payload: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_post_view", { instance, view, event, payload }, options),
 	extensionViewAppearance: (appearance: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_view_appearance", { appearance }, options),
 	extensionClipboard: (request: string, action: ClipboardAction, kind: ClipboardKind, value: Value | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_clipboard", { request, action, kind, value }, options),
-	extensionHttp: (input: Value, scope: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_http", { input, scope }, options),
+	extensionHttp: (request: string, input: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_http", { request, input }, options),
 	extensionOpenExternal: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_open_external", { url }, options),
-	extensionReadFile: (path: string, offset: number, length: number, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_read_file", { path, offset, length }, options),
+	extensionPickFiles: (request: string, mode: string, multiple: boolean, types: string[], suggestedName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PickedFileLease[]>("extension_pick_files", { request, mode, multiple, types, suggestedName }, options),
+	extensionReadFile: (request: string, lease: string, offset: number, length: number, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_read_file", { request, lease, offset, length }, options),
+	extensionReleaseFile: (request: string, lease: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_release_file", { request, lease }, options),
 	extensionService: (request: string, route: string, params: { [key in string]: Value } | null, page: number | null, session: string | null, sourceId: string | null, credential: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_service", { request, route, params, page, session, sourceId, credential }, options),
-	extensionWriteFile: (path: string, chunks: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_write_file", { path, chunks }, options),
+	extensionWriteFile: (request: string, lease: string, chunks: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_write_file", { request, lease, chunks }, options),
 	extensionAccountConnect: (instance: string, provider: string, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<NativeConnection>("extension_account_connect", { instance, provider, apiKey }, options),
 	extensionAccountDisconnect: (instance: string, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_account_disconnect", { instance, connection }, options),
 	extensionAccountInfo: (instance: string, provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ConnectionInfo_Serialize>("extension_account_info", { instance, provider }, options),
@@ -2342,16 +2344,26 @@ export type McpStatus = McpStatus_Serialize | McpStatus_Deserialize;
 export type McpStatus_Deserialize = {
 	state: string,
 	endpoint?: string | null,
-	/**  Only present when this call generated the token (start or rotate). */
+	/**  Only present when this call generated a brand-new token (first start or rotate). */
 	token?: string | null,
+	/**
+	 *  Token validity relative to the current account session while listening
+	 *  (`active` | `account_changed` | `revoked`). Never exposes the token value.
+	 */
+	tokenState?: string | null,
 };
 
 /**  One snapshot of the service for the settings UI. */
 export type McpStatus_Serialize = {
 	state: string,
 	endpoint: string | null,
-	/**  Only present when this call generated the token (start or rotate). */
+	/**  Only present when this call generated a brand-new token (first start or rotate). */
 	token?: string,
+	/**
+	 *  Token validity relative to the current account session while listening
+	 *  (`active` | `account_changed` | `revoked`). Never exposes the token value.
+	 */
+	tokenState?: string,
 };
 
 export type MediaOptions = MediaOptions_Serialize | MediaOptions_Deserialize;
@@ -2449,6 +2461,11 @@ export type PermissionRequest_Serialize = {
 	required: boolean,
 	platforms?: Platform[],
 	scope?: Value,
+};
+
+export type PickedFileLease = {
+	lease: string,
+	name: string,
 };
 
 export type PlanConsent = PlanConsent_Serialize | PlanConsent_Deserialize;

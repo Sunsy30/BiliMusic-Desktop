@@ -17,19 +17,27 @@
 //! risky ever runs without an explicit answer.
 
 use super::{
-    mcp_builtin::{FrontendReply, FrontendRequests, FrontendSession},
+    mcp_builtin::{BuiltinCaller, FrontendReply, FrontendRequests, FrontendSession},
     mcp_executor::{HostExecutor, ToolCaller},
+    plugin_capability_router,
     plugin_platform::{PluginHost, current_account, main_window},
 };
 use crate::{
-    infrastructure::bmmcp::{
-        gateway::{
-            AccountSessions, AuthorizedSession, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Gateway,
+    infrastructure::{
+        bmmcp::{
+            gateway::{
+                AccountSessions, AuthorizedSession, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW,
+                EnsureToken, Gateway, TokenState, TokenStore,
+            },
+            lifecycle::{
+                MAX_PORT, MIN_PORT, McpService, ServiceError, ServiceState, validate_port,
+            },
+            policy::{ConfirmRequest, Confirmer, GrantLookup, PolicyInvoker},
+            registry::{RegisteredTool, ToolOwner, ToolRegistryError},
+            search::{self, ToolSearch},
         },
-        lifecycle::{MAX_PORT, MIN_PORT, McpService, ServiceError, ServiceState, validate_port},
-        policy::{ConfirmRequest, Confirmer, GrantLookup, PolicyInvoker},
-        registry::{RegisteredTool, ToolOwner, ToolRegistryError},
-        search::{self, ToolSearch},
+        database::Database,
+        repositories::auth::AuthRepository,
     },
     plugin_runtime::PluginFailure,
 };
@@ -278,6 +286,9 @@ impl FrontendRequests for MainWindowRequests {
         arguments: &Value,
         expected_account_session: &str,
     ) -> Result<(), PluginFailure> {
+        if self.app.get_webview_window("main").is_none() {
+            return Err(PluginFailure::new("disconnected", "主窗口不可用"));
+        }
         self.app
             .emit_to(
                 "main",
@@ -299,6 +310,42 @@ impl FrontendRequests for MainWindowRequests {
     }
 }
 
+/// Routes headless built-in `bm.*` tools directly in Rust first, falling back
+/// to the `"main"` window [`FrontendSession`] only when live renderer state is
+/// genuinely required (for example HTML-audio playback state).
+struct RouterBuiltinCaller {
+    app: AppHandle,
+    frontend: Arc<FrontendSession>,
+}
+
+impl BuiltinCaller for RouterBuiltinCaller {
+    fn call<'a>(
+        &'a self,
+        name: &str,
+        input: Value,
+        session: AuthorizedSession,
+        cancellation: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
+        let name = name.to_owned();
+        Box::pin(async move {
+            if let Some(value) = plugin_capability_router::execute_mcp_builtin(
+                &self.app,
+                &name,
+                &input,
+                session.as_str(),
+                &cancellation,
+            )
+            .await?
+            {
+                return Ok(value);
+            }
+            self.frontend
+                .call(&name, input, session, cancellation)
+                .await
+        })
+    }
+}
+
 /// Reads the live account session for token and call authorization.
 struct AppAccountSessions {
     app: AppHandle,
@@ -307,6 +354,41 @@ struct AppAccountSessions {
 impl AccountSessions for AppAccountSessions {
     fn current(&self) -> Option<String> {
         current_account(&self.app).ok()
+    }
+}
+
+const MCP_TOKEN_PROVIDER: &str = "mcp_service_token";
+
+/// Persists the account-bound MCP service token inside the active account's
+/// `0o600` local SQLite database (`auth_session`, never cloud-synced).
+struct AppTokenStore {
+    app: AppHandle,
+}
+
+impl TokenStore for AppTokenStore {
+    fn load(&self) -> Option<String> {
+        let db = self.app.try_state::<Database>()?;
+        let conn = db.0.lock().ok()?;
+        AuthRepository::get_cookie(&conn, MCP_TOKEN_PROVIDER)
+            .ok()
+            .flatten()
+    }
+
+    fn save(&self, token: &str) -> Result<(), String> {
+        let db = self
+            .app
+            .try_state::<Database>()
+            .ok_or_else(|| "数据库不可用".to_owned())?;
+        let conn = db.0.lock().map_err(|_| "数据库正忙".to_owned())?;
+        AuthRepository::save_cookie(&conn, MCP_TOKEN_PROVIDER, token).map_err(|e| e.to_string())
+    }
+
+    fn clear(&self) {
+        if let Some(db) = self.app.try_state::<Database>()
+            && let Ok(conn) = db.0.lock()
+        {
+            let _ = AuthRepository::clear(&conn, MCP_TOKEN_PROVIDER);
+        }
     }
 }
 
@@ -333,9 +415,13 @@ impl McpHost {
         let frontend = Arc::new(FrontendSession::new(Arc::new(MainWindowRequests {
             app: app.clone(),
         })));
+        let builtins: Arc<dyn BuiltinCaller> = Arc::new(RouterBuiltinCaller {
+            app: app.clone(),
+            frontend: frontend.clone(),
+        });
         let executor = Arc::new(HostExecutor::new(
             Arc::new(HostToolCaller { app: app.clone() }),
-            frontend.clone(),
+            builtins,
             Arc::new(ToolSearch::new(tools.clone(), grants.clone())),
         ));
         let confirmer = Arc::new(HostConfirmer::new(app.clone()));
@@ -345,10 +431,11 @@ impl McpHost {
             confirmer.clone(),
             executor,
         ));
-        let gateway = Gateway::new(
+        let gateway = Gateway::with_store(
             DEFAULT_RATE_LIMIT,
             DEFAULT_RATE_WINDOW,
             Arc::new(AppAccountSessions { app: app.clone() }),
+            Arc::new(AppTokenStore { app: app.clone() }),
         );
         let service = Arc::new(McpService::new(tools, invoker, grants, gateway.clone()));
         Ok(Self {
@@ -361,6 +448,8 @@ impl McpHost {
 
     async fn status(&self, token: Option<String>) -> McpStatus {
         let state = self.service.state().await;
+        let token_state = (state == ServiceState::Listening)
+            .then(|| token_state_label(self.gateway.token_state()));
         McpStatus {
             state: state_label(state),
             endpoint: self
@@ -369,6 +458,7 @@ impl McpHost {
                 .await
                 .map(|address| format!("http://{address}/mcp")),
             token,
+            token_state,
         }
     }
 
@@ -392,9 +482,21 @@ impl McpHost {
 pub struct McpStatus {
     state: &'static str,
     endpoint: Option<String>,
-    /// Only present when this call generated the token (start or rotate).
+    /// Only present when this call generated a brand-new token (first start or rotate).
     #[serde(skip_serializing_if = "Option::is_none")]
     token: Option<String>,
+    /// Token validity relative to the current account session while listening
+    /// (`active` | `account_changed` | `revoked`). Never exposes the token value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token_state: Option<&'static str>,
+}
+
+fn token_state_label(state: TokenState) -> &'static str {
+    match state {
+        TokenState::Active => "active",
+        TokenState::AccountChanged => "account_changed",
+        TokenState::Revoked => "revoked",
+    }
 }
 
 fn state_label(state: ServiceState) -> &'static str {
@@ -455,14 +557,19 @@ pub async fn mcp_start(
     if host.service.state().await == ServiceState::Listening {
         return Ok(host.status(None).await);
     }
-    // A previous stop revoked the token, and an account switch or re-login
-    // makes the old one stale; bind the token to the current account session.
-    if !host.gateway.ensure_current() {
-        return Err(account_session_failure());
-    }
-    let token = host.gateway.token().ok_or_else(account_session_failure)?;
+    // Restore the active account's persisted MCP token if present (so app
+    // restarts keep external MCP clients working without 401), or mint and
+    // persist a new token once for a fresh start.
+    let ensured = host
+        .gateway
+        .ensure_persisted()
+        .ok_or_else(account_session_failure)?;
+    let generated_token = match ensured {
+        EnsureToken::Restored => None,
+        EnsureToken::Generated(token) => Some(token),
+    };
     host.service.start(port).await.map_err(service_failure)?;
-    Ok(host.status(Some(token)).await)
+    Ok(host.status(generated_token).await)
 }
 
 #[tauri::command]
@@ -474,7 +581,7 @@ pub async fn mcp_stop(
     main_window(&window)?;
     host.confirmer.cancel_all();
     host.service.stop().await;
-    host.gateway.revoke();
+    host.gateway.revoke_persisted();
     Ok(host.status(None).await)
 }
 

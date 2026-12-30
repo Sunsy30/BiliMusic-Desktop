@@ -55,6 +55,7 @@ function fixture({mobile = false, files = [], readTypes, audioTypes = ['flac']} 
     invoke: async (command, args) => {
       invocations.push({command, args})
       if (command === 'extension_read_file') return {$bytes: 'QQ=='}
+      if (command === 'extension_pick_files') return [{lease: 'fl_testlease123', name: 'picked.flac'}]
     }
   }
   const mocks = {
@@ -173,7 +174,25 @@ test('mobile file selection keeps a scoped handle and reads bounded bytes withou
   const pending = audio('files.read', selection.file, abort.signal)
   abort.abort()
   await assert.rejects(pending, {code: 'cancelled'})
-  assert.deepEqual(invocations, [])
+  assert.equal(invocations.length, 0)
+})
+
+test('desktop file selection uses Rust-issued leases instead of raw renderer paths (D-05)', async () => {
+  const {audio, invocations} = fixture({mobile: false, readTypes: ['flac']})
+  const [selection] = await audio('files.pick', {mode: 'open', types: ['flac']})
+  assert.equal(selection.name, 'picked.flac')
+  const pickCall = invocations.find(item => item.command === 'extension_pick_files')
+  assert.ok(pickCall)
+  assert.equal(pickCall.args.request, 'test-request')
+  assert.equal(pickCall.args.mode, 'read')
+  assert.deepEqual(pickCall.args.types, ['flac'])
+
+  await audio('files.read', selection.file, undefined, {offset: 0, length: 4})
+  const readCall = invocations.find(item => item.command === 'extension_read_file')
+  assert.ok(readCall)
+  assert.equal(readCall.args.request, 'test-request')
+  assert.equal(readCall.args.lease, 'fl_testlease123')
+  assert.equal('path' in readCall.args, false)
 })
 
 test('supported MIME declarations work without broadening file and audio grants', async () => {

@@ -393,6 +393,7 @@ async function request(call: Call) {
   const session = sessionFor(call)
   try {
     session.check()
+    session.hydrateHandles(call.resolvedHandles)
     if (!call.method.startsWith('$')) {
       validateRequest(call.method, call.args)
       checkPermissions(session, call)
@@ -660,7 +661,7 @@ export function installExtensionHost() {
         .finally(() => inFlight.delete(payload.request))
     }),
     listen<string>(STOPPED_EVENT, ({payload}) => stopInstance(payload)),
-    listen<{plugin: string; kind: 'gc' | 'migration'}>(BLOB_CHANGED_EVENT, ({payload}) => {
+    listen<{plugin: string; kind: StorageChange}>(BLOB_CHANGED_EVENT, ({payload}) => {
       for (const session of sessions.values()) if (session.manifest.id === payload.plugin) void notifyStorageChanged(session, payload.kind)
     }),
     listen<{plugin: string; version: string}>(RECOVERED_EVENT, ({payload}) => {

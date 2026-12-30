@@ -107,8 +107,10 @@ pub async fn plugin_market_display(
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_reset_theme(
+    window: tauri::WebviewWindow,
     registry: State<'_, PluginRegistry>,
 ) -> Result<Snapshot, CommandError> {
+    check_main(&window)?;
     Ok(registry.reset_plugin_theme().await?)
 }
 
@@ -138,27 +140,31 @@ pub async fn plugin_select_icon_theme(
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_rate(
+    window: tauri::WebviewWindow,
     registry: State<'_, PluginRegistry>,
     id: String,
     score: u8,
 ) -> Result<Rated, CommandError> {
+    check_main(&window)?;
     Ok(registry.rate(&id, score).await?)
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_set_enabled(
-    app: AppHandle,
+    window: tauri::WebviewWindow,
     registry: State<'_, PluginRegistry>,
     id: String,
     enabled: bool,
 ) -> Result<Snapshot, CommandError> {
+    check_main(&window)?;
+    let app = window.app_handle();
     if enabled {
-        detect_plugin_web_view(&app, &registry).await;
+        detect_plugin_web_view(app, &registry).await;
     }
     let snapshot = registry.set_enabled(&id, enabled).await?;
     if !enabled {
-        release_plugin_windows(&app, &id);
+        release_plugin_windows(app, &id);
     }
     Ok(snapshot)
 }
@@ -171,6 +177,7 @@ pub async fn plugin_uninstall(
     id: String,
     retain_private: Option<bool>,
 ) -> Result<Snapshot, CommandError> {
+    check_main(&window)?;
     let snapshot = match retain_private {
         Some(retain) => registry.uninstall_with_data(&id, retain).await?,
         None => registry.uninstall(&id).await?,
@@ -377,9 +384,8 @@ pub async fn plugin_executable_rollback_preview(
         .await?)
 }
 
-#[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
-fn check_main(window: &tauri::WebviewWindow) -> Result<(), CommandError> {
-    if window.label() != "main" {
+fn check_main_label(label: &str) -> Result<(), CommandError> {
+    if label != "main" {
         return Err(CommandError::new(
             "plugin_permission_required",
             "此操作需要 BiliMusic 主窗口",
@@ -387,4 +393,22 @@ fn check_main(window: &tauri::WebviewWindow) -> Result<(), CommandError> {
         ));
     }
     Ok(())
+}
+
+fn check_main(window: &tauri::WebviewWindow) -> Result<(), CommandError> {
+    check_main_label(window.label())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_main_label_allows_only_main_window() {
+        assert!(check_main_label("main").is_ok());
+        for label in ["floating-lyrics", "plugin-page-1", "mini-player", ""] {
+            let err = check_main_label(label).unwrap_err();
+            assert_eq!(err.code, "plugin_permission_required");
+        }
+    }
 }

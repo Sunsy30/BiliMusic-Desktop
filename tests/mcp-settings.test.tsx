@@ -7,19 +7,25 @@ import {clearMcpRestoreState, restoreMcpService} from '../src/services/mcp'
 
 const host = vi.hoisted(() => ({
   running: false,
+  tokenState: undefined as string | undefined,
   prefs: new Map<string, unknown>(),
   start: vi.fn(async () => {
     host.running = true
+    host.tokenState = 'active'
     return {token: 'start-fixture'}
   }),
-  rotate: vi.fn(async () => 'rotate-fixture'),
+  rotate: vi.fn(async () => {
+    host.tokenState = 'active'
+    return 'rotate-fixture'
+  }),
   stop: vi.fn(async () => {
     host.running = false
+    host.tokenState = undefined
   })
 }))
 vi.mock('../src/services/bindings.gen', () => ({
   commands: {
-    mcpStatus: async () => ({state: host.running ? 'listening' : 'disabled'}),
+    mcpStatus: async () => ({state: host.running ? 'listening' : 'disabled', ...(host.running && host.tokenState ? {tokenState: host.tokenState} : {})}),
     mcpStart: host.start,
     mcpRotateToken: host.rotate,
     mcpStop: host.stop
@@ -53,6 +59,7 @@ vi.mock('../src/shared/copyText', () => ({copyText: vi.fn()}))
 const client = new QueryClient()
 beforeEach(() => {
   host.running = false
+  host.tokenState = undefined
   host.prefs.clear()
   host.start.mockClear()
   host.rotate.mockClear()
@@ -154,4 +161,29 @@ test('restore failure immediately shows stopped state before the status poll set
   expect(details.querySelector('summary small')?.textContent).toBe('已停止')
   expect(screen.getAllByRole('alert')).toHaveLength(1)
   expect(screen.getByRole('alert').textContent).toContain('自动恢复失败')
+})
+
+test('account switch invalidation displays clear alert and hides stale one-time token (D-08)', async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <McpSettings />
+    </QueryClientProvider>
+  )
+  const details = screen.getByText('MCP 服务').closest('details')!
+  fireEvent.click(details.querySelector('summary')!)
+  const toggle = await screen.findByRole('switch')
+  await waitFor(() => expect(toggle.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(toggle)
+  await waitFor(() => expect(screen.getByText('start-fixture')).toBeTruthy())
+
+  host.tokenState = 'account_changed'
+  act(() => {
+    window.dispatchEvent(new Event('bilimusic-account-changed'))
+  })
+
+  await waitFor(() => {
+    expect(screen.queryByText('start-fixture')).toBeNull()
+    expect(screen.getByText('状态').nextElementSibling?.textContent).toContain('令牌已失效')
+    expect(screen.getByRole('alert').textContent).toContain('轮换令牌')
+  })
 })

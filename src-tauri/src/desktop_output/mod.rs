@@ -5,7 +5,7 @@ mod decode;
 mod device;
 #[cfg(bm_portable)]
 mod endpoints;
-pub(crate) use controls::{active, command};
+pub(crate) use controls::{active, command, snapshot};
 mod owner;
 mod projection;
 mod queue;

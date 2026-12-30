@@ -109,10 +109,21 @@ impl Database {
             }
         };
         let old_cookie = AuthRepository::get_cookie(auth, "bilibili").map_err(|e| e.to_string())?;
+        let old_mcp_token = if cookie.is_none() {
+            AuthRepository::get_cookie(auth, "mcp_service_token").map_err(|e| e.to_string())?
+        } else {
+            None
+        };
         set_bilibili_cookie(auth, cookie).map_err(|e| e.to_string())?;
+        if cookie.is_none() {
+            AuthRepository::clear(auth, "mcp_service_token").map_err(|e| e.to_string())?;
+        }
         if let Err(error) = std::fs::rename(&temporary, &marker) {
             set_bilibili_cookie(auth, old_cookie.as_deref())
                 .map_err(|restore| format!("{error}，恢复账号凭据失败：{restore}"))?;
+            if let Some(saved) = old_mcp_token.as_deref() {
+                let _ = AuthRepository::save_cookie(auth, "mcp_service_token", saved);
+            }
             return Err(error.to_string());
         }
         super::repositories::downloads::DownloadRepository::recover_removals(&next);
@@ -376,6 +387,52 @@ mod tests {
             );
         }
         drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mcp_service_token_persists_across_reopen_for_same_account_and_clears_on_logout() {
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-mcp-token-db-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Database::open_at(dir.clone()).unwrap();
+        db.switch(Some(77), Some("SESSDATA=acct77")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            AuthRepository::save_cookie(&c, "mcp_service_token", "tok-acct-77").unwrap();
+        }
+        // Reopen database (simulating app restart for the same account): token survives!
+        drop(db);
+        let reopened = Database::open_at(dir.clone()).unwrap();
+        {
+            let c = reopened.0.lock().unwrap();
+            assert_eq!(
+                AuthRepository::get_cookie(&c, "mcp_service_token")
+                    .unwrap()
+                    .as_deref(),
+                Some("tok-acct-77")
+            );
+        }
+        // Switching to another account isolates the persisted token.
+        reopened.switch(Some(88), Some("SESSDATA=acct88")).unwrap();
+        {
+            let c = reopened.0.lock().unwrap();
+            assert_eq!(
+                AuthRepository::get_cookie(&c, "mcp_service_token").unwrap(),
+                None
+            );
+        }
+        // Switching back to account 77 and logging out clears account 77's persisted MCP token.
+        reopened.switch(Some(77), Some("SESSDATA=acct77")).unwrap();
+        reopened.switch(None, None).unwrap();
+        drop(reopened);
+        let check = Connection::open(profile_path(&dir, "77")).unwrap();
+        assert_eq!(
+            AuthRepository::get_cookie(&check, "mcp_service_token").unwrap(),
+            None
+        );
+        drop(check);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
