@@ -85,6 +85,7 @@ let unlistenJob: UnlistenFn | null = null
 let listenPending: Promise<void> | null = null
 let lastSavedCount = 0
 let lastJobId = ''
+let runToken = 0
 let activeWrites = 0
 const pendingCommits = new Set<Promise<Playlist>>()
 const requestPolicy = new ImportRequestPolicy()
@@ -231,6 +232,7 @@ export async function bootPlaylistImport() {
 export function newPlaylistImport(playlist: ImportPlaylist, name: string) {
   const scope = usePlaylistImport.getState().scope
   if (!scope) throw new Error('导入页面尚未准备好，请重试')
+  runToken++
   const id = requireRandomUuid()
   const job: ImportJob = {
     id,
@@ -249,11 +251,12 @@ export function newPlaylistImport(playlist: ImportPlaylist, name: string) {
 
 export async function startNewPlaylistImport(playlist: ImportPlaylist, name: string) {
   ensureJobSubscription()
+  const own = ++runToken
   const epoch = accountEpoch()
   if (!usePlaylistImport.getState().scope) await bootPlaylistImport()
-  if (epoch !== accountEpoch()) return
+  if (epoch !== accountEpoch() || own !== runToken) return
   const expectedAccountSession = await importAccountSession()
-  if (epoch !== accountEpoch()) return
+  if (epoch !== accountEpoch() || own !== runToken) return
   const trimmedName = name.trim().slice(0, 80) || playlist.name.slice(0, 80)
   if (!inDesktopShell) {
     newPlaylistImport(playlist, trimmedName)
@@ -266,10 +269,12 @@ export async function startNewPlaylistImport(playlist: ImportPlaylist, name: str
     songs: playlist.songs,
     autoStart: true
   })) as RustImportJobSnapshotPayload
+  if (epoch !== accountEpoch() || own !== runToken) return
   applyRustSnapshot(snapshot, epoch)
 }
 
 export function pausePlaylistImport() {
+  const own = ++runToken
   const current = usePlaylistImport.getState().job
   if (current && ['matching', 'waiting', 'saving'].includes(current.state)) {
     usePlaylistImport.setState({job: {...current, state: 'paused', message: '已暂停，进度已保留'}})
@@ -279,13 +284,14 @@ export function pausePlaylistImport() {
   void importAccountSession()
     .then(session => (epoch === accountEpoch() ? commands.playlistImportJobPause(session) : null))
     .then(snapshot => {
-      if (snapshot && epoch === accountEpoch()) applyRustSnapshot(snapshot as RustImportJobSnapshotPayload, epoch)
+      if (snapshot && epoch === accountEpoch() && own === runToken) applyRustSnapshot(snapshot as RustImportJobSnapshotPayload, epoch)
       return undefined
     })
     .catch(() => undefined)
 }
 
 export function clearPlaylistImport() {
+  runToken++
   lastSavedCount = 0
   lastJobId = ''
   usePlaylistImport.setState({job: null})
@@ -300,9 +306,10 @@ export async function runPlaylistImport(retryMissing = false) {
   ensureJobSubscription()
   const job = usePlaylistImport.getState().job
   if (!job || !inDesktopShell) return
+  const own = ++runToken
   const epoch = accountEpoch()
   const expectedAccountSession = await importAccountSession()
-  if (epoch !== accountEpoch()) return
+  if (epoch !== accountEpoch() || own !== runToken || usePlaylistImport.getState().job?.id !== job.id) return
   let snapshot: RustImportJobSnapshotPayload
   if (!job.persisted) {
     snapshot = (await commands.playlistImportJobCreate({
@@ -320,6 +327,7 @@ export async function runPlaylistImport(retryMissing = false) {
       skipCurrent: false
     })) as RustImportJobSnapshotPayload
   }
+  if (epoch !== accountEpoch() || own !== runToken) return
   applyRustSnapshot(snapshot, epoch)
 }
 
@@ -327,15 +335,17 @@ export async function skipCurrentPlaylistImport() {
   ensureJobSubscription()
   const job = usePlaylistImport.getState().job
   if (!job || !inDesktopShell) return
+  const own = ++runToken
   const epoch = accountEpoch()
   const expectedAccountSession = await importAccountSession()
-  if (epoch !== accountEpoch()) return
+  if (epoch !== accountEpoch() || own !== runToken) return
   const snapshot = (await commands.playlistImportJobStart({
     expectedAccountSession,
     retryMissing: false,
     retryFailed: false,
     skipCurrent: true
   })) as RustImportJobSnapshotPayload
+  if (epoch !== accountEpoch() || own !== runToken) return
   applyRustSnapshot(snapshot, epoch)
 }
 
@@ -633,12 +643,14 @@ export async function acceptReviewCandidate(job: ImportJob, index: number, choic
 
 export async function retryMissingImportedPlaylist(playlist: Playlist, entryId?: string): Promise<void> {
   ensureJobSubscription()
+  const own = ++runToken
   const epoch = accountEpoch()
   await bootPlaylistImport()
   if (epoch !== accountEpoch()) throw abortError()
-  if (!inDesktopShell) return
+  if (!inDesktopShell || own !== runToken) return
   const expectedAccountSession = await importAccountSession()
   if (epoch !== accountEpoch()) throw abortError()
+  if (own !== runToken) return
   const snapshot = (await commands.playlistImportJobRetryPlaylist({
     expectedAccountSession,
     playlistId: playlist.id,
@@ -646,7 +658,7 @@ export async function retryMissingImportedPlaylist(playlist: Playlist, entryId?:
     entryId: entryId ?? null
   })) as RustImportJobSnapshotPayload | null
   if (epoch !== accountEpoch()) throw abortError()
-  if (snapshot) applyRustSnapshot(snapshot, epoch)
+  if (snapshot && own === runToken) applyRustSnapshot(snapshot, epoch)
 }
 
 export async function commitImportTracks(scope: string, playlistId: string, name: string, entries: {track: Track; metadata?: MetadataPatch; replaceTrackId?: string; originalPosition?: number}[]) {
@@ -705,6 +717,7 @@ export async function acceptImportCandidate(index: number, choice: ImportChoice)
 
 if (typeof window !== 'undefined') {
   window.addEventListener('bilimusic-account-changing', () => {
+    runToken++
     lastSavedCount = 0
     lastJobId = ''
     searchCache.clear()

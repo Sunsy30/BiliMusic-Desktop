@@ -68,7 +68,9 @@ const stubs = {
   './selection': {code: 'export const holdSelection = () => ({release() {}})'},
   './appearanceRuntime': {code: 'export const installExtensionAppearance = () => ({stop() {}, refresh() {}, invalidateWallpaper() {}})'},
   './downloadEvents': {code: 'export const installDownloadEvents = () => ({stop() {}, refresh() {}})'},
-  './embeddedView': {code: 'export const dismissEmbeddedView = () => {}; export const forgetEmbeddedView = () => {}'},
+  './embeddedView': {
+    code: 'export const beginEmbeddedView = () => Object.assign(() => false, {cancel() {}}); export const dismissEmbeddedView = () => {}; export const forgetEmbeddedView = () => {}; export const useEmbeddedExtensionView = {getState: () => ({}), setState: () => {}, subscribe: () => () => {}}'
+  },
   './workspace': {
     code: 'export const appearance = () => ({}); export const createApplicationHandlers = () => ({}); export const disposeHostedState = () => {}; export const scheduledTasksSupported = true; export const reconcileScheduledTasks = () => {}; export const suspendScheduledTasks = () => {}'
   }

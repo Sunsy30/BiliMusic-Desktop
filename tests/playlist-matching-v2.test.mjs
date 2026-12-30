@@ -4,6 +4,18 @@ import {build} from 'esbuild'
 import {createRequire} from 'node:module'
 import {readFile} from 'node:fs/promises'
 import {importEntryCommand} from './fixtures/import-entry-store.mjs'
+function adapterModule(path) {
+  if (path.endsWith('desktopApi')) {
+    return `export const inDesktopShell=true;export const searchBilibili=(...args)=>window.f.search(...args);export const getVideoParts=(...args)=>window.f.detail(...args);export const listPlaylistTracks=async()=>window.f.tracks||[];export const commandErrorMessage=e=>e.message||String(e);export const loadRecognitionUploaderAffinities=async()=>window.f.affinities;`
+  }
+  if (path.endsWith('accountScope')) {
+    return `export const accountEpoch=()=>window.f.epoch;`
+  }
+  if (path === '@tauri-apps/api/event') {
+    return `export const listen=async(event,handler)=>{if(event==='playlist-import-job-changed')window.f.onJobChanged=handler;return()=>{};};`
+  }
+  return `export const invoke=(command,args)=>window.f.invoke(command,args);`
+}
 const compiled = await build({
   stdin: {contents: `export * from './src/services/playlistImport';export * from './src/services/importedEntries';export * from './src/services/playlistImportModel';export * from './src/services/externalSongMatch';export * from './src/domain/songIdentity'`, resolveDir: process.cwd()},
   bundle: true,
@@ -14,14 +26,8 @@ const compiled = await build({
     {
       name: 'adapters',
       setup(b) {
-        b.onResolve({filter: /\/desktopApi$|\/accountScope$|^@tauri-apps\/api\/core$/}, args => ({path: args.path, namespace: 'fixture'}))
-        b.onLoad({filter: /.*/, namespace: 'fixture'}, ({path}) => ({
-          contents: path.endsWith('desktopApi')
-            ? `export const inDesktopShell=true;export const searchBilibili=(...args)=>window.f.search(...args);export const getVideoParts=(...args)=>window.f.detail(...args);export const listPlaylistTracks=async()=>window.f.tracks||[];export const commandErrorMessage=e=>e.message||String(e);export const loadRecognitionUploaderAffinities=async()=>window.f.affinities;`
-            : path.endsWith('accountScope')
-              ? `export const accountEpoch=()=>window.f.epoch;`
-              : `export const invoke=(command,args)=>window.f.invoke(command,args);`
-        }))
+        b.onResolve({filter: /\/desktopApi$|\/accountScope$|^@tauri-apps\/api\/core$|^@tauri-apps\/api\/event$/}, args => ({path: args.path, namespace: 'fixture'}))
+        b.onLoad({filter: /.*/, namespace: 'fixture'}, ({path}) => ({contents: adapterModule(path)}))
       }
     }
   ]
@@ -33,7 +39,7 @@ const item = (bvid = bv, title = '苏打绿《再遇见》', playCount = 1000) =
 const video = (bvid = bv) => ({...item(bvid), aid: 1, parts: [{cid: 1, page: 1, title: '再遇见', durationSeconds: 277, coverUrl: ''}]})
 function setup() {
   const window = new EventTarget(),
-    f = (window.f = {epoch: 0, scope: 'account:1', commits: [], queries: [], reads: [], tracks: []})
+    f = (window.f = {epoch: 0, scope: 'account:1', commits: [], queries: [], reads: [], tracks: [], activeJob: null, paused: false, jobSeq: 0, onJobChanged: null})
   f.search = async (query, page) => {
     f.queries.push([query, page])
     return {items: [item()], page, pageSize: 20, total: 40}
@@ -42,14 +48,203 @@ function setup() {
     f.reads.push(bvid)
     return video(bvid)
   }
+  const module = {exports: {}}
+  const snapshotJob = job => ({
+    id: job.id,
+    scope: job.scope,
+    session: job.session,
+    playlistId: job.playlistId,
+    name: job.name,
+    source: job.source,
+    state: job.state,
+    message: job.message,
+    retries: job.retries,
+    rows: job.rows.map(({order, entryId, song: rowSong, status, trackId, message}) => ({order, entryId, song: rowSong, status, trackId, message})),
+    entries: structuredClone(job.entries)
+  })
+  const emitJob = job => {
+    f.activeJob = job ? snapshotJob(job) : null
+    f.onJobChanged?.({payload: f.activeJob ? structuredClone(f.activeJob) : null})
+  }
+  const bindMatchedRow = (job, row, best) => {
+    const canonicalBefore = importEntryCommand(f, 'playlist_import_entries', {playlistId: job.playlistId})
+    const existingDuplicate = canonicalBefore.entries.some(entry => entry.entryId !== row.entryId && entry.trackId === best.track.id)
+    if (existingDuplicate) {
+      row.status = 'missing'
+      row.message = '该视频已被歌单中另一首歌曲使用'
+      return 'continue'
+    }
+    try {
+      const bound = importEntryCommand(f, 'playlist_import_bind', {
+        expectedSession: job.session,
+        playlistId: job.playlistId,
+        changes: [{entryId: row.entryId, expectedRevision: row.expectedRevision, track: best.track, mode: 'automatic'}]
+      })
+      job.entries = bound.entries
+      row.status = 'saved'
+      row.trackId = best.track.id
+      row.message = undefined
+      return 'continue'
+    } catch (error) {
+      const canonicalAfter = importEntryCommand(f, 'playlist_import_entries', {playlistId: job.playlistId})
+      job.entries = canonicalAfter.entries
+      const entry = canonicalAfter.entries.find(item => item.entryId === row.entryId)
+      if (entry?.trackId) {
+        row.status = 'saved'
+        row.trackId = entry.trackId
+        row.message = undefined
+      } else if (/已在歌单中/.test(String(error?.message || error))) {
+        row.status = 'missing'
+        row.message = '该视频已被歌单中另一首歌曲使用'
+        return 'continue'
+      }
+      job.state = 'paused'
+      job.message = '歌单已更新，已保留最新选择，可以继续匹配'
+      emitJob(job)
+      return 'pause'
+    }
+  }
+  const runJobWorker = async job => {
+    f.paused = false
+    job.state = 'matching'
+    job.message = '正在匹配歌曲'
+    emitJob(job)
+    for (const row of job.rows) {
+      if (row.status !== 'pending') continue
+      if (f.paused) {
+        job.state = 'paused'
+        job.message = '已暂停，进度已保留'
+        emitJob(job)
+        return snapshotJob(job)
+      }
+      const choices = await module.exports.findImportCandidates(row.song, new AbortController().signal)
+      const best = module.exports.chooseImportMatch(row.song, choices)
+      if (!best) {
+        row.status = 'missing'
+        row.message = '暂未找到合适版本'
+        continue
+      }
+      if (bindMatchedRow(job, row, best) === 'pause') return snapshotJob(job)
+    }
+    job.entries = importEntryCommand(f, 'playlist_import_entries', {playlistId: job.playlistId}).entries
+    job.state = 'done'
+    job.message = '导入完成'
+    emitJob(job)
+    return snapshotJob(job)
+  }
+  const nextStartRowStatus = (entry, row, retryMissing) => {
+    if (entry?.trackId) return 'saved'
+    if (retryMissing && row.status === 'missing') return 'pending'
+    return row.status
+  }
+  const retryEntryStatus = (entry, targetEntryId) => {
+    if (entry.trackId) return 'saved'
+    if (!targetEntryId || entry.entryId === targetEntryId) return 'pending'
+    return 'missing'
+  }
+  const requireSession = expected => {
+    if (expected !== f.scope) throw Error('ACCOUNT_SESSION_EXPIRED')
+  }
+  const jobHandlers = {
+    playlist_import_scope: () => f.scope,
+    playlist_import_job_status: () => (f.activeJob ? structuredClone(f.activeJob) : null),
+    playlist_import_job_pause: () => {
+      f.paused = true
+      if (f.activeJob && ['matching', 'waiting', 'saving'].includes(f.activeJob.state)) {
+        f.activeJob = {...f.activeJob, state: 'paused', message: '已暂停，进度已保留'}
+      }
+      return f.activeJob ? structuredClone(f.activeJob) : null
+    },
+    playlist_import_job_clear: () => {
+      f.paused = true
+      emitJob(null)
+      return null
+    },
+    playlist_import_job_create: args => {
+      const req = args.request
+      requireSession(req.expectedAccountSession)
+      const id = `rust-job-${++f.jobSeq}`
+      const playlistId = `import:${id}`
+      const seeded = importEntryCommand(f, 'playlist_import_seed', {
+        expectedSession: req.expectedAccountSession,
+        playlistId,
+        name: req.name,
+        source: req.source,
+        rows: req.songs.map((rowSong, order) => ({order, song: rowSong}))
+      })
+      const job = {
+        id,
+        scope: f.scope,
+        session: seeded.session,
+        playlistId,
+        name: req.name,
+        source: req.source,
+        state: 'ready',
+        message: '',
+        retries: 0,
+        entries: seeded.entries,
+        rows: seeded.entries.map(entry => ({
+          order: entry.order,
+          entryId: entry.entryId,
+          expectedRevision: entry.revision,
+          song: entry.song,
+          status: entry.trackId ? 'saved' : 'pending',
+          trackId: entry.trackId
+        }))
+      }
+      if (req.autoStart) return runJobWorker(job)
+      emitJob(job)
+      return snapshotJob(job)
+    },
+    playlist_import_job_start: args => {
+      const req = args.request
+      requireSession(req.expectedAccountSession)
+      if (!f.activeJob) throw Error('no active job')
+      const canonical = importEntryCommand(f, 'playlist_import_entries', {playlistId: f.activeJob.playlistId})
+      const byId = new Map(canonical.entries.map(entry => [entry.entryId, entry]))
+      const job = {
+        ...structuredClone(f.activeJob),
+        entries: canonical.entries,
+        rows: f.activeJob.rows.map(row => {
+          const entry = byId.get(row.entryId)
+          return {...row, expectedRevision: entry?.revision ?? '0', status: nextStartRowStatus(entry, row, req.retryMissing), trackId: entry?.trackId}
+        })
+      }
+      return runJobWorker(job)
+    },
+    playlist_import_job_retry_playlist: args => {
+      const req = args.request
+      requireSession(req.expectedAccountSession)
+      const canonical = importEntryCommand(f, 'playlist_import_entries', {playlistId: req.playlistId})
+      const rows = canonical.entries.map(entry => ({
+        order: entry.order,
+        entryId: entry.entryId,
+        expectedRevision: entry.revision,
+        song: entry.song,
+        status: retryEntryStatus(entry, req.entryId),
+        trackId: entry.trackId
+      }))
+      if (!rows.some(row => row.status === 'pending')) return null
+      const job = {
+        id: `retry:${req.playlistId}:${++f.jobSeq}`,
+        scope: f.scope,
+        session: canonical.session,
+        playlistId: req.playlistId,
+        name: req.name,
+        source: 'text',
+        state: 'matching',
+        message: '正在匹配歌曲',
+        retries: 0,
+        entries: canonical.entries,
+        rows
+      }
+      return runJobWorker(job)
+    }
+  }
   f.invoke = async (command, args) => {
-    if (command === 'playlist_import_scope') {
-      return f.scope
-    }
+    if (Object.hasOwn(jobHandlers, command)) return jobHandlers[command](args)
     const result = importEntryCommand(f, command, args)
-    if (result !== undefined) {
-      return result
-    }
+    if (result !== undefined) return result
     throw Error(command)
   }
   let tick = 1_000_000
@@ -59,7 +254,6 @@ function setup() {
       return tick
     }
   }
-  const module = {exports: {}}
   new Function('require', 'module', 'exports', 'window', 'Date', compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports, window, Clock)
   return {...module.exports, window, f}
 }
@@ -401,28 +595,30 @@ test('two imported originals targeting one video retain the later row as an expl
   assert.match(job.rows[1].message, /另一首/)
 })
 
-test('pause while loading canonical entries cannot later seed a canceled import', async () => {
+test('pause while loading account session cannot later seed a canceled import', async () => {
   const a = setup()
   await a.bootPlaylistImport()
   a.newPlaylistImport({name: 'old', source: 'qq', songs: [song]}, 'old')
   const invoke = a.f.invoke
   let finish,
     entered,
+    pausedFirstSession = false,
     seedCalls = 0
   const began = new Promise(resolve => (entered = resolve))
   a.f.invoke = async (command, args) => {
-    if (command === 'playlist_import_entries') {
+    if (command === 'account_session' && !pausedFirstSession) {
+      pausedFirstSession = true
       entered()
       return new Promise(resolve => (finish = resolve))
     }
-    if (command === 'playlist_import_seed') seedCalls++
+    if (command === 'playlist_import_seed' || command === 'playlist_import_job_create') seedCalls++
     return invoke(command, args)
   }
   const run = a.runPlaylistImport()
   await began
   a.pausePlaylistImport()
   a.newPlaylistImport({name: 'new', source: 'qq', songs: [song]}, 'new')
-  finish({session: a.f.scope, entries: []})
+  finish(a.f.scope)
   await run
   assert.equal(seedCalls, 0)
   assert.equal(a.usePlaylistImport.getState().job.name, 'new')

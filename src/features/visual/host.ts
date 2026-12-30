@@ -1050,10 +1050,16 @@ const EXTENSION_THEME_TOKENS = [
 function clearAppearanceThemeDom(): void {
   if (typeof document === 'undefined' || !document.documentElement) return
   const root = document.documentElement
-  for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
-  for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
-  for (const node of Array.from(document.querySelectorAll('style[data-extension-theme-styles]'))) {
-    node.remove()
+  if (root.dataset) {
+    for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
+  }
+  if (root.style && typeof root.style.removeProperty === 'function') {
+    for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  }
+  if (typeof document.querySelectorAll === 'function') {
+    for (const node of Array.from(document.querySelectorAll('style[data-extension-theme-styles]'))) {
+      node.remove()
+    }
   }
 }
 
@@ -1075,7 +1081,7 @@ async function resetAppearanceOverrides(): Promise<void> {
     // Restricted WebViews can throw when reading global localStorage.
   }
   clearAppearanceThemeDom()
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
     window.dispatchEvent(new CustomEvent(EXTENSION_THEME_SELECTION_EVENT, {detail: {plugin: 'default', themeId: ''}}))
   }
   if (isTauri()) {

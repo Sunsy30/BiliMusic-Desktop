@@ -166,8 +166,12 @@ function browserStorage(): Pick<Storage, 'removeItem' | 'setItem'> | undefined {
 
 function clearExtensionThemeDom(root: HTMLElement | undefined) {
   if (!root) return
-  for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
-  for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  if (root.dataset) {
+    for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
+  }
+  if (root.style && typeof root.style.removeProperty === 'function') {
+    for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  }
   if (typeof root.ownerDocument?.querySelectorAll === 'function') {
     for (const node of root.ownerDocument.querySelectorAll('style[data-extension-theme-styles]')) node.remove()
   }
@@ -261,7 +265,9 @@ export async function enablePluginSafeMode(callInvoke: typeof invoke = invoke, d
   if (!desktop) return false
   await callInvoke('extension_set_safe_mode', {enabled: true})
   clearExtensionThemeBootCache(storage, root)
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event('bilimusic-plugin-safe-mode-changed'))
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+    window.dispatchEvent(new Event('bilimusic-plugin-safe-mode-changed'))
+  }
   return true
 }
 
@@ -271,7 +277,7 @@ function currentRecoveryWindowLabel(): string {
 }
 
 export function isDesktopRecoveryEnvironment(): boolean {
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset) {
     const platform = document.documentElement.dataset.platform
     if (platform === 'android' || platform === 'ios' || platform === 'ohos') return false
     if (platform === 'desktop') return true
