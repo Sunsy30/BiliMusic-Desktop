@@ -711,3 +711,366 @@ fn staged_import_rechecks_preview_and_preserves_playlist_only_tracks() {
         TRACK
     );
 }
+
+#[test]
+fn local_backup_round_trips_and_cleans_import_playlist_orders() {
+    use crate::infrastructure::repositories::imported_entries::deterministic_id;
+    use crate::sync::playlist_order;
+
+    let first_id = "import:8076ad4b-2861-4be1-8b08-a6a0fb0b0579";
+    let second_id = "import:9076ad4b-2861-4be1-8b08-a6a0fb0b0579";
+    let track2 = "bilibili:BV1xx411c7mD:2";
+    let entry1 = deterministic_id(first_id, 0);
+    let entry2 = deterministic_id(second_id, 0);
+
+    let root = TempDirectory::new();
+    let (src, src_epoch) = database(&root, "42");
+    {
+        let c = src.0.lock().unwrap();
+        c.execute_batch(&format!(
+            "INSERT INTO source_items(id,provider,bvid,cid)
+                VALUES('{TRACK}','bilibili','BV1xx411c7mD',1),('{track2}','bilibili','BV1xx411c7mD',2);
+             INSERT INTO tracks(id,source_item_id,title)
+                VALUES('{TRACK}','{TRACK}','Song 1'),('{track2}','{track2}','Song 2');
+             INSERT INTO playlists(id,name) VALUES('{first_id}','Import 1'),('{second_id}','Import 2');
+             INSERT INTO playlist_items(playlist_id,track_id,position)
+                VALUES('{first_id}','{TRACK}',0),('{first_id}','{track2}',1),('{second_id}','{TRACK}',0);"
+        ))
+        .unwrap();
+        playlist_order::save(&c, &src.1, first_id, &[track2.into(), entry1.clone()]).unwrap();
+        playlist_order::save(&c, &src.1, second_id, &[entry2.clone(), TRACK.into()]).unwrap();
+    }
+
+    let bundle = build(&src, &src_epoch).unwrap();
+    let exported: Value = serde_json::from_str(&bundle.backup_json).unwrap();
+    assert_eq!(
+        exported["importPlaylistOrder"][first_id],
+        json!([track2, entry1])
+    );
+    assert_eq!(
+        exported["importPlaylistOrder"][second_id],
+        json!([entry2, TRACK])
+    );
+
+    // Overwrite restores import playlist orders and cleans stale/removed keys.
+    let dest_root = TempDirectory::new();
+    let (dest, dest_epoch) = database(&dest_root, "42");
+    let stale_id = "import:11111111-2861-4be1-8b08-a6a0fb0b0579";
+    {
+        let c = dest.0.lock().unwrap();
+        c.execute(
+            "INSERT INTO playlists(id,name) VALUES(?1,'Stale')",
+            [stale_id],
+        )
+        .unwrap();
+        playlist_order::save(&c, &dest.1, stale_id, &[TRACK.into()]).unwrap();
+    }
+    restore_with(
+        &dest,
+        || Ok(payload(&bundle)),
+        ImportMode::Overwrite,
+        &dest_epoch,
+    )
+    .unwrap();
+    {
+        let c = dest.0.lock().unwrap();
+        assert_eq!(
+            playlist_order::positions(&c, first_id).unwrap(),
+            Some(vec![track2.into(), entry1.clone()])
+        );
+        assert_eq!(
+            playlist_order::positions(&c, second_id).unwrap(),
+            Some(vec![entry2.clone(), TRACK.into()])
+        );
+        assert_eq!(playlist_order::positions(&c, stale_id).unwrap(), None);
+        let stale_key_exists: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_info WHERE key=?1)",
+                [format!("import-playlist-order:{stale_id}")],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!stale_key_exists);
+    }
+
+    // Merge preserves an existing local custom order while restoring missing orders.
+    let merge_root = TempDirectory::new();
+    let (merged, merge_epoch) = database(&merge_root, "42");
+    {
+        let c = merged.0.lock().unwrap();
+        c.execute_batch(&format!(
+            "INSERT INTO source_items(id,provider,bvid,cid)
+                VALUES('{TRACK}','bilibili','BV1xx411c7mD',1);
+             INSERT INTO tracks(id,source_item_id,title)
+                VALUES('{TRACK}','{TRACK}','Song 1');
+             INSERT INTO playlists(id,name) VALUES('{first_id}','Local Import 1');"
+        ))
+        .unwrap();
+        playlist_order::save(&c, &merged.1, first_id, &[entry1.clone(), TRACK.into()]).unwrap();
+    }
+    restore_with(
+        &merged,
+        || Ok(payload(&bundle)),
+        ImportMode::Merge,
+        &merge_epoch,
+    )
+    .unwrap();
+    {
+        let c = merged.0.lock().unwrap();
+        assert_eq!(
+            playlist_order::positions(&c, first_id).unwrap(),
+            Some(vec![entry1.clone(), TRACK.into()])
+        );
+        assert_eq!(
+            playlist_order::positions(&c, second_id).unwrap(),
+            Some(vec![entry2.clone(), TRACK.into()])
+        );
+    }
+
+    // Overwrite with a backup that has no custom order resets surviving playlists to default order.
+    let mut no_order: Value = serde_json::from_str(&bundle.backup_json).unwrap();
+    no_order
+        .as_object_mut()
+        .unwrap()
+        .remove("importPlaylistOrder");
+    let no_order_library: library::Library = serde_json::from_value(no_order).unwrap();
+    no_order_library.validate().unwrap();
+    restore_with(
+        &dest,
+        || Ok(no_order_library),
+        ImportMode::Overwrite,
+        &dest_epoch,
+    )
+    .unwrap();
+    {
+        let c = dest.0.lock().unwrap();
+        assert_eq!(playlist_order::positions(&c, first_id).unwrap(), None);
+        assert_eq!(playlist_order::positions(&c, second_id).unwrap(), None);
+    }
+
+    // Validation rejects orders referencing playlists absent from the backup.
+    let mut orphan: Value = serde_json::from_str(&bundle.backup_json).unwrap();
+    orphan["importPlaylistOrder"][stale_id] = json!([TRACK]);
+    let orphan_library: library::Library = serde_json::from_value(orphan).unwrap();
+    assert!(orphan_library.validate().is_err());
+}
+
+#[test]
+fn merge_listening_backup_takes_component_wise_max() {
+    use crate::sync::statistics::{self, Bucket};
+    use std::collections::BTreeMap;
+
+    let source_id = uuid::Uuid::new_v4().to_string();
+    let track_a = TRACK.to_owned();
+    let track_b = "bilibili:BV1xx411c7mD:2".to_owned();
+    let track_c = "bilibili:BV1xx411c7mD:3".to_owned();
+
+    let src_root = TempDirectory::new();
+    let (src, src_epoch) = database(&src_root, "42");
+    {
+        let c = src.0.lock().unwrap();
+        statistics::init(&c, &src.1, "42").unwrap();
+        let backup_bucket = Bucket {
+            schema: 1,
+            uid: "42".into(),
+            source: source_id.clone(),
+            month: "2026-12".into(),
+            revision: 3,
+            tracks: BTreeMap::from([
+                (track_a.clone(), 80.0),
+                (track_b.clone(), 90.0),
+                (track_c.clone(), 50.0),
+            ]),
+            days: BTreeMap::from([("2026-12-01".into(), 200.0), ("2026-12-02".into(), 50.0)]),
+            plays: BTreeMap::from([
+                (track_a.clone(), 4.0),
+                (track_b.clone(), 1.0),
+                (track_c.clone(), 2.0),
+            ]),
+            day_plays: BTreeMap::from([("2026-12-01".into(), 2.0), ("2026-12-02".into(), 2.0)]),
+            daily: BTreeMap::from([(
+                "2026-12-01".into(),
+                BTreeMap::from([(track_a.clone(), 80.0), (track_b.clone(), 90.0)]),
+            )]),
+            daily_plays: BTreeMap::from([(
+                "2026-12-01".into(),
+                BTreeMap::from([(track_a.clone(), 4.0)]),
+            )]),
+            names: BTreeMap::from([(track_c.clone(), ("Song C".into(), "Artist C".into()))]),
+        };
+        statistics::save(&c, &backup_bucket, false, false).unwrap();
+    }
+    let bundle = build(&src, &src_epoch).unwrap();
+
+    let dest_root = TempDirectory::new();
+    let (dest, dest_epoch) = database(&dest_root, "42");
+    {
+        let c = dest.0.lock().unwrap();
+        statistics::init(&c, &dest.1, "42").unwrap();
+        let existing = Bucket {
+            schema: 1,
+            uid: "42".into(),
+            source: source_id.clone(),
+            month: "2026-12".into(),
+            revision: 2,
+            tracks: BTreeMap::from([(track_a.clone(), 120.0), (track_b.clone(), 30.0)]),
+            days: BTreeMap::from([("2026-12-01".into(), 150.0)]),
+            plays: BTreeMap::from([(track_a.clone(), 2.0), (track_b.clone(), 1.0)]),
+            day_plays: BTreeMap::from([("2026-12-01".into(), 3.0)]),
+            daily: BTreeMap::from([(
+                "2026-12-01".into(),
+                BTreeMap::from([(track_a.clone(), 120.0), (track_b.clone(), 30.0)]),
+            )]),
+            daily_plays: BTreeMap::from([(
+                "2026-12-01".into(),
+                BTreeMap::from([(track_a.clone(), 2.0)]),
+            )]),
+            names: BTreeMap::from([(track_a.clone(), ("Song A".into(), "Artist A".into()))]),
+        };
+        statistics::save(&c, &existing, false, false).unwrap();
+    }
+
+    restore_with(
+        &dest,
+        || Ok(payload(&bundle)),
+        ImportMode::Merge,
+        &dest_epoch,
+    )
+    .unwrap();
+
+    let c = dest.0.lock().unwrap();
+    let merged = statistics::load(&c, &source_id, "2026-12")
+        .unwrap()
+        .unwrap();
+    assert_eq!(merged.tracks.get(&track_a), Some(&120.0));
+    assert_eq!(merged.tracks.get(&track_b), Some(&90.0));
+    assert_eq!(merged.tracks.get(&track_c), Some(&50.0));
+    assert_eq!(merged.days.get("2026-12-01"), Some(&200.0));
+    assert_eq!(merged.days.get("2026-12-02"), Some(&50.0));
+    assert_eq!(merged.plays.get(&track_a), Some(&4.0));
+    assert_eq!(merged.plays.get(&track_b), Some(&1.0));
+    assert_eq!(merged.plays.get(&track_c), Some(&2.0));
+    assert_eq!(merged.day_plays.get("2026-12-01"), Some(&3.0));
+    assert_eq!(merged.day_plays.get("2026-12-02"), Some(&2.0));
+    assert_eq!(merged.daily["2026-12-01"].get(&track_a), Some(&120.0));
+    assert_eq!(merged.daily["2026-12-01"].get(&track_b), Some(&90.0));
+    assert_eq!(merged.daily_plays["2026-12-01"].get(&track_a), Some(&4.0));
+    assert!(merged.names.contains_key(&track_a));
+    assert!(merged.names.contains_key(&track_c));
+}
+
+#[tokio::test]
+async fn restored_listening_statistics_propagate_through_initialized_webdav_statistics_v2() {
+    use crate::sync::{Config, statistics, statistics_v2, test_dav};
+
+    let (cfg, secret, _store, server) = test_dav::server().await;
+    let init_device = |root: &TempDirectory, cfg: &Config| {
+        let (db, epoch) = database(root, &cfg.uid);
+        {
+            let c = db.0.lock().unwrap();
+            c.execute(
+                "INSERT INTO sync_settings VALUES(1,?1)",
+                [serde_json::to_string(cfg).unwrap()],
+            )
+            .unwrap();
+            statistics::init(&c, &db.1, &cfg.uid).unwrap();
+        }
+        (db, epoch)
+    };
+    let add_seconds = |db: &Database, cfg: &Config, seconds: f64| {
+        let c = db.0.lock().unwrap();
+        let source = statistics::init(&c, &db.1, &cfg.uid).unwrap();
+        let day: String = c
+            .query_row("SELECT date('now','+8 hours')", [], |r| r.get(0))
+            .unwrap();
+        let month = &day[..7];
+        let mut bucket =
+            statistics::load(&c, &source, month)
+                .unwrap()
+                .unwrap_or(statistics::Bucket {
+                    schema: 1,
+                    uid: cfg.uid.clone(),
+                    source: source.clone(),
+                    month: month.into(),
+                    ..Default::default()
+                });
+        *bucket.days.entry(day.clone()).or_default() += seconds;
+        *bucket.tracks.entry(TRACK.into()).or_default() += seconds;
+        *bucket
+            .daily
+            .entry(day)
+            .or_default()
+            .entry(TRACK.into())
+            .or_default() += seconds;
+        bucket.revision += 1;
+        statistics::save(&c, &bucket, true, true).unwrap();
+    };
+    let total_seconds = |db: &Database, cfg: &Config| -> f64 {
+        statistics::query(&db.0.lock().unwrap(), &db.1, &cfg.uid).unwrap()["total"]["seconds"]
+            .as_f64()
+            .unwrap()
+    };
+
+    let root_a = TempDirectory::new();
+    let root_b = TempDirectory::new();
+    let (dev_a, epoch_a) = init_device(&root_a, &cfg);
+    let (dev_b, _) = init_device(&root_b, &cfg);
+
+    // Initialize WebDAV statistics_v2 on both A and B first.
+    add_seconds(&dev_a, &cfg, 40.0);
+    statistics_v2::exchange(&dev_a, &cfg, &secret)
+        .await
+        .unwrap();
+    statistics_v2::exchange(&dev_b, &cfg, &secret)
+        .await
+        .unwrap();
+    assert_eq!(total_seconds(&dev_b, &cfg), 40.0);
+
+    // Export a backup from an offline device C and restore in Merge mode onto A.
+    let root_c = TempDirectory::new();
+    let (dev_c, epoch_c) = database(&root_c, &cfg.uid);
+    add_seconds(&dev_c, &cfg, 95.0);
+    let backup_c = build(&dev_c, &epoch_c).unwrap();
+    restore_with(
+        &dev_a,
+        || Ok(payload(&backup_c)),
+        ImportMode::Merge,
+        &epoch_a,
+    )
+    .unwrap();
+    assert_eq!(total_seconds(&dev_a, &cfg), 135.0);
+
+    // Subsequent WebDAV statistics_v2 sync must publish C's restored bucket to B.
+    statistics_v2::exchange(&dev_a, &cfg, &secret)
+        .await
+        .unwrap();
+    statistics_v2::exchange(&dev_b, &cfg, &secret)
+        .await
+        .unwrap();
+    assert_eq!(total_seconds(&dev_b, &cfg), 135.0);
+
+    // Export a backup from offline device D and restore in Overwrite mode onto A.
+    let root_d = TempDirectory::new();
+    let (dev_d, epoch_d) = database(&root_d, &cfg.uid);
+    add_seconds(&dev_d, &cfg, 200.0);
+    let backup_d = build(&dev_d, &epoch_d).unwrap();
+    restore_with(
+        &dev_a,
+        || Ok(payload(&backup_d)),
+        ImportMode::Overwrite,
+        &epoch_a,
+    )
+    .unwrap();
+    assert_eq!(total_seconds(&dev_a, &cfg), 200.0);
+
+    // Overwrite must publish D's restored bucket without rewinding prior WebDAV totals.
+    statistics_v2::exchange(&dev_a, &cfg, &secret)
+        .await
+        .unwrap();
+    statistics_v2::exchange(&dev_b, &cfg, &secret)
+        .await
+        .unwrap();
+    assert_eq!(total_seconds(&dev_b, &cfg), 335.0);
+
+    server.abort();
+}

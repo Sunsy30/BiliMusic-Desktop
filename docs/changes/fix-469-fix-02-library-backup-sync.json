@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "解除曲库「我喜欢」与「已收藏」500 首硬截断，补全本地备份排序与听歌统计恢复、跨账号离线下载汇总及云同步与冲突界面边界修复。",
+  "detail": "将 LibraryRepository::list/saved 与 library_tracks 上限对齐至 10,000 首；local_data 备份完整导出/清理/恢复 import-playlist-order:*，并在 Merge 模式下按分量取 max 合并听歌统计且折入 WebDAV statistics_v2；storage_overview 跨所有账号资料库去重汇总离线下载体积；cloud-sync 的 PgStore.write 会话失效返回 401 并严格校验统计日期键 YYYY-MM-DD；SyncConflicts 补齐全部同步字段中文名、可读对象标题与无法自动选中项的明确提示。关联 #469。"
+}

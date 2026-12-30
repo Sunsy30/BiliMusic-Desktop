@@ -16,7 +16,7 @@ mod plugin_query;
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub(crate) use plugin_query::{PluginQuery, PluginQueryError, query_plugin};
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bucket {
     pub(super) schema: u32,
