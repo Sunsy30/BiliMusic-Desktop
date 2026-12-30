@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["ohos"],
+  "summary": "修复鸿蒙构建清单中桌面专属可选特性依赖导致的 Cargo 解析失败并同步鸿蒙依赖锁。",
+  "detail": "在 scripts/ohos.py 生成鸿蒙隔离清单时移除已裁减目标表中的可选特性依赖（如 endpoint-lab 的 dep:* 项），保留特性名以满足 check-cfg 校验；同步更新 platforms/ohos/Cargo.lock，并补充鸿蒙清单特性依赖回归测试。"
+}

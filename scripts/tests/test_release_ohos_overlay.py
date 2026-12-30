@@ -77,3 +77,93 @@ class HarmonyReleaseOverlayTests(unittest.TestCase):
             self.assertIn(package, runtime)
         self.assertNotIn('dev-dependencies', manifest)
         self.assertIn('tauri-plugin-store', runtime)
+
+    @staticmethod
+    def _assert_manifest_features_valid(manifest):
+        features = manifest.get('features', {})
+        available_deps = set()
+        optional_deps = set()
+        dep_tables = [manifest.get('dependencies', {}), manifest.get('build-dependencies', {})]
+        for target in manifest.get('target', {}).values():
+            dep_tables.append(target.get('dependencies', {}))
+            dep_tables.append(target.get('build-dependencies', {}))
+        for table in dep_tables:
+            for name, spec in table.items():
+                available_deps.add(name)
+                if isinstance(spec, dict) and spec.get('optional'):
+                    optional_deps.add(name)
+        available_features = set(features)
+        for feature, entries in features.items():
+            for entry in entries:
+                if entry.startswith('dep:'):
+                    if entry[4:] not in optional_deps:
+                        raise AssertionError(f'feature {feature!r} references missing optional dep {entry!r}')
+                elif '/' in entry:
+                    prefix = entry.split('/', 1)[0]
+                    if prefix.endswith('?'):
+                        base = prefix[:-1]
+                        if base not in optional_deps:
+                            raise AssertionError(f'feature {feature!r} references missing or non-optional target {entry!r}')
+                    elif prefix not in available_deps:
+                        raise AssertionError(f'feature {feature!r} references missing dependency {entry!r}')
+                elif entry not in available_features and entry not in optional_deps:
+                    raise AssertionError(f'feature {feature!r} references unknown feature {entry!r}')
+
+    def test_overlay_neutralizes_target_only_feature_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / 'workspace/src-tauri'
+            with patch.object(ohos, 'APP', app), patch.object(ohos, 'link'):
+                ohos.overlay()
+            manifest = tomllib.loads((app / 'Cargo.toml').read_text(encoding='utf-8'))
+        self.assertIn('endpoint-lab', manifest['features'])
+        self.assertEqual(manifest['features']['endpoint-lab'], [])
+        self.assertEqual(manifest['features']['plugin-testbed'], ['axum/ws'])
+        self._assert_manifest_features_valid(manifest)
+
+    def test_render_overlay_manifest_sanitizes_single_and_multiline_feature_entries(self):
+        sample = '''[package]
+name = "sample"
+version = "0.1.0"
+
+[features]
+default = ["kept-flag"]
+kept-flag = []
+cpal = ["dep:cpal"]
+endpoint-lab = ["dep:cpal", "dep:symphonia", "cpal/jack", "cpal?/asio", "kept-flag"]
+  multiline-feature = [
+  # [bracketed comment]
+  "dep:kept-opt",
+  "dep:stripped-opt",
+  "stripped-dep/foo",
+  "missing?/feat",
+  "stripped-opt?/bar",
+  "axum/ws",
+  "axum?/ws",
+  "kept-opt?/baz",
+]
+"quoted.feature" = ["dep:stripped-opt", "kept-flag"]
+
+[dependencies]
+axum = "0.8"
+kept-opt = { version = "1", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rquickjs = { version = "0.15.0", features = ["bindgen"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+percent-encoding = "2"
+libc = "0.2"
+cpal = { version = "0.17.3", optional = true }
+symphonia = { version = "0.5.5", optional = true }
+stripped-opt = { version = "1", optional = true }
+stripped-dep = "1"
+
+[profile.release]
+strip = true
+'''
+        rendered = ohos.render_overlay_manifest(sample, root=Path('/repo'), sources=Path('/sources'))
+        manifest = tomllib.loads(rendered)
+        self.assertEqual(manifest['features']['cpal'], [])
+        self.assertEqual(manifest['features']['endpoint-lab'], ['kept-flag'])
+        self.assertEqual(manifest['features']['multiline-feature'], ['dep:kept-opt', 'axum/ws', 'kept-opt?/baz'])
+        self.assertEqual(manifest['features']['quoted.feature'], ['kept-flag'])
+        self._assert_manifest_features_valid(manifest)
