@@ -27,7 +27,7 @@ import {useLyricClockIndex} from './useLyricClockIndex'
 import {touchDirection, type TouchDirection} from '../../shared/touchDirection'
 import {listen} from '../../shared/documentEvents'
 import {useCompactLayout, useTabletWidth} from '../../shared/useCompactLayout'
-import {useVisualLyricScale} from '../visual/lyricScale'
+import {lyricLineFontSize, useVisualLyricScale} from '../visual/lyricScale'
 import {SleepStatus} from '../player/SleepStatus'
 import {SleepTimerEntry} from '../player/SleepTimer'
 import {TrackTrimDialog, TrackTrimEntry} from '../player/TrackTrimDialog'
@@ -154,13 +154,6 @@ function VideoFullscreenProgress({duration, chapters, onPreview, onSeek}: {reado
       <ChapterSeekRange aria-label="视频播放进度" duration={duration} trackKey={sessionKey} readTrackKey={currentPlaybackSessionKey} chapters={chapters} value={Math.min(seconds, duration)} onPreview={onPreview} onSeek={onSeek} />
     </>
   )
-}
-
-function lyricLineFontSize(scale: number, mobile: boolean, compact: boolean): string | undefined {
-  if (scale <= 1) return undefined
-  let base = 'clamp(20px, 2.3vw, 30px)'
-  if (mobile) base = compact ? '19px' : 'clamp(20px, 2.3vw, 29px)'
-  return `calc(${base} * ${scale})`
 }
 
 function LyricInterlude({lines, biasMs}: {readonly lines: readonly LyricLine[]; readonly biasMs: number}) {
@@ -932,10 +925,14 @@ export function LyricsView({
         springRef.current?.animate(scroll, content, target, getLine, -1, -1, true)
       }
     }
-    const observer = new ResizeObserver(syncSpacers)
-    observer.observe(scroll, {box: 'border-box'})
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(syncSpacers) : undefined
+    observer?.observe(scroll, {box: 'border-box'})
+    if (!observer) window.addEventListener('resize', syncSpacers)
     syncSpacers()
-    return () => observer.disconnect()
+    return () => {
+      observer?.disconnect()
+      if (!observer) window.removeEventListener('resize', syncSpacers)
+    }
   }, [current?.id, anchorRatio, effectiveAnchorRatio])
   useLayoutEffect(() => {
     if (!open || browsingLyrics || (timingPreview && hoveredLine !== null)) return

@@ -32,6 +32,51 @@ function spacingValue(value: VisualLayoutNode['gap']): string | undefined {
   return '0px'
 }
 
+let flexGapSupportCache: boolean | undefined
+
+export function resetFlexGapSupportCacheForTest(): void {
+  flexGapSupportCache = undefined
+}
+
+/** Detect native Flexbox `gap` support once per document. Car Chrome 66 and
+ * Safari 13.0–14.0 parse `gap` (for Grid) yet ignore it on Flex containers, so
+ * flex layouts fall back to CSS child margins on those engines. */
+export function supportsFlexGap(): boolean {
+  if (flexGapSupportCache !== undefined) return flexGapSupportCache
+  if (typeof document === 'undefined' || !document.body) return true
+  const flex = document.createElement('div')
+  flex.style.position = 'absolute'
+  flex.style.visibility = 'hidden'
+  flex.style.pointerEvents = 'none'
+  flex.style.display = 'flex'
+  flex.style.flexDirection = 'column'
+  flex.style.rowGap = '1px'
+  flex.appendChild(document.createElement('div'))
+  flex.appendChild(document.createElement('div'))
+  document.body.appendChild(flex)
+  const supported = flex.scrollHeight === 1
+  flex.parentNode?.removeChild(flex)
+  if (supported) {
+    flexGapSupportCache = true
+    return true
+  }
+  const probe = document.createElement('div')
+  probe.style.position = 'absolute'
+  probe.style.visibility = 'hidden'
+  probe.style.pointerEvents = 'none'
+  probe.style.height = '1px'
+  document.body.appendChild(probe)
+  const hasLayout = probe.scrollHeight === 1
+  probe.parentNode?.removeChild(probe)
+  flexGapSupportCache = !hasLayout
+  return flexGapSupportCache
+}
+
+export function nodeGapValue(node: VisualLayoutNode): string | undefined {
+  const gap = spacingValue(node.gap)
+  return gap && gap !== '0px' ? gap : undefined
+}
+
 function alignment(value: VisualLayoutNode['align']): string | undefined {
   if (!value) return undefined
   if (value === 'start') return 'flex-start'
@@ -61,7 +106,10 @@ export function nodeStyle(node: VisualLayoutNode): CSSProperties {
     if (value !== undefined) style[key] = `${value}px`
   }
   const gap = spacingValue(node.gap)
-  if (gap !== undefined) style.gap = gap
+  if (gap !== undefined) {
+    if (node.type === 'grid' || node.type === 'stack') style.gridGap = gap
+    style.gap = gap
+  }
   const padding = spacingValue(node.padding)
   if (padding !== undefined) style.padding = padding
   const align = alignment(node.align)

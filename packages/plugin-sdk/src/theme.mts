@@ -178,7 +178,12 @@ function parseAppearanceJson(text: string): unknown {
     if (v && typeof v === 'object' && !Array.isArray(v)) keys += Object.keys(v).length
     return v
   })
-  const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?/g)).filter(m => m[0].endsWith(':')).length
+  const tokenPattern = /"(?:[^"\\]|\\.)*"\s*:?/g
+  let count = 0
+  let tokenMatch: RegExpExecArray | null
+  while ((tokenMatch = tokenPattern.exec(text)) !== null) {
+    if (tokenMatch[0].endsWith(':')) count++
+  }
   if (keys !== count) throw new PluginError('invalid_argument', 'Invalid plugin theme duplicate key')
   return value
 }
@@ -260,7 +265,8 @@ const viewBox = (value: unknown): boolean => {
   if (typeof value !== 'string') return false
   const groups = value.split(',').map(group => group.trim())
   if (groups.some(group => !group)) return false
-  const parts = groups.flatMap(group => group.split(/\s+/))
+  const parts: string[] = []
+  for (const group of groups) for (const part of group.split(/\s+/)) parts.push(part)
   if (parts.length !== 4 || !parts.every(validViewBoxNumber)) return false
   return Number(parts[2]) > 0 && Number(parts[3]) > 0
 }

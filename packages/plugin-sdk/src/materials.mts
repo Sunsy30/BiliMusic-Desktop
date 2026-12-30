@@ -116,7 +116,8 @@ function fieldCost(name: string, item: unknown): number {
 function validatePaint(v: Data) {
   return Object.entries(v).reduce((sum, [key, item]) => sum + fieldCost(key, item), 1)
 }
-const targetList: string[] = [...materialRoles, ...['surface', 'row', 'control'].flatMap(role => materialStates.map(state => role + '.' + state))]
+const targetList: string[] = [...materialRoles]
+for (const role of ['surface', 'row', 'control']) for (const state of materialStates) targetList.push(role + '.' + state)
 function table(value: unknown, limit: number): Map<string, unknown> {
   if (value === undefined) return new Map()
   if (!record(value) || !Object.keys(value).length || Object.keys(value).length > limit) fail('definition limit')
@@ -139,7 +140,11 @@ export function expandValues(value: unknown, definitions: unknown): unknown {
   function visit(v: unknown, depth: number): unknown {
     if (depth > 14) fail('nesting')
     if (Array.isArray(v)) return Array.from(v, x => visit(x, depth + 1))
-    if (record(v)) return Object.fromEntries(Object.entries(v).map(([key, x]) => [key, visit(x, depth + 1)]))
+    if (record(v)) {
+      const next: Record<string, unknown> = {}
+      for (const [key, x] of Object.entries(v)) next[key] = visit(x, depth + 1)
+      return next
+    }
     return scalar(v)
   }
   return visit(value, 0)

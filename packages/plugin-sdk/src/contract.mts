@@ -151,7 +151,7 @@ const boundName = (value: unknown): boolean => typeof value === 'string' && /^[a
 const labelCharacters = /^[a-z0-9-]+$/
 const lowerAlphaCharacter = /^[a-z]$/
 const lowerAlphaNumericCharacter = /^[a-z0-9]$/
-const pluginLabel = (value: unknown): boolean => typeof value === 'string' && value.length > 0 && value.length <= 48 && labelCharacters.test(value) && lowerAlphaCharacter.test(value[0]) && lowerAlphaNumericCharacter.test(value.at(-1) as string)
+const pluginLabel = (value: unknown): boolean => typeof value === 'string' && value.length > 0 && value.length <= 48 && labelCharacters.test(value) && lowerAlphaCharacter.test(value[0]) && lowerAlphaNumericCharacter.test(value[value.length - 1])
 const pluginId = (value: unknown): boolean => {
   if (typeof value !== 'string') return false
   const labels = value.split('.')
@@ -2518,11 +2518,14 @@ export const PARAMETER_LEVEL_PERMISSIONS: Readonly<Partial<Record<MethodName, re
 function matchesPermission(input: unknown, rule: PermissionRule) {
   let values: unknown[] = [input]
   for (const key of rule.path?.split('.') ?? []) {
-    values = values.flatMap(value => {
-      if (!plain(value) || !own(value, key)) return []
+    const next: unknown[] = []
+    for (const value of values) {
+      if (!plain(value) || !own(value, key)) continue
       const field = value[key]
-      return Array.isArray(field) ? field : [field]
-    })
+      if (Array.isArray(field)) next.push(...field)
+      else next.push(field)
+    }
+    values = next
   }
   return values.some(value => !rule.values || (typeof value === 'string' && rule.values.includes(value)))
 }
@@ -2562,17 +2565,15 @@ export const EVENTS: Readonly<Record<string, PermissionName | undefined>> = Obje
 })
 
 export const PERMISSIONS: readonly PermissionName[] = Object.freeze(
-  [
-    ...new Set([
-      ...Object.values(METHODS)
-        .map(method => method.permission)
-        .filter(Boolean),
-      ...Object.values(PARAMETER_LEVEL_PERMISSIONS).flatMap(rules => rules.map(rule => rule.permission)),
-      // The host owns the MCP listener, so plugins declare `mcp.serve` without
-      // calling a method of their own.
-      'mcp.serve' as PermissionName
-    ])
-  ].sort() as PermissionName[]
+  (() => {
+    const collected = new Set<PermissionName>()
+    for (const method of Object.values(METHODS)) if (method.permission) collected.add(method.permission)
+    for (const rules of Object.values(PARAMETER_LEVEL_PERMISSIONS)) for (const rule of rules ?? []) collected.add(rule.permission)
+    // The host owns the MCP listener, so plugins declare `mcp.serve` without
+    // calling a method of their own.
+    collected.add('mcp.serve' as PermissionName)
+    return [...collected].sort() as PermissionName[]
+  })()
 )
 
 export function validateArgs(method: string, args: unknown): void {
@@ -4057,17 +4058,24 @@ function validPartValue(value: unknown): boolean {
   return validPresentationTokens(value)
 }
 
-function validPresentationTokens(value: string) {
+function allowedPresentationToken(word: string): boolean {
   const spec = VISUAL.presentation
+  const allowed: readonly string[] = word.startsWith('--') ? spec.tokens : spec.functions
+  return allowed.includes(word)
+}
+
+function validPresentationTokens(value: string) {
   let depth = 0
-  for (const match of value.matchAll(/--[a-zA-Z0-9-]+|[a-zA-Z-][a-zA-Z0-9-]* *|[()]/g)) {
+  const pattern = /--[a-zA-Z0-9-]+|[a-zA-Z-][a-zA-Z0-9-]* *|[()]/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(value)) !== null) {
     const word = match[0].trim()
-    if (word !== '(' && word !== ')' && !word.startsWith('--') && value[match.index + match[0].length] !== '(') continue
-    if (word === '(') {
-      if (++depth > 5) return false
-    } else if (word === ')') {
-      if (--depth < 0) return false
-    } else if (!(word.startsWith('--') ? spec.tokens : spec.functions).some(v => v === word)) return false
+    const isDelimiter = word === '(' || word === ')'
+    if (!isDelimiter && !word.startsWith('--') && value[match.index + match[0].length] !== '(') continue
+    if (word === '(') depth++
+    else if (word === ')') depth--
+    else if (!allowedPresentationToken(word)) return false
+    if (depth < 0 || depth > 5) return false
   }
   return depth === 0
 }
@@ -4221,7 +4229,7 @@ const visualOptionSpec = VISUAL.options as {
 function visualOptionDocument(documents: VisualOptionDocuments | undefined, reference: string): unknown {
   if (!documents) return undefined
   if (documents instanceof Map) return documents.get(reference)
-  if (Object.hasOwn(documents, reference)) return (documents as Record<string, unknown>)[reference]
+  if (own(documents, reference)) return (documents as Record<string, unknown>)[reference]
   return undefined
 }
 
@@ -4267,7 +4275,7 @@ function visualOptionNumberAllowed(bounds: {readonly min?: number; readonly max?
 /** Validate the entire range so dragging cannot emit invalid CSS. */
 export function visualStyleNumberAllowed(property: string, bounds: {readonly unit?: string; readonly min?: number; readonly max?: number; readonly step?: number; readonly default?: unknown}): boolean {
   const rules: Readonly<Record<string, {units: readonly string[]; min?: number; max?: number; integer?: boolean}>> = VISUAL.options.styleNumberRules
-  if (!Object.hasOwn(rules, property)) return false
+  if (!own(rules, property)) return false
   const rule = rules[property]
   if (!rule.units.includes(bounds.unit ?? 'none')) return false
   if (rule.min !== undefined && (bounds.min === undefined || bounds.min < rule.min)) return false
@@ -4276,7 +4284,7 @@ export function visualStyleNumberAllowed(property: string, bounds: {readonly uni
 }
 
 function visualOptionStyleEnumValue(property: string, value: string): boolean {
-  if (!Object.hasOwn(visualOptionSpec.styleEnumRules, property)) return true
+  if (!own(visualOptionSpec.styleEnumRules, property)) return true
   const rule = visualOptionSpec.styleEnumRules[property]
   return rule.kind === 'values' && rule.values.includes(value)
 }
@@ -4410,7 +4418,7 @@ function visualOptionDeclarationInfo(raw: unknown, field: string, manifest: Plug
       if (kind === 'number' && (type !== 'number' || !visualStyleNumberAllowed(binding.property, {min, max, step, unit, default: defaultValue}))) visualInvalid(field + '.bindings')
       if (kind === 'enum' && type !== 'enum') visualInvalid(field + '.bindings')
       if (kind === 'enum' && type === 'enum') {
-        if (!Object.hasOwn(visualOptionSpec.styleEnumRules, binding.property)) visualInvalid(field + '.bindings')
+        if (!own(visualOptionSpec.styleEnumRules, binding.property)) visualInvalid(field + '.bindings')
         for (const value of values ?? []) if (!validPartValue(value) || !visualOptionStyleEnumValue(binding.property, value)) visualInvalid(field + '.values')
         if (defaultValue !== undefined && (!validPartValue(String(defaultValue)) || !visualOptionStyleEnumValue(binding.property, String(defaultValue)))) visualInvalid(field + '.default')
       }
@@ -4899,7 +4907,7 @@ export function resolveVisualBuiltinLayout(surface: string, options: {readonly v
 }
 
 export function isVisualDerivedLayoutDocument(value: unknown): value is Record<string, unknown> {
-  return plain(value) && (Object.hasOwn(value, 'base') || Object.hasOwn(value, 'adjustments'))
+  return plain(value) && (own(value, 'base') || own(value, 'adjustments'))
 }
 
 type DerivationFailure = {readonly ok: false; readonly reason: VisualLayoutExpansionReason; readonly field?: string}
@@ -5149,7 +5157,7 @@ export function expandVisualLayoutDocument(document: unknown, options: VisualLay
   for (const key of Object.keys(document)) if (!derivationDocumentKeySet.has(key)) return derivationFailure('invalid_document', 'layout.' + key)
   if (document.schema !== VISUAL.schema) return derivationFailure('invalid_document', 'layout.schema')
   if (!validBuiltinSurface(document.surface)) return derivationFailure('invalid_document', 'layout.surface')
-  if (!Object.hasOwn(document, 'base')) return derivationFailure('invalid_document', 'layout.base')
+  if (!own(document, 'base')) return derivationFailure('invalid_document', 'layout.base')
   if (options.manifest?.minAppVersion !== undefined && !visualVersionAtLeast(options.manifest.minAppVersion, VISUAL_LAYOUT_DERIVATION_MIN_APP)) return derivationFailure('invalid_document', 'minAppVersion')
   const base = normalizeDerivedBase(document.base, options.reference)
   if (!base.ok) return base
@@ -5166,7 +5174,7 @@ export function expandVisualLayoutDocument(document: unknown, options: VisualLay
   if (!effectivePlatforms.length) return derivationFailure('invalid_document', 'layout.platforms')
   const capabilityReason = derivationCapabilityReason(document.capabilities, effectivePlatforms, ['visual.layout'])
   if (capabilityReason) return derivationFailure(capabilityReason, 'layout.capabilities')
-  if (!Object.hasOwn(document, 'adjustments') || !Array.isArray(document.adjustments)) return derivationFailure('invalid_document', 'layout.adjustments')
+  if (!own(document, 'adjustments') || !Array.isArray(document.adjustments)) return derivationFailure('invalid_document', 'layout.adjustments')
   if (document.adjustments.length > VISUAL.limits.layoutNodes) return derivationFailure('unavailable', 'layout.adjustments')
   const baseRegions = new Map(record.regions.map(region => [region.id, region]))
   const baseDocument = JSON.parse(JSON.stringify(record.document)) as Record<string, unknown>
@@ -5177,9 +5185,9 @@ export function expandVisualLayoutDocument(document: unknown, options: VisualLay
     const itemValue = document.adjustments[index]
     if (!plain(itemValue)) return derivationFailure('invalid_document', field)
     const item = itemValue as VisualRecord
-    if (typeof item.op !== 'string' || !Object.hasOwn(layoutDerivation.adjustments, item.op)) return derivationFailure('invalid_document', field + '.op')
+    if (typeof item.op !== 'string' || !own(layoutDerivation.adjustments, item.op)) return derivationFailure('invalid_document', field + '.op')
     const schema = layoutDerivation.adjustments[item.op]
-    for (const key of schema.required) if (!Object.hasOwn(item, key)) return derivationFailure('invalid_document', field + '.' + key)
+    for (const key of schema.required) if (!own(item, key)) return derivationFailure('invalid_document', field + '.' + key)
     for (const key of Object.keys(item)) if (!schema.required.includes(key) && !schema.optional.includes(key)) return derivationFailure('invalid_document', field + '.' + key)
     if (!validDerivationRegionId(item.region)) return derivationFailure('invalid_document', field + '.region')
     const target = baseRegions.get(item.region)

@@ -487,7 +487,7 @@ function normalizeRule(input) {
     if (Object.keys(rule).some(key => !ruleKeys.has(key)))
         invalid();
     const part = rule.part;
-    if (typeof part !== 'string' || !Object.hasOwn(THEME_PARTS, part))
+    if (typeof part !== 'string' || !Object.prototype.hasOwnProperty.call(THEME_PARTS, part))
         invalid();
     const variant = rule.variant;
     if (variant !== undefined && (typeof variant !== 'string' || !partVariants(part).has(variant)))

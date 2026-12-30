@@ -439,7 +439,7 @@ function normalizeRule(input: unknown): ThemeStyleRule {
   const rule = input as Record<string, unknown>
   if (Object.keys(rule).some(key => !ruleKeys.has(key))) invalid()
   const part = rule.part
-  if (typeof part !== 'string' || !Object.hasOwn(THEME_PARTS, part)) invalid()
+  if (typeof part !== 'string' || !Object.prototype.hasOwnProperty.call(THEME_PARTS, part)) invalid()
   const variant = rule.variant
   if (variant !== undefined && (typeof variant !== 'string' || !partVariants(part as ThemeStylePart).has(variant))) invalid()
   const states = normalizeStates(rule.states)

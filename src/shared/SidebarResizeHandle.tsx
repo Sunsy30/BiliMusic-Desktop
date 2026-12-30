@@ -55,10 +55,12 @@ export function SidebarResizeHandle({tablet = false}: {readonly tablet?: boolean
       if (!drag.current) apply(preferred.current)
     }
     measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(shell)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+    observer?.observe(shell)
+    if (!observer) window.addEventListener('resize', measure)
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
+      if (!observer) window.removeEventListener('resize', measure)
       window.clearTimeout(drag.current?.timer)
       drag.current = null
       delete shell.dataset.resizingSidebar

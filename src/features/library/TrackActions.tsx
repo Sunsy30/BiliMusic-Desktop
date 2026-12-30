@@ -154,14 +154,14 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
       panel.style.transformOrigin = popupOrigin(menu.x, menu.y, panel.offsetLeft, panel.offsetTop, panel.offsetWidth, panel.offsetHeight)
     }
     place()
-    const observer = new ResizeObserver(place)
-    observer.observe(panel)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
+    observer?.observe(panel)
     viewport?.addEventListener('resize', place)
     viewport?.addEventListener('scroll', place)
     window.addEventListener('resize', place)
     panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll: true})
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
       viewport?.removeEventListener('resize', place)
       viewport?.removeEventListener('scroll', place)
       window.removeEventListener('resize', place)

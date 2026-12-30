@@ -867,7 +867,11 @@ const base64Lookup = (() => {
 })()
 let nativeBase64Mode = 0
 const nativeCodecBridge = (() => {
-  const root = globalThis as unknown as Record<string, unknown>
+  let rawRoot: unknown = {}
+  if (typeof globalThis === 'object' && globalThis) rawRoot = globalThis
+  else if (typeof self === 'object' && self) rawRoot = self
+  else if (typeof window === 'object' && window) rawRoot = window
+  const root = rawRoot as Record<string, unknown>
   const bridge = root.__bilimusicPrivateNativeCodec as
     | {
         base64Encode(input: Uint8Array): string
@@ -1091,9 +1095,9 @@ export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDisp
   }
 
   function validateCall(method: string, args: unknown[]): CallOptions | undefined {
-    const options = isCallOptions(args.at(-1)) ? (args.pop() as CallOptions) : undefined
+    const options = args.length && isCallOptions(args[args.length - 1]) ? (args.pop() as CallOptions) : undefined
     if (options?.signal.aborted) throw new PluginError('cancelled', 'Plugin SDK request was cancelled')
-    while (args.length && args.at(-1) === undefined) args.pop()
+    while (args.length && args[args.length - 1] === undefined) args.pop()
     validateArgs(method, args)
     return options
   }
@@ -1194,7 +1198,13 @@ export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDisp
       }
       case 'event': {
         const callbacks = listeners.get(message.event as string) ?? []
-        await Promise.allSettled([...callbacks].map(({handler}) => Promise.resolve().then(() => handler(message.payload))))
+        await Promise.all(
+          [...callbacks].map(({handler}) =>
+            Promise.resolve()
+              .then(() => handler(message.payload))
+              .catch(() => undefined)
+          )
+        )
         return null
       }
       case 'tool': {

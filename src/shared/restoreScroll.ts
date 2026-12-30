@@ -5,16 +5,18 @@ export function restoreScroll(host: HTMLElement, top: number) {
   const stop = () => {
     stopped = true
     cancelAnimationFrame(frame)
-    observer.disconnect()
+    observer?.disconnect()
     clearTimeout(timeout)
     for (const name of ['pointerdown', 'touchstart', 'wheel', 'keydown']) host.removeEventListener(name, stop)
   }
   const apply = () => {
     if (!stopped) host.scrollTop = top
   }
-  const observer = new ResizeObserver(apply)
-  observer.observe(host)
-  for (const child of host.children) observer.observe(child)
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(apply) : undefined
+  if (observer) {
+    observer.observe(host)
+    for (const child of host.children) observer.observe(child)
+  }
   for (const name of ['pointerdown', 'touchstart', 'wheel', 'keydown']) host.addEventListener(name, stop, {passive: true})
   const timeout = setTimeout(stop, 2000)
   apply()

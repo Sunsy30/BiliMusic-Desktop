@@ -93,10 +93,10 @@ export function EmbeddedExtensionPage({
       schedule()
     }
     const focus = () => update(true)
-    const observer = new ResizeObserver(schedule)
-    observer.observe(element)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : undefined
+    observer?.observe(element)
     if (panel) {
-      observer.observe(panel)
+      observer?.observe(panel)
       panel.addEventListener('transitionrun', trackPanel)
       panel.addEventListener('transitionend', trackPanel)
       panel.addEventListener('transitioncancel', trackPanel)
@@ -109,7 +109,7 @@ export function EmbeddedExtensionPage({
     update()
     return () => {
       cancelAnimationFrame(frame)
-      observer.disconnect()
+      observer?.disconnect()
       unsubscribeResolution?.()
       panel?.removeEventListener('transitionrun', trackPanel)
       panel?.removeEventListener('transitionend', trackPanel)

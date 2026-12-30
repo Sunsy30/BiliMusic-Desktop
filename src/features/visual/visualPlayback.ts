@@ -3,6 +3,7 @@ import {getSharedVisualScheduler} from './sampler'
 import {logicalPlaybackIdentity, usePlayerStore} from '../player/playerStore'
 import {currentPlaybackSessionKey, playbackSessionKey} from '../player/playbackSession'
 import {isLocalTrack} from '../../domain/track'
+import {subscribeMediaQuery} from '../../shared/subscribeMediaQuery'
 
 export type VisualPlaybackTrack = {
   readonly id: string
@@ -365,11 +366,11 @@ function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: bool
     }
     sync()
     document.addEventListener('visibilitychange', sync)
-    preference?.addEventListener?.('change', sync)
+    const unsubscribePreference = preference ? subscribeMediaQuery(preference, sync) : undefined
     return () => {
       stop?.()
       document.removeEventListener('visibilitychange', sync)
-      preference?.removeEventListener?.('change', sync)
+      unsubscribePreference?.()
     }
   }, [store, sampleOnly, playing])
 }
