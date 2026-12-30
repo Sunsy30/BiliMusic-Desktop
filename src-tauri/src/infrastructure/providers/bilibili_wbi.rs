@@ -1,14 +1,37 @@
 use super::*;
 
-// WBI hashes the sorted RFC 3986 query.
+const WBI_SALT_TTL: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone)]
+pub(super) struct CachedWbiSalt {
+    epoch: u64,
+    salt: String,
+    logged_in: bool,
+    fetched_at: Instant,
+}
+
+pub(super) fn is_retryable_failure(error: &ProviderError) -> bool {
+    matches!(
+        error,
+        ProviderError::Api {
+            code: -403 | -400,
+            ..
+        }
+    )
+}
+
+// WBI hashes the sorted RFC 3986 query after stripping Bilibili's five filter characters `[!'()*]`.
 pub(super) fn signed_query(
     mut fields: std::collections::BTreeMap<&str, String>,
     timestamp: u64,
     salt: &str,
 ) -> String {
     fn encode(value: &str) -> String {
-        let mut result = String::new();
+        let mut result = String::with_capacity(value.len());
         for byte in value.bytes() {
+            if b"!'()*".contains(&byte) {
+                continue;
+            }
             if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
                 result.push(byte as char);
             } else {
@@ -28,13 +51,71 @@ pub(super) fn signed_query(
 }
 
 impl BilibiliProvider {
-    pub(super) async fn wbi_salt(&self, require_login: bool) -> Result<String, ProviderError> {
+    pub(super) async fn wbi_salt_cached(
+        &self,
+        require_login: bool,
+    ) -> Result<(String, bool), ProviderError> {
+        self.load_wbi_salt(require_login, false).await
+    }
+
+    pub(super) async fn wbi_salt_fresh(
+        &self,
+        require_login: bool,
+    ) -> Result<String, ProviderError> {
+        self.load_wbi_salt(require_login, true)
+            .await
+            .map(|(salt, _)| salt)
+    }
+
+    pub(super) async fn invalidate_wbi_salt(&self, epoch: u64) {
+        let mut cached = self.wbi_salt.write().await;
+        if cached.as_ref().is_some_and(|entry| entry.epoch == epoch) {
+            *cached = None;
+        }
+    }
+
+    async fn read_cached_wbi_salt(
+        &self,
+        epoch: u64,
+        require_login: bool,
+    ) -> Option<Result<String, ProviderError>> {
+        let cached = self.wbi_salt.read().await;
+        let entry = cached
+            .as_ref()
+            .filter(|entry| entry.epoch == epoch && entry.fetched_at.elapsed() < WBI_SALT_TTL)?;
+        if require_login && !entry.logged_in {
+            return Some(Err(ProviderError::NotAuthenticated));
+        }
+        Some(Ok(entry.salt.clone()))
+    }
+
+    async fn load_wbi_salt(
+        &self,
+        require_login: bool,
+        force_refresh: bool,
+    ) -> Result<(String, bool), ProviderError> {
+        let epoch = self.catalog_epoch.load(Ordering::Acquire);
+        if !force_refresh
+            && let Some(result) = self.read_cached_wbi_salt(epoch, require_login).await
+        {
+            return result.map(|salt| (salt, true));
+        }
+        let _flight = self.wbi_fetch.lock().await;
+        let epoch = self.catalog_epoch.load(Ordering::Acquire);
+        if !force_refresh
+            && let Some(result) = self.read_cached_wbi_salt(epoch, require_login).await
+        {
+            return result.map(|salt| (salt, true));
+        }
+        if require_login && self.session_cookie.read().await.is_none() {
+            return Err(ProviderError::NotAuthenticated);
+        }
         let nav = self
             .read_json(
                 self.api_url("/x/web-interface/nav"),
-                requests::Stage::Search,
+                requests::Stage::Account,
                 RequestPriority::Foreground,
-                Some(Url::parse(WEB_ORIGIN).unwrap()),
+                None,
                 |lease, status, headers, envelope| {
                     let code = envelope["code"]
                         .as_i64()
@@ -58,7 +139,9 @@ impl BilibiliProvider {
                 },
             )
             .await?;
-        if require_login && nav["isLogin"].as_bool() != Some(true) {
+        self.check_request_epoch(epoch)?;
+        let is_login = nav["isLogin"].as_bool() == Some(true);
+        if require_login && !is_login {
             return Err(ProviderError::NotAuthenticated);
         }
         let keys = ["img_url", "sub_url"]
@@ -91,6 +174,14 @@ impl BilibiliProvider {
             .take(32)
             .map(|i| keys.as_bytes()[*i] as char)
             .collect();
-        Ok(salt)
+        let mut cached = self.wbi_salt.write().await;
+        self.check_request_epoch(epoch)?;
+        *cached = Some(CachedWbiSalt {
+            epoch,
+            salt: salt.clone(),
+            logged_in: is_login,
+            fetched_at: Instant::now(),
+        });
+        Ok((salt, false))
     }
 }
