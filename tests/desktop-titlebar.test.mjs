@@ -237,10 +237,10 @@ test('the compact window controls leave the browsing toolbar in the content stag
   const titlebar = await readFile('src/shared/DesktopTitleBar.tsx', 'utf8')
   assert.match(titlebar, /className="desktop-titlebar-drag" data-tauri-drag-region/)
   assert.match(titlebar, /className="desktop-window-controls"/)
-  assert.doesNotMatch(titlebar, /SearchField|AccountControl|brand|<img/)
+  assert.doesNotMatch(titlebar, /SearchField|TopSearchField|AccountControl|brand|<img/)
   const shell = await readFile('src/app/App.tsx', 'utf8')
   assert.match(shell, /<DesktopTitleBar \/>/)
-  assert.match(shell, /className="stage-route-frame"[\s\S]*?<form className=\{`topbar[\s\S]*?<SearchField[\s\S]*?<AccountControl/)
+  assert.match(shell, /className="stage-route-frame"[\s\S]*?<form className=\{`topbar[\s\S]*?<TopSearchField[\s\S]*?<AccountControl/)
 })
 
 test('the resize handles stay transparent and cover all eight directions', async () => {

@@ -1,33 +1,13 @@
-import {useState} from 'react'
 import {createPortal} from 'react-dom'
 import {Clock3, ChevronRight, Minus, Plus} from '../../shared/icons'
-import {commandErrorMessage} from '../../services/desktopApi'
 import {useSleepLabel} from './useSleepLabel'
-import {isMobile} from '../../services/platform'
 import {CollectionDialog} from '../../shared/CollectionDialog'
-import {controlMobileAudio} from './mobileAudio'
-import {controlDesktopSleep, usePlayerStore} from './playerStore'
+import {useSleepTimerController} from './sleepTimerController'
 
 const durations = [15, 30, 45, 60]
 
 export function SleepTimer({open, onClose}: {readonly open: boolean; readonly onClose: () => void}) {
-  const sleep = usePlayerStore(state => state.sleep)
-  const [minutes, setMinutes] = useState(30)
-  const label = useSleepLabel(open)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const action = async (command: Parameters<typeof controlDesktopSleep>[0], value?: number) => {
-    setError('')
-    setBusy(true)
-    try {
-      await (isMobile ? controlMobileAudio(command, value) : controlDesktopSleep(command, value))
-      onClose()
-    } catch (cause) {
-      setError(commandErrorMessage(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const {sleep, minutes, setMinutes, busy, error, label, runAction: action} = useSleepTimerController(open, onClose)
   if (!open && !sleep.expired) return null
 
   if (sleep.expired)
