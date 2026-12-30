@@ -339,7 +339,9 @@ function VideoPartsRow({
       void usePlayerStore.getState().playFromList(queue, target.id, queueSource)
     }
   }
-  const actions = {openParts, play, visibilityScope, editLyrics}
+  const multipartVideo = videoCollection && (knownParts ? knownParts.length > 1 : (count ?? 0) > 1)
+  const menuTrack = multipartVideo ? {...actionTrack, resolveParts: true} : actionTrack
+  const actions = {openParts, play, visibilityScope, editLyrics, ...(videoCollection ? {videoCard: {multipart: multipartVideo}} : {})}
   const duration = track.durationSeconds || (count === 1 ? pages?.[0]?.durationSeconds : undefined)
   const title = videoCollection && !track.titleOverridden ? track.videoTitle || track.title : track.title
   const disclosure = useMultipartDisclosure(title, expanded, onExpand, `expand-${track.id}`)
@@ -349,7 +351,7 @@ function VideoPartsRow({
     event.preventDefault()
     event.stopPropagation()
     if (selecting) return
-    showTrackMenu(event, actionTrack, undefined, playbackTracks, actions)
+    showTrackMenu(event, menuTrack, undefined, playbackTracks, actions)
   }
   const rowActions = (
     <TrackSelectionSlot selecting={selecting} checked={checked} title={title} onSelect={onSelect}>
@@ -361,7 +363,7 @@ function VideoPartsRow({
           </button>
         )}
         {!isMobile && renderActions?.(track)}
-        <TrackMenuButton track={actionTrack} tracks={playbackTracks} actions={actions} />
+        <TrackMenuButton track={menuTrack} tracks={playbackTracks} actions={actions} />
       </>
     </TrackSelectionSlot>
   )

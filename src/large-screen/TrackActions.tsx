@@ -243,7 +243,15 @@ export function LargeTrackActions({
   const playlists = useQuery({queryKey: accountQueryKey('playlists'), queryFn: listPlaylists, enabled: page === 'playlists' || Boolean(linked)})
   const canRemoveLinked = Boolean(linked && playlists.data?.some(item => item.biliFolderId === linked.folderId && !item.biliReadOnly))
   const detail = useQuery({queryKey: ['video-detail', epoch, track.source.bvid], queryFn: () => getVideoParts(track.source.bvid), enabled: (page === 'playlists' || (Boolean(linked) && !unavailable)) && !track.partCount, retry: false})
-  const capabilities = playlistCapabilities({items: [track.resolveParts ? {kind: 'video', bvid: track.source.bvid, title: track.title} : {kind: 'track', track}]}, {[track.source.bvid]: track.partCount || detail.data?.parts.length || 0})
+  const multipart = (track.partCount ?? detail.data?.parts.length ?? 0) > 1
+  const linkedExpired = Boolean(linked && track.sourceExpired)
+  const partsAvailable = Boolean(linked && (multipart || (!detail.data && !track.partCount)))
+  const effectiveRowPrimary: TrackActionRowPrimary = rowPrimary ?? defaultRowPrimary(track, queue, linked, partsAvailable, visibilityScope)
+  const multipartCard = multipart && (track.resolveParts === true || (!playlistId && (Boolean(linked) || effectiveRowPrimary === 'detail')))
+  const actionTrack = multipartCard ? {...track, resolveParts: true} : track
+  const canEdit = !multipartCard && (!track.resolveParts || (Boolean(linked) && Boolean(track.partCount || detail.data)))
+  const canFavorite = !multipartCard && !track.resolveParts && (playlistId !== FAVORITES_PLAYLIST_ID || track.liked)
+  const capabilities = playlistCapabilities({items: [actionTrack.resolveParts ? {kind: 'video', bvid: actionTrack.source.bvid, title: actionTrack.title} : {kind: 'track', track: actionTrack}]}, {[track.source.bvid]: track.partCount || detail.data?.parts.length || 0})
   const refresh = () => {
     void client.invalidateQueries({queryKey: accountQueryKey('library')})
     void client.invalidateQueries({queryKey: accountQueryKey('home-recent')})
@@ -265,11 +273,6 @@ export function LargeTrackActions({
       if (active.current && epoch === accountEpoch() && operation === operationRef.current) setBusy(false)
     }
   }
-  const multipart = (track.partCount ?? detail.data?.parts.length ?? 0) > 1
-  const canEdit = !track.resolveParts || (Boolean(linked) && !multipart && Boolean(track.partCount || detail.data))
-  const linkedExpired = Boolean(linked && track.sourceExpired)
-  const partsAvailable = Boolean(linked && (multipart || (!detail.data && !track.partCount)))
-  const effectiveRowPrimary: TrackActionRowPrimary = rowPrimary ?? defaultRowPrimary(track, queue, linked, partsAvailable, visibilityScope)
   const edit = async (lyrics: boolean) => {
     if (!active.current || epoch !== accountEpoch() || latestActionToken.current !== actionToken) return
     const operation = ++editRequest.current
@@ -286,11 +289,10 @@ export function LargeTrackActions({
     }
   }
   const playFromMenu = () => {
-    const target = track.source.cid > 0 && !track.resolveParts ? track : {...track, resolveParts: true}
+    const target = actionTrack.source.cid > 0 && !actionTrack.resolveParts ? actionTrack : {...actionTrack, resolveParts: true}
     void usePlayerStore.getState().playFromList([target], target.id)
     close()
   }
-  const canFavorite = !track.resolveParts && (playlistId !== FAVORITES_PLAYLIST_ID || track.liked)
   const changeFavorite = async () => {
     if (playlistId !== FAVORITES_PLAYLIST_ID) return onFavorite(track)
     await removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, track.id)
@@ -324,7 +326,7 @@ export function LargeTrackActions({
     const callbacks: TrackActionCallbacks = {
       play: playFromMenu,
       playNext: () => {
-        usePlayerStore.getState().playNext([track])
+        usePlayerStore.getState().playNext([actionTrack])
         close()
       },
       favorite: when(canFavorite, () => run(changeFavorite)),
@@ -342,7 +344,7 @@ export function LargeTrackActions({
         track.source.provider === 'bilibili',
         () =>
           void run(async () => {
-            const result = await prepareDownloadSelection([track], visibilityScope)
+            const result = await prepareDownloadSelection([actionTrack], visibilityScope)
             if (!result || !active.current || latestActionToken.current !== actionToken || epoch !== accountEpoch()) return
             if (!result.tracks.length) throw Error(downloadSelectionMessage(result.failed, 0))
             chooseDownload(result.tracks)
@@ -375,10 +377,10 @@ export function LargeTrackActions({
       editLyrics: when(canEdit, () => void edit(true)),
       hide: when(Boolean(visibilityScope), async () => {
         const scope = visibilityScope!
-        const hidden = trackHidden(track, scope, useContentVisibility.getState().rules)
+        const hidden = trackHidden(actionTrack, scope, useContentVisibility.getState().rules)
         const current = () => active.current && epoch === accountEpoch() && latestActionToken.current === actionToken
         try {
-          await saveVisibility([visibilityChange(track, scope, !hidden)])
+          await saveVisibility([visibilityChange(actionTrack, scope, !hidden)])
           if (current()) close()
         } catch (cause) {
           if (current()) setError(commandErrorMessage(cause))
@@ -419,9 +421,9 @@ export function LargeTrackActions({
     const liveDownloads = reactiveDownloads ?? visibleDownloadQueue(client.getQueryData<DownloadRecord[]>(accountQueryKey('downloads')) ?? downloadsQuery.data ?? [], batch.queued, batch.active)
     const liveExtensions = hasExtensionHost ? useDesktopExtensions.getState().extensions : []
     const commands = liveExtensions.flatMap(({manifest}) => (manifest.contributes?.commands ?? []).filter(command => command.placements?.includes('track.context')).map(command => ({plugin: manifest.id, id: command.id, title: command.title, icon: command.icon})))
-    const visibility = visibilityScope ? {scope: visibilityScope, hidden: trackHidden(track, visibilityScope, rules)} : undefined
+    const visibility = visibilityScope ? {scope: visibilityScope, hidden: trackHidden(actionTrack, visibilityScope, rules)} : undefined
     return {
-      track,
+      track: actionTrack,
       rowPrimary: effectiveRowPrimary,
       parts: 'video',
       playlistId,
@@ -431,7 +433,7 @@ export function LargeTrackActions({
       visibility,
       linked: linked ? {multipart, expired: linkedExpired} : undefined,
       offline: liveOffline.offline,
-      offlineUnavailable: offlineUnavailable(track, liveOffline),
+      offlineUnavailable: offlineUnavailable(actionTrack, liveOffline),
       downloads: liveDownloads,
       favoritePending: busy,
       downloadBusy: batch.busy,
