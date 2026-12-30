@@ -17,6 +17,17 @@ const LYRICS: &str = "floating-lyrics";
 const UNLOCK: &str = "floating-lyrics-unlock";
 const UNLOCK_WIDTH: f64 = 64.0;
 const UNLOCK_HEIGHT: f64 = 28.0;
+// WebKitGTK clamps extension-less webview windows to its 200x200 minimum.
+// Keep the Linux unlock window at that minimum and align the button in its
+// top-right corner via CSS so the visible control stays 64x28.
+#[cfg(target_os = "linux")]
+const UNLOCK_WINDOW_WIDTH: f64 = 200.0;
+#[cfg(not(target_os = "linux"))]
+const UNLOCK_WINDOW_WIDTH: f64 = UNLOCK_WIDTH;
+#[cfg(target_os = "linux")]
+const UNLOCK_WINDOW_HEIGHT: f64 = 200.0;
+#[cfg(not(target_os = "linux"))]
+const UNLOCK_WINDOW_HEIGHT: f64 = UNLOCK_HEIGHT;
 const PLACEMENT_KEY: &str = "floatingLyricsPlacement";
 
 #[derive(Default)]
@@ -150,6 +161,17 @@ fn unlock_placement(
     })
 }
 
+// `unlock_placement` is the button position; convert it to the auxiliary
+// window rectangle. The button sits in the window's top-right corner.
+fn unlock_window_rect(button_x: f64, button_y: f64, scale: f64) -> (f64, f64, f64, f64) {
+    (
+        button_x - (UNLOCK_WINDOW_WIDTH - UNLOCK_WIDTH) * scale,
+        button_y,
+        UNLOCK_WINDOW_WIDTH,
+        UNLOCK_WINDOW_HEIGHT,
+    )
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn mac_unlock_placement(
     origin: (f64, f64),
@@ -214,24 +236,38 @@ fn sync_unlock(
         return Ok(());
     }
     let placement = (layout.x, layout.y, scale);
-    if previous.as_ref() != Some(&placement) {
-        #[cfg(target_os = "macos")]
-        button.set_position(tauri::LogicalPosition::new(layout.x, layout.y))?;
-        #[cfg(not(target_os = "macos"))]
-        {
-            button.set_position(tauri::PhysicalPosition::new(
-                layout.x.round() as i32,
-                layout.y.round() as i32,
-            ))?;
-            button.set_size(tauri::PhysicalSize::new(
-                (UNLOCK_WIDTH * scale).round() as u32,
-                (UNLOCK_HEIGHT * scale).round() as u32,
-            ))?;
+    let was_visible = button.is_visible()?;
+    #[cfg(target_os = "macos")]
+    {
+        if previous.as_ref() != Some(&placement) {
+            button.set_position(tauri::LogicalPosition::new(layout.x, layout.y))?;
+            *previous = Some(placement);
         }
-        *previous = Some(placement);
+        if !was_visible {
+            button.show()?;
+        }
     }
-    if !button.is_visible()? {
-        button.show()?
+    #[cfg(not(target_os = "macos"))]
+    {
+        // X11 ignores moves for hidden windows; map first, then apply size and
+        // position. Re-apply on every show because the window manager may
+        // center a newly mapped window.
+        if !was_visible {
+            button.show()?;
+        }
+        if previous.as_ref() != Some(&placement) || !was_visible {
+            let (window_x, window_y, window_width, window_height) =
+                unlock_window_rect(layout.x, layout.y, scale);
+            button.set_size(tauri::PhysicalSize::new(
+                (window_width * scale).round() as u32,
+                (window_height * scale).round() as u32,
+            ))?;
+            button.set_position(tauri::PhysicalPosition::new(
+                window_x.round() as i32,
+                window_y.round() as i32,
+            ))?;
+            *previous = Some(placement);
+        }
     }
     Ok(())
 }
@@ -329,7 +365,7 @@ async fn ensure_unlock(app: &tauri::AppHandle, floating: &WebviewWindow) -> Resu
         WebviewUrl::App("index.html?window=lyrics-unlock".into()),
     )
     .title("解锁悬浮歌词")
-    .inner_size(UNLOCK_WIDTH, UNLOCK_HEIGHT)
+    .inner_size(UNLOCK_WINDOW_WIDTH, UNLOCK_WINDOW_HEIGHT)
     .decorations(false)
     .transparent(true)
     .shadow(false)
@@ -1377,6 +1413,23 @@ mod tests {
         );
         assert!(unlock_placement((0.0, 0.0), (20.0, 10.0), (1.0, 1.0), 1.0).is_none());
         assert!(unlock_placement((0.0, 0.0), (720.0, 176.0), (1.0, 1.0), f64::NAN).is_none());
+    }
+
+    #[test]
+    fn unlock_window_keeps_button_at_top_right_for_scaled_sizes() {
+        for scale in [1.0, 1.5, 2.0] {
+            let (button_x, button_y) = (1000.0, 120.0);
+            let (window_x, window_y, window_width, window_height) =
+                unlock_window_rect(button_x, button_y, scale);
+            assert_eq!(window_y, button_y);
+            assert_eq!(
+                window_x + (window_width - UNLOCK_WIDTH) * scale,
+                button_x
+            );
+            assert_eq!(window_height, UNLOCK_WINDOW_HEIGHT);
+            assert!(window_width >= UNLOCK_WIDTH);
+            assert!(window_height >= UNLOCK_HEIGHT);
+        }
     }
 }
 
