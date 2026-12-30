@@ -772,8 +772,7 @@ fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
     use serde_json::json;
     let mut stored = Value::Null;
     lyric_packet(&mut stored,json!({"driver":"new","binding":"new","id":"same","lines":[{"text":"current"}],"playing":false})).unwrap();
-    let mut page =
-        json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600,"background":true,"backgroundTone":"dark","backgroundOpacity":70});
+    let mut page = json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600,"background":true,"backgroundTone":"dark","backgroundOpacity":70});
     assert!(
         merge_driver(&mut stored, &page)
             .unwrap()
@@ -1422,10 +1421,7 @@ mod tests {
             let (window_x, window_y, window_width, window_height) =
                 unlock_window_rect(button_x, button_y, scale);
             assert_eq!(window_y, button_y);
-            assert_eq!(
-                window_x + (window_width - UNLOCK_WIDTH) * scale,
-                button_x
-            );
+            assert_eq!(window_x + (window_width - UNLOCK_WIDTH) * scale, button_x);
             assert_eq!(window_height, UNLOCK_WINDOW_HEIGHT);
             assert!(window_width >= UNLOCK_WIDTH);
             assert!(window_height >= UNLOCK_HEIGHT);

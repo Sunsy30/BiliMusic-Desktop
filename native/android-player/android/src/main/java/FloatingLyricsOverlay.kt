@@ -59,7 +59,6 @@ object FloatingLyricsOverlay {
     private var backgroundTone = FloatingLyricBackground.DEFAULT_TONE
     private var backgroundOpacity = FloatingLyricBackground.DEFAULT_OPACITY
     private var layout: WindowManager.LayoutParams? = null
-    private var plate: LinearLayout? = null
     private var unlock: FloatingLyricsUnlockButton? = null
     private var unlockLayout: WindowManager.LayoutParams? = null
     private var controls: FloatingLyricsToolbar? = null
@@ -289,7 +288,6 @@ object FloatingLyricsOverlay {
         view = null
         text = null
         nextText = null
-        plate = null
         controls = null
         layout = null
     }
@@ -299,10 +297,9 @@ object FloatingLyricsOverlay {
         row: LinearLayout? = view as? LinearLayout,
     ) {
         if (row == null) return
-        val plate = plate ?: return
         val density = context.resources.displayMetrics.density
         if (background) {
-            plate.background =
+            row.background =
                 GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 18f * density
@@ -314,12 +311,9 @@ object FloatingLyricsOverlay {
                 }
             val horizontal = (14 * density).roundToInt()
             val vertical = (10 * density).roundToInt()
-            plate.setPadding(horizontal, vertical, horizontal, vertical)
-            val edge = (2 * density).roundToInt()
-            row.setPadding(edge, edge, edge, edge)
+            row.setPadding(horizontal, vertical, horizontal, vertical)
         } else {
-            plate.background = null
-            plate.setPadding(0, 0, 0, 0)
+            row.background = null
             row.setPadding((12 * density).toInt(), (8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt())
         }
         row.requestLayout()
@@ -336,13 +330,6 @@ object FloatingLyricsOverlay {
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundColor(Color.TRANSPARENT)
             }
-        val plate =
-            LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Color.TRANSPARENT)
-            }
-        this.plate = plate
 
         fun lyricLabel(size: Float) =
             ScrollingLyricView(context).apply {
@@ -355,17 +342,16 @@ object FloatingLyricsOverlay {
             }
         val label = lyricLabel(fontSize)
         text = label
-        plate.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        row.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val next =
             lyricLabel(fontSize).apply {
                 gravity = Gravity.END
                 setTextColor(inactiveColor)
             }
         nextText = next
-        plate.addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        row.addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         label.centerSlot = 0.takeIf { centerAlignment }
         next.centerSlot = 1.takeIf { centerAlignment }
-        row.addView(plate, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         applyBackground(context, row)
         val tools =
             FloatingLyricsToolbar(context) { action ->
@@ -507,7 +493,7 @@ object FloatingLyricsOverlay {
             }
         label.setOnTouchListener(touch)
         next.setOnTouchListener(touch)
-        plate.setOnTouchListener(touch)
+        row.setOnTouchListener(touch)
         var firstLayout = true
         row.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val restored = if (firstLayout) saved?.pixels(maxX(), maxY()) else null
