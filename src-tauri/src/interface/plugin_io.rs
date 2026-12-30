@@ -1,7 +1,11 @@
+#[cfg(test)]
+use crate::infrastructure::plugins::{application_service_route, parse_declarative_service_routes};
 use crate::{
     infrastructure::{
         database::Database,
-        plugins::{ApplicationRouteKind, Grant, RouteError, application_service_route},
+        plugins::{
+            ApplicationRead, ApplicationRouteKind, ApplicationServiceRoute, Grant, RouteError,
+        },
         providers::bilibili::BilibiliProvider,
     },
     plugin_runtime::PluginFailure,
@@ -35,6 +39,8 @@ const MAX_TOTAL_LEASES: usize = 512;
 const FILE_LEASE_TTL: Duration = Duration::from_secs(30 * 60);
 const HTTP_BODY: usize = 256 * 1024;
 const HTTP_RESPONSE: usize = 768 * 1024;
+const SERVICE_PUBLIC_RESPONSE: usize = 2 * 1024 * 1024;
+const SERVICE_PUBLIC_URL_LIMIT: usize = 8192;
 pub(super) const ARTWORK_BODY_LIMIT: usize = 512 * 1024;
 
 fn problem(code: &str, message: &str) -> PluginFailure {
@@ -505,6 +511,95 @@ fn mapped(error: super::error::CommandError) -> PluginFailure {
     failure
 }
 
+fn build_public_declarative_url(
+    origin: &str,
+    path: &str,
+    query: &std::collections::BTreeMap<String, String>,
+) -> Result<Url, PluginFailure> {
+    let mut url = Url::parse(origin).map_err(|_| denied())?;
+    if url.scheme() != "https"
+        || url.domain().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+    {
+        return Err(denied());
+    }
+    let lower = path.to_ascii_lowercase();
+    if !path.starts_with('/')
+        || path.contains("..")
+        || path.contains('\\')
+        || path.contains('?')
+        || path.contains('#')
+        || ["%25", "%2f", "%5c", "%2e"]
+            .iter()
+            .any(|segment| lower.contains(segment))
+    {
+        return Err(denied());
+    }
+    url.set_path(path);
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(
+            query
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        );
+    }
+    if url.as_str().len() > SERVICE_PUBLIC_URL_LIMIT {
+        return Err(problem("limit_exceeded", "请求地址过长"));
+    }
+    Ok(url)
+}
+
+async fn execute_public_declarative_request(
+    client: &Client,
+    url: Url,
+) -> Result<Value, PluginFailure> {
+    let mut response = client
+        .get(url)
+        .header("accept", "application/json")
+        .send()
+        .await
+        .map_err(transport_failure)?;
+    let status = response.status().as_u16();
+    if (300..400).contains(&status) {
+        return Err(problem("upstream_error", "服务要求跳转，插件请求已停止")
+            .with_cause(format!("http:{status}")));
+    }
+    if status == 429 {
+        return Err(problem("rate_limited", "服务请求过于频繁").with_cause("http:429"));
+    }
+    if status >= 400 {
+        return Err(upstream().with_cause(format!("http:{status}")));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(transport_failure)? {
+        if body.len() + chunk.len() > SERVICE_PUBLIC_RESPONSE {
+            return Err(problem("limit_exceeded", "服务响应过大"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|_| upstream().with_cause("invalid_response"))
+}
+
+async fn execute_public_declarative_route(
+    operation: &ApplicationServiceRoute,
+    read: ApplicationRead,
+) -> Result<Value, PluginFailure> {
+    if operation.kind != ApplicationRouteKind::Public
+        || matches!(operation.provider.as_str(), "bilibili" | "netease")
+    {
+        return Err(denied());
+    }
+    let origin = operation.origin.as_deref().ok_or_else(denied)?;
+    let (path, query) = read.bind_account(None).ok_or_else(denied)?;
+    let url = build_public_declarative_url(origin, &path, &query)?;
+    let client = protected_client(&url).await?;
+    execute_public_declarative_request(&client, url).await
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 #[allow(clippy::too_many_arguments)]
@@ -523,8 +618,12 @@ pub async fn extension_service(
     let recommendation = window.state::<super::recommendation::RecommendationState>();
     let database = window.state::<Database>();
     let host = window.state::<super::plugin_platform::PluginHost>();
+    let registry = window.state::<crate::infrastructure::plugins::PluginRegistry>();
     let owner = host.pending_owner(&request, "accounts.request")?;
-    let operation = application_service_route(&route).ok_or_else(denied)?;
+    let operation = registry
+        .resolve_application_service_route(&owner.id, &route)
+        .await
+        .ok_or_else(denied)?;
     let account =
         (operation.kind == ApplicationRouteKind::Account).then_some(operation.provider.as_str());
     if !owner.allows_service_read(&route, account) || !owner.is_current(window.app_handle()).await?
@@ -580,6 +679,11 @@ pub async fn extension_service(
         )
         .await
         .map_err(report)?,
+        (provider, ApplicationRouteKind::Public)
+            if !matches!(provider, "bilibili" | "netease") && operation.origin.is_some() =>
+        {
+            execute_public_declarative_route(&operation, read).await?
+        }
         _ => return Err(denied()),
     };
     host.pending_owner(&request, "accounts.request")?;
@@ -1640,5 +1744,171 @@ mod tests {
             scope
         ));
         assert_eq!(grant_http_scope(&[]).unwrap_err().code, "permission_denied");
+    }
+
+    #[tokio::test]
+    async fn declarative_public_route_executes_unauthenticated_with_leaf_projection() {
+        let routes = parse_declarative_service_routes(&json!([
+            {
+                "id": "openmusic.catalog-search",
+                "provider": "openmusic",
+                "label": "OpenMusic Public Catalog",
+                "kind": "public",
+                "origin": "https://api.openmusic.example",
+                "path": "/v2/catalog/{genre}/tracks",
+                "parameters": { "limit": "10" },
+                "pageParameters": ["page"],
+                "pathParameters": {
+                    "genre": { "type": "enum", "values": ["jazz", "ambient"] }
+                },
+                "fields": ["items.id", "items.title", "items.artist.name"]
+            }
+        ]))
+        .expect("valid declarative public route should parse");
+        let operation = routes
+            .get("openmusic.catalog-search")
+            .expect("route should exist");
+        let mut params = serde_json::Map::new();
+        params.insert("genre".into(), json!("jazz"));
+        let read = operation
+            .prepare(Some(2), &params)
+            .expect("valid parameters should prepare");
+        let (path, query) = read
+            .bind_account(None)
+            .expect("public route binds without account");
+        assert_eq!(path, "/v2/catalog/jazz/tracks");
+
+        // URL builder enforces HTTPS, domain-only origin, and traversal guards.
+        let prod_url =
+            build_public_declarative_url(operation.origin.as_deref().unwrap(), &path, &query)
+                .expect("valid https url should build");
+        assert_eq!(prod_url.scheme(), "https");
+        assert_eq!(prod_url.host_str(), Some("api.openmusic.example"));
+        assert_eq!(prod_url.path(), "/v2/catalog/jazz/tracks");
+        assert!(
+            build_public_declarative_url("http://api.openmusic.example", &path, &query).is_err()
+        );
+        assert!(build_public_declarative_url("https://127.0.0.1", &path, &query).is_err());
+        let empty_query = std::collections::BTreeMap::new();
+        assert!(
+            build_public_declarative_url(
+                "https://api.openmusic.example",
+                "/v2/../secret",
+                &empty_query
+            )
+            .is_err()
+        );
+        assert!(
+            build_public_declarative_url(
+                "https://api.openmusic.example",
+                "/v2/%2e%2e/secret",
+                &empty_query
+            )
+            .is_err()
+        );
+
+        // Spin up a mock loopback HTTP server to exercise the unauthenticated GET + projection path.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback listener should bind");
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut buf = vec![0u8; 4096];
+            let n = socket.read(&mut buf).await.expect("read request");
+            let request_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = serde_json::to_string(&json!({
+                "items": [
+                    {
+                        "id": "trk_1",
+                        "title": "Blue in Green",
+                        "artist": { "name": "Miles", "privateEmail": "secret@example.com" },
+                        "internalToken": "must-not-leak"
+                    }
+                ],
+                "debugSecret": "strip-me"
+            }))
+            .unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            request_text
+        });
+
+        let mut test_url = Url::parse(&format!("http://{addr}")).unwrap();
+        test_url.set_path(&path);
+        test_url
+            .query_pairs_mut()
+            .extend_pairs(query.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let raw = execute_public_declarative_request(&client, test_url)
+            .await
+            .expect("public route request should succeed");
+        let captured_request = server.await.unwrap();
+        let captured_lower = captured_request.to_ascii_lowercase();
+        assert!(
+            captured_request.starts_with("GET /v2/catalog/jazz/tracks?"),
+            "unexpected request line: {captured_request}"
+        );
+        assert!(captured_request.contains("limit=10"));
+        assert!(captured_request.contains("page=2"));
+        assert!(!captured_lower.contains("cookie:"));
+        assert!(!captured_lower.contains("authorization:"));
+        assert!(!captured_lower.contains("csrf"));
+
+        let projected = operation
+            .filter_response(&raw)
+            .expect("response should project");
+        assert_eq!(
+            projected,
+            json!({
+                "items": [
+                    {
+                        "id": "trk_1",
+                        "title": "Blue in Green",
+                        "artist": { "name": "Miles" }
+                    }
+                ]
+            })
+        );
+
+        // Verify redirect and rate-limit responses fail closed.
+        let status_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let status_addr = status_listener.local_addr().unwrap();
+        let status_server = tokio::spawn(async move {
+            for reply in [
+                "HTTP/1.1 302 Found\r\nLocation: https://evil.example/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ] {
+                let (mut socket, _) = status_listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let status_url = Url::parse(&format!("http://{status_addr}/v2/test")).unwrap();
+        assert_eq!(
+            execute_public_declarative_request(&client, status_url.clone())
+                .await
+                .unwrap_err()
+                .code,
+            "upstream_error"
+        );
+        assert_eq!(
+            execute_public_declarative_request(&client, status_url)
+                .await
+                .unwrap_err()
+                .code,
+            "rate_limited"
+        );
+        status_server.await.unwrap();
     }
 }

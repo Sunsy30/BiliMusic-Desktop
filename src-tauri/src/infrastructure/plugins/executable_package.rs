@@ -393,6 +393,18 @@ impl ExecutablePlugin {
         self.resources.get(path).map(Vec::as_slice)
     }
 
+    /// Returns validated declarative service routes declared by this plugin's
+    /// `contributes.serviceRoutes` section.
+    pub fn declarative_service_routes(
+        &self,
+    ) -> BTreeMap<String, super::service::ApplicationServiceRoute> {
+        self.manifest
+            .contributes
+            .get("serviceRoutes")
+            .and_then(|value| super::service::parse_declarative_service_routes(value).ok())
+            .unwrap_or_default()
+    }
+
     /// Returns a validated visual contribution document for later runtime
     /// consumers. Package installation already verified the closed schema.
     pub fn visual_document(&self, category: &str, id: &str) -> Option<Value> {
@@ -677,7 +689,13 @@ impl DesktopCatalog {
             .any(|entry| entry.id == id && &entry.version == version)
     }
 
-    pub(super) fn supports_service_scope(&self, grant: &Grant) -> bool {
+    pub(super) fn supports_service_scope_for(
+        &self,
+        grant: &Grant,
+        own_routes: Option<
+            &std::collections::BTreeMap<String, super::service::ApplicationServiceRoute>,
+        >,
+    ) -> bool {
         let field = match grant.name.as_str() {
             "accounts.connect" => "providers",
             "accounts.request" => "routes",
@@ -694,6 +712,7 @@ impl DesktopCatalog {
                         value.as_str().is_some_and(|value| {
                             if field == "routes" {
                                 super::service::application_service_route(value).is_some()
+                                    || own_routes.is_some_and(|routes| routes.contains_key(value))
                                     || value.rsplit_once('.').is_some_and(|(provider, route)| {
                                         self.service_descriptors.iter().any(|service| {
                                             service.id == provider
@@ -920,6 +939,7 @@ fn validate_executable_package(
                     | "iconThemes"
                     | "activationEvents"
                     | "providers"
+                    | "serviceRoutes"
                     | "deviceLayout"
                     | "layouts"
                     | "widgets"
@@ -927,6 +947,13 @@ fn validate_executable_package(
                     | "presets"
             )
         })
+        || !manifest
+            .contributes
+            .get("serviceRoutes")
+            .is_none_or(|routes| {
+                manifest.host_api_version == 2
+                    && super::service::parse_declarative_service_routes(routes).is_ok()
+            })
         || !manifest
             .contributes
             .get("configuration")

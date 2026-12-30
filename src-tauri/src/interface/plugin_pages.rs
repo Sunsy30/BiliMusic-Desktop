@@ -219,6 +219,18 @@ impl PluginPages {
         });
     }
 
+    pub(super) fn active_count_for_instance(&self, instance: &str) -> usize {
+        self.scopes
+            .lock()
+            .map(|scopes| {
+                scopes
+                    .values()
+                    .filter(|scope| scope.instance.owner.instance == instance)
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     pub(super) fn close_instance(&self, instance: &str) {
         if let Ok(mut guard) = self.resume.lock()
             && guard.as_ref().is_some_and(|s| s.instance == instance)
@@ -1113,6 +1125,7 @@ pub async fn extension_close_view(
     main_window(&window)?;
     let scope = host.pages.get(&instance, &view)?;
     if let Some(closed) = host.pages.remove(&view) {
+        closed.instance.owner.touch_activity();
         record_timeline(
             window.app_handle(),
             TimelineRecord {

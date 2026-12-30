@@ -85,7 +85,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }
 
-export function describePluginPermissionScope(scope: unknown, permissionName?: string): ScopeLine[] {
+function resolveRouteLabel(routeId: string, pluginId?: string): string | undefined {
+  if (typeof applicationRoutes.resolve === 'function') {
+    return applicationRoutes.resolve(routeId, pluginId)?.label
+  }
+  return applicationRoutes.get(routeId)?.label
+}
+
+export function describePluginPermissionScope(scope: unknown, permissionName?: string, pluginId?: string): ScopeLine[] {
   const lines = isRecord(scope)
     ? Object.entries(scope).flatMap(([key, value]): ScopeLine[] => {
         if (key === 'allow' && Array.isArray(value)) {
@@ -99,7 +106,17 @@ export function describePluginPermissionScope(scope: unknown, permissionName?: s
         }
         if (Array.isArray(value) && value.every(item => typeof item === 'string')) {
           const labels = scopeValues.get(key)
-          return [{label: scopeLabels.get(key) ?? key, value: value.map(item => labels?.get(item) ?? item).join('、')}]
+          return [
+            {
+              label: scopeLabels.get(key) ?? key,
+              value: value
+                .map(item => {
+                  const routeLabel = key === 'routes' ? resolveRouteLabel(item, pluginId) : undefined
+                  return routeLabel ?? labels?.get(item) ?? item
+                })
+                .join('、')
+            }
+          ]
         }
         return []
       })

@@ -604,7 +604,7 @@ export const ioHandlers: Record<string, Handler> = {
     if (!list(record(session.grant('accounts.request').scope).routes).includes(route)) failure('permission_denied', '服务操作未获授权')
     const connectionRef = input.connection === undefined ? undefined : string(input.connection, 64)
     const connection = connectionRef ? session.read<Connection>('connection', connectionRef) : undefined
-    const operation = applicationRoutes.get(route)
+    const operation = typeof applicationRoutes.resolve === 'function' ? applicationRoutes.resolve(route, session.manifest.id) : applicationRoutes.get(route)
     if (!operation) {
       return invoke('extension_account_request', {instance: session.instance, route, connection: connection?.reference, params: input.params, query: input.query, body: input.body})
     }

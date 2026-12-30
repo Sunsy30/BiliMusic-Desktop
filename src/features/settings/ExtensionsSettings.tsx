@@ -443,7 +443,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
                 const granted = Boolean(grantedGrant)
                 const supported = supportsPluginPermission(snapshot, permission.name, installedRelease)
                 const highRisk = pluginPermissionRisk(permission) === 'high'
-                const scopes = describePluginPermissionScope(granted ? grantedGrant?.scope : permission.scope, permission.name)
+                const scopes = describePluginPermissionScope(granted ? grantedGrant?.scope : permission.scope, permission.name, entry.id)
                 return (
                   <li key={permission.name} className="plugin-permission-item">
                     <div className="plugin-permission-row">

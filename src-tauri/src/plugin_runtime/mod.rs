@@ -46,7 +46,10 @@ use serde_json::{Value, json};
 use std::{
     future::Future,
     pin::Pin,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -180,6 +183,33 @@ impl Drop for QueueCloseGuard {
     }
 }
 
+struct RuntimeInFlightGuard {
+    in_flight: Arc<AtomicUsize>,
+    last_activity: Arc<Mutex<Instant>>,
+}
+
+impl RuntimeInFlightGuard {
+    fn enter(in_flight: &Arc<AtomicUsize>, last_activity: &Arc<Mutex<Instant>>) -> Self {
+        in_flight.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut ts) = last_activity.lock() {
+            *ts = Instant::now();
+        }
+        Self {
+            in_flight: Arc::clone(in_flight),
+            last_activity: Arc::clone(last_activity),
+        }
+    }
+}
+
+impl Drop for RuntimeInFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut ts) = self.last_activity.lock() {
+            *ts = Instant::now();
+        }
+        self.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub struct PluginRuntime {
     queue: Arc<ExecutionQueue>,
     page_queue: Arc<PageQueue>,
@@ -189,6 +219,8 @@ pub struct PluginRuntime {
     stop: watch::Sender<bool>,
     shutdown: watch::Sender<Option<Deactivation>>,
     observer: Option<RuntimeObserver>,
+    in_flight: Arc<AtomicUsize>,
+    last_activity: Arc<Mutex<Instant>>,
 }
 
 enum HostControl {
@@ -348,6 +380,9 @@ impl PluginRuntime {
         let timer_hub = Arc::clone(&timers);
         let standard = Arc::new(StandardState::new());
         let standard_loop = Arc::clone(&standard);
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let last_activity = Arc::new(Mutex::new(activated_at));
+        let loop_activity = Arc::clone(&last_activity);
         let (control, mut control_rx) = mpsc::unbounded_channel::<HostControl>();
         let (stop, mut stop_signal) = watch::channel(false);
         let (shutdown, shutdown_signal) = watch::channel(None::<Deactivation>);
@@ -635,6 +670,9 @@ impl PluginRuntime {
                             let Some(done) = done else {
                                 break;
                             };
+                            if let Ok(mut ts) = loop_activity.lock() {
+                                *ts = Instant::now();
+                            }
                             let mut cleanup_done = false;
                             if let Some(route) = active.remove(&done.id) {
                                 call_owner.retain(|_, owner| *owner != done.id);
@@ -1176,10 +1214,13 @@ impl PluginRuntime {
             stop,
             shutdown,
             observer,
+            in_flight,
+            last_activity,
         };
         ready_signal
             .await
             .map_err(|_| PluginFailure::disconnected())??;
+        runtime.touch_activity();
         Ok(runtime)
     }
 
@@ -1247,6 +1288,7 @@ impl PluginRuntime {
         context: CallContext,
         operation_id: Option<String>,
     ) -> Outcome {
+        let _in_flight = RuntimeInFlightGuard::enter(&self.in_flight, &self.last_activity);
         let now = tokio::time::Instant::now();
         context.budget.cap_deadline(now + OPERATION_TIMEOUT);
         if context.budget.is_expired(now) {
@@ -1343,10 +1385,12 @@ impl PluginRuntime {
     }
 
     pub(crate) fn standard_open(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        self.touch_activity();
         self.standard.open(view, page)
     }
 
     pub(crate) fn standard_suspend(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        self.touch_activity();
         let generation = self.standard.suspend(Some(view), page)?;
         self.timers.suspend_page(page);
         self.cancel_page_capabilities(page);
@@ -1354,12 +1398,14 @@ impl PluginRuntime {
     }
 
     pub(crate) fn standard_resume(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        self.touch_activity();
         let generation = self.standard.resume(Some(view), page)?;
         self.timers.resume_page(page);
         Ok(generation)
     }
 
     pub(crate) fn standard_close(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        self.touch_activity();
         let generation = self.standard.close(Some(view), page)?;
         self.timers.close_page(page);
         self.cancel_page_capabilities(page);
@@ -1429,6 +1475,42 @@ impl PluginRuntime {
             && !self.page_queue.is_closed()
     }
 
+    pub(crate) fn in_flight_rpcs(&self) -> usize {
+        self.in_flight.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn active_standard_views(&self) -> usize {
+        self.standard.active_page_count()
+    }
+
+    pub(crate) fn active_timers(&self) -> usize {
+        self.timers.active_timer_count()
+    }
+
+    pub(crate) fn touch_activity(&self) {
+        if let Ok(mut ts) = self.last_activity.lock() {
+            *ts = Instant::now();
+        }
+    }
+
+    pub(crate) fn last_activity(&self) -> Instant {
+        self.last_activity
+            .lock()
+            .map(|ts| *ts)
+            .unwrap_or_else(|poison| *poison.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn register_test_timer(&self, page: &str, id: u64, delay_ms: u64) -> Result<(), ()> {
+        let _ = self.timers.activate_page(page);
+        self.timers.register(page, id, delay_ms, 1)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear_test_timers(&self, page: &str) {
+        self.timers.close_page(page);
+    }
+
     #[cfg(test)]
     pub(crate) fn test_fixture_running() -> Self {
         Self {
@@ -1440,6 +1522,8 @@ impl PluginRuntime {
             stop: watch::channel(false).0,
             shutdown: watch::channel::<Option<Deactivation>>(None).0,
             observer: None,
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            last_activity: Arc::new(Mutex::new(Instant::now())),
         }
     }
 
