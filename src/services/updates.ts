@@ -106,7 +106,7 @@ export async function installUpdate(prepareLocalState: () => Promise<void>) {
     if (token === operation) useUpdateStore.setState({phase: 'ready', notice: status === 'permission-required' ? '请允许安装应用，返回后点击安装更新' : '已打开系统安装器，请完成安装'})
   } catch (cause) {
     reportUpdateFailure('update-install', failureCode('update_install_failed'), {elapsedMs: Date.now() - started})
-    if (token === operation) useUpdateStore.setState({phase: 'ready', error: errorText(cause)})
+    if (token === operation) useUpdateStore.setState({phase: 'idle', received: 0, total: undefined, error: errorText(cause)})
   }
 }
 let stopChecks: (() => void) | undefined

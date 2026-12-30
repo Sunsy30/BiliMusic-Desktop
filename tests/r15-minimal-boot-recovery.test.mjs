@@ -948,6 +948,71 @@ test('recovery shell scrolls in short viewports and uses typography tokens', asy
   )
 })
 
+test('recovery shell exposes frameless drag region, window controls and exit action on desktop platforms', async t => {
+  const dom = installDom()
+  t.after(() => removeDom(dom))
+  const testing = await import('@testing-library/react')
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  t.after(() => {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator)
+    delete globalThis.r15Test
+  })
+
+  for (const [userAgent, expectedPlatform, expectedControls] of [
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'windows', 3],
+    ['Mozilla/5.0 (X11; Linux x86_64)', 'linux', 3],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)', 'macos', 0]
+  ]) {
+    Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {userAgent}})
+    document.documentElement.dataset.platform = 'desktop'
+    document.documentElement.dataset.layout = 'desktop'
+    const calls = []
+    globalThis.r15Test = {
+      isTauri: () => true,
+      invoke: async (command, args) => {
+        calls.push([command, args])
+        return null
+      },
+      copyText: async () => {}
+    }
+
+    const view = testing.render(createElement(runtime.RecoveryShell, {status: runtime.defaultStartupBootStatus()}))
+    const titlebar = view.container.querySelector('[data-recovery-titlebar]')
+    assert.ok(titlebar, userAgent)
+    assert.equal(titlebar.getAttribute('data-platform'), expectedPlatform)
+    assert.ok(view.container.querySelector('.recovery-titlebar-drag[data-tauri-drag-region]'), userAgent)
+    assert.equal(view.container.querySelectorAll('[data-window-control]').length, expectedControls, userAgent)
+
+    if (expectedControls === 3) {
+      await testing.act(async () => {
+        testing.fireEvent.click(view.getByRole('button', {name: '最小化'}))
+        testing.fireEvent.click(view.getByRole('button', {name: '最大化窗口'}))
+        testing.fireEvent.click(view.getByRole('button', {name: '关闭'}))
+      })
+      assert.deepEqual(calls, [
+        ['plugin:window|minimize', {label: 'main'}],
+        ['plugin:window|toggle_maximize', {label: 'main'}],
+        ['plugin:window|close', {label: 'main'}]
+      ])
+    } else {
+      await testing.act(async () => {
+        testing.fireEvent.click(view.getByRole('button', {name: '退出应用'}))
+      })
+      assert.deepEqual(calls, [['plugin:window|close', {label: 'main'}]])
+    }
+    view.unmount()
+  }
+
+  // Mobile platforms must omit desktop window chrome and exit action.
+  document.documentElement.dataset.platform = 'android'
+  document.documentElement.dataset.layout = 'mobile'
+  globalThis.r15Test = {isTauri: () => true, invoke: async () => null, copyText: async () => {}}
+  const mobileView = testing.render(createElement(runtime.RecoveryShell, {status: runtime.defaultStartupBootStatus()}))
+  assert.ok(mobileView.container.querySelector('[data-recovery-titlebar]') === null)
+  assert.ok(mobileView.queryByRole('button', {name: '退出应用'}) === null)
+  mobileView.unmount()
+})
+
 test('R15 clears the last direction exception and large-screen no longer imports src/app', async () => {
   const largeScreenMain = await readFile('src/large-screen/main.tsx', 'utf8')
   assert.doesNotMatch(largeScreenMain, /\.\.\/app\//)

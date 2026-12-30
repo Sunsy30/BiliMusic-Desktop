@@ -98,11 +98,32 @@ fn prompt_close(window: &tauri::Window) -> Option<(WindowCloseBehavior, bool)> {
     }
 }
 
+#[cfg(any(desktop, test))]
+fn should_exit_for_startup_recovery(recovery_required: bool, restart_required: bool) -> bool {
+    recovery_required || restart_required
+}
+
+#[cfg(desktop)]
+fn startup_recovery_active(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    app.try_state::<crate::infrastructure::startup_recovery::StartupRecoveryState>()
+        .is_some_and(|state| {
+            let status = state.status();
+            should_exit_for_startup_recovery(status.recovery_required, status.restart_required)
+        })
+}
+
 #[cfg(desktop)]
 pub fn close_main(window: &tauri::Window) {
     use tauri::Manager;
     use tauri_plugin_window_state::{AppHandleExt, StateFlags};
     let app = window.app_handle();
+    if startup_recovery_active(app) {
+        let _ =
+            app.save_window_state(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED);
+        app.exit(0);
+        return;
+    }
     let action = window_close_behavior(app.clone(), None).unwrap_or_else(|_| {
         close_behavior(cfg!(target_os = "macos"), cfg!(target_os = "windows"), None)
     });
@@ -218,5 +239,12 @@ mod tests {
             close_behavior(false, false, Some(true)),
             WindowCloseBehavior::Tray
         );
+    }
+    #[test]
+    fn startup_recovery_forces_exit_instead_of_hiding_to_missing_tray() {
+        assert!(!should_exit_for_startup_recovery(false, false));
+        assert!(should_exit_for_startup_recovery(true, false));
+        assert!(should_exit_for_startup_recovery(false, true));
+        assert!(should_exit_for_startup_recovery(true, true));
     }
 }

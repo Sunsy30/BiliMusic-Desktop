@@ -227,6 +227,8 @@ test('macOS uses native overlay decorations and Windows/Linux keep frameless con
   }
   const miniPlayer = JSON.parse(await readFile('src-tauri/capabilities/immersive-window.json', 'utf8'))
   assert.ok(miniPlayer.platforms.includes('macOS'))
+  assert.ok(miniPlayer.permissions.includes('core:window:allow-close'))
+  assert.ok(!miniPlayer.permissions.includes('core:window:allow-hide'))
   assert.ok(miniPlayer.permissions.includes('core:window:allow-start-dragging'))
   assert.ok(miniPlayer.permissions.includes('core:window:allow-internal-toggle-maximize'))
 })
@@ -273,4 +275,6 @@ test('mini player restore keeps the configured decorations during upgrade', asyn
   assert.match(miniPlayer, /\.find\(\|config\| config\.label == window\.label\(\)\)[\s\S]+?set_decorations\(config\.decorations\)/)
   assert.match(miniPlayer, /set_decorations\(config\.decorations\)[\s\S]+?set_title_bar_style\(config\.title_bar_style/)
   assert.doesNotMatch(miniPlayer, /set_decorations\(normal\.decorated\)/)
+  const lib = await readFile('src-tauri/src/lib.rs', 'utf8')
+  assert.match(lib, /mini_player::restore_persisted_on_startup\(&main\)/)
 })

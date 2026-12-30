@@ -78,15 +78,18 @@ test('desktop lyrics editor keeps the save footer above the player dock after ma
     page.setDefaultTimeout(5000)
     await page.setContent(`<!doctype html><html data-layout="desktop" data-platform="desktop" data-theme="${theme}" style="--text-scale:${scale}"><body><div id="root"></div></body></html>`)
     await page.addStyleTag({content: files.css})
+    // Headless macOS overlay scrollbars fade asynchronously after scrolling the
+    // match list and can contaminate the subpixel top edge of footer screenshots
+    // at 1.25x scale. Hide inner scrollbar chrome before any scroll occurs
+    // without changing layout.
+    await page.addStyleTag({
+      content: '.metadata-editor-content, .metadata-match-results { scrollbar-width: none; } .metadata-editor-content::-webkit-scrollbar, .metadata-match-results::-webkit-scrollbar { display: none; }'
+    })
     await page.addScriptTag({content: files.js})
     await page.getByRole('button', {name: '匹配歌曲信息'}).click()
     await page.locator('.metadata-match-result').last().click()
     const dialogOverflowY = await page.locator('.metadata-dialog').evaluate(el => getComputedStyle(el).overflowY)
     assert.equal(dialogOverflowY, 'hidden', 'Metadata dialog must keep overflow-y: hidden so only its inner content scrolls')
-    // Headless macOS overlay scrollbars fade asynchronously after scrolling the
-    // match list and can contaminate the subpixel top edge of footer screenshots
-    // at 1.25x scale. Hide the inner scrollbar chrome without changing layout.
-    await page.addStyleTag({content: '.metadata-editor-content::-webkit-scrollbar{display:none}'})
     const footer = page.locator('.metadata-dialog > footer')
     const save = footer.getByRole('button', {name: '保存修改'})
     const bounds = await save.boundingBox()

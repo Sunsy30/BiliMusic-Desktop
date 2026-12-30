@@ -1,4 +1,96 @@
+.recovery-frame {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--base);
+  color: var(--ink);
+}
+
+.recovery-titlebar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: 32px;
+  color: var(--muted);
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.recovery-titlebar[data-platform='macos'] {
+  height: 38px;
+  padding-left: 78px;
+}
+
+.recovery-titlebar-drag {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.recovery-window-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+}
+
+.recovery-window-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  min-width: 46px;
+  height: 100%;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.recovery-window-control:hover {
+  color: var(--ink);
+  background: var(--panel-raised);
+}
+
+.recovery-window-control:active {
+  background: var(--line);
+}
+
+.recovery-window-control:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
+
+.recovery-window-control[data-window-control='close']:hover {
+  color: var(--on-accent);
+  background: var(--coral);
+}
+
+.recovery-window-control[data-window-control='close']:active {
+  color: var(--on-accent);
+  background: var(--coral);
+}
+
+.recovery-window-control-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recovery-window-control {
+    transition: none;
+  }
+}
+
 .recovery-shell {
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
   height: 100%;
   box-sizing: border-box;

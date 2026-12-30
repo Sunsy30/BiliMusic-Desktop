@@ -1,4 +1,5 @@
 import {invoke, isTauri} from '@tauri-apps/api/core'
+import {desktopPlatform, type DesktopPlatform, type WindowControl} from '../domain/windowChrome'
 
 export type BootMode = 'normal' | 'large-screen' | 'background' | 'recovery'
 export type DatabaseStatus = 'ok' | 'failed' | 'unknown'
@@ -188,6 +189,52 @@ export async function enablePluginSafeMode(callInvoke: typeof invoke = invoke, d
   if (!desktop) return false
   await callInvoke('extension_set_safe_mode', {enabled: true})
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('bilimusic-plugin-safe-mode-changed'))
+  return true
+}
+
+function currentRecoveryWindowLabel(): string {
+  const internals = (globalThis as {__TAURI_INTERNALS__?: {metadata?: {currentWindow?: {label?: string}}}}).__TAURI_INTERNALS__
+  return internals?.metadata?.currentWindow?.label || 'main'
+}
+
+export function isDesktopRecoveryEnvironment(): boolean {
+  if (typeof document !== 'undefined') {
+    const platform = document.documentElement.dataset.platform
+    if (platform === 'android' || platform === 'ios' || platform === 'ohos') return false
+    if (platform === 'desktop') return true
+    if (document.documentElement.dataset.layout === 'mobile') return false
+  }
+  if (typeof navigator !== 'undefined') {
+    return !/Android|iPhone|iPad|iPod|OpenHarmony|HarmonyOS/i.test(navigator.userAgent)
+  }
+  return true
+}
+
+export function detectRecoveryDesktopPlatform(): DesktopPlatform {
+  return desktopPlatform(typeof navigator === 'undefined' ? '' : navigator.userAgent)
+}
+
+export function hasNativeRecoveryWindow(desktop: boolean = isTauri()): boolean {
+  if (!desktop) return false
+  const internals = (globalThis as {__TAURI_INTERNALS__?: {metadata?: {currentWindow?: {label?: string}}}}).__TAURI_INTERNALS__
+  return Boolean(internals?.metadata?.currentWindow)
+}
+
+export async function readRecoveryWindowMaximized(callInvoke: typeof invoke = invoke, desktop: boolean = isTauri()): Promise<boolean> {
+  if (!desktop) return false
+  const result = await callInvoke<unknown>('plugin:window|is_maximized', {label: currentRecoveryWindowLabel()})
+  return result === true
+}
+
+const WINDOW_CONTROL_COMMANDS: Readonly<Record<WindowControl, string>> = Object.freeze({
+  minimize: 'plugin:window|minimize',
+  'toggle-maximize': 'plugin:window|toggle_maximize',
+  close: 'plugin:window|close'
+})
+
+export async function controlRecoveryWindow(action: WindowControl, callInvoke: typeof invoke = invoke, desktop: boolean = isTauri()): Promise<boolean> {
+  if (!desktop) return false
+  await callInvoke(WINDOW_CONTROL_COMMANDS[action], {label: currentRecoveryWindowLabel()})
   return true
 }
 

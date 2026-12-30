@@ -263,7 +263,14 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_service::PluginServices::default());
             #[cfg(desktop)]
-            app.manage(mini_player::MiniPlayerState::default());
+            {
+                app.manage(mini_player::MiniPlayerState::default());
+                if !testbed_minimal()
+                    && let Some(main) = app.get_webview_window("main")
+                {
+                    mini_player::restore_persisted_on_startup(&main);
+                }
+            }
             #[cfg(desktop)]
             app.manage(floating_lyrics::FloatingLyrics::default());
             #[cfg(desktop)]

@@ -262,3 +262,46 @@ test('update failures record device-scoped diagnostics with stable stages and co
   assert.equal(new Set(diagnostics.map(({event}) => event.operation)).size, 4)
   assert.ok(diagnostics.every(({event}) => !JSON.stringify(event).includes('secret-url')))
 })
+
+test('install verification or missing-file failure returns phase to idle and unlocks recheck and redownload', async () => {
+  const calls = []
+  let installFailures = 0
+  let checkCount = 0
+  const a = setup(async (cmd, args) => {
+    calls.push([cmd, args])
+    if (cmd === 'app_check_update') {
+      checkCount++
+      return {...newer, requestId: `plan-${checkCount}`}
+    }
+    if (cmd === 'app_download_update') return
+    if (cmd === 'app_install_update') {
+      installFailures++
+      if (installFailures === 1) throw Error('安装包校验失败，请重新下载')
+      return 'installer-opened'
+    }
+  })
+
+  await a.checkUpdates()
+  await a.downloadUpdate()
+  assert.equal(a.useUpdateStore.getState().phase, 'ready')
+
+  await a.installUpdate()
+  assert.equal(a.useUpdateStore.getState().phase, 'idle')
+  assert.equal(a.useUpdateStore.getState().received, 0)
+  assert.equal(a.useUpdateStore.getState().total, undefined)
+  assert.match(a.useUpdateStore.getState().error, /校验失败/)
+
+  // Both re-check and re-download must be unlocked immediately after install failure.
+  await a.checkUpdates()
+  assert.equal(a.useUpdateStore.getState().result.requestId, 'plan-2')
+  assert.equal(a.useUpdateStore.getState().phase, 'idle')
+  await a.downloadUpdate()
+  assert.equal(a.useUpdateStore.getState().phase, 'ready')
+  await a.installUpdate()
+  assert.equal(a.useUpdateStore.getState().phase, 'ready')
+  assert.match(a.useUpdateStore.getState().notice, /系统安装器/)
+  assert.deepEqual(
+    calls.map(c => c[0]).filter(cmd => cmd !== 'diagnostics_record'),
+    ['app_check_update', 'app_download_update', 'app_install_update', 'app_check_update', 'app_download_update', 'app_install_update']
+  )
+})
