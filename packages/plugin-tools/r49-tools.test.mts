@@ -15,7 +15,10 @@ type ParityCase = {
   files: Record<string, unknown>
   expected: {accepted: boolean}
 }
-const fixture = JSON.parse(await readFile(new URL('../../tests/fixtures/m13-parity.json', import.meta.url), 'utf8')) as {cases: ParityCase[]}
+const fixture = JSON.parse(await readFile(new URL('../../tests/fixtures/m13-parity.json', import.meta.url), 'utf8')) as {
+  cases: ParityCase[]
+  archivePathCases?: ParityCase[]
+}
 const sdkRoot = fileURLToPath(new URL('../plugin-sdk', import.meta.url))
 
 async function writeProject(directory: string, manifest: unknown, files: Record<string, unknown>): Promise<void> {
@@ -102,4 +105,23 @@ test('Vite authoring exposes the R49 option contract types', async () => {
   const declaration = await readFile(new URL('./dist/contract.d.ts', import.meta.url), 'utf8')
   ok(declaration.includes('VISUAL_OPTIONS_MIN_APP'))
   ok(declaration.includes('VisualOptionDeclaration'))
+})
+
+test('archive builder aligns com0/lpt0, >120-char segment, and nested .zip rules with shared parity fixture', () => {
+  const cases = fixture.archivePathCases ?? []
+  ok(cases.length >= 8)
+  for (const candidate of cases) {
+    const entries = new Map<string, Uint8Array>([['manifest.json', Buffer.from(JSON.stringify(candidate.manifest), 'utf8')]])
+    for (const [path, content] of Object.entries(candidate.files)) {
+      entries.set(path, Buffer.from(typeof content === 'string' ? content : JSON.stringify(content), 'utf8'))
+    }
+    let accepted = true
+    try {
+      const bytes = core.buildPluginArchive(entries)
+      core.readPluginArchive(bytes)
+    } catch {
+      accepted = false
+    }
+    equal(accepted, candidate.expected.accepted, `${candidate.id}: archive build/read expectation`)
+  }
 })

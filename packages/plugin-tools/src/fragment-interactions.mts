@@ -69,16 +69,28 @@ function readRatioAction(binding: Record<string, unknown>): string | undefined {
   return typeof binding.action === 'string' && RATIO_ACTIONS.has(binding.action) ? binding.action : undefined
 }
 
-function recordTapBinding(binding: Record<string, unknown>, seenTaps: Set<string>, meta: IssueMeta): void {
-  if (binding.event !== 'tap' || isRecord(binding.mapping) || typeof binding.action !== 'string') return
-  const key = tapCommandKey(binding)
-  if (seenTaps.has(key)) {
-    fail(`Gesture widget "${meta.ref}" has conflicting duplicate tap command "${binding.action}"`, meta.path, meta.source)
-  }
-  seenTaps.add(key)
+interface TapBindingRecord {
+  key: string
+  action: string
 }
 
-function checkSingleGesture(gesture: Record<string, unknown>, seenTaps: Set<string>, meta: IssueMeta): {action: string; slot: 'dial' | 'bar'} | undefined {
+interface TapState {
+  existing?: TapBindingRecord
+}
+
+function recordTapBinding(binding: Record<string, unknown>, tapState: TapState, meta: IssueMeta): void {
+  if (binding.event !== 'tap' || isRecord(binding.mapping) || typeof binding.action !== 'string') return
+  const key = tapCommandKey(binding)
+  if (tapState.existing) {
+    if (tapState.existing.key === key) {
+      fail(`Gesture widget "${meta.ref}" has conflicting duplicate tap command "${binding.action}"`, meta.path, meta.source)
+    }
+    fail(`Gesture widget "${meta.ref}" has conflicting tap commands "${tapState.existing.action}" and "${binding.action}"`, meta.path, meta.source)
+  }
+  tapState.existing = {key, action: binding.action}
+}
+
+function checkSingleGesture(gesture: Record<string, unknown>, tapState: TapState, meta: IssueMeta): {action: string; slot: 'dial' | 'bar'} | undefined {
   const bindings = Array.isArray(gesture.bindings) ? gesture.bindings : []
   let numericCount = 0
   let ratioAction: string | undefined
@@ -93,7 +105,7 @@ function checkSingleGesture(gesture: Record<string, unknown>, seenTaps: Set<stri
       ratioAction = readRatioAction(raw) ?? ratioAction
       continue
     }
-    recordTapBinding(raw, seenTaps, meta)
+    recordTapBinding(raw, tapState, meta)
   }
 
   return ratioAction && isRatioGesture(gesture) ? {action: ratioAction, slot: ratioSlot(gesture)} : undefined
@@ -102,12 +114,12 @@ function checkSingleGesture(gesture: Record<string, unknown>, seenTaps: Set<stri
 function checkWidgetGestures(widget: Record<string, unknown>, meta: IssueMeta): void {
   const gestures = widget.gestures
   if (!Array.isArray(gestures)) return
-  const seenTaps = new Set<string>()
+  const tapState: TapState = {}
   const seenRatioSlots = new Set<string>()
 
   for (const raw of gestures) {
     if (!isRecord(raw)) continue
-    const ratio = checkSingleGesture(raw, seenTaps, meta)
+    const ratio = checkSingleGesture(raw, tapState, meta)
     if (!ratio) continue
     const slotKey = `${ratio.action}:${ratio.slot}`
     if (seenRatioSlots.has(slotKey)) {
