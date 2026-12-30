@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "放宽 permissions-generator.test.mjs 导入断言以兼容同语句导入 permissionRisks，恢复 validate CI"
+}
