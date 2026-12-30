@@ -29,6 +29,44 @@ pub(crate) trait AccountSessions: Send + Sync + 'static {
     fn current(&self) -> Option<String>;
 }
 
+/// 账号级持久化令牌存储（存于应用受保护的账号数据区，永不在 `mcp_status` 明文暴露）。
+pub(crate) trait TokenStore: Send + Sync + 'static {
+    fn load(&self) -> Option<String>;
+    fn save(&self, token: &str) -> Result<(), String>;
+    fn clear(&self);
+}
+
+#[cfg(test)]
+struct NoopTokenStore;
+
+#[cfg(test)]
+impl TokenStore for NoopTokenStore {
+    fn load(&self) -> Option<String> {
+        None
+    }
+
+    fn save(&self, _token: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn clear(&self) {}
+}
+
+/// 当前监听服务内存令牌与活跃账号会话的匹配状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TokenState {
+    Active,
+    AccountChanged,
+    Revoked,
+}
+
+/// `ensure_persisted` 的结果：复用既有持久化令牌，或为当前账号首次生成新令牌。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EnsureToken {
+    Restored,
+    Generated(String),
+}
+
 /// 已通过令牌校验的请求所绑定的账号会话。网关把它写入请求扩展，传输层再交给
 /// 执行器，避免授权后切号时旧请求读到新账号的数据。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +123,28 @@ impl ServiceToken {
             value: new_token(),
             account_session: account_session.to_owned(),
         });
+    }
+
+    fn bind(&self, token: String, account_session: &str) {
+        *lock(&self.current) = Some(IssuedToken {
+            value: token,
+            account_session: account_session.to_owned(),
+        });
+    }
+
+    fn state(&self, account_session: Option<&str>) -> TokenState {
+        let guard = lock(&self.current);
+        let Some(issued) = guard.as_ref() else {
+            return TokenState::Revoked;
+        };
+        match account_session {
+            Some(current)
+                if constant_time_eq(issued.account_session.as_bytes(), current.as_bytes()) =>
+            {
+                TokenState::Active
+            }
+            _ => TokenState::AccountChanged,
+        }
     }
 
     fn revoke(&self) {
@@ -183,9 +243,11 @@ pub(crate) struct Gateway {
     token: ServiceToken,
     limiter: RateLimiter,
     accounts: Arc<dyn AccountSessions>,
+    store: Arc<dyn TokenStore>,
 }
 
 impl Gateway {
+    #[cfg(test)]
     pub(crate) fn new(
         limit: u32,
         window: Duration,
@@ -196,23 +258,66 @@ impl Gateway {
             token,
             limiter: RateLimiter::new(limit, window),
             accounts,
+            store: Arc::new(NoopTokenStore),
+        })
+    }
+
+    pub(crate) fn with_store(
+        limit: u32,
+        window: Duration,
+        accounts: Arc<dyn AccountSessions>,
+        store: Arc<dyn TokenStore>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            token: ServiceToken::new(None),
+            limiter: RateLimiter::new(limit, window),
+            accounts,
+            store,
         })
     }
 
     /// 当前有效的服务令牌；撤销或账号会话切换后为 `None`，需要重新换发。
+    #[cfg(test)]
     pub(crate) fn token(&self) -> Option<String> {
         self.token.current(self.accounts.current().as_deref())
+    }
+
+    /// 当前令牌状态（活跃 / 账号切换已失效 / 已撤销）。
+    pub(crate) fn token_state(&self) -> TokenState {
+        self.token.state(self.accounts.current().as_deref())
     }
 
     /// 换发绑定当前账号会话的令牌并返回新值，旧令牌立即失效。
     /// 读不到当前账号会话时返回 `None`。
     pub(crate) fn rotate(&self) -> Option<String> {
         let account_session = self.accounts.current()?;
-        Some(self.token.rotate(&account_session))
+        let token = self.token.rotate(&account_session);
+        let _ = self.store.save(&token);
+        Some(token)
+    }
+
+    /// 启动/恢复服务时绑定当前账号的持久化凭证：若受保护数据区已有当前账号的
+    /// 凭证则直接复用（避免重启后外部客户端 401）；否则签发新凭证并持久化。
+    pub(crate) fn ensure_persisted(&self) -> Option<EnsureToken> {
+        let account_session = self.accounts.current()?;
+        if let Some(existing) = self.token.current(Some(&account_session)) {
+            if self.store.load().as_deref() != Some(existing.as_str()) {
+                let _ = self.store.save(&existing);
+            }
+            return Some(EnsureToken::Restored);
+        }
+        if let Some(saved) = self.store.load().filter(|value| !value.trim().is_empty()) {
+            self.token.bind(saved, &account_session);
+            return Some(EnsureToken::Restored);
+        }
+        let generated = self.token.rotate(&account_session);
+        let _ = self.store.save(&generated);
+        Some(EnsureToken::Generated(generated))
     }
 
     /// 若现有令牌尚未绑定当前账号会话则换发；读不到当前账号会话时返回
     /// `false`。
+    #[allow(dead_code)]
     pub(crate) fn ensure_current(&self) -> bool {
         let Some(account_session) = self.accounts.current() else {
             return false;
@@ -221,9 +326,15 @@ impl Gateway {
         true
     }
 
-    /// 撤销令牌，服务在再次换发前拒绝所有请求。
+    /// 撤销内存令牌（如应用退出），保留账号持久化凭证供下次重启恢复。
     pub(crate) fn revoke(&self) {
         self.token.revoke();
+    }
+
+    /// 彻底撤销内存与持久化令牌（如用户在设置中手动关闭服务）。
+    pub(crate) fn revoke_persisted(&self) {
+        self.token.revoke();
+        self.store.clear();
     }
 }
 
@@ -504,5 +615,99 @@ mod tests {
             seen.0.lock().unwrap().as_slice(),
             ["account-a:login-1", "account-a:login-2"]
         );
+    }
+
+    #[derive(Default)]
+    struct MemoryTokenStore {
+        saved: Mutex<Option<String>>,
+    }
+
+    impl TokenStore for MemoryTokenStore {
+        fn load(&self) -> Option<String> {
+            lock(&self.saved).clone()
+        }
+
+        fn save(&self, token: &str) -> Result<(), String> {
+            *lock(&self.saved) = Some(token.to_owned());
+            Ok(())
+        }
+
+        fn clear(&self) {
+            *lock(&self.saved) = None;
+        }
+    }
+
+    #[tokio::test]
+    async fn persisted_token_survives_restart_and_reports_account_switch_invalidation() {
+        let store = Arc::new(MemoryTokenStore::default());
+        let accounts_boot1 = TestAccounts::new("account-a:boot-1");
+        let gw1 = Gateway::with_store(
+            DEFAULT_RATE_LIMIT,
+            DEFAULT_RATE_WINDOW,
+            accounts_boot1,
+            store.clone(),
+        );
+        // Fresh start generates and persists a token once.
+        let first_token = match gw1.ensure_persisted().unwrap() {
+            EnsureToken::Generated(token) => token,
+            EnsureToken::Restored => panic!("fresh start must generate a token once"),
+        };
+        assert_eq!(gw1.token_state(), TokenState::Active);
+        assert_eq!(store.load().as_deref(), Some(first_token.as_str()));
+
+        // App shutdown revokes only in-memory token, keeping persisted credential.
+        gw1.revoke();
+        assert_eq!(gw1.token_state(), TokenState::Revoked);
+        assert_eq!(store.load().as_deref(), Some(first_token.as_str()));
+
+        // Simulated restart for the same account (new DB temp account_session):
+        // ensure_persisted restores the persisted token without generating a new one.
+        let accounts_boot2 = TestAccounts::new("account-a:boot-2");
+        let gw2 = Gateway::with_store(
+            DEFAULT_RATE_LIMIT,
+            DEFAULT_RATE_WINDOW,
+            accounts_boot2.clone(),
+            store.clone(),
+        );
+        assert_eq!(gw2.ensure_persisted(), Some(EnsureToken::Restored));
+        assert_eq!(gw2.token_state(), TokenState::Active);
+        assert_eq!(gw2.token().as_deref(), Some(first_token.as_str()));
+
+        // External MCP client holding the original token still succeeds after restart!
+        let tools = Arc::new(ToolRegistry::new());
+        tools
+            .register_builtin(descriptor("bm.tool_search"))
+            .unwrap();
+        let harness = Harness::start_behind(tools, Arc::new(Echo), gw2.clone()).await;
+        assert_eq!(
+            harness.status(listing(), Some(&first_token), None).await,
+            StatusCode::OK
+        );
+
+        // Switching accounts invalidates the running token immediately and exposes AccountChanged state.
+        accounts_boot2.switch("account-b:boot-2");
+        assert_eq!(gw2.token_state(), TokenState::AccountChanged);
+        assert_eq!(
+            harness.status(listing(), Some(&first_token), None).await,
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Manual rotation issues a new token bound to account B and restores Active state.
+        let rotated = gw2.rotate().expect("rotated token for account B");
+        assert_ne!(rotated, first_token);
+        assert_eq!(gw2.token_state(), TokenState::Active);
+        assert_eq!(
+            harness.status(listing(), Some(&rotated), None).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            harness.status(listing(), Some(&first_token), None).await,
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Manual stop clears both in-memory and persisted credentials.
+        gw2.revoke_persisted();
+        assert_eq!(gw2.token_state(), TokenState::Revoked);
+        assert!(store.load().is_none());
     }
 }

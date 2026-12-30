@@ -10,7 +10,21 @@ import type {PluginPlatform} from '../../services/pluginRegistry'
 import type {IconReference, IconDeclaration, ViewDeclaration, PluginConfiguration, PluginManifest as SdkManifest, ProviderDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 
 export type Data = Record<string, unknown>
-export type Call = {request: string; plugin: string; version: string; instance: string; method: string; args: unknown[]; context: Data; manifest: PluginManifest; grants: Grant[]; signal: AbortSignal; afterComplete?: (task: () => void) => void}
+export type ResolvedHandle = {kind: string; value: unknown}
+export type Call = {
+  request: string
+  plugin: string
+  version: string
+  instance: string
+  method: string
+  args: unknown[]
+  context: Data
+  manifest: PluginManifest
+  grants: Grant[]
+  signal: AbortSignal
+  resolvedHandles?: Record<string, ResolvedHandle>
+  afterComplete?: (task: () => void) => void
+}
 export type PluginManifest = Pick<SdkManifest, 'minWebView'> & {
   id: string
   version: string
@@ -241,6 +255,36 @@ export class PluginSession {
     resources.add(handle)
     this.viewHandles.set(view, resources)
     return handle
+  }
+
+  /** Binds a Rust-minted opaque handle/lease ID into the session without
+   *  allocating a separate random ID, preserving direct Rust router lookup. */
+  bindViewHandle<T>(call: Call, kind: string, handle: string, value: T, release?: () => void) {
+    this.check()
+    checkCall(call)
+    if (!this.values.has(handle) && this.values.size >= 5000) failure('limit_exceeded', '插件持有的资源过多')
+    const view = typeof call.context.view === 'string' ? call.context.view : undefined
+    if (view && this.closedViews.has(view)) failure('stale_context', '当前插件页面已关闭')
+    this.values.set(handle, {kind, value, view, artworkBytes: 0, release})
+    if (view) {
+      const resources = this.viewHandles.get(view) ?? new Set<string>()
+      resources.add(handle)
+      this.viewHandles.set(view, resources)
+    }
+    return handle
+  }
+
+  /** Hydrates opaque handles minted by the Rust HostCapabilityRouter when a
+   *  subsequent UI-interactive call crosses into the main WebView. */
+  hydrateHandles(handles: Record<string, ResolvedHandle> | undefined) {
+    if (!handles) return
+    this.check()
+    for (const [id, entry] of Object.entries(handles)) {
+      if (!entry || typeof entry.kind !== 'string') continue
+      if (this.values.has(id)) continue
+      if (this.values.size >= 5000) break
+      this.values.set(id, {kind: entry.kind, value: entry.value, artworkBytes: 0})
+    }
   }
 
   read<T>(kind: string, raw: unknown): T {

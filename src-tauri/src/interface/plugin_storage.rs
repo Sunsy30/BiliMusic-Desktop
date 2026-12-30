@@ -178,6 +178,116 @@ fn access(
         StorageOperation::Commit { patch } => Ok(Value::String(storage.apply(partition, patch)?)),
     }
 }
+pub(super) async fn execute_direct(
+    app: &tauri::AppHandle,
+    owner: &super::plugin_platform::Owner,
+    call: &crate::plugin_runtime::PluginCall,
+) -> Result<Value, PluginFailure> {
+    let (op, raw_partition) = direct_operation(&call.method, &call.args)?;
+    let database = app.state::<Database>();
+    let (account, expected_partition) =
+        current_storage_account(&database).map_err(storage_failure)?;
+    if account != owner.account() {
+        return Err(storage_failure(PluginError::StaleContext));
+    }
+    let partition = match raw_partition {
+        Value::Null => "device".to_owned(),
+        Value::String(ref value) if value == "device" => "device".to_owned(),
+        Value::String(ref value) if value == "account" => expected_partition,
+        _ => return Err(storage_failure(PluginError::StorageInput)),
+    };
+    let (digest, grants) = owner.storage_identity();
+    app.state::<PluginRegistry>()
+        .access_private(
+            &owner.id,
+            digest,
+            grants,
+            || {
+                let guard = lock_storage_account(&database, owner.account())?;
+                if *call.cancelled.borrow() || !owner.active.load(Ordering::Acquire) {
+                    return Err(PluginError::StaleContext);
+                }
+                Ok(guard)
+            },
+            |storage| access(storage, &partition, op),
+        )
+        .await
+        .map_err(storage_failure)
+}
+
+pub(super) fn direct_partition_supported(method: &str, args: &[Value]) -> bool {
+    let raw_partition = match method {
+        "storage.get" => args
+            .get(1)
+            .and_then(Value::as_object)
+            .and_then(|opts| opts.get("partition")),
+        "storage.scan" | "storage.commit" => args
+            .first()
+            .and_then(Value::as_object)
+            .and_then(|opts| opts.get("partition")),
+        _ => return false,
+    };
+    matches!(raw_partition, None | Some(Value::Null))
+        || raw_partition
+            .and_then(Value::as_str)
+            .is_some_and(|s| s == "device" || s == "account")
+}
+
+fn direct_operation(
+    method: &str,
+    args: &[Value],
+) -> Result<(StorageOperation, Value), PluginFailure> {
+    let invalid = || storage_failure(PluginError::StorageInput);
+    match method {
+        "storage.get" => {
+            let keys: Vec<String> =
+                serde_json::from_value(args.first().cloned().unwrap_or(Value::Null))
+                    .map_err(|_| invalid())?;
+            if keys.is_empty() || keys.len() > 200 {
+                return Err(invalid());
+            }
+            let partition = args
+                .get(1)
+                .and_then(Value::as_object)
+                .and_then(|opts| opts.get("partition"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            Ok((StorageOperation::Get { keys }, partition))
+        }
+        "storage.scan" => {
+            let input = args.first().cloned().unwrap_or_else(|| json!({}));
+            let obj = input.as_object().ok_or_else(invalid)?;
+            let prefix = match obj.get("prefix") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(text)) => text.clone(),
+                Some(_) => return Err(invalid()),
+            };
+            let cursor = match obj.get("cursor") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) => Some(text.clone()),
+                Some(_) => return Err(invalid()),
+            };
+            let partition = obj.get("partition").cloned().unwrap_or(Value::Null);
+            Ok((StorageOperation::Scan { prefix, cursor }, partition))
+        }
+        "storage.commit" => {
+            let mut obj = args
+                .first()
+                .and_then(Value::as_object)
+                .cloned()
+                .ok_or_else(invalid)?;
+            let partition = obj.remove("partition").unwrap_or(Value::Null);
+            let patch: StoragePatch =
+                serde_json::from_value(Value::Object(obj)).map_err(|_| invalid())?;
+            Ok((StorageOperation::Commit { patch }, partition))
+        }
+        _ => Err(PluginFailure::new(
+            "unsupported",
+            "当前环境未提供此插件接口",
+        )),
+    }
+}
+
 // The queue can read only the current plugin's private snapshots. There
 // is no page bridge, connection handle, write operation or UI gesture here.
 pub(super) async fn queue_read(

@@ -16,7 +16,7 @@ vi.mock('../src/features/plugins/context', () => ({
 
 vi.mock('../src/domain/sourceTitle', () => ({withTrackTitle: (track: unknown) => track}))
 
-const {dispatchMcpRequest} = await import('../src/features/mcp/dispatch')
+const {dispatchMcpRequest, plainTrack} = await import('../src/features/mcp/dispatch')
 type McpPorts = import('../src/features/mcp/dispatch').McpPorts
 type McpRequest = import('../src/features/mcp/dispatch').McpRequest
 
@@ -90,4 +90,68 @@ test('unknown tools and fields are rejected before touching the app', async () =
   await expect(dispatchMcpRequest(value, request('bm.player_pause'), signal)).rejects.toMatchObject({code: 'not_found'})
   await expect(dispatchMcpRequest(value, request('bm.queue_read', {cursor: '1', limit: 5}), signal)).rejects.toMatchObject({code: 'invalid_argument'})
   expect(calls).toEqual([])
+})
+
+test('plainTrack reports local provider for local music tracks and bilibili for video tracks (L-20)', () => {
+  const localId = 'local:music:12345678-1234-1234-1234-123456789abc'
+  const local = plainTrack({
+    id: localId,
+    source: {provider: 'local', bvid: localId, cid: 1, page: 1},
+    title: 'Local Song',
+    artist: 'Local Artist',
+    durationSeconds: 185,
+    liked: true
+  })
+  expect(local.source).toEqual({provider: 'local'})
+  expect(local.durationMs).toBe(185000)
+
+  const bili = plainTrack({
+    id: 'bilibili:BV1xx411c7mD:99',
+    source: {provider: 'bilibili', bvid: 'BV1xx411c7mD', cid: 99, page: 2},
+    title: 'Bili Song',
+    durationSeconds: 200,
+    liked: false
+  })
+  expect(bili.source).toEqual({provider: 'bilibili', videoId: 'BV1xx411c7mD', partId: '99', part: 2})
+})
+
+test('video search cursor strictly validates 1..=1000 and rejects malformed cursors (L-20)', async () => {
+  const {value, calls} = ports()
+  await dispatchMcpRequest(value, request('bm.catalog_search', {kind: 'video', query: '晴天', cursor: '1'}), signal)
+  await dispatchMcpRequest(value, request('bm.catalog_search', {kind: 'video', query: '晴天', cursor: '1000'}), signal)
+  expect(calls).toHaveLength(2)
+
+  for (const bad of ['0', '-1', '01', '1001', 'abc', '1.5', '']) {
+    await expect(dispatchMcpRequest(value, request('bm.catalog_search', {kind: 'video', query: '晴天', cursor: bad}), signal)).rejects.toMatchObject({code: 'invalid_argument'})
+  }
+  for (const bad of ['-1', '01', 'abc', '']) {
+    await expect(dispatchMcpRequest(value, request('bm.queue_read', {cursor: bad}), signal)).rejects.toMatchObject({code: 'invalid_argument'})
+    await expect(dispatchMcpRequest(value, request('bm.library_read', {cursor: bad}), signal)).rejects.toMatchObject({code: 'invalid_argument'})
+  }
+})
+
+test('cancellation aborts dispatch immediately and propagates AbortSignal to ports (L-20)', async () => {
+  const seenSignals: (AbortSignal | undefined)[] = []
+  const {value, calls} = ports({
+    async catalog(input, s) {
+      calls.push(['catalog', input])
+      seenSignals.push(s)
+      return {items: []}
+    },
+    async library(input, s) {
+      calls.push(['library', input])
+      seenSignals.push(s)
+      return {items: []}
+    }
+  })
+
+  const live = new AbortController()
+  await dispatchMcpRequest(value, request('bm.catalog_search', {kind: 'video', query: 'q'}), live.signal)
+  await dispatchMcpRequest(value, request('bm.library_read', {kind: 'all'}), live.signal)
+  expect(seenSignals).toEqual([live.signal, live.signal])
+
+  const aborted = new AbortController()
+  aborted.abort()
+  await expect(dispatchMcpRequest(value, request('bm.library_read', {kind: 'all'}), aborted.signal)).rejects.toMatchObject({code: 'cancelled'})
+  expect(calls).toHaveLength(2)
 })

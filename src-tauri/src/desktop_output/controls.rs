@@ -33,6 +33,37 @@ fn translate(action: &str, value: f64, state: &Value) -> Option<Value> {
     };
     Some(json!({"action":name,"value":n.max(0.),"expectedSession":state["sessionId"]}))
 }
+
+#[derive(Clone, Debug)]
+pub(crate) struct PlaybackSnapshot {
+    pub track: Value,
+    pub state: Value,
+    pub volume: f64,
+    pub muted: bool,
+    pub queue_header: Value,
+    pub queue_rows: Vec<Value>,
+}
+
+pub(crate) async fn snapshot(app: &AppHandle, expected_account: &str) -> Option<PlaybackSnapshot> {
+    if !active() {
+        return None;
+    }
+    let service = app.try_state::<Mutex<Service>>()?;
+    let guard = service.lock().await;
+    if guard.account.is_empty() || guard.account != expected_account || !live(app, &guard.account) {
+        return None;
+    }
+    let volume = guard.volume.as_f64().unwrap_or(1.0);
+    let muted = guard.state["muted"].as_bool().unwrap_or(volume <= 0.0);
+    Some(PlaybackSnapshot {
+        track: guard.track.clone(),
+        state: guard.state.clone(),
+        volume,
+        muted,
+        queue_header: guard.queue.header.clone(),
+        queue_rows: guard.queue.rows.clone(),
+    })
+}
 pub(crate) fn command(app: &AppHandle, action: &str, value: f64) -> bool {
     if !active() || translate(action, value, &Value::Null).is_none() {
         return false;

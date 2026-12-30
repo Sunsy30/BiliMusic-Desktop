@@ -1,5 +1,4 @@
 import {invoke, isTauri} from '@tauri-apps/api/core'
-import {open, save} from '@tauri-apps/plugin-dialog'
 import {getAccountProfile, getTrackPlaybackPlan} from '../../services/desktopApi'
 import {legacyPluginRows} from '../../services/pluginPrivateStorage'
 import {listRecommendationSources} from '../../services/recommendations'
@@ -17,7 +16,7 @@ import {fileExtensions, matchesExtension} from './fileTypes'
 import {operationTimelineForContext, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 
 type Bytes = {$bytes: string}
-type FileRef = {mode: 'read'; name: string; read(offset: number, length: number, signal: AbortSignal): Promise<Bytes>} | {mode: 'write'; path: string; chunks: string[]; size: number; committing?: boolean; committed?: boolean}
+type FileRef = {mode: 'read'; name: string; lease?: string; read(offset: number, length: number, signal: AbortSignal, request: string): Promise<Bytes>} | {mode: 'write'; lease: string; chunks: string[]; size: number; committing?: boolean; committed?: boolean}
 type Connection = {provider: string; uid: string; label: string; session?: string; credential?: string; reference?: string}
 type NativeConnection = {provider: string; reference: string; storageKey: string; label: string}
 const extensionConnection = (row: NativeConnection): Connection => ({...row, uid: row.storageKey})
@@ -94,27 +93,33 @@ async function pickFiles(session: PluginSession, call: Call) {
       return {file: session.viewHandle(call, 'file', reference), name: file.name, size: file.size, mime: file.type || undefined}
     })
   }
-  const filters = extensions.length ? [{name: '插件支持的文件', extensions}] : undefined
-  const options = {title: `为 ${session.manifest.id} ${mode === 'read' ? '选择文件' : '导出文件'}`, filters}
   await invoke('extension_focus_main', {request: call.request})
   checkCall(call)
-  const selected = await whileWaitingForUser(call, () => (mode === 'read' ? open({...options, multiple: input.multiple === true}) : save({...options, defaultPath: typeof input.suggestedName === 'string' ? basename(input.suggestedName) : undefined})))
+  const picked = await whileWaitingForUser(call, () =>
+    invoke<{lease: string; name: string}[]>('extension_pick_files', {
+      request: call.request,
+      mode,
+      multiple: input.multiple === true,
+      types: extensions,
+      suggestedName: typeof input.suggestedName === 'string' ? basename(input.suggestedName) : null
+    })
+  )
   session.check()
   checkCall(call)
-  if (!selected) failure('user_cancelled', '已取消文件操作')
-  const paths = (Array.isArray(selected) ? selected.flat() : [selected]) as string[]
-  if (paths.some(path => !matchesExtension(basename(path), extensions))) {
+  if (!picked?.length) failure('user_cancelled', '已取消文件操作')
+  if (picked.some(item => !matchesExtension(item.name, extensions))) {
     failure('permission_denied', '所选文件超出插件获准的类型范围')
   }
-  return paths.slice(0, 100).map(path => {
-    const name = basename(path)
-    const file: FileRef = mode === 'read' ? {name, mode, read: (offset, length) => invoke('extension_read_file', {path, offset, length})} : {path, mode, size: 0, chunks: []}
-    return {
-      file: session.viewHandle(call, 'file', file, () => {
-        if (file.mode === 'write') file.chunks.length = 0
-      }),
-      name
-    }
+  return picked.slice(0, 100).map(({lease, name}) => {
+    const file: FileRef = mode === 'read' ? {name, mode, lease, read: (offset, length, _signal, request) => invoke('extension_read_file', {request, lease, offset, length})} : {lease, mode, size: 0, chunks: []}
+    const handle = session.bindViewHandle
+      ? session.bindViewHandle(call, 'file', lease, file, () => {
+          if (file.mode === 'write') file.chunks.length = 0
+        })
+      : session.viewHandle(call, 'file', file, () => {
+          if (file.mode === 'write') file.chunks.length = 0
+        })
+    return {file: handle, name}
   })
 }
 
@@ -122,7 +127,7 @@ async function readChunk(session: PluginSession, call: Call, file: FileRef, offs
   session.check()
   checkCall(call)
   if (file.mode !== 'read') failure('permission_denied', '需要一个已授权的输入文件')
-  const bytes = await file.read(offset, length, call.signal)
+  const bytes = await file.read(offset, length, call.signal, call.request)
   session.check()
   checkCall(call)
   return bytes
@@ -495,7 +500,7 @@ export const ioHandlers: Record<string, Handler> = {
       checkCall(call)
       file.committing = true
       try {
-        await invoke('extension_write_file', {path: file.path, chunks: [...file.chunks, nextChunk]})
+        await invoke('extension_write_file', {request: call.request, lease: file.lease, chunks: [...file.chunks, nextChunk]})
         file.committed = true
         file.chunks.length = 0
       } finally {
@@ -505,8 +510,12 @@ export const ioHandlers: Record<string, Handler> = {
     file.size += bytes.length
     return {size: file.size, committed: Boolean(file.committed)}
   },
-  'files.release'(session, {args: [ref]}) {
-    session.read('file', ref)
+  async 'files.release'(session, call) {
+    const [ref] = call.args
+    const file = session.read<FileRef>('file', ref)
+    if (file.lease) {
+      await invoke('extension_release_file', {request: call.request, lease: file.lease}).catch(() => undefined)
+    }
     session.release(ref)
     return null
   },
@@ -553,8 +562,9 @@ export const ioHandlers: Record<string, Handler> = {
       return pcm(sample.getChannelData(0), sample.sampleRate, duration, input.startMs === undefined ? 0 : integer(input.startMs))
     })
   },
-  'http.request'(session, {args: [input]}) {
-    return invoke('extension_http', {input, scope: session.grant('http.request').scope})
+  'http.request'(session, call) {
+    session.grant('http.request')
+    return invoke('extension_http', {request: call.request, input: call.args[0]})
   },
   async 'accounts.list'(session, {args: [provider]}) {
     return (await listAccounts(session, provider)).map(item => accountView(session, item))
