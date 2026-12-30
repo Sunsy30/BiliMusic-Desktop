@@ -42,13 +42,65 @@ pub(crate) fn cache_directory_exists(path: &Path) -> io::Result<bool> {
     Ok(cache_entry_metadata(path, fs::Metadata::is_dir)?.is_some())
 }
 
+#[cfg(windows)]
+fn windows_cache_file_exists(path: &Path) -> io::Result<bool> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::thread;
+    use std::time::Duration;
+
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+    const FILE_SHARE_ALL: u32 = 0x0000_0007;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+    const REPARSE_POINT: u32 = 0x0400;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const MAX_TRANSIENT_RETRIES: usize = 10;
+
+    let mut attempt = 0usize;
+    loop {
+        match fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_ALL)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+        {
+            Ok(file) => {
+                let info = super::windows_file_info(&file)?;
+                if info.dwFileAttributes & (REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                if info.nNumberOfLinks == 0 {
+                    return Ok(false);
+                }
+                if info.nNumberOfLinks != 1 {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                return Ok(true);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                ) && attempt < MAX_TRANSIENT_RETRIES =>
+            {
+                attempt += 1;
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 pub(crate) fn cache_file_exists(path: &Path) -> io::Result<bool> {
     let exists = cache_entry_metadata(path, fs::Metadata::is_file)?.is_some();
     // SQLite updates its files in place. Another hard link would expose those
     // writes outside the cache even with SQLITE_OPEN_NOFOLLOW.
     #[cfg(windows)]
-    if exists && super::windows_file_info(&fs::File::open(path)?)?.nNumberOfLinks != 1 {
-        return Err(io::ErrorKind::InvalidInput.into());
+    if exists {
+        return windows_cache_file_exists(path);
     }
     Ok(exists)
 }

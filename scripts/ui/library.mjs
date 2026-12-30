@@ -110,7 +110,7 @@ async function lyrics(page) {
   await page.getByLabel('悬浮歌词样式预览').waitFor()
   await settled(page)
   const positions = await page.locator('.floating-choice-options').evaluateAll(groups => groups.map(el => Array.from(el.querySelectorAll('button'), b => b.getBoundingClientRect().top)))
-  assert.equal(positions.length, 2)
+  assert.equal(positions.length, 3)
   for (const group of positions) assert.ok(group.length >= 2 && Math.max(...group) - Math.min(...group) <= 1, JSON.stringify(positions))
   return positions
 }

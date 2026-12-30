@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "修复虚拟列表字号缩放偏移、悬浮歌词校验、Windows 缓存/数据库检查及 Android ktlint 格式。",
+  "detail": "WindowedRows 改用实测行高基线估计避免大字号下虚拟滚动回跳；同步悬浮歌词设置 UI 表面校验的三个选项组断言；消除数据库优先级测试在持锁期间休眠导致的 Windows 定时器抖动；增强 Windows 缓存文件检查对 SQLite 关闭瞬态删除/共享冲突的容错并保留硬链接与重解析点校验；修复 Android PlayerPlugin.kt 链式调用换行以通过 ktlint 检查。"
+}
