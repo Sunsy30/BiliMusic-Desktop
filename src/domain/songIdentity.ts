@@ -282,7 +282,7 @@ function artistAfterQuote(after: string) {
 }
 
 function bracketedArtist(left: string) {
-  const position = '】])'.indexOf(left.at(-1) || ' ')
+  const position = '】])'.indexOf(left.slice(-1) || ' ')
   const open = position >= 0 ? left.lastIndexOf('【[('[position]) : -1
   const label = open >= 0 ? left.slice(open + 1, -1).trim() : ''
   return label && !isPresentation(label) ? label : ''

@@ -101,13 +101,14 @@ export function pluginReleases(snapshot: PluginSnapshot, entry: PluginEntry, ins
     if (required.some(permission => !supportsPluginPermission(snapshot, permission.name, release))) return 'capability' as const
   }
   const compatible = released.filter(release => !incompatibility(release))
+  const history = installed ? compatible.filter(row => compareVersions(row.version, installed.package.version) < 0).sort((a, b) => compareVersions(b.version, a.version)) : []
   const installable = compatible.reduce<PluginRelease | undefined>((best, release) => (!best || compareVersions(release.version, best.version) > 0 ? release : best), undefined)
   if (!installable || !installed || installed.revoked) {
-    return {latest, installable, incompatible: !installable && latest ? incompatibility(latest) : undefined}
+    return {latest, history, installable, incompatible: !installable && latest ? incompatibility(latest) : undefined}
   }
   const comparison = compareVersions(installable.version, installed.package.version)
   const available = comparison > 0 || (comparison === 0 && !installed.trusted)
-  return {latest, installable: available ? installable : undefined, incompatible: undefined}
+  return {latest, history, installable: available ? installable : undefined, incompatible: undefined}
 }
 
 export function pluginMarketCategory(category: PluginCategory) {

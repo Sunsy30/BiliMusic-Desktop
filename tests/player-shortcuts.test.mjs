@@ -160,3 +160,15 @@ test('adding refresh shortcut preserves an existing user binding of F5', () => {
   assert.equal(restored.toggle.code, 'F5')
   assert.equal(restored.refreshSync, null)
 })
+
+test('desktop lyric shortcuts register globally and preserve an existing assignment on upgrade', () => {
+  const mac = defaultShortcuts(true)
+  assert.deepEqual(globalShortcutBinding('floatingLyrics', mac.floatingLyrics), {action: 'floatingLyrics', code: 'KeyL', ctrl: false, meta: true, alt: true, shift: false})
+  const legacy = defaultShortcuts(false)
+  const custom = legacy.floatingLyrics
+  legacy.next = custom
+  delete legacy.floatingLyrics
+  const restored = readShortcuts(JSON.stringify({version: 1, bindings: legacy}), false, true)
+  assert.equal(restored.floatingLyrics, null)
+  assert.deepEqual(restored.next, custom)
+})

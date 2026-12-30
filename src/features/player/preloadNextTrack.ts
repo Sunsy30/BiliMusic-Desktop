@@ -1,3 +1,4 @@
+import {claimCandidate} from './playbackCandidate'
 import {useOfflinePlayback} from './offlinePlayback'
 import {invoke} from '@tauri-apps/api/core'
 import {inDesktopShell} from '../../services/desktopApi'
@@ -16,6 +17,7 @@ function successor(state: ReturnType<typeof usePlayerStore.getState>) {
 export function startPreloadingNextTrack() {
   if (!inDesktopShell) return
   let active = true
+  let cancel: (() => void) | undefined
   let scheduled = ''
   let timer: number | undefined
 
@@ -27,6 +29,7 @@ export function startPreloadingNextTrack() {
     const source = next?.id !== current?.id && next?.source.provider === 'bilibili' ? next.source : undefined
     const key = source ? `${current?.id}:${source.bvid}:${source.cid}` : ''
     if (scheduled === key) return
+    cancel?.()
     scheduled = key
     window.clearTimeout(timer)
     if (!source || !next) return
@@ -38,9 +41,19 @@ export function startPreloadingNextTrack() {
     timer = window.setTimeout(() => {
       void (async () => {
         if (!active || scheduled !== key || epoch !== accountEpoch()) return
-        const target = entry.resolveParts ? (await prepareSeasonQueueEntry(entry, () => active))?.source : source
-        if (!active || scheduled !== key || epoch !== accountEpoch()) return
-        if (target && target.cid > 0) await invoke('bili_warm_playback', {bvid: target.bvid, cid: target.cid})
+        const slot = claimCandidate('warm')
+        if (!slot) return
+        cancel = slot.cancel
+        try {
+          const target = entry.resolveParts ? (await prepareSeasonQueueEntry(entry, () => active && scheduled === key && epoch === accountEpoch(), false))?.source : source
+          if (!active || scheduled !== key || epoch !== accountEpoch()) return
+          if (slot.current() && target && target.cid > 0) {
+            slot.started()
+            await invoke('bili_warm_playback', {bvid: target.bvid, cid: target.cid})
+          }
+        } finally {
+          slot.release()
+        }
       })().catch(() => undefined)
     }, 800)
   }
@@ -64,6 +77,7 @@ export function startPreloadingNextTrack() {
   update()
   return () => {
     active = false
+    cancel?.()
     window.clearTimeout(timer)
     document.removeEventListener('visibilitychange', update)
     unsubscribePlayer()

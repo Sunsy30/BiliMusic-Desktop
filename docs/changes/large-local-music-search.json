@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android-large", "android-large-armv7"],
+  "summary": "修复车机版在本地音乐中搜索时看不到已输入文字的问题。"
+}

@@ -18,7 +18,10 @@ function findDrop(list: HTMLElement, source: HTMLElement, block: HTMLElement, sc
   const selector = part ? '[data-queue-part]' : '[data-queue-block]'
   const hit = document.elementFromPoint(x, y)
   let row = hit?.closest<HTMLElement>(selector)
-  if (!row && !part && hit === list && list.lastElementChild instanceof HTMLElement && y >= list.lastElementChild.getBoundingClientRect().bottom) row = list.lastElementChild
+  if (!row && !part && hit === list && list.lastElementChild instanceof HTMLElement && y >= list.lastElementChild.getBoundingClientRect().bottom) {
+    const blocks = list.querySelectorAll<HTMLElement>(selector)
+    row = blocks[blocks.length - 1]
+  }
   if (!row || !list.contains(row) || row === (part ? source : block)) return
   if (part && row.closest('[data-queue-block]') !== block) return
   const id = row.dataset.queuePart ?? row.dataset.queueBlock
@@ -66,6 +69,8 @@ export function useQueueDrag(root: RefObject<HTMLDivElement | null>, open: boole
       if (!controller) return
       event.preventDefault()
       event.stopPropagation()
+      // WindowedRows keeps the focused row mounted during drag auto-scroll.
+      if (row.closest('.queue-window')) event.currentTarget.focus({preventScroll: true})
       current.current = {controller, scope, ids, order: usePlayerStore.getState().queue.map(track => track.id)}
     },
     events: {

@@ -200,7 +200,11 @@ pnpm run ohos:check    # 共享 Rust 后端交叉编译检查
 pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 ```
 
-生成工程位于 `artifacts/ohos/workspace/src-tauri/gen/ohos`，HAP 位于其 `entry/build/default/outputs/default`。首次生成的是未签名包，本机官方模拟器可直接安装；真机需在 DevEco 中打开生成工程配置调试签名，脚本会保留有效的签名配置。维护者修改公共 Rust 依赖时，用 `node scripts/ohos.mjs update-lock` 更新专用锁文件，并检查四端回归与鸿蒙构建。模拟器可验证基本功能，后台调度、锁屏、蓝牙和音频焦点仍需真机验收。
+生成工程位于 `artifacts/ohos/workspace/src-tauri/gen/ohos`，HAP 位于其 `entry/build/default/outputs/default`。首次生成的是未签名包，本机官方模拟器可直接安装；真机需在 DevEco 中打开生成工程配置调试签名，脚本会保留有效的签名配置。
+
+本地源码调试默认使用应用标识 `app.bilimusic.harmony`。如果华为或 DevEco 拒绝该保留词，或需要使用自己的调试签名配置，可以在 `ohos:init`、`ohos:build` 和 `node scripts/ohos.mjs verify` 时指定同一个 `BILIMUSIC_OHOS_BUNDLE_NAME`，例如 `BILIMUSIC_OHOS_BUNDLE_NAME=com.example.bilimusicdebug pnpm run ohos:build`。该值会同步用于生成工程、清单、验证和构建报告；构建与验证必须使用相同的值，不一致时验证会报告实际值、期望值以及该环境变量。自定义值需为 7–128 个 ASCII 字母、数字、下划线和点组成的分段标识，每段以字母开头，不能包含保留词 `harmony`，也不能使用 `app.bilimusic.large` 或 `app.resonance.plugin-dev-` 开头的标识。此变量仅用于本地调试：未设置或为空时保持默认值，正式发布构建与包校验要求默认标识，检测到非默认值时会直接失败。应用内的下载目录提示会读取当前安装包的系统应用标识，无法读取或返回值无效时回退到默认标识。
+
+维护者修改公共 Rust 依赖时，用 `node scripts/ohos.mjs update-lock` 更新专用锁文件，并检查四端回归与鸿蒙构建。模拟器可验证基本功能，后台调度、锁屏、蓝牙和音频焦点仍需真机验收。
 
 ## 平台说明
 
@@ -265,6 +269,8 @@ pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 - **参数覆盖按实例而不是裸 id。** 播放搭配参数使用稳定搭配引用、目标、作者节点 ID 路径、贡献引用、参数名与既有设备/窗口作用域定位；旧平铺参数在首次切换前锁定归属，歧义不猜且原件保留可导出，不在切换搭配或设备时改写归属。实现边界与 API 见 [M13 参数与设置契约](plugin-platform/M13.md)。
 
 ### 测试与验收
+
+内存、后台回收与桌面输出变更参照[分平台放行核对](memory/RELEASE.md)，分别验证默认路径和显式实验。
 
 应用测试开始从 `node:test` 迁到 Vitest + TypeScript：`tests/**/*.test.ts`/`.test.tsx` 由 `vitest.config.ts` 运行并纳入 `tsconfig.test.json`、`pnpm run typecheck` 与 `pnpm run build`，存量 `tests/*.test.mjs` 仍由 `node --test` 执行；过渡期 `pnpm test` 与 `pnpm run test:app:built` 会依次运行两套入口，也可用 `pnpm run test:vitest` 单独执行已迁移用例。插件工具包的 `.test.mts` 仍由自身 runner 执行，真实 Node/CLI/发布进程测试继续保留原生执行环境。新编写测试一律使用 TypeScript：普通单测用 `.test.ts`，组件用 `.test.tsx`，原生 Node/CLI 用例用 `.test.mts`；`pnpm run lint` 会拒绝新增 `.test.js`/`.test.mjs`/`.test.cjs`，存量 JS 测试白名单在 `scripts/test-language-allowlist.json`（只减不增，迁移或删除测试时同步移除条目）。
 

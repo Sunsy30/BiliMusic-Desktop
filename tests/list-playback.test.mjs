@@ -46,7 +46,7 @@ const storeBuild = await build({
           if (path === 'platform') return {contents: 'export const isMobile=false;export const isIOS=false;export const isAndroid=false;export const isOHOS=false;'}
           if (path === 'api')
             return {
-              contents: `export const inDesktopShell=true;export const recordPlayedTrack=async t=>t;export const getVideoParts=async()=>({parts:[]});export const getTrackPlaybackUrl=async t=>'local://'+t.id;export const configureLoudnessMode=async()=>({gainDb:0});export const getTrackPlaybackPlan=async t=>globalThis[globalThis.fixtureName].plan?globalThis[globalThis.fixtureName].plan(t):({url:'local://'+t.id});`
+              contents: `export const inDesktopShell=true;export const preparePlayedTrack = async t => t; export const recordPlayedTrack=async t=>t;export const getVideoParts=async()=>({parts:[]});export const getTrackPlaybackUrl=async t=>'local://'+t.id;export const configureLoudnessMode=async()=>({gainDb:0});export const getTrackPlaybackPlan=async t=>globalThis[globalThis.fixtureName].plan?globalThis[globalThis.fixtureName].plan(t):({url:'local://'+t.id});`
             }
           return {contents: ''}
         })

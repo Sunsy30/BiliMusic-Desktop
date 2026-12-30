@@ -108,7 +108,7 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
               {error}
             </p>
           )}
-          {scope === 'playlists' && <FavoriteFolderImport busy={busy} onBusyChange={setBusy} onStop={close} onLogin={login} onImported={id => void openPlaylist(id)} />}
+          {scope === 'playlists' && <FavoriteFolderImport manualPagination busy={busy} onBusyChange={setBusy} onStop={close} onLogin={login} onImported={id => void openPlaylist(id)} />}
           {scope === 'collections' && (
             <SubscribedSeasonImport
               busy={busy}

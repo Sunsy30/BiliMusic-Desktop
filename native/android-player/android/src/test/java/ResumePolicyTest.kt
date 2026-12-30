@@ -26,4 +26,17 @@ class ResumePolicyTest {
         assertEquals(0.0, playbackStartPosition(119.0, 120.0, policy), 0.0)
         assertEquals(0.0, playbackStartPosition(Double.NaN, 120.0, policy), 0.0)
     }
+
+    @Test fun introFloorSurvivesRejectedAutomaticResume() {
+        val policy = AutomaticResumePolicy()
+        policy.thresholdSeconds = 600.0
+        policy.introSeconds = 42.0
+        assertEquals(42.0, playbackStartPosition(42.0, 180.0, policy), 0.0)
+        assertEquals(42.0, playbackStartPosition(85.0, 180.0, policy), 0.0)
+        assertEquals(42.0, playbackStartPosition(0.0, 180.0, policy), 0.0)
+        assertEquals(85.0, playbackStartPosition(85.0, 1800.0, policy), 0.0)
+        policy.enabled = false
+        assertEquals(42.0, playbackStartPosition(85.0, 180.0, policy), 0.0)
+        assertEquals(0.0, playbackStartPosition(10.0, 30.0, policy), 0.0)
+    }
 }

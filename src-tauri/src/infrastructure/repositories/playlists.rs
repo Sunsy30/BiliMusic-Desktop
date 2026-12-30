@@ -31,6 +31,8 @@ pub struct PlaylistRecord {
     pub added_at: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bili_folder_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bili_read_only: Option<bool>,
 }
 
 pub struct PlaylistRepository;
@@ -76,6 +78,7 @@ impl PlaylistRepository {
                 is_system: true,
                 added_at: 0.0,
                 bili_folder_id: None,
+                bili_read_only: None,
             });
         }
         connection.query_row(&format!("SELECT p.id,p.name,p.description,{PLAYLIST_COVER},COUNT(i.track_id),COALESCE((julianday(p.created_at)-2440587.5)*86400,0),p.cover_url FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id=p.id AND i.track_id IN (SELECT t.id FROM tracks t JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili') WHERE p.id=?1 GROUP BY p.id"), params![id], |row| Self::map_with_ordered_cover(connection, row))
@@ -542,8 +545,91 @@ impl PlaylistRepository {
             is_system: false,
             added_at: row.get(5)?,
             bili_folder_id: None,
+            bili_read_only: None,
         })
     }
+}
+
+/// Group hits in storage order. A video placeholder consumes all downloaded parts.
+/// Only the identity (never an unrelated library row) crosses the bridge.
+pub type DirectoryHit = (String, String, bool);
+pub type DirectoryMembership = (Vec<DirectoryHit>, Vec<String>);
+pub fn download_hits(
+    c: &Connection,
+    track_ids: &[String],
+    video_ids: &[String],
+    search: &str,
+) -> rusqlite::Result<DirectoryMembership> {
+    let ids = serde_json::to_string(track_ids)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let videos = serde_json::to_string(video_ids)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let mut hits = vec![];
+    let mut matches = std::collections::BTreeSet::new();
+    let sql=format!("{FAVORITE_ORDER_CTE}, members AS (
+    SELECT playlist_id AS list, track_id, position,created_at,rowid AS seq FROM playlist_items
+    UNION ALL SELECT 'system:favorites',f.track_id,desired.position,f.created_at,f.rowid FROM favorites f {FAVORITE_ORDER_JOIN})
+    SELECT list, t.id,s.bvid,s.cid, COALESCE(NULLIF(m.title,''),t.title),m.artist,s.source_title,s.uploader_name,t.artist
+    FROM members i JOIN tracks t ON t.id=i.track_id JOIN source_items s ON s.id=t.source_item_id LEFT JOIN metadata_overrides m ON m.track_id=t.id
+    WHERE s.provider='bilibili' AND (?4 OR t.id IN (SELECT value FROM json_each(?2)) OR (s.cid<=0 AND s.bvid IN (SELECT value FROM json_each(?3))))
+    ORDER BY list,i.position,CASE WHEN list NOT LIKE 'import:%' AND list!='system:favorites' THEN t.id END,i.created_at DESC,seq DESC");
+    let mut stmt = c.prepare(&sql)?;
+    let mut rows = stmt.query(params![
+        favorite_order::positions(c)?,
+        ids,
+        videos,
+        !search.is_empty()
+    ])?;
+    let exact: std::collections::HashSet<&String> = track_ids.iter().collect();
+    let parts: std::collections::HashSet<&String> = video_ids.iter().collect();
+    while let Some(row) = rows.next()? {
+        let list: String = row.get(0)?;
+        let id: String = row.get(1)?;
+        let bv: String = row.get(2)?;
+        let placeholder = row.get::<_, i64>(3)? <= 0;
+        if !search.is_empty() && !matches.contains(&list) {
+            for i in [2, 4, 5, 6, 7, 8] {
+                if row
+                    .get::<_, Option<String>>(i)?
+                    .is_some_and(|v| v.to_lowercase().contains(search))
+                {
+                    matches.insert(list.clone());
+                    break;
+                }
+            }
+        }
+        if placeholder && parts.contains(&bv) {
+            hits.push((list, bv, true))
+        } else if !placeholder && exact.contains(&id) {
+            hits.push((list, id, false))
+        }
+    }
+    let mut stmt=c.prepare("SELECT folder_id,json_extract(j.value,'$.bvid'),json_extract(j.value,'$.title') FROM linked_bili_folders,json_each(videos_json) j WHERE ?1 OR json_extract(j.value,'$.bvid') IN (SELECT value FROM json_each(?2)) ORDER BY folder_id,j.key")?;
+    let mut rows = stmt.query(params![!search.is_empty(), videos])?;
+    while let Some(r) = rows.next()? {
+        let list = format!("bili-folder:{}", r.get::<_, i64>(0)?);
+        let bv = r.get::<_, Option<String>>(1)?.unwrap_or_default();
+        if !search.is_empty()
+            && (bv.to_lowercase().contains(search)
+                || r.get::<_, Option<String>>(2)?
+                    .is_some_and(|s| s.to_lowercase().contains(search)))
+        {
+            matches.insert(list.clone());
+        }
+        if parts.contains(&bv) {
+            hits.push((list, bv, true))
+        }
+    }
+    Ok((hits, matches.into_iter().collect()))
+}
+
+pub fn download_page(c: &Connection, id: &str, offset: u32) -> rusqlite::Result<Vec<TrackRecord>> {
+    if id == FAVORITES_PLAYLIST_ID {
+        return c.prepare(&format!("{FAVORITE_ORDER_CTE} {} {FAVORITE_ORDER_JOIN} WHERE f.track_id IS NOT NULL {FAVORITE_ORDER} LIMIT 256 OFFSET ?2",LibraryRepository::select_sql()))?
+            .query_map(params![favorite_order::positions(c)?,offset],LibraryRepository::map_row)?.collect();
+    }
+    c.prepare(&format!("{} JOIN playlist_items pi ON pi.track_id=t.id WHERE pi.playlist_id=?1 ORDER BY pi.position,pi.track_id LIMIT 256 OFFSET ?2",LibraryRepository::select_sql()))?
+    .query_map(params![id,offset],LibraryRepository::map_row)?.collect()
 }
 
 #[cfg(test)]
@@ -858,11 +944,62 @@ mod tests {
                 .track_count,
             1
         );
+        let (hits, names) =
+            download_hits(&connection, std::slice::from_ref(&track.id), &[], "track").unwrap();
+        assert_eq!(hits, vec![("list-a".to_owned(), track.id.clone(), false)]);
+        assert_eq!(names, vec!["list-a"]);
+        assert!(
+            download_hits(&connection, &[], &[], "")
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert_eq!(
+            download_page(&connection, "list-a", 0).unwrap()[0].id,
+            track.id
+        );
+        assert!(download_page(&connection, "list-a", 1).unwrap().is_empty());
         PlaylistRepository::remove_track(&connection, "list-a", &track.id).unwrap();
         assert!(
             PlaylistRepository::tracks(&connection, "list-a")
                 .unwrap()
                 .is_empty()
         );
+    }
+    #[test]
+    fn cold_download_membership_does_not_materialize_unrelated_tracks() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        let n = if std::env::var_os("BILIMUSIC_M22_COLD").is_some() {
+            50_000
+        } else {
+            1000
+        };
+        c.execute_batch(&format!(r#"
+            WITH RECURSIVE nums(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM nums WHERE i+1<{n})
+            INSERT INTO source_items(id,provider,bvid,cid) SELECT i,'bilibili','BV'||(1000000000+i),40000000000+i FROM nums;
+            INSERT INTO tracks(id,source_item_id,title) SELECT 'bilibili:'||bvid||':'||cid,id,'song-'||id||'!' FROM source_items;
+            INSERT INTO playlists(id,name) SELECT DISTINCT 'p'||(CAST(source_item_id AS INTEGER)/1000),'test' FROM tracks;
+            INSERT INTO playlist_items(playlist_id,track_id,position)
+                SELECT 'p'||(CAST(source_item_id AS INTEGER)/1000),id,source_item_id%1000 FROM tracks;
+        "#)).unwrap();
+        let ids = ["bilibili:BV1000000000:40000000000".to_string()];
+        let bv = ["BV1000000000".to_string()];
+        let start = std::time::Instant::now();
+        let hits = download_hits(&c, &ids, &bv, "").unwrap();
+        let bytes = serde_json::to_vec(&hits).unwrap().len();
+        eprintln!(
+            "cold library={n} one hit bytes={bytes} elapsed_us={}",
+            start.elapsed().as_micros()
+        );
+        assert_eq!(hits, (vec![("p0".into(), ids[0].clone(), false)], vec![]));
+        assert_eq!(download_page(&c, "p0", 0).unwrap().len(), 256);
+        assert_eq!(download_page(&c, "p0", 768).unwrap().len(), 232);
+        assert_eq!(download_page(&c, "p0", 1000).unwrap().len(), 0);
+        c.execute("INSERT INTO linked_bili_folders(folder_id,owner_uid,name,videos_json,refreshed_at) VALUES(5,1,'folder',?1,1)",[r#"[{"bvid":"BV1000000000","title":"video"}]"#]).unwrap();
+        let (hits, names) = download_hits(&c, &ids, &bv, "song-999!").unwrap();
+        assert_eq!(names, vec!["p0"]);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[1], ("bili-folder:5".into(), bv[0].clone(), true));
     }
 }

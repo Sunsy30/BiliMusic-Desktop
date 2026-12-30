@@ -261,11 +261,9 @@ impl PluginRegistry {
             return Err(PluginError::StorageInput);
         }
         let root = self.trusted_release(catalog, target, version)?.clone();
-        if installed.plugins.get(target).is_some_and(|item| {
-            item.active.version > *version && !catalog.revoked(target, &item.active.version)
-        }) {
-            return Err(PluginError::AlreadyInstalled);
-        }
+        // Only the explicitly confirmed root may go backwards. Dependency
+        // resolution still refuses implicit downgrades of shared packages.
+        // The solver also checks enabled dependents against the final selection.
         let mut solver = Solver {
             registry: self,
             catalog,
@@ -480,11 +478,20 @@ impl PluginRegistry {
                 self.supports_executable_page(&package),
             )?;
             let source = original.storage_digest(id).cloned();
-            let storage = self.read_private(source.as_deref())?;
+            // Never run older migrations against newer private data. The active
+            // pointer (including storage) is retained for snapshot recovery.
+            let downgrade = id == &consent.target
+                && original_item.is_some_and(|item| item.active.version > release.version);
+            let storage = if downgrade {
+                PrivateStorage::default()
+            } else {
+                self.read_private(source.as_deref())?
+            };
             let previous = original_item
                 .map(|item| item.active.version.clone())
                 .or_else(|| original.detached.get(id).and_then(DetachedStorage::version));
-            let storage = prepare(package.clone(), previous, storage).await?;
+            let storage =
+                prepare(package.clone(), previous.filter(|_| !downgrade), storage).await?;
             prepared.push(Prepared {
                 release,
                 package,

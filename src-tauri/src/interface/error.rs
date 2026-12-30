@@ -73,6 +73,21 @@ impl CommandError {
     }
 
     pub fn audio_source(error: crate::infrastructure::providers::bilibili::ProviderError) -> Self {
+        use crate::infrastructure::providers::bilibili::ProviderError;
+        if let ProviderError::Network(cause) = &error {
+            if cause.is_timeout() {
+                return Self::new("source_timeout", "获取音源超时，请检查网络后重试", true);
+            }
+            if let Some(status) = cause.status() {
+                let mut result = Self::new(
+                    "provider_error",
+                    format!("音源请求失败（HTTP {}）", status.as_u16()),
+                    error.retryable_read(),
+                );
+                result.http_status = Some(status.as_u16());
+                return result;
+            }
+        }
         Self::bilibili(error)
     }
 

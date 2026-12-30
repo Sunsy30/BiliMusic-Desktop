@@ -100,6 +100,9 @@ pub async fn bili_qr_login_poll(
             })
             .await
             .map_err(CommandError::database)?;
+        tauri::Manager::state::<crate::infrastructure::media_proxy::MediaProxy>(&app)
+            .end_account()
+            .await;
         crate::infrastructure::offline_subtitles::prune_in_background(&app);
     }
     Ok(status)
@@ -175,6 +178,9 @@ pub async fn bili_logout(
         .commit_session_cookie(None, || database.switch(None, None))
         .await
         .map_err(CommandError::database)?;
+    tauri::Manager::state::<crate::infrastructure::media_proxy::MediaProxy>(&app)
+        .end_account()
+        .await;
     crate::infrastructure::offline_subtitles::prune_in_background(&app);
     Ok(())
 }

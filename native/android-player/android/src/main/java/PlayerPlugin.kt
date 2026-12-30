@@ -53,6 +53,12 @@ class PlayArgs {
 }
 
 @InvokeArg
+class SnapshotArgs {
+    var expansionProtocol: Int = 0
+    var expansionOffset: Int = -1
+}
+
+@InvokeArg
 class LyricsArgs {
     var data: String = "{}"
 }
@@ -179,7 +185,19 @@ class PlayerPlugin(
     }
 
     override fun onDestroy(activity: androidx.appcompat.app.AppCompatActivity) {
+        if (activity !== this.activity) return
         neteaseLogin?.cancel()
+        if (PlaybackService.listener === stateListener) PlaybackService.listener = null
+        if (PlaybackService.controllerListener === mediaListener) PlaybackService.controllerListener = null
+        managedWebView?.let {
+            androidx.core.view.ViewCompat
+                .setOnApplyWindowInsetsListener(it, null)
+        }
+        managedWebView = null
+        activity.lifecycle.removeObserver(visibility)
+        activity.application.unregisterComponentCallbacks(visibility)
+        visibility.onStop(activity)
+        downloadWorker.shutdown()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -196,9 +214,10 @@ class PlayerPlugin(
 
     @Command
     fun pick_local_music(invoke: Invoke) {
-        val args = invoke.parseArgs(LocalMusicArgs::class.java)
         activity.runOnUiThread {
             try {
+                check(!activity.isFinishing && !activity.isDestroyed)
+                val args = invoke.parseArgs(LocalMusicArgs::class.java)
                 chooseLocalMusic(args.directory) { startActivityForResult(invoke, it, "localMusicChosen") }
             } catch (_: Exception) {
                 invoke.reject("无法打开系统选择器，请安装或启用文件管理器后重试")
@@ -211,19 +230,25 @@ class PlayerPlugin(
         invoke: Invoke,
         result: ActivityResult,
     ) {
-        val data = result.data
-        if (result.resultCode != Activity.RESULT_OK || data == null) {
-            invoke.resolve(JSObject().put("cancelled", true).put("copied", 0).put("failed", 0))
-            return
-        }
-        val args = invoke.parseArgs(LocalMusicArgs::class.java)
-        kotlin.concurrent.thread(name = "local-music-import") {
-            try {
-                val picker = LocalMusicPicker(activity.contentResolver, java.io.File(args.staging), args.reserveBytes)
-                invoke.resolve(picker.importSelection(data, args.directory))
-            } catch (_: Exception) {
-                invoke.reject("无法读取所选音乐，请检查文件权限和剩余空间")
+        // The activity callback runs on the main thread. Some providers return only
+        // ClipData for a tree or a result that fails to unparcel when first accessed.
+        try {
+            if (result.resultCode != Activity.RESULT_OK) {
+                invoke.resolve(JSObject().put("cancelled", true).put("copied", 0).put("failed", 0))
+                return
             }
+            kotlin.concurrent.thread(name = "local-music-import") {
+                try {
+                    val data = requireNotNull(result.data)
+                    val args = invoke.parseArgs(LocalMusicArgs::class.java)
+                    val picker = LocalMusicPicker(activity.contentResolver, java.io.File(args.staging), args.reserveBytes)
+                    invoke.resolve(picker.importSelection(data, args.directory))
+                } catch (_: Exception) {
+                    invoke.reject("无法读取所选音乐，请检查文件权限和剩余空间")
+                }
+            }
+        } catch (_: Exception) {
+            invoke.reject("无法处理选择结果，请重新选择文件夹")
         }
     }
 
@@ -242,6 +267,7 @@ class PlayerPlugin(
     ) {
         activity.runOnUiThread {
             try {
+                if (activity.isFinishing || activity.isDestroyed) throw IllegalStateException("无法打开系统文件夹选择器")
                 localBackupStorage.launchPicker(export) { startActivityForResult(invoke, it, callback) }
             } catch (error: IllegalStateException) {
                 invoke.reject(error.message ?: "无法打开系统文件夹选择器")
@@ -274,21 +300,26 @@ class PlayerPlugin(
         result: ActivityResult,
         operation: (DocumentFile) -> JSObject,
     ) {
-        val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+        if (result.resultCode == Activity.RESULT_CANCELED) {
             invoke.resolve(JSObject().put("cancelled", true))
             return
         }
-        downloadWorker.execute {
-            try {
-                val directory = DocumentFile.fromTreeUri(activity, uri)
-                check(directory != null && directory.isDirectory) { "无法访问选中的文件夹" }
-                invoke.resolve(operation(directory))
-            } catch (error: IllegalStateException) {
-                invoke.reject(error.message ?: "无法使用选中的文件夹")
-            } catch (_: Exception) {
-                invoke.reject("无法读写备份，请检查文件夹权限和文件格式")
+        try {
+            downloadWorker.execute {
+                try {
+                    check(result.resultCode == Activity.RESULT_OK) { "文件夹选择失败，请重新选择" }
+                    val uri = requireNotNull(result.data).selectedDirectoryUri()
+                    val directory = DocumentFile.fromTreeUri(activity, uri)
+                    check(directory != null && directory.isDirectory) { "无法访问选中的文件夹" }
+                    invoke.resolve(operation(directory))
+                } catch (error: IllegalStateException) {
+                    invoke.reject(error.message ?: "无法使用选中的文件夹")
+                } catch (_: Exception) {
+                    invoke.reject("无法读写备份，请检查文件夹权限和文件格式")
+                }
             }
+        } catch (_: Exception) {
+            invoke.reject("无法处理选择结果，请重新选择文件夹")
         }
     }
 
@@ -581,7 +612,27 @@ class PlayerPlugin(
         }
     }
 
+    private val stateListener: (JSObject) -> Unit = { event -> trigger("state", event) }
+    private val mediaListener: (android.media.session.MediaController) -> Unit = { activity.mediaController = it }
+    private val visibility =
+        object : androidx.lifecycle.DefaultLifecycleObserver, android.content.ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+            override fun onLowMemory() = PlaybackService.trimIdle()
+
+            override fun onTrimMemory(level: Int) = PlaybackService.trimIdle()
+
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                VisiblePlayers.enter(this)
+            }
+
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                if (VisiblePlayers.leave(this)) PlaybackService.trimIdle()
+            }
+        }
+
     override fun load(webView: WebView) {
+        if (managedWebView == null) activity.application.registerComponentCallbacks(visibility)
         managedWebView = webView
         // The WebView triggers the platform long-press haptic by itself, for every long
         // press, including labels and empty rows where the app has no long-press action.
@@ -676,8 +727,9 @@ class PlayerPlugin(
                 }
             },
         )
-        PlaybackService.listener = { event -> trigger("state", event) }
-        PlaybackService.controllerListener = { controller -> activity.mediaController = controller }
+        owner?.lifecycle?.addObserver(visibility)
+        PlaybackService.listener = stateListener
+        PlaybackService.controllerListener = mediaListener
         PlaybackService.instance?.attachController()
     }
 
@@ -765,6 +817,7 @@ class PlayerPlugin(
                 .putExtra("resumeThreshold", policy.thresholdSeconds)
                 .putExtra("resumeCollection", policy.collection)
                 .putExtra("resumeDuration", policy.durationSeconds)
+                .putExtra("resumeIntroSeconds", policy.introSeconds)
         }
         activity.startForegroundService(intent)
         invoke.resolve()
@@ -916,6 +969,17 @@ class PlayerPlugin(
 
     @Command
     fun snapshot(invoke: Invoke) {
-        activity.runOnUiThread { invoke.resolve(PlaybackService.instance?.snapshot() ?: JSObject().put("stopped", true)) }
+        val args = invoke.parseArgs(SnapshotArgs::class.java)
+        val offset = args.expansionOffset
+        activity.runOnUiThread {
+            val service = PlaybackService.instance
+            invoke.resolve(
+                when {
+                    service == null -> JSObject().put("stopped", true)
+                    offset >= 0 -> service.expansionPage(offset)
+                    else -> service.snapshot(legacy = args.expansionProtocol != 1)
+                },
+            )
+        }
     }
 }

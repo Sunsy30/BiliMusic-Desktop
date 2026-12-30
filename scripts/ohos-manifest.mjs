@@ -3,7 +3,8 @@ import {readFileSync, writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {join} from 'node:path'
 
-const [parser, root, versionJson] = process.argv.slice(2)
+const [parser, root, versionJson, bundleName] = process.argv.slice(2)
+if (!bundleName) throw new Error('Missing HarmonyOS bundle name')
 const {parse} = createRequire(import.meta.url)(parser)
 const version = JSON.parse(versionJson)
 const reason = 'plugin_microphone_reason'
@@ -23,7 +24,7 @@ edit('build-profile.json5', ({app}) => {
   }
 })
 edit('AppScope/app.json5', ({app}) => {
-  Object.assign(app, {bundleName: 'app.bilimusic.harmony', icon: '$media:app_icon', versionName: version.version, versionCode: version.code})
+  Object.assign(app, {bundleName, icon: '$media:app_icon', versionName: version.version, versionCode: version.code})
 })
 edit('entry/src/main/module.json5', ({module}) => {
   const ability = module.abilities[0]

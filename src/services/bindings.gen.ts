@@ -36,6 +36,7 @@ export const commands = {
 	 */
 	biliVideoSource: (bvid: string, cid: number, refresh: boolean | null, compatible: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<VideoSource>("bili_video_source", { bvid, cid, refresh, compatible }, options),
 	biliVideoSourceV2: (request: BiliVideoSourceRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<VideoSource>("bili_video_source_v2", { request }, options),
+	biliCancelWarmPlayback: (options?: InvokeOptions) => __TAURI_INVOKE<void>("bili_cancel_warm_playback", undefined, options),
 	biliWarmPlayback: (bvid: string, cid: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("bili_warm_playback", { bvid, cid }, options),
 	collectionsChange: (action: string, id: string | null, name: string | null, item: Collection_Deserialize | null, expectedAccountSession: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("collections_change", { action, id, name, item, expectedAccountSession }, options),
 	collectionsImportSeasons: (expectedAccountSession: string, items: Collection_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<number>("collections_import_seasons", { expectedAccountSession, items }, options),
@@ -43,7 +44,7 @@ export const commands = {
 	feedbackOpenLink: (destination: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("feedback_open_link", { destination }, options),
 	libraryHistoryPresence: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<HistoryPresence>("library_history_presence", { expectedAccountSession }, options),
 	libraryRecent: (options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("library_recent", undefined, options),
-	libraryRecordPlay: (track: TrackInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize>("library_record_play", { track }, options),
+	libraryRecordPlay: (expectedAccountSession: string, track: TrackInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize>("library_record_play", { expectedAccountSession, track }, options),
 	libraryRemoveHistory: (expectedAccountSession: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("library_remove_history", { expectedAccountSession, trackIds }, options),
 	librarySaveTrack: (expectedAccountSession: string, track: TrackInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize>("library_save_track", { expectedAccountSession, track }, options),
 	librarySummary: (options?: InvokeOptions) => __TAURI_INVOKE<LibrarySummary>("library_summary", undefined, options),
@@ -68,6 +69,8 @@ export const commands = {
 	playlistRename: (expectedAccountSession: string, playlistId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("playlist_rename", { expectedAccountSession, playlistId, name }, options),
 	playlistReorder: (expectedAccountSession: string, playlistId: string, expected: string[], ordered: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("playlist_reorder", { expectedAccountSession, playlistId, expected, ordered }, options),
 	playlistReplaceVideo: (expectedAccountSession: string, playlistId: string, previous: string, track: TrackInput_Deserialize, keepExisting: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("playlist_replace_video", { expectedAccountSession, playlistId, previous, track, keepExisting }, options),
+	downloadMembership: (expectedAccountSession: string, trackIds: string[], videos: string[], search: string, options?: InvokeOptions) => __TAURI_INVOKE<[([string, string, boolean])[], string[]]>("download_membership", { expectedAccountSession, trackIds, videos, search }, options),
+	downloadDirectoryPage: (expectedAccountSession: string, playlistId: string, offset: number, options?: InvokeOptions) => __TAURI_INVOKE<[TrackRecord_Serialize[], FavoriteVideo_Serialize[]]>("download_directory_page", { expectedAccountSession, playlistId, offset }, options),
 	playlistTracks: (playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("playlist_tracks", { playlistId }, options),
 	playlistsList: (options?: InvokeOptions) => __TAURI_INVOKE<PlaylistRecord_Serialize[]>("playlists_list", undefined, options),
 	searchHistoryClear: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("search_history_clear", { expectedAccountSession }, options),
@@ -100,6 +103,7 @@ export const commands = {
 	downloadRemoveMany: (downloadIds: string[], expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadRemovalResult>("download_remove_many", { downloadIds, expectedAccountSession }, options),
 	downloadTrackV2: (request: DownloadTrackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_track_v2", { request }, options),
 	downloadsList: (options?: InvokeOptions) => __TAURI_INVOKE<DownloadRecord_Serialize[]>("downloads_list", undefined, options),
+	drawingDocumentClosed: (session: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("drawing_document_closed", { session }, options),
 	drawingBudgetLease: (session: string, sequence: number, bytes: number, options?: InvokeOptions) => __TAURI_INVOKE<DrawingBudgetReply>("drawing_budget_lease", { session, sequence, bytes }, options),
 	mobileDownloadDirectory: (options?: InvokeOptions) => __TAURI_INVOKE<string>("mobile_download_directory", undefined, options),
 	/**
@@ -124,6 +128,7 @@ export const commands = {
 	collectionProgress: (reference: string, options?: InvokeOptions) => __TAURI_INVOKE<CollectionProgress_Serialize | null>("collection_progress", { reference }, options),
 	playbackCheckpoint: (trackId: string, scope: string, options?: InvokeOptions) => __TAURI_INVOKE<PlaybackCheckpoint | null>("playback_checkpoint", { trackId, scope }, options),
 	playbackPosition: (trackId: string, seconds: number | null, observedAt: number | null, scope: string | null, collectionRef: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("playback_position", { trackId, seconds, observedAt, scope, collectionRef }, options),
+	playbackRouteDecision: (url: string, accepted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("playback_route_decision", { url, accepted }, options),
 	trackPlaybackPlan: (trackId: string, refresh: boolean | null, preferOnline: boolean | null, offlineOnly: boolean | null, loudness: PlaybackLoudnessOptions | null, options?: InvokeOptions) => __TAURI_INVOKE<PlaybackPlan_Serialize>("track_playback_plan", { trackId, refresh, preferOnline, offlineOnly, loudness }, options),
 	trackPlaybackUrl: (trackId: string, refresh: boolean | null, preferOnline: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("track_playback_url", { trackId, refresh, preferOnline }, options),
 	offlinePlayableTracks: (options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("offline_playable_tracks", undefined, options),
@@ -306,8 +311,8 @@ export const commands = {
 	floatingLyricsControl: (action: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_control", { action }, options),
 	floatingLyricsEnable: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_enable", { enabled }, options),
 	floatingLyricsSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("floating_lyrics_snapshot", undefined, options),
-	floatingLyricsUnlock: (options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock", undefined, options),
-	floatingLyricsUnlockReady: (options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock_ready", undefined, options),
+	floatingLyricsUnlock: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock", { document }, options),
+	floatingLyricsUnlockReady: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock_ready", { document }, options),
 	floatingLyricsUpdate: (frame: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_update", { frame }, options),
 	pluginWindowSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("plugin_window_snapshot", undefined, options),
 	pluginWindowClose: (options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin_window_close", undefined, options),
@@ -317,9 +322,10 @@ export const commands = {
 	desktopMiniPanel: (expanded: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("desktop_mini_panel", { expanded }, options),
 	desktopMiniSet: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("desktop_mini_set", { enabled }, options),
 	desktopMiniState: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("desktop_mini_state", undefined, options),
-	trayPlayerAction: (action: Action, options?: InvokeOptions) => __TAURI_INVOKE<null>("tray_player_action", { action }, options),
-	trayPlayerSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<TraySnapshot_Serialize>("tray_player_snapshot", undefined, options),
+	trayPlayerAction: (action: Action, document: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tray_player_action", { action, document }, options),
+	trayPlayerSnapshot: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<TraySnapshot_Serialize>("tray_player_snapshot", { document }, options),
 	desktopMediaUpdate: (snapshot: MediaSnapshot_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("desktop_media_update", { snapshot }, options),
+	desktopAudio: (request: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("desktop_audio", { request }, options),
 	windowCloseBehavior: (behavior: WindowCloseBehavior | null, options?: InvokeOptions) => __TAURI_INVOKE<WindowCloseBehavior>("window_close_behavior", { behavior }, options),
 	globalShortcutsApply: (bindings: GlobalBinding[], enabled: boolean, suspended: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Registration>("global_shortcuts_apply", { bindings, enabled, suspended }, options),
 	globalShortcutsShow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("global_shortcuts_show", undefined, options),
@@ -2517,6 +2523,7 @@ export type PlaylistRecord_Deserialize = {
 	isSystem: boolean,
 	addedAt: number | null,
 	biliFolderId?: number | null,
+	biliReadOnly?: boolean | null,
 };
 
 export type PlaylistRecord_Serialize = {
@@ -2528,6 +2535,7 @@ export type PlaylistRecord_Serialize = {
 	isSystem: boolean,
 	addedAt: number | null,
 	biliFolderId?: number,
+	biliReadOnly?: boolean,
 };
 
 export type PluginFailure = PluginFailure_Serialize | PluginFailure_Deserialize;
@@ -3340,11 +3348,13 @@ export type SubscribedSeasonPage = SubscribedSeasonPage_Serialize | SubscribedSe
 
 export type SubscribedSeasonPage_Deserialize = {
 	items: SubscribedSeason_Deserialize[],
+	folders: FavoriteFolder[],
 	nextPage?: number | null,
 };
 
 export type SubscribedSeasonPage_Serialize = {
 	items: SubscribedSeason_Serialize[],
+	folders: FavoriteFolder[],
 	nextPage: number | null,
 };
 

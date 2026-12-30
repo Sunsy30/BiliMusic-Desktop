@@ -705,10 +705,10 @@ async fn run_download(
                         http_status: None,
                         message: "无法初始化下载连接，请重试".into(),
                     })?;
-                let urls = std::iter::once(source.audio_url)
+                let mut urls = std::iter::once(source.audio_url)
                     .chain(source.backup_urls)
                     .collect::<Vec<_>>();
-                let mut response = match fetch_download_response(&client, &urls, &mut job).await {
+                let response = match fetch_download_response(&client, &urls, &mut job).await {
                     Ok(response) => response,
                     Err(initial_error) if *job.signal.borrow() == DownloadControl::Run => {
                         provider.invalidate_playback(&bvid, cid).await;
@@ -733,10 +733,10 @@ async fn run_download(
                                 {
                                     loudness = fresh_loudness;
                                 }
-                                let fresh_urls = std::iter::once(fresh_source.audio_url)
+                                urls = std::iter::once(fresh_source.audio_url)
                                     .chain(fresh_source.backup_urls)
                                     .collect::<Vec<_>>();
-                                fetch_download_response(&client, &fresh_urls, &mut job).await?
+                                fetch_download_response(&client, &urls, &mut job).await?
                             } else {
                                 return Err(initial_error);
                             }
@@ -746,65 +746,15 @@ async fn run_download(
                     }
                     Err(error) => return Err(error),
                 };
-                trace.event.http = Some(response.status().as_u16());
-                let total = response.content_length().map(|value| value as i64);
-                if let Ok(connection) = database.0.lock()
-                    && super::account::check_account_session(&connection, &expected_account_session)
-                        .is_ok()
-                {
-                    let _ = DownloadRepository::progress(&connection, &download_id, 0, total);
-                }
-                let known_total = total.is_some_and(|value| value > 0);
-                let created = publish::AttemptDir::create(&directory).map_err(|error| {
-                    TransferFailure::from_io_at(&governance, &directory, &error)
-                })?;
-                let temporary = created.source_path();
-                let converted = created.converted_path();
-                let source_file = created.create_source().map_err(|error| {
-                    TransferFailure::from_io_at(&governance, &temporary, &error)
-                })?;
-                attempt = Some(created);
-                let attempt_dir = attempt.as_ref().ok_or_else(|| TransferFailure {
-                    diagnostic_code: "write_failed".into(),
-                    http_status: None,
-                    message: "保存下载文件失败，请检查存储空间后重试".into(),
-                })?;
-                let mut reservation: Option<VolumeReservation> = if known_total {
-                    Some(
-                        governance
-                            .reserve(&temporary, total.unwrap_or(0) as u64, WriteClass::UserData)
-                            .map_err(|error| TransferFailure::from_reserve(&error))?,
-                    )
-                } else {
-                    None
-                };
-                let mut file = tokio::fs::File::from_std(source_file.into_file());
-                let mut received = 0_i64;
-                let mut last_reported = 0_i64;
-                while let Some(chunk) = job
-                    .interrupt(response.chunk())
-                    .await
-                    .map_err(|_| TransferFailure::interrupted())?
-                    .map_err(|error| TransferFailure::from_stream(&error))?
-                {
-                    if reservation.is_none() {
-                        reservation = Some(
-                            governance
-                                .reserve(&temporary, chunk.len() as u64, WriteClass::UserData)
-                                .map_err(|error| TransferFailure::from_reserve(&error))?,
-                        );
-                    }
-                    file.write_all(&chunk).await.map_err(|error| {
-                        TransferFailure::from_io_at(&governance, &temporary, &error)
-                    })?;
-                    if let Some(current) = reservation.as_mut() {
-                        current.consume(chunk.len() as u64);
-                    }
-                    if !known_total {
-                        reservation = None;
-                    }
-                    received += chunk.len() as i64;
-                    if received - last_reported >= 512 * 1024 {
+                let (created, mut received) = receive_download(
+                    &client,
+                    &urls,
+                    response,
+                    &mut job,
+                    &governance,
+                    &directory,
+                    |received, total, status| {
+                        trace.event.http = Some(status);
                         let connection = database.0.lock().map_err(|_| TransferFailure {
                             diagnostic_code: "database_error".into(),
                             http_status: None,
@@ -828,23 +778,13 @@ async fn run_download(
                                 http_status: None,
                                 message: "保存下载进度失败，请重试".into(),
                             })?;
-                        last_reported = received;
-                    }
-                }
-                if received == 0 || total.is_some_and(|total| received != total) {
-                    return Err(TransferFailure {
-                        diagnostic_code: "invalid_length".into(),
-                        http_status: None,
-                        message: "音频下载不完整，请重新下载".into(),
-                    });
-                }
-                file.flush().await.map_err(|error| {
-                    TransferFailure::from_io_at(&governance, &temporary, &error)
-                })?;
-                file.sync_all().await.map_err(|error| {
-                    TransferFailure::from_io_at(&governance, &temporary, &error)
-                })?;
-                drop(file);
+                        Ok(())
+                    },
+                )
+                .await?;
+                let attempt_dir = attempt.insert(created);
+                let temporary = attempt_dir.source_path();
+                let converted = attempt_dir.converted_path();
                 trace.event.bytes = Some(received as u64);
                 let output = if format.extract_flac {
                     trace.emit(stage, Outcome::Succeeded, None);
@@ -1326,11 +1266,141 @@ impl TransferFailure {
     }
 }
 
+async fn receive_download(
+    client: &reqwest::Client,
+    urls: &[String],
+    (mut response, selected): (reqwest::Response, usize),
+    job: &mut ActiveDownload<'_>,
+    governance: &StorageState,
+    directory: &std::path::Path,
+    mut progress: impl FnMut(i64, Option<i64>, u16) -> Result<(), TransferFailure>,
+) -> Result<(publish::AttemptDir, i64), TransferFailure> {
+    let mut restarted = false;
+    'attempt: loop {
+        let status = response.status().as_u16();
+        let total = response.content_length().map(|v| v as i64);
+        progress(0, total, status)?;
+        let known_total = total.is_some_and(|value| value > 0);
+        let created = publish::AttemptDir::create(directory)
+            .map_err(|error| TransferFailure::from_io_at(governance, directory, &error))?;
+        let temporary = created.source_path();
+
+        let source_file = created
+            .create_source()
+            .map_err(|error| TransferFailure::from_io_at(governance, &temporary, &error))?;
+        let mut reservation: Option<VolumeReservation> = if known_total {
+            Some(
+                governance
+                    .reserve(&temporary, total.unwrap_or(0) as u64, WriteClass::UserData)
+                    .map_err(|error| TransferFailure::from_reserve(&error))?,
+            )
+        } else {
+            None
+        };
+        let mut file = tokio::fs::File::from_std(source_file.into_file());
+        let mut received = 0_i64;
+        let mut last_reported = 0_i64;
+        loop {
+            let chunk = match job
+                .interrupt(response.chunk())
+                .await
+                .map_err(|_| TransferFailure::interrupted())?
+            {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(error) => {
+                    let failure = TransferFailure::from_stream(&error);
+                    if restarted
+                        || error.is_timeout()
+                        || response.status() != reqwest::StatusCode::OK
+                    {
+                        return Err(failure);
+                    }
+                    // Only try unvisited mirrors for this rendition. A body failure after
+                    // 200 is invisible to the request-level failover in fetch_upstream_detailed.
+                    let backups: Vec<_> =
+                        crate::infrastructure::media_proxy::playback_candidates(urls)
+                            .into_iter()
+                            .skip_while(|i| *i != selected)
+                            .skip(1)
+                            .map(|i| urls[i].clone())
+                            .collect();
+                    if backups.is_empty() {
+                        return Err(failure);
+                    }
+                    // Surface delayed disk errors before any network retry. Release the
+                    // incomplete attempt and its reservation; never splice two responses.
+                    file.flush()
+                        .await
+                        .map_err(|e| TransferFailure::from_io_at(governance, &temporary, &e))?;
+                    drop(file);
+                    drop(reservation);
+                    drop(created);
+                    progress(0, total, status)?;
+                    let (next, _) = job
+                        .interrupt(crate::infrastructure::media_proxy::fetch_upstream_detailed(
+                            client, &backups, None,
+                        ))
+                        .await
+                        .map_err(|_| TransferFailure::interrupted())?
+                        .map_err(|error| TransferFailure::from_upstream(&error))?;
+                    if next.status() != reqwest::StatusCode::OK
+                        || next.headers().contains_key(reqwest::header::CONTENT_RANGE)
+                        || total.is_some_and(|n| next.content_length() != Some(n as u64))
+                    {
+                        return Err(failure);
+                    }
+                    response = next;
+                    restarted = true;
+                    continue 'attempt;
+                }
+            };
+            if reservation.is_none() {
+                reservation = Some(
+                    governance
+                        .reserve(&temporary, chunk.len() as u64, WriteClass::UserData)
+                        .map_err(|error| TransferFailure::from_reserve(&error))?,
+                );
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|error| TransferFailure::from_io_at(governance, &temporary, &error))?;
+            if let Some(current) = reservation.as_mut() {
+                current.consume(chunk.len() as u64);
+            }
+            if !known_total {
+                reservation = None;
+            }
+            received += chunk.len() as i64;
+            if received - last_reported >= 512 * 1024 {
+                progress(received, total, status)?;
+                last_reported = received;
+            }
+        }
+        if received == 0 || total.is_some_and(|total| received != total) {
+            return Err(TransferFailure {
+                diagnostic_code: "invalid_length".into(),
+                http_status: None,
+                message: "音频下载不完整，请重新下载".into(),
+            });
+        }
+        file.flush()
+            .await
+            .map_err(|error| TransferFailure::from_io_at(governance, &temporary, &error))?;
+        file.sync_all()
+            .await
+            .map_err(|error| TransferFailure::from_io_at(governance, &temporary, &error))?;
+        drop(file);
+
+        return Ok((created, received));
+    }
+}
+
 async fn fetch_download_response(
     client: &reqwest::Client,
     urls: &[String],
     job: &mut ActiveDownload<'_>,
-) -> Result<reqwest::Response, TransferFailure> {
+) -> Result<(reqwest::Response, usize), TransferFailure> {
     let first = job
         .interrupt(crate::infrastructure::media_proxy::fetch_upstream_detailed(
             client, urls, None,
@@ -1338,7 +1408,7 @@ async fn fetch_download_response(
         .await
         .map_err(|_| TransferFailure::interrupted())?;
     match first {
-        Ok((response, _)) => Ok(response),
+        Ok(response) => Ok(response),
         Err(error) if matches!(error.status, Some(403 | 416)) => {
             let full_range = reqwest::header::HeaderValue::from_static("bytes=0-");
             let ranged = job
@@ -1350,7 +1420,7 @@ async fn fetch_download_response(
                 .await
                 .map_err(|_| TransferFailure::interrupted())?;
             match ranged {
-                Ok((response, _)) => Ok(response),
+                Ok(response) => Ok(response),
                 Err(ranged_error) => Err(TransferFailure::from_upstream(&ranged_error)),
             }
         }
@@ -1436,7 +1506,9 @@ async fn write_download_tags(
         return original;
     };
     // Tags are optional. Do not evict cache entries or use the warning reserve.
-    let Some(mut reservation) = reserve_tag_copy(governance, path, metadata.len(), &tags) else {
+    let Some(mut reservation) =
+        reserve_tag_copy(governance, path, metadata.len(), &tags, format.extension)
+    else {
         return original;
     };
     let Ok(target) = attempt.create_tagged() else {
@@ -1471,7 +1543,14 @@ fn reserve_tag_copy(
     path: &std::path::Path,
     source_len: u64,
     tags: &crate::infrastructure::audio_tags::TrackTags,
+    extension: &str,
 ) -> Option<VolumeReservation> {
+    if extension.eq_ignore_ascii_case("m4a") {
+        // The new moov includes all artwork, text and padding. The old moov
+        // may remain as a free atom, so reserving just the new tags is unsafe.
+        let bytes = source_len.checked_add(crate::infrastructure::audio_tags::MAX_MP4_MOVIE)?;
+        return governance.reserve(path, bytes, WriteClass::Cache).ok();
+    }
     let text = [
         Some(tags.title.as_str()),
         tags.artist.as_deref(),
@@ -2011,6 +2090,146 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn interrupted_download_body_uses_available_backup() {
+        use super::{DownloadControl, TransferFailure};
+        use crate::infrastructure::storage_governance::{
+            StorageState, StorageThresholds, VolumeSpace, VolumeSpaceCache,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let hits = requests.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(&mut socket).lines();
+                let request = reader.next_line().await.unwrap().unwrap();
+                while reader
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .is_some_and(|line| !line.is_empty())
+                {}
+                hits.fetch_add(1, Ordering::SeqCst);
+                let (size, body) = match request.split_whitespace().nth(1) {
+                    Some("/backup") => (6, "abcdef"),
+                    Some("/wrong-length") => (3, "xyz"),
+                    _ => (6, "bad"),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
+                );
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        });
+        let active = super::ActiveDownloads::default();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (case, backup, expected_requests, expected_error) in [
+            ("normal", "backup", 1, None),
+            ("truncated", "backup", 2, None),
+            ("duplicate", "primary", 1, Some("transfer_failed")),
+            ("both-truncated", "broken", 2, Some("transfer_failed")),
+            ("wrong-length", "wrong-length", 2, Some("transfer_failed")),
+            ("cancel", "backup", 1, Some("transfer_failed")),
+            ("pause", "backup", 1, Some("transfer_failed")),
+            ("account", "backup", 1, Some("account_changed")),
+            ("disk", "backup", 1, Some("storage_full")),
+        ] {
+            let low_space = case == "disk";
+            let storage = StorageState::with_probe(
+                VolumeSpaceCache::new(std::time::Duration::from_secs(1)),
+                StorageThresholds::default(),
+                Arc::new(move |_| {
+                    Ok(VolumeSpace {
+                        total_bytes: 4_u64 << 30,
+                        available_bytes: if low_space { 0 } else { 3_u64 << 30 },
+                        volume_id: "test".into(),
+                    })
+                }),
+            );
+            let (sender, signal) = tokio::sync::watch::channel(DownloadControl::Run);
+            let mut job = super::ActiveDownload {
+                active: &active,
+                key: ("test".into(), "1".into()),
+                token: 1,
+                signal,
+            };
+            let primary = if case == "normal" {
+                "backup"
+            } else {
+                "primary"
+            };
+            let mut urls = vec![format!("{base}/{primary}"), format!("{base}/{backup}")];
+            if case == "both-truncated" {
+                urls.push(format!("{base}/backup"));
+            }
+            let before = requests.load(Ordering::SeqCst);
+            let response = super::fetch_download_response(&client, &urls, &mut job)
+                .await
+                .unwrap();
+            let mut reports = 0;
+            let result = super::receive_download(
+                &client,
+                &urls,
+                response,
+                &mut job,
+                &storage,
+                dir.path(),
+                |_, _, _| {
+                    reports += 1;
+                    if reports == 2 {
+                        assert_eq!(storage.reserved_bytes_on(dir.path()), 0);
+                        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+                        match case {
+                            "account" => {
+                                return Err(TransferFailure {
+                                    diagnostic_code: "account_changed".into(),
+                                    http_status: None,
+                                    message: String::new(),
+                                });
+                            }
+                            "cancel" => sender.send(DownloadControl::Cancel).unwrap(),
+                            "pause" => sender.send(DownloadControl::Pause).unwrap(),
+                            _ => {}
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .await;
+            assert_eq!(
+                requests.load(Ordering::SeqCst) - before,
+                expected_requests,
+                "{case}"
+            );
+            assert_eq!(
+                result.as_ref().err().map(|e| e.diagnostic_code.as_str()),
+                expected_error,
+                "{case}"
+            );
+            if let Ok((attempt, received)) = result {
+                assert_eq!(received, 6);
+                assert_eq!(std::fs::read(attempt.source_path()).unwrap(), b"abcdef");
+            }
+            assert_eq!(storage.reserved_bytes_on(dir.path()), 0);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn fetch_download_response_falls_back_to_range_and_reports_http_status() {
         use axum::{Router, http::HeaderMap, http::StatusCode, routing::get};
         use tokio::net::TcpListener;
@@ -2026,7 +2245,11 @@ mod tests {
                     }
                 }),
             )
-            .route("/forbidden", get(|| async { StatusCode::FORBIDDEN }));
+            .route("/forbidden", get(|| async { StatusCode::FORBIDDEN }))
+            .route(
+                "/cdn-error",
+                get(|| async { StatusCode::from_u16(567).unwrap() }),
+            );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -2041,7 +2264,7 @@ mod tests {
         };
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-        let ranged =
+        let (ranged, _) =
             super::fetch_download_response(&client, &[format!("{base}/range-only")], &mut job)
                 .await
                 .unwrap();
@@ -2054,6 +2277,12 @@ mod tests {
         assert_eq!(err.http_status, Some(403));
         assert_eq!(err.diagnostic_code, "http:403");
         assert!(err.message.contains("403"));
+        let error =
+            super::fetch_download_response(&client, &[format!("{base}/cdn-error")], &mut job)
+                .await
+                .unwrap_err();
+        assert_eq!(error.http_status, Some(567));
+        assert_eq!(error.diagnostic_code, "http:567");
         server.abort();
     }
 }
@@ -2089,14 +2318,18 @@ mod export_tests {
             comment: None,
             cover: None,
         };
-        let first = reserve_tag_copy(&state, path, 500 * mib, &tags).unwrap();
-        assert!(reserve_tag_copy(&state, path, 2 * mib, &tags).is_none());
+        // The available staging budget here is 502 MiB.
+        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags, "M4A").is_none());
+        assert!(reserve_tag_copy(&state, path, 485 * mib, &tags, "m4a").is_some());
+        assert!(reserve_tag_copy(&state, path, u64::MAX, &tags, "m4a").is_none());
+        let first = reserve_tag_copy(&state, path, 500 * mib, &tags, "flac").unwrap();
+        assert!(reserve_tag_copy(&state, path, 2 * mib, &tags, "flac").is_none());
         drop(first);
         tags.cover = Some(Cover {
             data: vec![0; (2 * mib) as usize],
         });
-        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags).is_none());
-        assert!(reserve_tag_copy(&state, path, 499 * mib, &tags).is_some());
+        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags, "flac").is_none());
+        assert!(reserve_tag_copy(&state, path, 499 * mib, &tags, "flac").is_some());
     }
 
     #[test]

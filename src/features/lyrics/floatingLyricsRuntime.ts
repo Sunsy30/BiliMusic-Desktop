@@ -1,6 +1,9 @@
+import {documentSession} from '../../shared/documentSession'
+import {desktopOutput, desktopSession} from '../player/desktopOutput'
+import {floatingPublisher} from './floatingTransport'
 import {playingChapter, subscribePlayingChapter} from '../chapters/playingChapter'
 import {invoke} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {lyricDisplayText} from '../../domain/lyricDisplay'
 import {storedLyricLines, systemLrc, lyricAt} from '../../domain/lyricTimeline'
 import {parseLrc} from '../../domain/lrc'
@@ -77,6 +80,7 @@ export function startFloatingLyrics() {
     stored: StoredLyrics | null = null,
     lines: LyricLine[] = [],
     lastNative = ''
+  const desktop = floatingPublisher()
   let pending = false,
     dirty = false
   let displaySource: readonly LyricLine[] | undefined,
@@ -84,9 +88,11 @@ export function startFloatingLyrics() {
     timelineRevision = 0
   let nativeWindow: NativeWindow | undefined,
     nativeBiasMs = 0
+  let querying = false
   const currentKey = () => {
     const id = getPlayerReadonlyState().current?.id || ''
-    return `${accountEpoch()}:${id}:${isAndroid ? (nativeLyricPlaybackSession(id) ?? '') : ''}`
+    const session = isAndroid ? nativeLyricPlaybackSession(id) : undefined
+    return `${accountEpoch()}:${id}:${(desktopOutput ? desktopSession(id) : session) ?? ''}`
   }
   const publish = async () => {
     if (disposed) return
@@ -169,9 +175,13 @@ export function startFloatingLyrics() {
     } else if (useFloatingLyrics.getState().enabled) {
       pending = true
       try {
-        await invoke('floating_lyrics_update', {frame})
+        const driver = desktopOutput ? desktopSession(frame.id) : undefined
+        const packet = desktop.packet(frame, timelineRevision, driver ?? logicalPlaybackIdentity())
+        const payload = driver ? {...packet, driver, querying, timelineRevision, document: await documentSession()} : packet
+        await invoke('floating_lyrics_update', {frame: payload})
       } catch {
-        /* Window may have just closed. */
+        if (desktopOutput) timelineRevision++
+        desktop.reset()
       } finally {
         pending = false
         if (dirty) {
@@ -181,10 +191,20 @@ export function startFloatingLyrics() {
       }
     }
   }
+  let timer: number | undefined
+  function syncClock() {
+    const live = !desktopOutput && !disposed && useFloatingLyrics.getState().enabled && getPlayerReadonlyState().status === 'playing'
+    if (live && timer === undefined) timer = window.setInterval(() => void publish(), 250)
+    if (!live && timer !== undefined) {
+      window.clearInterval(timer)
+      timer = undefined
+    }
+  }
   const load = async () => {
     if (disposed) return
     const key = currentKey(),
       request = ++revision
+    querying = true
     trackKey = key
     stored = null
     lines = []
@@ -194,10 +214,13 @@ export function startFloatingLyrics() {
     try {
       const saved = await getStoredLyrics(id)
       if (request !== revision || key !== currentKey()) return
+      querying = false
+      if (desktopOutput) timelineRevision++
       stored = saved
       lines = saved && parseLrc(saved.rawText).length ? storedLyricLines(saved) : []
       void publish()
-      if (saved && lines.length && (!lines.some(line => line.words?.length) || (!isMobile && !lines.some(line => line.romanization || line.translation)))) {
+      const needsReading = (isAndroid || !isMobile) && !lines.some(line => line.romanization?.trim()) && (useFloatingPreferences.getState().language === 'romanization' || !lines.some(line => line.translation))
+      if (saved && lines.length && (!lines.some(line => line.words?.length) || needsReading)) {
         const enriched = await enrichStoredLyricLines(saved)
         if (request !== revision || key !== currentKey()) return
         if (enriched) {
@@ -213,6 +236,7 @@ export function startFloatingLyrics() {
     const saved = (event as CustomEvent<StoredLyrics>).detail
     if (saved.trackId !== getPlayerReadonlyState().current?.id) return
     ++revision
+    querying = false
     stored = saved
     lines = parseLrc(saved.rawText).length ? storedLyricLines(saved) : []
     void publish()
@@ -226,7 +250,11 @@ export function startFloatingLyrics() {
     subscribePlayerReadonly((state, previous) => {
       if (currentKey() !== trackKey) void load()
       else if (state.current?.title !== previous.current?.title || state.current?.artist !== previous.current?.artist || (isIOS && state.status === 'playing' && previous.status !== 'playing') || (!isMobile && (state.status !== previous.status || state.rate !== previous.rate))) void publish()
-      else if (state.progressSeconds !== previous.progressSeconds) refreshNativeWindow()
+      else if (state.progressSeconds !== previous.progressSeconds) {
+        if (!isMobile && (state.status !== 'playing' || Math.abs(state.progressSeconds - previous.progressSeconds) > 1.2)) void publish()
+        else refreshNativeWindow()
+      }
+      if (!isMobile && state.status !== previous.status) syncClock()
     })
   )
   type NativeStyle = Partial<Pick<FloatingPreferences, 'fontSize' | 'locked' | 'language'>>
@@ -326,10 +354,19 @@ export function startFloatingLyrics() {
     })
     onDesktop('floating-lyrics-unlock', () => useFloatingPreferences.getState().update({locked: false}))
     onDesktop('floating-lyrics-closed', () => syncFloatingLyricsEnabled(false))
-    const timer = window.setInterval(() => {
-      if (useFloatingLyrics.getState().enabled) void publish()
-    }, 250)
-    stop.push(() => window.clearInterval(timer))
+    stop.push(
+      useFloatingLyrics.subscribe((next, old) => {
+        if (next.enabled === old.enabled) return
+        if (desktopOutput) timelineRevision++
+        desktop.reset()
+        syncClock()
+        if (next.enabled) void publish()
+      })
+    )
+    syncClock()
+    stop.push(() => {
+      if (timer !== undefined) window.clearInterval(timer)
+    })
   }
   if (isMobile && !isIOS) void setSystemTitleLyrics(localStorage.getItem('system-title-lyrics') === 'true').catch(() => undefined)
   let pendingSubtitles = Promise.resolve<unknown>(undefined)

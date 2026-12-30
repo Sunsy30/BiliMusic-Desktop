@@ -923,3 +923,5 @@ html[data-layout="large"],html[data-layout="large"] body,html[data-layout="large
 :root[data-layout="large"][data-wallpaper="static"] .large-home-shortcuts > button {
   background: var(--bm-surface-fill, var(--material-panel, var(--panel)));
 }
+.large-sleep-status > svg { margin-right: 6px; }
+.large-sleep-status { display:inline-flex;align-items:center;margin-right:12px;color:var(--cyan);font-variant-numeric:tabular-nums;vertical-align:middle; }

@@ -1,6 +1,7 @@
 package app.bilimusic.player
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -50,16 +51,31 @@ class LocalBackupStorageTest {
         storage = LocalBackupStorage(app.contentResolver)
     }
 
+    @Test fun acceptsOneGrantedTreeButRejectsAmbiguousOrInvalidBackupSelections() {
+        val uri = Uri.parse("content://test.backup/tree/root")
+        val clip = ClipData.newRawUri("backup", uri)
+        val intent = Intent().apply { clipData = clip }
+        assertEquals(uri, intent.selectedDirectoryUri())
+        clip.addItem(ClipData.Item(uri))
+        assertThrows(IllegalArgumentException::class.java) { intent.selectedDirectoryUri() }
+        assertThrows(IllegalArgumentException::class.java) { Intent().selectedDirectoryUri() }
+        assertThrows(IllegalArgumentException::class.java) { Intent().setData(Uri.parse("file:///tree/root")).selectedDirectoryUri() }
+        val file = Intent().setData(Uri.parse("content://test.backup/document/file"))
+        assertThrows(IllegalArgumentException::class.java) { file.selectedDirectoryUri() }
+    }
+
     @Test fun exportsAndReadsBackupThroughSelectedDocumentTree() {
         assertEquals(args.folderName, storage.export(tree, args))
         val folder = requireNotNull(tree.findFile(args.folderName))
         assertTrue(folder.isDirectory)
+        assertEquals(args.manifestJson to args.backupJson, storage.read(tree))
         assertEquals(listOf("library-backup.json", "manifest.json"), folder.listFiles().map { it.name })
         assertEquals(args.manifestJson to args.backupJson, storage.read(folder))
 
         args.backupJson = """{"name":"第二份备份"}"""
         val second = storage.export(tree, args)
         assertEquals("${args.folderName}-1", second)
+        assertThrows(IllegalStateException::class.java) { storage.read(tree) }
         assertEquals(args.manifestJson to args.backupJson, storage.read(requireNotNull(tree.findFile(second))))
         assertEquals("""{"name":"测试歌单"}""", storage.read(folder).second)
     }

@@ -62,7 +62,7 @@ Object.defineProperty(globalThis, 'ResizeObserver', {
 const {CompositionButtonBindingsPanel} = await import('../src/features/settings/CompositionButtonBindingsPanel')
 const {CompositionPreview} = await import('../src/features/settings/CompositionPreview')
 const {emptyVisualComposition} = await import('../src/features/visual/compositionModel')
-const {assignAction, defaultButtonCapabilitySnapshot, makeRegionPositionId, normalizeVisualIntents, resetButtonGroup, resetButtonSurface, resolveButtonBindings, restoreButtonPosition, visualCompositionState} = await import('../src/features/visual/index')
+const {assignAction, deriveHostButtonCapabilities, makeRegionPositionId, normalizeVisualIntents, resetButtonGroup, resetButtonSurface, resolveButtonBindings, restoreButtonPosition, visualCompositionState} = await import('../src/features/visual/index')
 import type {VisualCompositionState, VisualLayoutNode, VisualSelectionSnapshot} from '../src/features/visual/index'
 
 const PLAYER_LAYOUT: VisualLayoutNode = {
@@ -91,7 +91,15 @@ const PLAYER_LAYOUT: VisualLayoutNode = {
   ]
 }
 const makeModel = (state: VisualCompositionState) =>
-  resolveButtonBindings({surface: 'player', layoutRoot: PLAYER_LAYOUT, layoutRef: 'builtin/player@1', compositionRef: 'bilimusic-examples.dream/presets/player', composition: state.composition, scope: 'global', capabilities: {...defaultButtonCapabilitySnapshot(), favoriteInMenuSupported: true, pageMenuSupported: true}})
+  resolveButtonBindings({
+    surface: 'player',
+    layoutRoot: PLAYER_LAYOUT,
+    layoutRef: 'builtin/player@1',
+    compositionRef: 'bilimusic-examples.dream/presets/player',
+    composition: state.composition,
+    scope: 'global',
+    capabilities: deriveHostButtonCapabilities('player', undefined, {hasTrack: true, preview: true})
+  })
 const makeSnapshot = (): VisualSelectionSnapshot => ({revision: 1, platform: 'macos', device: 'desktop', reducedMotion: false, intents: normalizeVisualIntents({version: 1, regions: {}, devices: {}, global: {}}), entries: [], byTarget: {}, conflicts: []})
 
 function Harness({onChange}: Readonly<{onChange: () => void}>) {
@@ -170,6 +178,18 @@ describe('m16 editor panel and preview isolation', () => {
     fireEvent.keyDown(reopened!, {key: 'Escape'})
     expect(view.container.querySelector(`[data-button-picker="${favId}"]`) === null).toBe(true)
     expect(changes).toBe(1)
+  })
+
+  test('binding the sleep action previews an isolated timer without controlling real playback', () => {
+    const snapshot = makeSnapshot()
+    const state = visualCompositionState(snapshot.intents, emptyVisualComposition())
+    const result = assignAction(state, {model: makeModel(state), positionId: makeRegionPositionId('player.favorite'), actionId: 'sleepTimer'})
+    if (!result.ok) throw Error('Cannot assign timer')
+    const model = makeModel(result.state)
+    expect(model.occupiedByAction.has('sleepTimer')).toBe(true)
+    const view = render(<CompositionPreview snapshot={snapshot} state={result.state} device="desktop" target="layout:player" buttonBindingEditing buttonBindings={model} />)
+    expect(view.container.querySelector('.lyrics-sleep-status')?.textContent).toBe('15:00')
+    expect(playerFixture.calls).toHaveLength(0)
   })
 
   test('preview editing hit layer isolates playback and dispatches position selection', () => {

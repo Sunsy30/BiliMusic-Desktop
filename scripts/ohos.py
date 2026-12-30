@@ -28,6 +28,9 @@ APP = BASE / 'workspace/src-tauri'
 HAP_ICON = ROOT / 'src-tauri/icons/icon.png'
 PINS = json.loads((ROOT / 'platforms/ohos/toolchain-pins.json').read_text(encoding='utf-8'))
 DEFAULT_STUDIO = Path('/Applications/DevEco-Studio.app/Contents')
+DEFAULT_BUNDLE_NAME = 'app.bilimusic.harmony'
+BUNDLE_NAME_ENV = 'BILIMUSIC_OHOS_BUNDLE_NAME'
+RESERVED_BUNDLE_PREFIXES = ('app.bilimusic.large', 'app.resonance.plugin-dev-')
 
 
 def write_text(path, value):
@@ -109,6 +112,23 @@ def link(source, dest):
     dest.symlink_to(source, target_is_directory=source.is_dir())
 
 
+def bundle_name():
+    value = os.environ.get(BUNDLE_NAME_ENV, '')
+    if not value:
+        return DEFAULT_BUNDLE_NAME
+    if value == DEFAULT_BUNDLE_NAME:
+        return value
+    if len(value) > 128:
+        raise RuntimeError(f'{BUNDLE_NAME_ENV} must be at most 128 characters')
+    if value.startswith(RESERVED_BUNDLE_PREFIXES):
+        raise RuntimeError(f'{BUNDLE_NAME_ENV} uses a reserved application identifier: {value}')
+    if len(value) < 7 or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', value):
+        raise RuntimeError(f'{BUNDLE_NAME_ENV} must be 7-128 characters of ASCII letters, digits, underscores and dots, starting each segment with a letter')
+    if 'harmony' in value.lower():
+        raise RuntimeError(f'{BUNDLE_NAME_ENV} cannot contain the reserved word "harmony"')
+    return value
+
+
 def overlay():
     APP.mkdir(parents=True, exist_ok=True)
     # Changes to shared Rust modules are immediately visible, without copying.
@@ -149,7 +169,7 @@ def overlay():
     config = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
     config['build']['beforeBuildCommand'] = ''
     config['build']['beforeDevCommand'] = ''
-    config['identifier'] = 'app.bilimusic.harmony'
+    config['identifier'] = bundle_name()
     config['bundle']['targets'] = []
     config['app']['windows'] = [{'label': 'main', 'title': 'BiliMusic', 'width': 400, 'height': 800, 'minWidth': 0, 'minHeight': 0}]
     write_text(APP / 'tauri.conf.json', json.dumps(config, ensure_ascii=False, indent=2) + '\n')
@@ -218,8 +238,9 @@ def prepare_hap():
     if version != native_version:
         raise RuntimeError('Frontend and native bundle versions must match')
     app_version = json.dumps({'version': version, 'code': mobile_version(version)['androidVersionCode'], 'target': target_sdk})
+    bundle = bundle_name()
     json5 = studio / 'tools/hvigor/hvigor-ohos-plugin/node_modules/json5'
-    run(['node', ROOT / 'scripts/ohos-manifest.mjs', json5, project, app_version], env=env)
+    run(['node', ROOT / 'scripts/ohos-manifest.mjs', json5, project, app_version, bundle], env=env)
 
 
 def sdk_env(target):
@@ -293,15 +314,21 @@ def hap_filename(version, target):
 def verify_hap(target):
     abi = {'aarch64': 'arm64-v8a', 'x86_64': 'x86_64'}[target]
     machine = {'aarch64': 183, 'x86_64': 62}[target]
+    bundle = bundle_name()
     hap = APP / 'gen/ohos/entry/build/default/outputs/default/entry-default-unsigned.hap'
     with zipfile.ZipFile(hap) as package:
         if package.testzip() is not None:
             raise RuntimeError('HAP ZIP integrity check failed')
         metadata = json.loads(package.read('module.json'))
+        actual_bundle = metadata['app'].get('bundleName')
+        if actual_bundle != bundle:
+            raise RuntimeError(
+                f'HarmonyOS HAP bundle name mismatch: found {actual_bundle!r}, expected {bundle!r}; '
+                f'build and verify must use the same {BUNDLE_NAME_ENV}')
         version = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
         expected = mobile_version(version)
-        if metadata['app']['versionName'] != version or metadata['app']['versionCode'] != expected['androidVersionCode'] or metadata['app']['bundleName'] != 'app.bilimusic.harmony':
-            raise RuntimeError('Unexpected HAP bundle identity/version')
+        if metadata['app']['versionName'] != version or metadata['app']['versionCode'] != expected['androidVersionCode']:
+            raise RuntimeError('Unexpected HAP version')
         if not any(permission['name'] == 'ohos.permission.GET_NETWORK_INFO' for permission in metadata['module']['requestPermissions']):
             raise RuntimeError('HAP is missing the permission required for network status')
         if metadata['app']['icon'] != '$media:app_icon' or metadata['module']['abilities'][0]['icon'] != '$media:app_icon':
@@ -325,7 +352,7 @@ def verify_hap(target):
     shutil.copy2(hap, output)
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip())
-    report = {'bundle': 'app.bilimusic.harmony', 'version': version, 'build': expected['build'], 'architecture': abi,
+    report = {'bundle': bundle, 'version': version, 'build': expected['build'], 'architecture': abi,
               'source_commit': head, 'working_tree_dirty': dirty, 'toolchain': PINS,
               'artifact': str(output), 'bytes': output.stat().st_size,
               'sha256': hashlib.sha256(output.read_bytes()).hexdigest(),

@@ -21,6 +21,15 @@ export async function refreshSyncedLibrary(client: QueryClient) {
 }
 export function startCloudSync(client: QueryClient) {
   if (!inDesktopShell) return () => undefined
+  // Bilibili membership can change while the cloud link itself stays identical.
+  const hydrateAfterSync = (epoch: number) => {
+    if (epoch !== accountEpoch()) return
+    void hydrateSources(epoch)
+      .then(loaded => {
+        if (loaded && epoch === accountEpoch()) return refreshSyncedLibrary(client)
+      })
+      .catch(() => undefined)
+  }
   let refreshing = false
   const manualRefresh = async () => {
     if (refreshing) return
@@ -40,6 +49,7 @@ export function startCloudSync(client: QueryClient) {
           window.dispatchEvent(new CustomEvent('bilimusic-sync-status', {detail: '有同步差异，请到云同步中处理'}))
           return
         }
+        if (!result.skipped) hydrateAfterSync(epoch)
       }
       window.dispatchEvent(new CustomEvent('bilimusic-sync-status', {detail: '已刷新'}))
     } catch (error) {
@@ -57,14 +67,8 @@ export function startCloudSync(client: QueryClient) {
       window.dispatchEvent(new CustomEvent('bilimusic-sync-status', {detail: '有同步冲突，请到设置中处理'}))
       return
     }
-    if (outcome.changed) {
-      await refreshSyncedLibrary(client)
-      void hydrateSources(epoch)
-        .then(loaded => {
-          if (loaded && epoch === accountEpoch()) return refreshSyncedLibrary(client)
-        })
-        .catch(() => undefined)
-    }
+    if (outcome.changed) await refreshSyncedLibrary(client)
+    if (!outcome.skipped) hydrateAfterSync(epoch)
   })
   return () => {
     stop()

@@ -1,5 +1,5 @@
 import {invoke, isTauri} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {create} from 'zustand'
 
 /** Host → window prompt for a tool call that needs a user answer. */

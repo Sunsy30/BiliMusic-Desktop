@@ -88,6 +88,29 @@ async function exportBackup(root: string, args: LocalBackupArgs): Promise<LocalB
   throw new Error('已有过多同名备份文件夹，请选择另一位置');
 }
 
+// Keep direct file-URI reads working with providers that do not allow listing.
+// Only search one level, and never replace an incomplete selection with another backup.
+async function readBackup(root: string): Promise<LocalBackupResult> {
+  const manifestJson = await readFile(`${root}/${MANIFEST}`, MAX_MANIFEST);
+  const backupJson = await readFile(`${root}/${BACKUP}`, MAX_BACKUP);
+  return { manifestJson, backupJson };
+}
+
+async function readOnlyChild(root: string): Promise<LocalBackupResult> {
+  const path = new fileUri.FileUri(root).path;
+  const names = await fileIo.listFile(path);
+  if (names.includes(MANIFEST) || names.includes(BACKUP)) throw new Error();
+  let selected = '';
+  for (const name of names) {
+    if (!/^BiliMusic-Backup-[0-9]{8}-[0-9]{4}([0-9]{2})?(-[0-9]+)?$/.test(name)) continue;
+    if (!(await fileIo.lstat(`${path}/${name}`)).isDirectory()) continue;
+    if (selected.length > 0) throw new Error();
+    selected = name;
+  }
+  if (selected.length === 0) throw new Error();
+  return readBackup(`${root}/${selected}`);
+}
+
 export async function pickLocalBackup(
   context: common.UIAbilityContext, exporting: boolean, args: LocalBackupArgs
 ): Promise<LocalBackupResult> {
@@ -111,10 +134,12 @@ export async function pickLocalBackup(
     return exportBackup(new fileUri.FileUri(root).path, args);
   }
   try {
-    const manifestJson = await readFile(`${root}/${MANIFEST}`, MAX_MANIFEST);
-    const backupJson = await readFile(`${root}/${BACKUP}`, MAX_BACKUP);
-    return { manifestJson, backupJson };
+    return await readBackup(root);
   } catch (_) {
-    throw new Error('无法读取备份，请选择包含 manifest.json 和 library-backup.json 的备份文件夹');
+    try {
+      return await readOnlyChild(root);
+    } catch (_) {
+      throw new Error('无法读取备份，请选择包含 manifest.json 和 library-backup.json 的备份文件夹');
+    }
   }
 }

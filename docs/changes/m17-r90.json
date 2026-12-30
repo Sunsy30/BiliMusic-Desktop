@@ -1,0 +1,9 @@
+{
+  "kind": "fixed",
+  "platforms": [
+    "mac",
+    "mac-intel"
+  ],
+  "summary": "增加 Mac 最后一个内容窗口的独立恢复预检。",
+  "detail": "独立空壳验证显式退出和重复唤回，不卸载正在播放的主页面。"
+}

@@ -1154,10 +1154,8 @@ pub async fn sync(
         }
     } else {
         for d in LIBRARY_DOMAINS {
-            remote.insert(
-                d,
-                receive_domain(&net, remote[&d].clone(), &remote_heads, &known).await?,
-            );
+            let base = remote.remove(&d).ok_or("同步域不完整")?;
+            remote.insert(d, receive_domain(&net, base, &remote_heads, &known).await?);
         }
     }
     // The first local target record is a durable migration receipt/backup, not a cloud write.
@@ -1177,7 +1175,7 @@ pub async fn sync(
             bootstrap: !has_library,
             anchor,
             old_base: None,
-            observed: current.clone(),
+            observed: current,
             contexts: BTreeMap::new(),
             needs_seed: if !has_library {
                 LIBRARY_DOMAINS.into_iter().collect()
@@ -1192,7 +1190,7 @@ pub async fn sync(
             for doc in remote.values() {
                 outbox::initialize(c, &target, &lease, doc)?;
             }
-            put(c, &target, "upgrade-backup", &current)?;
+            put(c, &target, "upgrade-backup", &runtime.observed)?;
             if runtime.bootstrap {
                 put(c, &target, "anchor-docs", &remote)?;
             }
@@ -1210,18 +1208,11 @@ pub async fn sync(
         if !preview {
             capture_edits(c, cfg, &target, &mut state, &mut lease)?;
         }
-        for doc in remote.values() {
-            let mut confirmed = outbox::confirmed(c, &target, doc.scope.domain)?;
-            confirmed.join(doc)?;
-            c.execute(
-                "UPDATE sync_v2_documents SET confirmed=?3 WHERE target=?1 AND domain=?2",
-                params![
-                    target,
-                    doc.scope.domain.name(),
-                    serde_json::to_string(&confirmed).map_err(err)?
-                ],
-            )
-            .map_err(err)?;
+        for (domain, doc) in remote {
+            if doc.scope != g.scope(domain) {
+                return Err("同步文档范围已改变".into());
+            }
+            outbox::merge_confirmed(&tx, &target, &doc)?;
         }
         put(c, &target, "heads", &remote_heads)?;
         tx.commit().map_err(err)
@@ -1432,12 +1423,9 @@ pub async fn sync(
         )?;
         state.joined = true;
         state.observed = after.clone();
-        state.contexts = all
-            .iter()
-            .map(|(d, doc)| (*d, doc.registers.clone()))
-            .collect();
+        state.contexts = all.into_iter().map(|(d, doc)| (d, doc.registers)).collect();
         if cfg.history {
-            let progress = &all[&Domain::Progress].registers;
+            let progress = &state.contexts[&Domain::Progress];
             let hidden = projection::hidden_history_tracks(progress);
             let retained: BTreeMap<_, _> = storage::retained_track_checkpoints(c, &hidden)?
                 .into_iter()

@@ -11,6 +11,7 @@ import zipfile
 from pathlib import Path
 
 from release_changelog import ROOT
+from ohos import BUNDLE_NAME_ENV, DEFAULT_BUNDLE_NAME
 from release_packages import ANDROID_CERTIFICATE, ANDROID_LARGE_IDS, android_abis, digest, require, validate_ios_acl, verify_native
 from publish_release import save_json
 
@@ -111,6 +112,10 @@ def sign_android(source, destination):
 
 
 def build_target(target, version, build):
+    if target == 'ohos':
+        configured = os.environ.get(BUNDLE_NAME_ENV, '')
+        require(configured in ('', DEFAULT_BUNDLE_NAME),
+                f'{BUNDLE_NAME_ENV} is for local HarmonyOS debugging only; release builds require {DEFAULT_BUNDLE_NAME}')
     env = dict(os.environ, BILIMUSIC_BUILD_NUMBER=str(build), BILIMUSIC_REQUIRE_PLUGIN_V4='1')
     platform, _, rust, _ = TARGETS[target]
     cargo = Path(env.get('CARGO_TARGET_DIR', ROOT / 'src-tauri/target'))

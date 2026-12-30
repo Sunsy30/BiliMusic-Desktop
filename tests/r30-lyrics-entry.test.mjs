@@ -254,6 +254,7 @@ test('LyricsView entry wires real visual selection, lyric stage actions, source/
   const state = {
     current: track,
     status: 'paused',
+    sleep: {deadline: 0, afterTrack: false},
     progressSeconds: 3.05,
     durationSeconds: 120,
     rate: 1,

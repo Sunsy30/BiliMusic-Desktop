@@ -107,7 +107,7 @@ test('artist and title aliases keep distinct editions, wrong songs, clips and lo
   assert.equal(chooseAutomaticLyrics({...video, title: '晴天 (Live)'}, [found], {title: '晴天', artist: '周杰伦'}), undefined)
 })
 
-test('similarly matched automatic lyrics prefer QQ, then NetEase, regardless of response order', () => {
+test('similarly matched automatic lyrics prefer usable supplements before source, regardless of response order', () => {
   const qq = {...candidate, provider: 'qq', duration: 262}
   const netease = {...candidate, provider: 'netease', duration: 260, translatedLyrics: '[00:01.00]translation', romanizedLyrics: '[00:01.00]romanization'}
   const other = {...candidate, duration: 261}
@@ -120,7 +120,7 @@ test('similarly matched automatic lyrics prefer QQ, then NetEase, regardless of 
     [other, netease, qq]
   ]) {
     const original = [...results]
-    assert.equal(chooseAutomaticLyrics(track, results), qq)
+    assert.equal(chooseAutomaticLyrics(track, results), netease)
     assert.deepEqual(results, original)
     assert.equal(
       chooseAutomaticLyrics(
@@ -133,10 +133,21 @@ test('similarly matched automatic lyrics prefer QQ, then NetEase, regardless of 
   assert.equal(chooseAutomaticLyrics(track, [other]), other)
 })
 
+test('automatic lyrics use aligned supplements, word timing and preferred providers within three seconds only', () => {
+  const word = {...candidate, syncedLyrics: '[00:01.00]<00:01.00>te<00:01.30>st<00:02.00>', duration: 263}
+  const basic = {...candidate, provider: 'qq', translatedLyrics: '[00:01.00]//'}
+  const rich = {...candidate, romanizedLyrics: '[00:01.00]reading'}
+  assert.equal(chooseAutomaticLyrics(track, [basic, word]), word)
+  assert.equal(chooseAutomaticLyrics(track, [word, rich]), rich)
+  assert.equal(chooseAutomaticLyrics(track, [basic, {...rich, duration: 264}]), basic)
+  assert.equal(chooseAutomaticLyrics(track, [basic, {...rich, romanizedLyrics: '[01:00]unmatched'}]), basic)
+  assert.equal(chooseAutomaticLyrics(track, [candidate, basic]), basic)
+})
+
 test('source preference cannot override a clearly better match or timed lyrics', () => {
   const netease = {...candidate, provider: 'netease'}
   const qq = {...candidate, provider: 'qq'}
-  assert.equal(chooseAutomaticLyrics(track, [netease, {...qq, duration: 263}]).provider, 'qq')
+  assert.equal(chooseAutomaticLyrics(track, [netease, {...qq, duration: 263}]), netease)
   assert.equal(chooseAutomaticLyrics(track, [netease, {...qq, duration: 264}]), netease)
   assert.equal(chooseAutomaticLyrics(track, [netease, {...candidate, duration: 263}, {...qq, duration: 266}]), netease)
   assert.equal(chooseAutomaticLyrics(track, [netease, {...qq, syncedLyrics: undefined, plainLyrics: 'plain lyrics'}]), netease)

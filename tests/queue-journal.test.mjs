@@ -208,3 +208,145 @@ test('journal restores mixed legacy sources and writes canonical envelopes witho
     evil: {version: 1, origin: builtinOrigin}
   })
 })
+
+test('an old progress tick cannot overtake a native transition, a valid edit retries once', async t => {
+  const {db, ipc, writes} = storage(t)
+  const old = {version: 2, state: {current: track, queue: [track, {...track, id: 'b'}]}}
+  let attempts = 0
+  const journal = new QueueJournal(async (cmd, args) => {
+    if (cmd === 'playback_queue_commit' && args.change.expected !== null && args.change.expected !== db.stamp) {
+      attempts++
+      throw {code: 'queue_conflict'}
+    }
+    return ipc(cmd, args)
+  }, new QueueIndex())
+  const {state} = await journal.read(key, old)
+  db.stamp += ':native'
+  db.checkpoint = {current: db.document.entries[1].queueEntryId, progressSeconds: 42, shuffleState: {history: ['a']}}
+  journal.write(key, {state: {...state, progressSeconds: 5}})
+  await journal.settled()
+  assert.equal(db.checkpoint.progressSeconds, 42)
+  const occurrences = {...db.document, revision: 2, entries: [...db.document.entries].reverse()}
+  journal.write(key, {state: {...state, occurrences}})
+  await journal.settled()
+  assert.equal(db.document.revision, 2)
+  assert.equal(db.checkpoint.progressSeconds, 42)
+  assert.deepEqual(db.checkpoint.shuffleState, {history: ['a']})
+  assert.equal(writes.length, 2)
+  assert.ok(attempts <= 2)
+})
+
+test('a reorder that races native A → B → A preserves the new occurrence and retries only once', async t => {
+  const {db, ipc, writes} = storage(t)
+  let attempts = 0
+  const journal = new QueueJournal(async (command, args) => {
+    if (command === 'playback_queue_commit' && args.change.expected) {
+      attempts++
+      if (args.change.expected !== db.stamp) throw {code: 'queue_conflict'}
+    }
+    return ipc(command, args)
+  }, new QueueIndex())
+  const {state} = await journal.read(key, {version: 2, state: {current: track, queue: [track, {...track, id: 'b'}, track]}})
+  const first = db.document.entries[0].queueEntryId
+  const second = db.document.entries[2].queueEntryId
+  assert.notEqual(first, second)
+  journal.observeNative('old')
+  db.stamp += ':return'
+  db.checkpoint = {current: second, progressSeconds: 20, nativeSession: 'new'}
+  const occurrences = {...db.document, revision: 2, current: first, managed: true, entries: [...db.document.entries].reverse()}
+  journal.write(key, {state: {...state, occurrences}})
+  await journal.settled()
+  assert.equal(attempts, 2)
+  assert.equal(writes.length, 2)
+  assert.equal(db.checkpoint.current, second)
+  assert.equal(db.checkpoint.progressSeconds, 20)
+  journal.observeNative('new')
+  journal.write(key, {state: {...state, occurrences: {...occurrences, current: second}, progressSeconds: 38}})
+  await journal.settled()
+  assert.equal(db.checkpoint.progressSeconds, 38)
+})
+
+test('R75 queued edit during change of owner must survive', async t => {
+  const {db, create} = storage(t),
+    j = create()
+  const {state} = await j.read(key, {version: 2, state: {current: track, queue: [track, {...track, id: 'b'}]}})
+  j.observeNative('e:a')
+  const entries = [...db.document.entries].reverse()
+  j.write(key, {state: {...state, occurrences: {...db.document, revision: 2, entries}}})
+  j.observeNative('e:b')
+  await j.settled()
+  assert.deepEqual(
+    db.document.entries.map(r => r.track.id),
+    ['b', track.id]
+  )
+})
+test('R75 after foreign structure conflict, explicit replacement can be saved', async t => {
+  const {db, ipc} = storage(t)
+  const j = new QueueJournal(async (cmd, args) => {
+    if (cmd === 'playback_queue_commit' && args.change.expected && args.change.expected !== db.stamp) throw {code: 'queue_conflict'}
+    return ipc(cmd, args)
+  }, new QueueIndex())
+  const {state} = await j.read(key, {version: 2, state: {current: track, queue: [track, {...track, id: 'b'}]}})
+  db.stamp = 'other'
+  db.document.revision++
+  db.document.entries.reverse()
+  j.write(key, {state: {...state, progressSeconds: 5}})
+  await j.settled()
+  const c = {...track, id: 'c'}
+  j.write(key, {state: {current: c, queue: [c], queueId: 'fresh'}})
+  await j.settled()
+  assert.equal(db.document.queueId, 'fresh')
+})
+
+test('an account change during conflict read cannot replay the old edit', async t => {
+  const {ipc, writes, db} = storage(t)
+  const journal = new QueueJournal(async (cmd, args) => {
+    if (cmd === 'playback_queue_commit' && args.change.expected) {
+      db.session = 'other'
+      throw {code: 'queue_conflict'}
+    }
+    return ipc(cmd, args)
+  }, new QueueIndex())
+  const {state} = await journal.read(key, {version: 2, state: {current: track, queue: [track]}})
+  journal.write(key, {state: {...state, occurrences: {...db.document, revision: 2}}})
+  await journal.settled()
+  assert.equal(writes.length, 1)
+})
+
+for (const [before, after] of [
+  [5, 42],
+  [42, 5]
+])
+  test('same owner reorder retains the authoritative deck and position ' + before + ' -> ' + after, async t => {
+    const {db, ipc} = storage(t)
+    let attempts = 0
+    const journal = new QueueJournal(async (cmd, args) => {
+      if (cmd === 'playback_queue_commit' && args.change.expected) {
+        attempts++
+        if (args.change.expected !== db.stamp) throw {code: 'queue_conflict'}
+      }
+      return ipc(cmd, args)
+    }, new QueueIndex())
+    await journal.read(key, {version: 2, state: {current: track, queue: [track, {...track, id: 'b'}]}})
+    const current = db.document.entries[0].queueEntryId
+    db.document.managed = true
+    db.document.current = current
+    db.checkpoint = {current, nativeSession: 'e:a', progressSeconds: before}
+    const {state} = await journal.read(key, null)
+    journal.observeNative('e:a')
+    const occurrences = {...db.document, revision: 2, entries: [...db.document.entries].reverse()}
+    journal.write(key, {state: {...state, occurrences, progressSeconds: before, shuffleState: {history: []}}})
+    db.stamp += ':renew'
+    const confirmed = {current, nativeSession: 'e:a', progressSeconds: after, shuffleState: {history: [current], cursor: 0}}
+    db.checkpoint = confirmed
+    await journal.settled()
+    assert.equal(attempts, 2)
+    assert.deepEqual(
+      db.document.entries.map(row => row.track.id),
+      ['b', track.id]
+    )
+    assert.deepEqual(db.checkpoint, confirmed)
+    journal.write(key, {state: {...state, occurrences, progressSeconds: 2}})
+    await journal.settled()
+    assert.equal(db.checkpoint.progressSeconds, 2)
+  })

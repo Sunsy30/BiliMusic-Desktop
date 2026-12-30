@@ -9,7 +9,7 @@ import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
 import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, getVisualBuiltinLayout, layoutRegionTarget, normalizeVisualLayoutTree, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutExplicitPalette, visualLayoutTokens} from './layout'
-import {acceptRoles, hasRegionRole, hasDedicatedCoverAndLyrics, explicitRegionChoice, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
+import {walkLayoutTree, acceptRoles, hasRegionRole, hasDedicatedCoverAndLyrics, explicitRegionChoice, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
 import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
@@ -39,6 +39,22 @@ export {resolveVisualLayout, type ResolvedVisualLayout} from './layout'
 
 export type VisualHostSlots = {
   readonly [K in HostSlotId]?: ReactNode
+} & {readonly playbackStatus?: ReactNode; readonly previewTopbarStatus?: ReactNode}
+
+function statusRegion(root: VisualLayoutNode | undefined) {
+  if (!root) return undefined
+  let target: string | undefined
+  let priority = 0
+  walkLayoutTree(root, node => {
+    if (node.type !== 'region' || !node.id) return
+    const slot = resolveHostSlotSpec(node.id)?.id
+    const rank = slot === 'top' ? 3 : slot === 'title' ? 2 : slot === 'progress' ? 1 : 0
+    if (rank > priority) {
+      priority = rank
+      target = node.id
+    }
+  })
+  return target
 }
 
 export type VisualMountedRegion = {
@@ -207,6 +223,7 @@ type RenderContext = {
   readonly playback: VisualPlaybackController
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
+  readonly statusRegion?: string
   readonly skipImplicitVolumeRegion: boolean
   readonly scopeRegion?: string
   readonly scopeSource: 'layout' | 'widget'
@@ -377,7 +394,20 @@ function controlResult(control: unknown, context: RenderContext, source: RenderC
   const mountId = `${nodeKey}:${spec.id}:${++context.mountSequence.value}`
   registerControl(spec.id, context, source, nodeKey, {...options, mountId, key: mountId, kind: 'control'})
   return {
-    content: <VisualHostControl control={spec.id} callbacks={context.mergedCallbacks} compact params={options.params} guard={context.guard} authorized={context.authorized} chapters={context.chapters} progressEndControl={context.progressEndControl} mountId={mountId} />,
+    content: (
+      <VisualHostControl
+        control={spec.id}
+        callbacks={context.mergedCallbacks}
+        compact
+        params={options.params}
+        guard={context.guard}
+        authorized={context.authorized}
+        chapters={context.chapters}
+        progressEndControl={context.progressEndControl}
+        statusPrefix={source === 'layout' && context.statusRegion && options.region === context.statusRegion ? context.hostSlots.playbackStatus : undefined}
+        mountId={mountId}
+      />
+    ),
     empty: false,
     contentKind: 'control',
     control: spec.id
@@ -703,7 +733,15 @@ function boundMenuTriggerResult(id: string, node: VisualLayoutNode, nodeKey: str
   const needsFavoriteInMenu = bindings.menuReachableActions.includes('favorite')
   if (!menuPos.swapped && !context.buttonEditing && !needsFavoriteInMenu) return undefined
   const menuResult = renderBoundPositionContent(menuPos, context, `${nodeKey}:menu`, {region: id, params: node.params})
-  const wrapped = typeof context.mergedCallbacks.renderActions === 'function' ? context.mergedCallbacks.renderActions(menuResult.content) : menuResult.content
+  const previewStatus = context.preview && isBuiltinTopbarActions(id, context) && context.hostSlots.previewTopbarStatus
+  const wrapped = previewStatus ? (
+    <>
+      {previewStatus}
+      {menuResult.content}
+    </>
+  ) : (
+    (context.mergedCallbacks.renderActions?.(menuResult.content) ?? menuResult.content)
+  )
   return {content: wrapped, empty: false, contentKind: 'slot', ...(menuResult.control ? {control: menuResult.control} : {})}
 }
 
@@ -1486,7 +1524,9 @@ function VisualLayoutViewBody({
       hostActionsSlotProvided: Boolean(buttonCapabilities.pageMenuSupported)
     })
   }, [needsButtonBindings, root, buttonCapabilities, surface, activeLayoutRef, activeCompositionRef, effectiveComposition, resolvedButtonScope, buttonScopeContext, width, effectiveSnapshot, activeLayoutEntry?.kind, lyricsToggleOmitted])
+  const statusTarget = useMemo(() => (hostSlots.playbackStatus ? statusRegion(root) : undefined), [root, hostSlots.playbackStatus])
   const context: RenderContext = {
+    statusRegion: statusTarget,
     snapshot: effectiveSnapshot,
     snapshotProvided,
     surface,
@@ -1497,7 +1537,7 @@ function VisualLayoutViewBody({
     mergedCallbacks,
     widgetCallbacks,
     displayContent,
-    hostSlots,
+    hostSlots: statusTarget && resolveHostSlotSpec(statusTarget)?.id === 'top' ? {...hostSlots, top: hostSlots.playbackStatus} : hostSlots,
     ...(nodeClasses ? {nodeClasses} : {}),
     ...(nodeAttributes ? {nodeAttributes} : {}),
     ...(nodeRefs ? {nodeRefs} : {}),

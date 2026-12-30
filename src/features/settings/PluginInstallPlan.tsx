@@ -6,7 +6,7 @@ import {describePluginPermissionScope} from '../plugins/pluginPermissionScope'
 import {commandErrorMessage} from '../../services/userErrors'
 import {pluginPermissionLabel, usePluginStore, type PluginInstallPlan as InstallPlan} from '../../services/pluginRegistry'
 
-export function PluginInstallPlan({target, version, install, onClose}: Readonly<{target: string; version: string; install: (version: string, action: () => Promise<boolean>) => Promise<boolean>; onClose: () => void}>) {
+export function PluginInstallPlan({target, version, install, onClose, downgradeFrom}: Readonly<{downgradeFrom?: string; target: string; version: string; install: (version: string, action: () => Promise<boolean>) => Promise<boolean>; onClose: () => void}>) {
   const [omitted, setOmitted] = useState<string[]>([])
   const [grantsOff, setGrantsOff] = useState<string[]>([])
   const [plan, setPlan] = useState<InstallPlan>()
@@ -64,7 +64,7 @@ export function PluginInstallPlan({target, version, install, onClose}: Readonly<
   return (
     <CollectionDialog
       trusted
-      title="确认安装计划"
+      title={downgradeFrom ? `回退到 ${version}` : '确认安装计划'}
       className="plugin-install-plan"
       onClose={onClose}
       canClose={() => !busy}
@@ -81,13 +81,14 @@ export function PluginInstallPlan({target, version, install, onClose}: Readonly<
               </button>
             ) : (
               <button type="button" className="collection-primary" disabled={!plan || Boolean(busy)} onClick={() => void apply()}>
-                {busy ? '准备安装中…' : '确认安装'}
+                {busy ? '准备安装中…' : downgradeFrom ? '确认回退' : '确认安装'}
               </button>
             )}
           </>
         )
       }}
     >
+      {downgradeFrom && <p className="plugin-message">回退后，本机所有账号将使用旧版的初始设置和空数据。当前版本 {downgradeFrom} 及其数据会替换已有快照。恢复快照时仍需满足版本、权限和依赖要求。</p>}
       {!plan && !error && <p role="status">正在检查插件依赖…</p>}
       {(error || actionError) && (
         <p className="plugin-error" role="alert">

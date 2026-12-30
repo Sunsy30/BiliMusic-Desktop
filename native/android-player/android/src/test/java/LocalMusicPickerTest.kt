@@ -55,6 +55,13 @@ class LocalMusicPickerTest {
         assertEquals("different", source.resolve("曲目1.FLAC").readText())
     }
 
+    @Test fun directoryAcceptsASingleTreeGrantInClipData() {
+        source.resolve("song.mp3").writeText("audio")
+        val intent = Intent().apply { clipData = ClipData.newRawUri("folder", tree) }
+        val result = LocalMusicPicker(app.contentResolver, staging).importSelection(intent, true)
+        assertEquals(1, result.getInt("copied"))
+    }
+
     @Test fun mixedClipUsesContentUrisAndKeepsSuccesses() {
         fun uri(name: String) = DocumentsContract.buildDocumentUriUsingTree(tree, "root/$name")
         source.resolve("one.ogg").writeText("one")

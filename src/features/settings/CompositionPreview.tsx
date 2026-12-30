@@ -5,6 +5,7 @@ import {sampleCompiledPath} from '../visual/sampler'
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {ChevronDown, MoreHorizontal, Palette, Settings2} from '../../shared/icons'
+import {SleepBadge} from '../player/SleepStatus'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
 import {VisualLayoutView, type VisualHostSlots} from '../visual/VisualLayoutView'
 import {
@@ -267,15 +268,6 @@ function PreviewCoverMedia() {
   )
 }
 
-function PreviewTopbarActions() {
-  return (
-    <>
-      <span className="lyrics-topbar-status">正在播放</span>
-      <div className="lyrics-actions" />
-    </>
-  )
-}
-
 function PreviewCollapseButton() {
   const current = useVisualPlaybackSelector(state => state.current)
   return (
@@ -351,7 +343,7 @@ function PreviewLargeActions() {
   )
 }
 
-function buildBuiltinSlots(surface: string, lyrics: ReactNode): VisualHostSlots {
+function buildBuiltinSlots(surface: string, lyrics: ReactNode, showSleep: boolean): VisualHostSlots {
   if (surface === 'mini-player') return {lyrics}
   if (surface === 'large-screen') {
     return {
@@ -383,10 +375,17 @@ function buildBuiltinSlots(surface: string, lyrics: ReactNode): VisualHostSlots 
       progress: <PreviewProgressSlot className="mini-player-progress" compact />
     }
   }
+  const previewTopbarStatus = showSleep ? <SleepBadge label="15:00" /> : <span className="lyrics-topbar-status">正在播放</span>
   return {
     top: null,
     title: <PreviewTitleFields />,
-    actions: <PreviewTopbarActions />,
+    previewTopbarStatus,
+    actions: (
+      <>
+        {previewTopbarStatus}
+        <div className="lyrics-actions" />
+      </>
+    ),
     toolbar: <div className="lyrics-dock-actions" />,
     cover: <PreviewCoverMedia />,
     lyrics,
@@ -711,11 +710,13 @@ function resolvePreviewLyricsContent(surface: string, composition: VisualComposi
   return content
 }
 
-function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent: ReactNode): VisualHostSlots {
-  if (builtinPage) return buildBuiltinSlots(surface, lyricsContent)
+function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent: ReactNode, bindings: CompositionPreviewProps['buttonBindings']): VisualHostSlots {
+  const showSleep = Boolean(bindings?.occupiedByAction.has('sleepTimer'))
+  if (builtinPage) return buildBuiltinSlots(surface, lyricsContent, showSleep)
   return {
     lyrics: lyricsContent,
     top: <strong>BiliMusic</strong>,
+    playbackStatus: showSleep ? <SleepBadge label="15:00" inline /> : null,
     actions: (
       <div className="lyrics-actions visual-page-menu">
         <MoreHorizontal size={20} aria-hidden="true" />
@@ -726,6 +727,12 @@ function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent:
 
 function usePreviewPlayer(sampleQueue: readonly VisualPlaybackTrack[] | undefined, playing: boolean, snapshot: VisualSelectionSnapshot, surface: string) {
   return usePreviewVisualPlayback(sampleQueue, playing && !snapshot.reducedMotion && surface !== FLOATING_LAYOUT_SURFACE)
+}
+
+function usePreviewDimensions(device: CompositionPreviewProps['device'], surface: string, currentDevice?: boolean) {
+  const liveViewport = usesLiveViewport(device, surface, currentDevice)
+  const viewportKey = useSyncExternalStore(liveViewport ? subscribeWindowResize : noopSubscribe, liveViewport ? readWindowViewportKey : readEmptyViewportKey, readEmptyViewportKey)
+  return useMemo(() => previewDimensionsFor(device, surface, liveViewport ? parseViewportKey(viewportKey) : null), [device, liveViewport, surface, viewportKey])
 }
 
 export function CompositionPreview({
@@ -753,9 +760,7 @@ export function CompositionPreview({
   const frameRef = useRef<HTMLDivElement>(null)
   const surface = target.slice('layout:'.length)
   const playback = usePreviewPlayer(sampleQueue, demoPlaying, snapshot, surface)
-  const liveViewport = usesLiveViewport(device, surface, currentDevice)
-  const viewportKey = useSyncExternalStore(liveViewport ? subscribeWindowResize : noopSubscribe, liveViewport ? readWindowViewportKey : readEmptyViewportKey, readEmptyViewportKey)
-  const dimensions = useMemo(() => previewDimensionsFor(device, surface, liveViewport ? parseViewportKey(viewportKey) : null), [device, liveViewport, surface, viewportKey])
+  const dimensions = usePreviewDimensions(device, surface, currentDevice)
   useEffect(() => {
     onPreviewWidthChange?.(dimensions.width)
   }, [dimensions.width, onPreviewWidthChange])
@@ -828,7 +833,7 @@ export function CompositionPreview({
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
   const lyricsContent = resolvePreviewLyricsContent(surface, state.composition, {snapshot, catalog, lyrics, sampleQueue, page})
-  const slots = buildPreviewSlots(builtinPage, surface, lyricsContent)
+  const slots = buildPreviewSlots(builtinPage, surface, lyricsContent, buttonBindingEditing ? buttonBindings : undefined)
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
   const nodeAttributes =
     builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window'

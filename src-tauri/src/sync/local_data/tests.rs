@@ -165,7 +165,7 @@ fn backups_preserve_zero_bias_sources_and_infer_missing_legacy_sources() {
         for (data, expected) in [(payload(&bundle), source), (legacy_payload, legacy)] {
             let target = TempDirectory::new();
             let (dest, dest_session) = database(&target, "");
-            restore(&dest, data, ImportMode::Merge, &dest_session).unwrap();
+            restore_with(&dest, || Ok(data), ImportMode::Merge, &dest_session).unwrap();
             assert_eq!(
                 read_value(&dest, "SELECT bias_source FROM lyrics"),
                 expected
@@ -181,7 +181,12 @@ fn exports_two_files_with_sha256_and_rejects_tampering() {
     seed_user(&db, "原始歌单");
     let bundle = build(&db, &session).unwrap();
     let first = files::write_bundle(&root.0, &bundle).unwrap();
+    assert_eq!(
+        files::read_directory(&root.0),
+        files::read_directory(&first)
+    );
     let second = files::write_bundle(&root.0, &bundle).unwrap();
+    assert!(files::read_directory(&root.0).is_err());
     assert_ne!(first, second);
     assert_eq!(first.file_name().unwrap(), bundle.folder_name.as_str());
     let mut entries: Vec<_> = fs::read_dir(&first)
@@ -297,7 +302,7 @@ fn merge_keeps_local_edits_and_is_idempotent() {
     seed_user(&into, "Local name");
     let mut first = None;
     for _ in 0..2 {
-        restore(&into, payload(&bundle), ImportMode::Merge, &session).unwrap();
+        restore_with(&into, || Ok(payload(&bundle)), ImportMode::Merge, &session).unwrap();
         let result: Value =
             serde_json::from_str(&build(&into, &session).unwrap().backup_json).unwrap();
         assert_eq!(result["tables"]["playlists"].as_array().unwrap().len(), 2);
@@ -337,7 +342,13 @@ fn overwrite_restores_portable_data_without_touching_device_data_and_keeps_snaps
         )
         .unwrap();
 
-    let result = restore(&into, payload(&bundle), ImportMode::Overwrite, &session).unwrap();
+    let result = restore_with(
+        &into,
+        || Ok(payload(&bundle)),
+        ImportMode::Overwrite,
+        &session,
+    )
+    .unwrap();
     let snapshot = PathBuf::from(result.safety_snapshot_path);
     assert_eq!(snapshot.parent(), Some(dest.0.as_path()));
     let (manifest, backup) = files::read_directory(&snapshot).unwrap();
@@ -403,9 +414,9 @@ fn failed_overwrite_rolls_back_all_database_changes_and_keeps_snapshot() {
         )
         .unwrap();
     assert!(
-        restore(
+        restore_with(
             &into,
-            payload(&bundle),
+            || Ok(payload(&bundle)),
             ImportMode::Overwrite,
             "stale-session"
         )
@@ -423,13 +434,55 @@ fn failed_overwrite_rolls_back_all_database_changes_and_keeps_snapshot() {
             .count(),
         0
     );
-    let error = restore(&into, payload(&bundle), ImportMode::Overwrite, &session)
-        .err()
-        .unwrap();
+    let error = restore_with(
+        &into,
+        || Ok(payload(&bundle)),
+        ImportMode::Overwrite,
+        &session,
+    )
+    .err()
+    .unwrap();
     assert!(error.contains("已回滚"));
     let snapshot = Path::new(error.split_once("安全快照位于 ").unwrap().1);
     let (manifest, backup) = files::read_directory(snapshot).unwrap();
     assert!(files::parse(&manifest, &backup).is_ok());
     assert_eq!(backup, before);
     assert_eq!(build(&into, &session).unwrap().backup_json, before);
+}
+
+#[test]
+fn staged_import_rechecks_preview_and_preserves_playlist_only_tracks() {
+    let root = TempDirectory::new();
+    let (db, epoch) = database(&root, "");
+    seed_user(&db, "original");
+    db.0.lock()
+        .unwrap()
+        .execute_batch("DELETE FROM favorites; DELETE FROM play_history; DELETE FROM lyrics;")
+        .unwrap();
+    let original = build(&db, &epoch).unwrap();
+    let digest = files::parse(&original.manifest_json, &original.backup_json)
+        .unwrap()
+        .0
+        .backup_sha256;
+    db.0.lock()
+        .unwrap()
+        .execute_batch("UPDATE playlists SET name='changed'")
+        .unwrap();
+    let changed = build(&db, &epoch).unwrap();
+    assert!(prepare_import(&changed.manifest_json, &changed.backup_json, &digest, 0).is_err());
+    let prepare =
+        || prepare_import(&original.manifest_json, &original.backup_json, &digest, 0).unwrap();
+    assert!(restore_with(&db, prepare(), ImportMode::Overwrite, "stale").is_err());
+    assert_eq!(build(&db, &epoch).unwrap().backup_json, changed.backup_json);
+    let result = restore_with(&db, prepare(), ImportMode::Overwrite, &epoch).unwrap();
+    let (_, saved) = files::read_directory(Path::new(&result.safety_snapshot_path)).unwrap();
+    assert_eq!(saved, changed.backup_json);
+    assert_eq!(
+        build(&db, &epoch).unwrap().backup_json,
+        original.backup_json
+    );
+    assert_eq!(
+        read_value(&db, "SELECT track_id FROM playlist_items"),
+        TRACK
+    );
 }

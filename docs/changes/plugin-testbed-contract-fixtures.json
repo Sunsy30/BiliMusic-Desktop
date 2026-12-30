@@ -1,0 +1,9 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "为 plugin-testbed 增加 canonical 合同 fixtures 与共享行为场景 ID 清单。",
+  "detail": "新增宿主 canonical fixtures（ready 记录、WS hello、控制请求/响应/错误信封、HTTP/WS 错误码与隔离 profile marker）及共享行为场景 ID 清单，并让宿主 Rust 测试读取 fixture 校验实际输出；动态路径、端口、pid、instanceId 等使用规范化占位值，错误只断言 code；仅覆盖当前已合入合同，后续切片随合同补齐。"
+}

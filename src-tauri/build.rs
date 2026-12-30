@@ -27,7 +27,27 @@ fn javascript_modules() {
     );
 }
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(bm_output)");
+    println!("cargo:rustc-check-cfg=cfg(bm_portable)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let portable = (os == "windows"
+        || (os == "linux" && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("ohos")))
+        && std::env::var_os("CARGO_FEATURE_ENDPOINT_LAB").is_some();
+    if portable {
+        println!("cargo:rustc-cfg=bm_portable");
+    }
+    if portable || os == "macos" {
+        println!("cargo:rustc-cfg=bm_output");
+    }
+
+    mac_output();
     javascript_modules();
+    // The scaled decoder must fit the existing APK size gate. Both Android
+    // editions require API 26. Use the API 23 packed relocation format, not
+    // RELR (API 28+), and leave all other target/link types untouched.
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--pack-dyn-relocs=android");
+    }
     println!("cargo:rerun-if-env-changed=BILIMUSIC_BUILD_NUMBER");
     println!("cargo:rerun-if-env-changed=TAURI_BILIMUSIC_BUILD_NUMBER");
     let build = std::env::var("TAURI_BILIMUSIC_BUILD_NUMBER")
@@ -64,4 +84,67 @@ fn main() {
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().plugin("song-recognition", recognition))
         .expect("failed to build Tauri app");
+}
+
+fn mac_output() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    let out = std::env::var("OUT_DIR").unwrap();
+    let arch = if std::env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64" {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let target = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
+    let sources = [
+        "macos/Output.swift",
+        "macos/Policy.swift",
+        "../native/ios-player/ios/Sources/ShuffleDeck.swift",
+        "../native/ios-player/ios/Sources/QueueOrder.swift",
+        "../native/ios-player/ios/Sources/ResumePolicy.swift",
+    ];
+    for file in sources {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    let status = std::process::Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-swift-version",
+            "5",
+            "-O",
+            "-target",
+            &format!("{arch}-apple-macosx{target}"),
+            "-parse-as-library",
+            "-emit-library",
+            "-static",
+            "-module-name",
+            "DesktopOutput",
+        ])
+        .args(sources)
+        .args(["-o", &format!("{out}/libDesktopOutput.a")])
+        .status()
+        .expect("macOS Swift compiler");
+    assert!(status.success());
+    println!("cargo:rustc-link-search=native={out}");
+    let swift = std::process::Command::new("xcrun")
+        .args(["--find", "swiftc"])
+        .output()
+        .expect("swiftc location");
+    let toolchain = std::path::PathBuf::from(String::from_utf8(swift.stdout).unwrap().trim());
+    println!(
+        "cargo:rustc-link-search=native={}",
+        toolchain
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("lib/swift/macosx")
+            .display()
+    );
+    println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    println!("cargo:rustc-link-lib=static=DesktopOutput");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }

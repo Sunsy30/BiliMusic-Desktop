@@ -32,9 +32,17 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
   const scopeRef = useRef(scope)
   const drag = useRef<ReturnType<typeof startListDrag<Drop>>>(undefined)
   const draggedId = useRef<string | undefined>(undefined)
-  const keyboardFocus = useRef<HTMLButtonElement | undefined>(undefined)
+  const [pinnedKey, pin] = useState<string>()
+  const controls = useRef<HTMLSpanElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  const keyboardFocus = useRef<{button: HTMLButtonElement; id: string; list: HTMLElement | null} | undefined>(undefined)
   const canEdit = items.length >= 2 && (Boolean(options.saveOrder) || !query.isPending)
   const cancel = () => {
+    const restore = operation.current && operation.current.epoch === accountEpoch() && operation.current.scope === scopeRef.current && controls.current?.contains(document.activeElement)
+    if (restore)
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) opener.current?.focus({preventScroll: true})
+      })
     operation.current = undefined
     saving.current = false
     drag.current?.finish()
@@ -49,17 +57,20 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
     cancel()
   }, [scope])
   useEffect(() => {
+    // Activity disconnects effects while a covered draft remains mounted.
+    // Keep its token until cancellation, scope change or a completed save.
+    if (operation.current && operation.current.epoch !== accountEpoch()) cancel()
     window.addEventListener('bilimusic-account-changing', cancel)
     return () => {
-      operation.current = undefined
-      saving.current = false
       drag.current?.finish()
       window.removeEventListener('bilimusic-account-changing', cancel)
     }
   }, [])
   useLayoutEffect(() => {
-    const button = keyboardFocus.current
+    const target = keyboardFocus.current
     keyboardFocus.current = undefined
+    if (!target) return
+    const button = target.button.isConnected ? target.button : Array.from(target.list?.querySelectorAll<HTMLButtonElement>('.order-drag-handle') ?? []).find(el => el.closest<HTMLElement>('[data-order-row]')?.dataset.orderRow === target.id)
     if (!button?.isConnected) return
     if (document.activeElement !== button) button.focus({preventScroll: true})
     button.scrollIntoView({block: 'nearest', inline: 'nearest'})
@@ -134,6 +145,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
   const themeAttributes = options.themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': options.themeVariant} : {}
   return {
     editing: Boolean(activeDraft),
+    pinnedKey,
     canEdit,
     start,
     cancel,
@@ -180,7 +192,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
         event.stopPropagation()
         const destination = peers[item.index + step]
         if (destination && !drag.current && !busy) {
-          keyboardFocus.current = event.currentTarget
+          keyboardFocus.current = {button: event.currentTarget, id, list: event.currentTarget.closest('[data-order-list]')}
           move(id, destination, step < 0 ? 'before' : 'after')
         }
       }
@@ -221,9 +233,13 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
               onEnd: () => {
                 drag.current = undefined
                 draggedId.current = undefined
+                pin(undefined)
               }
             })
-            if (drag.current) draggedId.current = id
+            if (drag.current) {
+              draggedId.current = id
+              pin(id)
+            }
           }}
         >
           <GripVertical size={18} />
@@ -231,7 +247,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
       )
     },
     controls: (
-      <span className="organizer-controls" data-editing={Boolean(activeDraft)}>
+      <span ref={controls} className="organizer-controls" data-editing={Boolean(activeDraft)}>
         {activeDraft ? (
           <>
             <button type="button" title="取消整理" aria-label="取消整理" {...themeAttributes} disabled={busy} onClick={cancel}>
@@ -242,7 +258,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
             </button>
           </>
         ) : (
-          <button type="button" title={label} aria-label={label} {...themeAttributes} disabled={!canEdit} onClick={start}>
+          <button type="button" ref={opener} title={label} aria-label={label} {...themeAttributes} disabled={!canEdit} onClick={start}>
             <ListFilter size={18} />
           </button>
         )}

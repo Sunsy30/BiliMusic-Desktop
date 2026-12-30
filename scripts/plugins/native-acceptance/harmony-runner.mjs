@@ -126,7 +126,7 @@ const env = {
   TAURI_BILIMUSIC_PLUGIN_DEV_SESSION: session,
   TAURI_BILIMUSIC_PLUGIN_DESKTOP_RECOVERY_PUBLIC_KEY: keys.root.raw,
   TAURI_BILIMUSIC_PLUGIN_REGISTRY_URL: origin + prefix,
-  BILIMUSIC_QA_BUNDLE: identifier
+  BILIMUSIC_OHOS_BUNDLE_NAME: identifier
 }
 function command(program, args) {
   const child = spawn(program, args, {cwd: source, env, stdio: 'inherit'})
@@ -142,21 +142,12 @@ try {
   await command(process.env.PYTHON ?? '/opt/homebrew/bin/python3', [
     '-c',
     `
-import json, os, runpy
+import runpy
 m = runpy.run_path('scripts/ohos.py')
 m['overlay']()
 m['prepare_hap']()
-app = m['APP']
-config = app / 'tauri.conf.json'
-tauri = json.loads(config.read_text())
-tauri['identifier'] = os.environ['BILIMUSIC_QA_BUNDLE']
-config.write_text(json.dumps(tauri))
-scope = app / 'gen/ohos/AppScope/app.json5'
-harmony = json.loads(scope.read_text())
-harmony['app']['bundleName'] = os.environ['BILIMUSIC_QA_BUNDLE']
-scope.write_text(json.dumps(harmony))
 env, _ = m['sdk_env']('aarch64')
-m['run'](['cargo', 'tauri', 'ohos', 'build', '--ci', '--target', 'aarch64', '--', '--locked'], cwd=app, env=env)
+m['run'](['cargo', 'tauri', 'ohos', 'build', '--ci', '--target', 'aarch64', '--', '--locked'], cwd=m['APP'], env=env)
 `
   ])
   forwarded = true

@@ -1,10 +1,16 @@
-import {Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
+import {resources} from './listResources'
+import {StageVisible} from './useListMotion'
+import {useContext, Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer, type Range, type VirtualItem, type Virtualizer} from '@tanstack/react-virtual'
 import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
 import {RowGroup} from './Rows'
 
 type Measure = {'data-index': number; ref?: (el: HTMLElement | null) => void}
+type RowAnchor = {key: string; offset: number; index: number}
+export type WindowedPosition = {top: number; anchor?: RowAnchor; atEnd?: boolean}
 type Props<T> = {
+  initialPosition?: WindowedPosition
+  onPositionChange?: (position: WindowedPosition) => void
   rows: readonly T[]
   identity: (row: T) => string
   children: (row: T, index: number, measure: Measure) => ReactNode
@@ -15,6 +21,7 @@ type Props<T> = {
   spatialNavigation?: boolean
   rowGroup?: boolean
   enabled?: boolean
+  pinnedKey?: string
   onRange?: (start: number, end: number) => void
 }
 const focusSelector = '[data-row-primary],button:not([disabled]),[tabindex="0"]'
@@ -72,14 +79,14 @@ function rangeWithFocus(range: Range, focus: number) {
   return indexes
 }
 function navigation(event: KeyboardEvent, index: number, count: number) {
-  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented || (event.target as Element).closest('input, textarea, [contenteditable]')) return
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented || (event.target as Element).closest('input, textarea, [contenteditable], .order-drag-handle')) return
   const target = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: count - 1}[event.key]
   if (target !== undefined && target >= 0 && target < count) return target
 }
 // A non-zero transition duration (including the reduced-motion reset) can
 // leave the old spacer height in layout for one frame and clamp the next scroll.
 function spacer(key: string, height: number) {
-  return <div key={key} aria-hidden="true" style={{height, transitionProperty: 'none'}} />
+  return <div key={key} data-window-spacer="" aria-hidden="true" style={{height, gridColumn: '1/-1', width: '100%', transitionProperty: 'none'}} />
 }
 function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, margin: number, gap: number, measure: Measure['ref']) {
   let end = margin
@@ -96,7 +103,7 @@ function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, m
 }
 
 export function WindowedRows<T>(props: Readonly<Props<T>>) {
-  const {rows, identity, spatialNavigation, enabled = true, container, estimate = 64, onRange, rowGroup = false} = props
+  const {rows, identity, spatialNavigation, enabled = true, container, estimate = 64, onRange, initialPosition, onPositionChange, rowGroup = false} = props
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const attach = useCallback(
     (node: HTMLDivElement | null) => {
@@ -112,7 +119,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   const keys = useMemo(() => rows.map(identity), [rows, identity])
   const getItemKey = useCallback((index: number) => keys[index], [keys])
   const [focused, setFocused] = useState<string>()
-  const focus = focused === undefined ? -1 : keys.indexOf(focused)
+  const retained = props.pinnedKey ?? focused
+  const focus = retained === undefined ? -1 : keys.indexOf(retained)
   const rangeExtractor = useCallback((range: Range) => rangeWithFocus(range, focus), [focus])
   const active = Boolean(enabled && scroll)
   const measure = useCallback((element: HTMLElement, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLElement, HTMLElement>) => {
@@ -152,7 +160,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     measureElement: measure,
     observeElementRect: observeRect,
     getItemKey,
-    overscan: 8,
+    overscan: resources.overscan,
     rangeExtractor,
     scrollMargin: margin,
     gap
@@ -167,7 +175,29 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   }, [virtual])
   const items = virtual.getVirtualItems()
   const total = virtual.getTotalSize()
-  const position = useRef<{key: string; offset: number; index: number} | undefined>(undefined)
+  const position = useRef<RowAnchor | undefined>(undefined)
+  const restored = useRef(false)
+  const ready = active && items.length > 0
+  useLayoutEffect(() => {
+    if (!scroll || !ready || restored.current || !initialPosition) return
+    restored.current = true
+    // Remounting discards measured heights. Restore against the new measurements
+    // and let the virtualizer compensate as the rows above the anchor resize.
+    if (initialPosition.atEnd) {
+      virtual.scrollToEnd()
+      return
+    }
+    const {anchor, top} = initialPosition
+    if (anchor) {
+      const index = keys[anchor.index] === anchor.key ? anchor.index : keys.indexOf(anchor.key)
+      const start = index >= 0 ? virtual.getOffsetForIndex(index, 'start')?.[0] : undefined
+      if (start !== undefined) {
+        scroll.scrollTop = start + anchor.offset
+        return
+      }
+    }
+    scroll.scrollTop = top
+  }, [ready, scroll, virtual, keys, initialPosition])
   const frame = useRef(0)
   useLayoutEffect(() => {
     if (!scroll || !active) return
@@ -179,14 +209,18 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
       const measurement = virtual.measurementsCache[index]
       if (measurement && Math.abs(scroll.scrollTop - measurement.start - previous.offset) > 1) scroll.scrollTop = measurement.start + previous.offset
     }
-    const remember = () => {
-      const item = virtual.getVirtualItemForOffset(scroll.scrollTop)
-      position.current = item && scroll.scrollTop >= margin ? {key: String(item.key), offset: scroll.scrollTop - item.start, index: item.index} : undefined
+    const remember = (event?: Event) => {
+      const top = scroll.scrollTop
+      let item = virtual.getVirtualItemForOffset(top)
+      // A viewport starting in the gap belongs to the next visible row.
+      if (onPositionChange && item && item.end <= top) item = virtual.measurementsCache[item.index + 1] ?? item
+      position.current = item && top >= margin ? {key: String(item.key), offset: top - item.start, index: item.index} : undefined
+      if (event && onPositionChange) onPositionChange({top, anchor: position.current, atEnd: top > 0 && scroll.scrollHeight - scroll.clientHeight - top <= 1})
     }
     remember()
     scroll.addEventListener('scroll', remember, {passive: true})
     return () => scroll.removeEventListener('scroll', remember)
-  }, [active, keys, margin, scroll, virtual])
+  }, [active, keys, margin, scroll, virtual, onPositionChange])
   useLayoutEffect(() => {
     if (!host || !active) return
     const jump = (event: Event) => {
@@ -236,7 +270,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     return () => host.removeEventListener('keydown', onKeyDown)
   }, [host, active, rows.length, virtual, spatialNavigation])
   const limit = !enabled || geometry?.scroll === null ? rows.length : 20
-  const content = active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
+  const visible = useContext(StageVisible)
+  const content = !visible ? spacer('paused', total) : active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
   if (rowGroup) {
     return (
       <RowGroup
@@ -269,5 +304,40 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     >
       {content}
     </div>
+  )
+}
+
+// Measure a complete flex line, not each cell as a vertical row. The inner
+// flex container can still wrap oversized artwork without clipping it.
+export function GalleryRows<T>(props: Readonly<Omit<Props<T>, 'children'> & {children: (row: T) => ReactNode}>) {
+  const {rows, identity, container, children, pinnedKey, ...rest} = props
+  const [columns, setColumns] = useState(1)
+  useLayoutEffect(() => {
+    const host = container?.current
+    if (!host || typeof ResizeObserver === 'undefined') return
+    const update = () => {
+      const style = getComputedStyle(host)
+      const height = parseFloat(style.getPropertyValue('--library-cover-height'))
+      const gap = parseFloat(style.columnGap) || 0
+      if (!host.clientWidth) return
+      const tracks = style.gridTemplateColumns?.split(' ').filter(Boolean).length || 1
+      setColumns(style.display === 'flex' && height ? Math.max(1, Math.floor((host.clientWidth + gap) / (height + 64 + gap))) : tracks)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(host)
+    update()
+    return () => observer.disconnect()
+  }, [container])
+  const lines = useMemo(() => Array.from({length: Math.ceil(rows.length / columns)}, (_, i) => rows.slice(i * columns, (i + 1) * columns)), [rows, columns])
+  const lineKey = (line: readonly T[]) => identity(line[0])
+  const pinned = pinnedKey === undefined ? undefined : lines.find(line => line.some(row => identity(row) === pinnedKey))
+  return (
+    <WindowedRows {...rest} rowGroup container={container} rows={lines} identity={lineKey} pinnedKey={pinned && lineKey(pinned)} estimate={rest.estimate ?? 68}>
+      {(line, _index, measure) => (
+        <div {...measure} data-gallery-line="" style={{display: 'inherit', gridColumn: '1/-1', gridTemplateColumns: 'inherit', flexWrap: 'wrap', gap: 'inherit', width: '100%', minWidth: 0}}>
+          {line.map(children)}
+        </div>
+      )}
+    </WindowedRows>
   )
 }

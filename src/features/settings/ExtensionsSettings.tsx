@@ -322,6 +322,9 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
     return success
   }
   const [plannedVersion, setPlannedVersion] = useState<string>()
+  const [historyVersion, setHistoryVersion] = useState<string>()
+  const history = releases?.history ?? []
+  const selected = history.find(row => row.version === historyVersion) ?? history[0]
   const [checkingRollback, setCheckingRollback] = useState(false)
 
   async function confirmRollback() {
@@ -432,9 +435,27 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
             </ul>
           </section>
         )}
+        {installed && selected && ready && (
+          <div className="plugin-history">
+            <strong>历史版本</strong>
+            <Select label="选择历史版本" data-focus="plugin-history" disabled={Boolean(busy) || checkingRollback} value={selected.version} options={history.map(row => ({value: row.version, label: row.version}))} onChange={setHistoryVersion} />
+            <button
+              className="ui-btn ui-btn-secondary"
+              type="button"
+              data-focus="plugin-restore"
+              disabled={Boolean(busy) || checkingRollback}
+              onClick={() => {
+                clearError()
+                setPlannedVersion(selected.version)
+              }}
+            >
+              回退
+            </button>
+          </div>
+        )}
         {installed?.previousVersion && (
           <button type="button" className="plugin-secondary" data-theme-part="button" data-theme-variant="secondary" disabled={Boolean(busy) || checkingRollback} onClick={() => void confirmRollback()}>
-            恢复到 {installed.previousVersion}
+            恢复本机快照 · {installed.previousVersion}
           </button>
         )}
         {installed?.executable && hasExtensionHost && <PluginRuntimeDetails plugin={entry.id} version={installed.package.version} />}
@@ -451,7 +472,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
         {installed?.trusted && installed.compatible && !installed.revoked && <PluginRatingSelector name={entry.name} score={stats?.myRatings[entry.id] ?? 0} disabled={Boolean(busy)} pending={busy === `rate:${entry.id}`} onRate={score => void rate(entry.id, score)} />}
         <PluginDetails entry={entry} release={release} platform={snapshot?.platform} display={display} />
       </DialogScrollRegion>
-      {plannedVersion && <PluginInstallPlan target={entry.id} version={plannedVersion} install={installWithComposition} onClose={() => setPlannedVersion(undefined)} />}
+      {plannedVersion && <PluginInstallPlan downgradeFrom={history.some(row => row.version === plannedVersion) ? installed?.package.version : undefined} target={entry.id} version={plannedVersion} install={installWithComposition} onClose={() => setPlannedVersion(undefined)} />}
       <footer className="plugin-detail-actions" ref={actions}>
         {target && ready && (
           <button

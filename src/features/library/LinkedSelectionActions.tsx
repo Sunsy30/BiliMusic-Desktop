@@ -1,10 +1,10 @@
 import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
-import {useEffect, useRef, useState, type ReactNode} from 'react'
+import {useState, type ReactNode} from 'react'
 import {Download, FolderPlus, ListPlus, SkipForward, Sparkles, Trash2} from '../../shared/icons'
 import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
-import {accountEpoch} from '../../services/accountScope'
-import {commandErrorMessage, removeLinkedVideos} from '../../services/desktopApi'
+import {useSelectionOperation} from './useSelectionOperation'
+import {removeLinkedVideos} from '../../services/desktopApi'
 import type {LinkedFolder} from '../../domain/bilibili'
 import type {Track} from '../../domain/track'
 import {chooseDownload} from '../downloads/downloadRequest'
@@ -19,6 +19,7 @@ export {LinkedMatchStatus} from './LinkedMatchControls'
 
 export function LinkedSelectionActions({
   folderId,
+  readOnly,
   selection,
   total,
   onFolderChanged,
@@ -29,6 +30,7 @@ export function LinkedSelectionActions({
 }: {
   readonly themeVariant?: 'toolbar'
   readonly folderId: number
+  readonly readOnly?: boolean
   readonly selection: Pick<ReturnType<typeof useTrackSelection>, 'selected' | 'selecting' | 'all' | 'exit' | 'forget'> | MultipartSelection
   readonly total: number
   readonly onFolderChanged: (folder: LinkedFolder) => void
@@ -38,33 +40,13 @@ export function LinkedSelectionActions({
 }) {
   const [trimTracks, setTrimTracks] = useState<Track[]>()
   const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
+  const {busy, run} = useSelectionOperation(setMessage, folderId)
   const matching = useLinkedMatchControls(folderId)
   const [confirmed, setConfirmed] = useState<string[]>()
-  const alive = useRef(false)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
-  const run = async (action: () => Promise<void>) => {
-    const epoch = accountEpoch()
-    setBusy(true)
-    setMessage('')
-    try {
-      await action()
-    } catch (cause) {
-      if (alive.current && epoch === accountEpoch()) setMessage(commandErrorMessage(cause))
-    } finally {
-      if (alive.current && epoch === accountEpoch()) setBusy(false)
-    }
-  }
+  if (readOnly && confirmed) setConfirmed(undefined)
   const apply = (target: 'trim' | 'queue' | 'playlist' | 'download') =>
-    run(async () => {
-      const epoch = accountEpoch()
+    run(async current => {
       const intent = playbackIntent()
-      const current = () => alive.current && epoch === accountEpoch()
       const result = await resolveSelectedTracks(selection.selected, current)
       if (!result || !current()) return
       const {tracks, failed} = result
@@ -149,7 +131,7 @@ export function LinkedSelectionActions({
               void matching.start(selection.selected, false, exact)
             }}
           />
-          <FloatingListAction danger label="移除所选" short="移除" icon={<Trash2 />} data-focus="linked-remove-selected" title="每次最多移除 50 个视频" disabled={busy || videoIds.length > 50} onClick={() => setConfirmed(videoIds)} />
+          {!readOnly && <FloatingListAction danger label="移除所选" short="移除" icon={<Trash2 />} data-focus="linked-remove-selected" title="每次最多移除 50 个视频" disabled={busy || videoIds.length > 50} onClick={() => setConfirmed(videoIds)} />}
         </FloatingListActions>
       )}
       {trimTracks && <TrackTrimDialog tracks={trimTracks} onClose={() => setTrimTracks(undefined)} />}
@@ -159,7 +141,7 @@ export function LinkedSelectionActions({
         </p>
       )}
       {matching.dialog}
-      {confirmed && (
+      {confirmed && !readOnly && (
         <ConfirmRemovalDialog title="从 B 站收藏夹移除" confirmLabel="移除视频" onClose={() => setConfirmed(undefined)} onConfirm={current => remove(confirmed, current)}>
           从 B 站收藏夹移除 {confirmed.length} 个完整视频及其全部分 P？即使只勾选了其中几个分 P，也会移除整个视频。
         </ConfirmRemovalDialog>

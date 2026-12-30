@@ -7,25 +7,6 @@ import Tauri
 import UIKit
 import WebKit
 
-struct PlayArgs: Decodable {
-    let url: String
-    let id: String
-    let position: Double?
-    let volume: Double?
-    let playing: Bool?
-    let rate: Double?
-    let collectionRef: String?
-    let seamless: Bool?
-    let track: QueueTrack?
-    let loudnessGainDb: Double?
-    let loudnessEnabled: Bool?
-    let loudnessRevision: Double?
-    let upgradeUrl: String?
-    let automaticResume: AutomaticResumePolicy?
-    let diagnosticId: String?
-    let accountSession: String?
-}
-
 struct ControlArgs: Decodable {
     let settingsRevision: Double?
     let session: String?
@@ -67,45 +48,6 @@ struct RemoveListenerArgs: Decodable { let event: String
     let channelId: UInt64
 }
 
-struct ResolveRequest: Encodable {
-    let diagnosticId: String?
-    let initialErrorCode: String?
-    let offlineOnly: Bool
-    let visibilityScopes: [String]
-    let accountSession: String?
-    let profile: String
-    let track: QueueTrack
-    let restart: Bool
-    let autoResume: Bool
-    let resumeThresholdSeconds: Double
-    let collectionPlayback: Bool
-    let refresh: Bool
-    let position: Double?
-    let subtitles: Bool
-    let subtitleLanguage: String
-    let subtitleRevision: Int
-}
-
-struct ResolvedTrack: Decodable {
-    let skip: Bool?
-    let loudnessGainDb: Double?
-    let url: String?
-    let track: QueueTrack?
-    let error: String?
-    let errorCode: String?
-    let upgradeUrl: String?
-    let automaticResume: AutomaticResumePolicy?
-    let position: Double?
-    let entryId: String?
-    let parts: [QueueTrack]?
-    let lyrics: NativeSavedLyrics?
-    let kind: String?
-    let id: String?
-    let timeline: NativeSavedLyrics?
-    let subtitleRevision: Int?
-    let accountSession: String?
-}
-
 @_silgen_name("bilimusic_ios_diagnostic_exit")
 private func diagnosticExit(_ kind: Int32, _ timestamp: UInt64)
 
@@ -140,6 +82,14 @@ private func freeProfile(_ value: UnsafeMutablePointer<CChar>)
 private func recordNativeListening(_ json: UnsafePointer<CChar>)
 @_silgen_name("bilimusic_ios_resume_checkpoint")
 private func readResumeCheckpoint(_ json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("bilimusic_ios_purge_pages")
+private func purgeIdlePages()
+
+@_cdecl("bilimusic_ios_retire_document")
+public func retirePlayerDocument() {
+    activePlayer?.retireDocument()
+}
+
 private weak var activePlayer: PlayerPlugin?
 
 private struct ResumeCheckpointRequest: Encodable {
@@ -169,6 +119,7 @@ class PlayerPlugin: Plugin {
     private var sleepDeadline: Double = 0
     private var sleepDuration: Double = 0
     private var sleepExpired = false
+    private var sleepAfterTrack = false
     private var listeningAt = ProcessInfo.processInfo.systemUptime
     private var listeningActive = false
     private var listeningID: String?
@@ -180,6 +131,7 @@ class PlayerPlugin: Plugin {
     private var queueVersion: Int64 = 0
     private var queueOwner = ""
     private var retiredQueueOwners = Set<String>()
+    private var handoff: String?
     private var listeningSession = UUID().uuidString
     private var listeningSeconds: Double = 0
     private var userVolume: Float = 1
@@ -236,7 +188,12 @@ class PlayerPlugin: Plugin {
     private var entryOrder: [String] = []
     private var playNext: [PlayNextEntry] = []
     private var consumedNext: [String: Int64] = [:]
-    private var expandedEntries: [String: [QueueTrack]] = [:]
+    private var pagedExpansions = false
+    private var expansionVersion: Int64 = 0
+    private var expandedEntries: [String: [QueueTrack]] = [:] {
+        didSet { expansionVersion += 1 }
+    }
+
     private var collectionRef: String?
     private var positionSavedAt: TimeInterval = 0
     private var positionObservedAt: Int64 = 0
@@ -247,6 +204,7 @@ class PlayerPlugin: Plugin {
     private var listeners: [UInt64: Channel] = [:]
     private var repeatMode = "all"
     private let shuffleDeck = ShuffleDeck()
+    private var awaitingStart = false
     private var shuffled = false
     private var autoResume = true
     private var resumeThresholdSeconds: Double = 0
@@ -278,9 +236,7 @@ class PlayerPlugin: Plugin {
     private let notificationLyrics = NotificationLyrics()
     private weak var webview: WKWebView?
     private var neteaseLogin: NeteaseLoginViewController?
-    private let artworkCache = NSCache<NSString, UIImage>()
-    private var artworkTask: URLSessionDataTask?
-    private var artworkURL: String?
+    private let covers = CoverLoader()
     private var artwork: MPMediaItemArtwork?
     private var nowPlayingScheduled = false
     private var lastNowPlayingAt: TimeInterval = 0
@@ -289,13 +245,25 @@ class PlayerPlugin: Plugin {
     private var lastNowPlayingID: String?
     private var lastNowPlayingLyric: String?
 
+    fileprivate func retireDocument() {
+        listeners.removeAll()
+        covers.purge()
+    }
+
     override func load(webview: WKWebView) {
         if #available(iOS 14.0, *) {
             _ = PlaybackMetricSubscriber.registered
         }
         self.webview = webview
         playerWindow = PlayerWindow(webview: webview)
+        guard activePlayer !== self else { return }
         activePlayer = self
+        notifications.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.covers.purge()
+            purgeIdlePages()
+        })
         player.automaticallyWaitsToMinimizeStalling = true
         observePlayer()
         let center = NotificationCenter.default
@@ -364,6 +332,7 @@ class PlayerPlugin: Plugin {
     }
 
     deinit {
+        covers.cancel()
         outputRamp?.cancel()
         playbackWatchdog?.cancel()
         interruptionTimer?.cancel()
@@ -610,6 +579,8 @@ class PlayerPlugin: Plugin {
             guard state.id == args.id else { invoke.reject("歌曲已切换")
                 return
             }
+            handoff = nil
+            state.awaitingHandoff = nil
             beginPlaybackDiagnostic(args.diagnosticId)
             savePosition(force: true)
             playbackAccount = args.accountSession ?? queueSession
@@ -625,7 +596,7 @@ class PlayerPlugin: Plugin {
             lastMediaPosition = -1
             state.revision = generation
             let key = queueKey(args.id)
-            observeQueueTrack(key)
+            awaitingStart = true
             let suppliedTrack = args.track?.id == args.id ? args.track : nil
             let preparedTrack = state.track?.id == args.id ? state.track : nil
             state.track = tracks.first { $0.queueKey == key } ?? suppliedTrack ?? preparedTrack
@@ -687,6 +658,9 @@ class PlayerPlugin: Plugin {
             }
             if queueSession != args.accountSession || shuffled != args.shuffled {
                 shuffleDeck.reset()
+                if queueSession != args.accountSession, args.shuffled, let deck = args.shuffleState, deck.version == 1 {
+                    shuffleDeck.restore(deck.remaining, deck.played, deck.history, deck.cursor)
+                }
             }
             if replacedOwner {
                 consumedNext = [:]
@@ -695,6 +669,7 @@ class PlayerPlugin: Plugin {
             let requestedIds = Set(requested.map(\.id))
             consumedNext = consumedNext.filter { requestedIds.contains($0.key) }
             playNext = requested.filter { (consumedNext[$0.id] ?? 0) < $0.ticket }
+            pagedExpansions = args.expansionProtocol == 1
             queueVersion = version
             queueSession = args.accountSession
             var seen = Set<String>()
@@ -751,6 +726,8 @@ class PlayerPlugin: Plugin {
                 pausedAt = nil
                 savePosition(force: true)
                 accountListening(flush: true)
+                handoff = nil
+                awaitingStart = true
                 listeningSession = UUID().uuidString
                 guard let raw = currentProfile() else {
                     invoke.reject("无法读取当前播放账号，请重新播放", code: "profile_unavailable")
@@ -789,23 +766,8 @@ class PlayerPlugin: Plugin {
                     savePosition(force: true)
                 }
             case "stop": stop()
-            case "sleepStart":
-                guard state.id != nil, let seconds = args.value,
-                      (60 ... 10800).contains(seconds)
-                else { invoke.reject("请先开始播放并选择定时时长")
-                    return
-                }
-                scheduleSleep(seconds)
-            case "sleepCancel": clearSleep()
-                publish()
-            case "sleepDismiss": sleepExpired = false
-                publish()
-            case "sleepRepeat":
-                guard sleepExpired, sleepDuration > 0 else { invoke.resolve()
-                    return
-                }
-                scheduleSleep(sleepDuration)
-                resume()
+            case "sleepAfterTrack", "sleepTrackEnded", "sleepStart", "sleepCancel", "sleepDismiss", "sleepRepeat":
+                return controlSleep(args, invoke)
             case "next": advance(1)
             case "previous": advance(-1)
             case "pause": pause()
@@ -961,8 +923,25 @@ class PlayerPlugin: Plugin {
     }
 
     @objc public func snapshot(_ invoke: Invoke) {
-        onMain { [self] in refresh()
-            invoke.resolve(state)
+        let page = try? invoke.parseArgs(ExpansionRequest.self)
+        onMain { [self] in
+            if let offset = page?.expansionOffset, offset >= 0 {
+                invoke.resolve(ExpansionPage(
+                    engine: engineInstanceId,
+                    version: expansionVersion,
+                    groups: expandedEntries,
+                    offset: offset
+                ))
+                return
+            }
+            refresh()
+            var snapshot = state
+            if page?.expansionProtocol != 1 {
+                snapshot.expandedEntries = expandedEntries
+                snapshot.expansionVersion = nil
+                snapshot.hasExpansions = nil
+            }
+            invoke.resolve(snapshot)
         }
     }
 
@@ -1244,6 +1223,7 @@ class PlayerPlugin: Plugin {
         sleepEndsAt = 0
         sleepDeadline = 0
         sleepDuration = 0
+        sleepAfterTrack = false
         sleepExpired = false
     }
 
@@ -1353,7 +1333,7 @@ class PlayerPlugin: Plugin {
         }
         guard player.currentItem != nil else {
             if let track = state.track ?? tracks.first(where: { $0.queueKey == queueKey(state.id) }) {
-                resolve(track, position: checkpoint)
+                resolve(track, refresh: true, position: checkpoint)
             }
             return
         }
@@ -1383,7 +1363,7 @@ class PlayerPlugin: Plugin {
                 try activate()
             }
             let position = player.currentTime().seconds
-            if state.duration > 0, position.isFinite, position >= state.duration - 0.25 {
+            if didFinishTrack || (state.duration > 0 && position.isFinite && position >= state.duration - 0.25) {
                 seek(0)
             }
             desiredPlaying = true
@@ -1490,6 +1470,7 @@ class PlayerPlugin: Plugin {
         didFinishTrack = false
         let target = max(0, min(seconds, state.duration > 0 ? state.duration : seconds))
         seekRevision += 1
+        listeningActive = false
         seekPending = true
         playbackRecovery.completedSeek(true)
         hasMediaAdvanced = false
@@ -1578,9 +1559,7 @@ class PlayerPlugin: Plugin {
         tracks = []
         expandedEntries = [:]
         endBackgroundTask()
-        artworkTask?.cancel()
-        artworkTask = nil
-        artworkURL = nil
+        covers.cancel()
         artwork = nil
         systemMedia.info.nowPlayingInfo = nil
         updateRemoteTrackCommands()
@@ -1690,11 +1669,12 @@ class PlayerPlugin: Plugin {
         }
         listeningID = state.id
         listeningAccount = playbackAccount
-        listeningActive = player.timeControlStatus == .playing
+        listeningActive = !seekPending && !initialSeekPending && player.timeControlStatus == .playing
     }
 
     private func savePosition(force: Bool = false, completed: Bool = false, observed: Bool = false) {
-        guard let id = state.id, let account = playbackAccount, player.currentItem?.status == .readyToPlay,
+        guard !awaitingStart, let id = state.id, let account = playbackAccount,
+              player.currentItem?.status == .readyToPlay,
               !mediaSourceInvalidated, !initialSeekPending, !seekPending, !playbackRecovery.seekFailed else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if !force && now - positionSavedAt < 15 {
@@ -1743,6 +1723,25 @@ class PlayerPlugin: Plugin {
         state.advancing = hasMediaAdvanced && desiredPlaying && !seekPending && !initialSeekPending && player
             .timeControlStatus == .playing && now - lastMediaAdvanceAt < 1.5
         if state.advancing {
+            if awaitingStart {
+                state.awaitingHandoff = nil
+                observeQueueTrack(queueKey(state.id))
+                awaitingStart = false
+            }
+            if let ticket = handoff, let account = playbackAccount, account == queueSession, let id = state.id,
+               position.isFinite,
+               let data = try? JSONSerialization.data(withJSONObject: [
+                   "accountSession": account, "id": id,
+                   "handoff": [
+                       "ticket": ticket,
+                       "owner": "\(engineInstanceId):\(listeningSession)",
+                       "shuffleState": shuffled ? shuffleDeck.snapshot() as Any : NSNull(),
+                       "position": max(0, position)
+                   ]
+               ]), let json = String(data: data, encoding: .utf8) {
+                handoff = nil
+                json.withCString { recordNativeListening($0) }
+            }
             cancelPlaybackWatchdog()
             endBackgroundTask()
         } else if desiredPlaying && !state.stopped && state.error == nil {
@@ -1798,10 +1797,13 @@ class PlayerPlugin: Plugin {
         state.floatingLyricsEnabled = false
         state.recoveryAttempted = recoveryAttempted
         state.rate = Double(playbackRate)
-        state.expandedEntries = expandedEntries.isEmpty ? nil : expandedEntries
+        state.expansionVersion = pagedExpansions ? expansionVersion : nil
+        state.hasExpansions = pagedExpansions ? !expandedEntries.isEmpty : nil
+        state.expandedEntries = pagedExpansions || expandedEntries.isEmpty ? nil : expandedEntries
         state.sleepDeadline = sleepDeadline
         state.sleepDuration = sleepDuration
         state.sleepExpired = sleepExpired
+        state.sleepAfterTrack = sleepAfterTrack
         accountListening()
         // Deliver playback state before scheduling the system media presentation.
         // Transport commands must not await lock-screen / Dynamic Island updates.
@@ -1871,41 +1873,18 @@ class PlayerPlugin: Plugin {
         guard let value, !value.isEmpty, let url = URL(string: value),
               ["http", "https"].contains(url.scheme?.lowercased() ?? "")
         else {
-            artworkTask?.cancel()
-            artworkTask = nil
-            artworkURL = nil
+            covers.cancel()
             artwork = nil
             nowPlaying()
             return
         }
-        guard artworkURL != value else { return }
-        artworkTask?.cancel()
-        artworkTask = nil
-        artworkURL = value
-        artwork = nil
-        if let cached = artworkCache.object(forKey: value as NSString) {
-            installArtwork(cached, url: value)
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 12)
-        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        request.setValue("Mozilla/5.0 BiliMusic/iOS", forHTTPHeaderField: "User-Agent")
-        artworkTask = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
-            guard let self, self.artworkURL == value, let data, let image = UIImage(data: data) else { return }
-            self.artworkCache.setObject(image, forKey: value as NSString)
-            DispatchQueue.main.async {
-                if self.artworkURL == value {
-                    self.installArtwork(image, url: value)
-                }
+        covers.load(url, value: value) { [weak self] image in
+            guard let self, activePlayer === self else { return }
+            self.artwork = image.map { photo in
+                MPMediaItemArtwork(boundsSize: photo.size) { _ in photo }
             }
+            self.nowPlaying()
         }
-        artworkTask?.resume()
-    }
-
-    private func installArtwork(_ image: UIImage, url: String) {
-        guard artworkURL == url else { return }
-        artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-        nowPlaying()
     }
 
     private func shuffleItems() -> [ShuffleItem] {
@@ -1917,9 +1896,7 @@ class PlayerPlugin: Plugin {
             consumedNext[id] = entry.ticket
             playNext.removeAll { $0.id == id }
         }
-        if shuffled {
-            shuffleDeck.observe(shuffleItems(), id)
-        }
+        if shuffled { shuffleDeck.confirm(shuffleItems(), id) }
     }
 
     private func advance(_ direction: Int, ended: Bool = false) {
@@ -1927,15 +1904,20 @@ class PlayerPlugin: Plugin {
             return
         }
         recoverDuckingIfNeeded()
+        if ended {
+            didFinishTrack = true
+            savePosition(force: true, completed: true)
+            if sleepAfterTrack {
+                clearSleep()
+                pause()
+                return
+            }
+        }
         guard direction < 0 || !tracks.isEmpty else { pause()
             return
         }
         let current = queueKey(state.id)
         let index = tracks.firstIndex { $0.queueKey == current } ?? -1
-        if ended {
-            didFinishTrack = true
-            savePosition(force: true, completed: true)
-        }
         if ended, repeatMode == "one", let track = tracks.first(where: { $0.queueKey == current }) {
             resolve(track, restart: true)
             return
@@ -1949,11 +1931,11 @@ class PlayerPlugin: Plugin {
             if direction > 0, let requested = playNext.lazy.compactMap({ entry in
                 self.tracks.first { $0.queueKey == entry.id && $0.queueKey != current }
             }).first {
-                observeQueueTrack(current)
+                shuffleDeck.discardProposal()
                 resolve(requested)
                 return
             }
-            target = shuffleDeck.target(shuffleItems(), current, direction)
+            target = shuffleDeck.propose(shuffleItems(), current, direction)
         } else {
             target = orderedQueueTarget(
                 entryOrder,
@@ -1998,6 +1980,8 @@ class PlayerPlugin: Plugin {
         accountListening(flush: true)
         playbackAccount = account
         if !refresh {
+            handoff = nil
+            state.awaitingHandoff = true
             listeningSession = UUID().uuidString
             beginPlaybackDiagnostic(nil)
         } else {
@@ -2015,7 +1999,7 @@ class PlayerPlugin: Plugin {
         player.pause()
         player.replaceCurrentItem(with: nil)
         queueCursor = track.queueEntryId
-        observeQueueTrack(track.queueKey)
+        awaitingStart = true
         state.id = track.id
         state.track = track
         // Recovery keeps the previous clock visible until the replacement item is positioned.
@@ -2051,6 +2035,7 @@ class PlayerPlugin: Plugin {
                   resumeThresholdSeconds: resumeThresholdSeconds,
                   collectionPlayback: collection,
                   refresh: refresh,
+                  firstStart: refresh && state.awaitingHandoff == true,
                   position: position,
                   subtitles: notificationLyrics.subtitlesEnabled,
                   subtitleLanguage: notificationLyrics.subtitleLanguage,
@@ -2084,7 +2069,7 @@ class PlayerPlugin: Plugin {
         if result.skip == true, let id = result.entryId {
             let index = tracks.firstIndex(where: { $0.queueKey == id }) ?? 0
             tracks.removeAll(where: { $0.queueKey == id })
-            expandedEntries[id] = nil
+            expandedEntries[id] = pagedExpansions ? [] : nil
             if tracks.isEmpty || index >= tracks.count && repeatMode != "all" {
                 pause()
                 endBackgroundTask()
@@ -2132,6 +2117,7 @@ class PlayerPlugin: Plugin {
         }
         let policy = explicitPosition == nil ? (result.automaticResume ?? recoveryResumePolicy) : nil
         recoveryResumePolicy = nil
+        handoff = result.handoff
         outputGain.plan(result.loudnessGainDb ?? 0)
         do { try start(
             url,
@@ -2347,7 +2333,9 @@ class PlayerPlugin: Plugin {
             queue: .main
         ) { [weak self] note in self?.interrupted(note) })
     }
+}
 
+extension PlayerPlugin {
     private func bindRemoteCommands() {
         guard remoteTargets.isEmpty else { return }
         if #unavailable(iOS 16.0) {
@@ -2408,6 +2396,35 @@ class PlayerPlugin: Plugin {
 }
 
 private extension PlayerPlugin {
+    func controlSleep(_ args: ControlArgs, _ invoke: Invoke) {
+        switch args.action {
+        case "sleepAfterTrack":
+            clearSleep()
+            sleepAfterTrack = true
+            publish()
+        case "sleepTrackEnded":
+            if sleepAfterTrack, args.id == state.id, args.session == "\(engineInstanceId):\(listeningSession)" {
+                advance(1, ended: true)
+            }
+        case "sleepStart":
+            guard state.id != nil, let seconds = args.value, (60 ... 10800).contains(seconds)
+            else { invoke.reject("请先开始播放并选择定时时长")
+                return
+            }
+            scheduleSleep(seconds)
+        case "sleepCancel": clearSleep()
+            publish()
+        case "sleepDismiss": sleepExpired = false
+            publish()
+        default:
+            if sleepExpired, sleepDuration > 0 {
+                scheduleSleep(sleepDuration)
+                resume()
+            }
+        }
+        invoke.resolve()
+    }
+
     func pauseFromSystem() {
         // A one-shot command, never retained by snapshot() or interruption handling.
         publishSequence += 1

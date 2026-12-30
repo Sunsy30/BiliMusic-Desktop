@@ -4,8 +4,9 @@ import {accountEpoch} from '../../services/accountScope'
 import {addLocalTracks, createLocalPlaylist, deleteLocalPlaylist, removeLocalTracks, renameLocalPlaylist} from '../../services/localMusic'
 import {isMobile} from '../../services/platform'
 import {commandErrorMessage} from '../../services/userErrors'
-import {ListPlus, ListMusic, Pencil, Plus, Trash2, FileText} from '../../shared/icons'
+import {ListPlus, ListMusic, Pencil, Plus, Trash2, FileText, SkipForward} from '../../shared/icons'
 import {SharedDialog} from '../../shared/SharedDialog'
+import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {usePlayerStore} from '../player/playerStore'
 import {openLocal, refreshLocalMusic, useLocalEvents, useLocalMusic, useLocalSummary, type LocalAction} from './localMusicState'
 import './local-music.css'
@@ -16,10 +17,11 @@ export function LocalMusicDialogs({lyrics}: {readonly lyrics: LyricsRenderer}) {
   useLocalEvents()
   const action = useLocalMusic(s => s.action)
   if (!action) return null
+  if (action.kind === 'trim') return <TrackTrimDialog key={action.track.id} track={action.track} onClose={close} />
   if (action.kind === 'lyrics') return <>{lyrics(action.track, close)}</>
   return <LocalDialog key={action.kind} action={action} />
 }
-type DialogAction = Exclude<LocalAction, {kind: 'lyrics'}>
+type DialogAction = Exclude<LocalAction, {kind: 'lyrics' | 'trim'}>
 function useDialogRequest(action: DialogAction) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -77,6 +79,10 @@ function LocalDialog({action}: {readonly action: DialogAction}) {
           <button className="ui-btn ui-btn-ghost" data-focus="local-add" onClick={() => openLocal({kind: 'add', ids: [track.id]})}>
             <ListMusic />
             加入本地歌单
+          </button>
+          <button className="ui-btn ui-btn-ghost" data-focus="local-trim" onClick={() => openLocal({kind: 'trim', track})}>
+            <SkipForward />
+            跳过片头片尾
           </button>
           <button className="ui-btn ui-btn-ghost" data-focus="local-lyrics" onClick={() => openLocal({kind: 'lyrics', track})}>
             <FileText />

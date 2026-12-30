@@ -1,20 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile, mkdtemp, writeFile, rm} from 'node:fs/promises'
-import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
-import {join, resolve} from 'node:path'
+import {join} from 'node:path'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
+import {runSwiftFixture} from './helpers/swift.mjs'
 
 const rows = JSON.parse(await readFile('tests/fixtures/playback-start.json', 'utf8'))
-const policy = row => ({enabled: row.threshold !== null, thresholdSeconds: row.threshold ?? 0, collection: !!row.collection, durationSeconds: row.listed})
+const policy = row => ({enabled: row.threshold !== null, thresholdSeconds: row.threshold ?? 0, collection: !!row.collection, durationSeconds: row.listed ?? 0, introSeconds: row.intro ?? 0})
+const introRows = [
+  {name: 'short video keeps intro floor when resume threshold rejects checkpoint', threshold: 600, duration: 180, position: 42, intro: 42, expected: 42},
+  {name: 'disabled resume keeps intro floor', threshold: null, duration: 180, position: 42, intro: 42, expected: 42},
+  {name: 'rejected checkpoint falls back to intro floor', threshold: 600, duration: 180, position: 85, intro: 42, expected: 42},
+  {name: 'accepted checkpoint longer than intro wins', threshold: 600, duration: 1800, position: 85, intro: 42, expected: 85},
+  {name: 'resume-all keeps intro floor without a checkpoint', threshold: 0, duration: 180, position: 0, intro: 42, expected: 42},
+  {name: 'intro floor beyond actual duration is ignored', threshold: 600, duration: 30, position: 10, intro: 42, expected: 0}
+]
 
 test('Harmony native start policy executes the shared duration and checkpoint cases', async () => {
   const output = await build({entryPoints: ['native/ohos-player/ohos/ResumePolicy.ets'], loader: {'.ets': 'ts'}, bundle: true, write: false, platform: 'node', format: 'cjs'})
   const m = {exports: {}}
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), m, m.exports)
   for (const row of rows) assert.equal(m.exports.playbackStartPosition(row.position, row.duration, row.explicit ? undefined : policy(row)), row.expected, row.name)
+  for (const row of introRows) assert.equal(m.exports.playbackStartPosition(row.position, row.duration, policy(row)), row.expected, row.name)
   assert.equal(m.exports.playbackStartPosition(NaN, 120), 0)
   assert.throws(() => m.exports.playbackStartPosition(85, 0, {enabled: true, thresholdSeconds: 600, collection: false, durationSeconds: 0}), /无法读取视频总时长/)
 })
@@ -22,17 +31,16 @@ test('Harmony native start policy executes the shared duration and checkpoint ca
 test('iOS native start policy compiles and executes the same shared cases', {skip: process.platform !== 'darwin'}, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'bilimusic-playback-start-'))
   try {
-    const policy = row => `AutomaticResumePolicy(enabled:${row.threshold !== null},thresholdSeconds:${row.threshold ?? 0},collection:${!!row.collection},durationSeconds:${row.listed})`
-    const cases = rows.map(row => `precondition(try! playbackStartPosition(${row.position},duration:${row.duration},policy:${row.explicit ? 'nil' : policy(row)}) == ${row.expected}, ${JSON.stringify(row.name)})`).join('\n')
+    const decoded = row => `try! JSONDecoder().decode(AutomaticResumePolicy.self, from: Data(#"${JSON.stringify(policy(row))}"#.utf8))`
+    const cases = [...rows, ...introRows].map(row => `precondition(try! playbackStartPosition(${row.position},duration:${row.duration},policy:${row.explicit ? 'nil' : decoded(row)}) == ${row.expected}, ${JSON.stringify(row.name)})`).join('\n')
     await writeFile(
       join(folder, 'main.swift'),
-      cases +
+      'import Foundation\n' +
+        cases +
         '\nprecondition(try! playbackStartPosition(.nan,duration:120,policy:nil)==0)\ndo { _ = try playbackStartPosition(85,duration:0,policy:AutomaticResumePolicy(enabled:true,thresholdSeconds:600,collection:false,durationSeconds:0)); preconditionFailure("missing duration must preserve checkpoint") } catch ResumePositionError.missingDuration {}\nprint("native resume cases passed")\n'
     )
-    const dev = '/Applications/Xcode.app/Contents/Developer'
-    const sdk = execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', '--show-sdk-path'], {encoding: 'utf8', env: {...process.env, DEVELOPER_DIR: dev}}).trim()
-    execFileSync(`${dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc`, ['-sdk', sdk, '-module-cache-path', join(folder, 'cache'), 'native/ios-player/ios/Sources/ResumePolicy.swift', join(folder, 'main.swift'), '-o', join(folder, 'cases')], {cwd: resolve('.'), timeout: 60000})
-    assert.match(execFileSync(join(folder, 'cases'), {encoding: 'utf8'}), /native resume cases passed/)
+    const output = runSwiftFixture(folder, ['native/ios-player/ios/Sources/ResumePolicy.swift'])
+    assert.match(output, /native resume cases passed/)
   } finally {
     await rm(folder, {recursive: true, force: true})
   }

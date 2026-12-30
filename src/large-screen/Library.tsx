@@ -373,6 +373,8 @@ function TrackRowArt({track, cover, videoEntry}: {readonly track: Track; readonl
   )
 }
 
+// Match WindowedRows' initial render budget for image-heavy remote favorites.
+const linkedWindowThreshold = 20
 const trackIdentity = (track: Track) => track.id
 
 export function TrackRows({
@@ -433,7 +435,17 @@ export function TrackRows({
     onPlayed?.()
   }
   return (
-    <WindowedRows rows={tracks} identity={trackIdentity} estimate={89} enabled={tracks.length > 60 && !organizer?.editing} className="large-tracks" container={listRef} attributes={{...organizer?.listProps, ...(selection && selection.ids.size > 0 ? {'data-track-selecting': true} : {})}} spatialNavigation>
+    <WindowedRows
+      rows={tracks}
+      identity={trackIdentity}
+      estimate={89}
+      enabled={tracks.length > (source?.origin === 'linked-favorite' ? linkedWindowThreshold : 60)}
+      pinnedKey={organizer?.pinnedKey}
+      className="large-tracks"
+      container={listRef}
+      attributes={{...organizer?.listProps, ...(selection && selection.ids.size > 0 ? {'data-track-selecting': true} : {})}}
+      spatialNavigation
+    >
       {(track, index, measure) => {
         const unavailable = offlineUnavailable(track, offline) || (!offline.offline && track.sourceExpired)
         const origin = track.titleOverridden ? undefined : origins.get(track.id)
@@ -520,12 +532,21 @@ export function LargePlaylist({
   const client = useQueryClient(),
     prefs = useListPreferences()
   const linked = playlist.biliFolderId
+  // The route can outlive the read-only placeholder imported by cloud sync.
+  const {data: linkedPlaylist} = useQuery({
+    queryKey: accountQueryKey('playlists'),
+    queryFn: listPlaylists,
+    enabled: Boolean(linked),
+    select: lists => (linked ? lists.find(item => item.biliFolderId === linked) : undefined)
+  })
+  const readOnly = Boolean(linked && (!linkedPlaylist || linkedPlaylist.biliReadOnly))
   const imported = useImportedPlaylist(playlist)
   const [replacement, setReplacement] = useState<ImportedEntry>(),
     [completion, setCompletion] = useState(false),
     [matching, setMatching] = useState(false)
   const [replaceTrack, setReplaceTrack] = useState<Track>()
   const [removing, setRemoving] = useState<Track>()
+  if (readOnly && removing) setRemoving(undefined)
   const opener = useVideoEntry(navigate, playlist.id)
   const linkedItem = (track: Track): Collection => ({
     bvid: track.source.bvid,
@@ -539,8 +560,9 @@ export function LargePlaylist({
   const [filter, setFilter] = useFilter(filterState),
     [openerError, setOpenerError] = useState<unknown>()
   const offline = useOfflinePlayback()
-  const regularPlaylist = Array.isArray(query.data)
-  const refreshedAt = regularPlaylist ? undefined : (query.data as LinkedFolder | null | undefined)?.refreshedAt
+  const folder = Array.isArray(query.data) ? undefined : query.data
+  const name = linkedPlaylist?.name ?? folder?.name ?? playlist.name
+  const refreshedAt = folder?.refreshedAt
   const refresh = useLinkedFolderRefresh(linked, query.isPending, offline.offline, refreshedAt)
   const verify = async () => {
     const epoch = accountEpoch()
@@ -551,14 +573,10 @@ export function LargePlaylist({
       if (epoch === accountEpoch()) setOpenerError(error)
     }
   }
-  const videos = Array.isArray(query.data) ? undefined : query.data?.videos
+  const videos = folder?.videos
   const videoIds = useMemo(() => videos?.map(video => video.bvid) ?? [], [videos])
   const {byVideo} = useLinkedMatchedCovers(videoIds)
-  const raw = Array.isArray(query.data)
-    ? query.data
-    : (videos?.map(video => {
-        return applyLinkedTrackOverrides(favoriteVideoTrack(video), byVideo.get(video.bvid))
-      }) ?? [])
+  const raw = useMemo(() => (Array.isArray(query.data) ? query.data : (videos?.map(video => applyLinkedTrackOverrides(favoriteVideoTrack(video), byVideo.get(video.bvid))) ?? [])), [query.data, videos, byVideo])
   useEffect(() => {
     if (linked || offline.offline || !Array.isArray(query.data)) return
     void hydrateVisibleTracks(query.data, client).catch(() => undefined)
@@ -580,6 +598,7 @@ export function LargePlaylist({
     return matchesTrackSearch(t, filter) || Boolean(entry && `${entry.song.title} ${entry.song.artists.join(' ')} ${entry.song.album || ''}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   })
   const organizer = useOrganizer(editable && !filter.trim() ? tracks.map(track => ({id: track.id, name: playlistTrackTitle(track)})) : [], '整理曲目', {
+    scope: accountEpoch() + ':' + playlist.id,
     expected: raw.map(track => track.id),
     saveOrder: async (expected, ordered) => {
       const epoch = accountEpoch()
@@ -590,10 +609,9 @@ export function LargePlaylist({
   })
   const duplicates = usePlaylistDuplicateNotice(editable ? playlist.id : undefined, raw)
   useEffect(() => {
-    organizer.cancel()
     setReplaceTrack(undefined)
   }, [playlist.id])
-  const source = playlistContext(playlist.name, Boolean(linked), entity)
+  const source = playlistContext(name, Boolean(linked), entity)
   const savedProgress = usePlaylistProgress(state => state.entries[entity])
   const canPlayTrack = (track: Track) => !offlineUnavailable(track, offline) && (offline.offline || !track.sourceExpired)
   const resumeTrack = filter.trim() ? undefined : resolvePlaylistResume(tracks, savedProgress, canPlayTrack, Boolean(linked))
@@ -627,7 +645,7 @@ export function LargePlaylist({
       <header className="large-page-heading">
         <div>
           <h1>
-            {playlist.name}
+            {name}
             {linked && <Link2 size={22} />}
           </h1>
           <p>
@@ -693,6 +711,7 @@ export function LargePlaylist({
         {selection.selecting &&
           (linked ? (
             <LinkedSelectionActions
+              readOnly={readOnly}
               folderId={linked}
               total={tracks.length}
               selection={selection}
@@ -744,7 +763,7 @@ export function LargePlaylist({
         </p>
       )}
       {linked && selection.selecting ? (
-        <WindowedRows rows={tracks} identity={trackIdentity} spatialNavigation estimate={89} enabled={tracks.length > 60} className="large-tracks large-linked-tracks" attributes={selection.selected.length ? {'data-track-selecting': true} : undefined}>
+        <WindowedRows rows={tracks} identity={trackIdentity} spatialNavigation estimate={89} enabled={tracks.length > linkedWindowThreshold} className="large-tracks large-linked-tracks" attributes={selection.selected.length ? {'data-track-selecting': true} : undefined}>
           {(track, _index, measure) => (
             <div {...measure} data-theme-part="track-row" data-current-row={track.id === currentRowId ? track.id : undefined} data-selected={selection.ids.has(track.id) ? 'true' : undefined} className="large-track" key={track.id} data-offline-unavailable={offlineUnavailable(track, offline) || undefined}>
               <button type="button" className="large-track-main" role="checkbox" data-focus={`track-${track.id}`} aria-checked={selection.ids.has(track.id)} onClick={() => selection.toggle(track.id)}>
@@ -781,6 +800,7 @@ export function LargePlaylist({
               editable ? () => (entry ? setReplacement(entry) : setReplaceTrack(track)) : undefined,
               linked
                 ? {
+                    folderId: linked,
                     openParts: () => openLinkedVideo(track),
                     remove: () => {
                       setOpenerError(undefined)
@@ -795,7 +815,7 @@ export function LargePlaylist({
           onOpen={linked ? track => void opener.open(linkedItem(track), {row: track, queue: sortedTracks, source, applyOverrides: resolved => applyLinkedTrackOverrides(resolved, byVideo.get(track.source.bvid))}) : undefined}
         />
       )}
-      {removing && linked && (
+      {removing && linked && !readOnly && (
         <ConfirmRemovalDialog
           title="从 B 站收藏夹移除"
           confirmLabel="移除视频"

@@ -201,6 +201,7 @@ pub fn observe_native_listening(app: tauri::AppHandle) {
         struct Sample {
             account_session: String,
             track_id: String,
+            handoff: Option<serde_json::Value>,
             seconds: Option<f64>,
             session_id: Option<String>,
             position: Option<f64>,
@@ -210,6 +211,14 @@ pub fn observe_native_listening(app: tauri::AppHandle) {
         if let Ok(sample) = body.deserialize::<Sample>() {
             let handle = handle.clone();
             tauri::async_runtime::spawn(async move {
+                if let Some(receipt) = sample.handoff {
+                    crate::native_playback::confirm_handoff(
+                        &handle,
+                        &sample.account_session,
+                        &sample.track_id,
+                        &receipt,
+                    );
+                }
                 if let Some(seconds) = sample.seconds {
                     let _ = record(
                         &handle,

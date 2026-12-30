@@ -38,8 +38,10 @@ test('HarmonyOS generates microphone permission with a foreground ability and a 
   const parser = join(root, 'parser.cjs')
   await writeFile(parser, 'module.exports = JSON')
   const script = fileURLToPath(new URL('../scripts/ohos-manifest.mjs', import.meta.url))
-  for (let i = 0; i < 2; i++) execFileSync(process.execPath, [script, parser, root, '{"version":"0.4.8","code":40800,"target":"26.0.0"}'])
+  for (let i = 0; i < 2; i++) execFileSync(process.execPath, [script, parser, root, '{"version":"0.4.8","code":40800,"target":"26.0.0"}', 'com.example.bilimusic'])
   const read = async name => JSON.parse(await readFile(join(root, name), 'utf8'))
+  const {app} = await read('AppScope/app.json5')
+  assert.equal(app.bundleName, 'com.example.bilimusic')
   const {module} = await read('entry/src/main/module.json5')
   assert.deepEqual(
     module.requestPermissions.filter(item => item.name === 'ohos.permission.MICROPHONE'),

@@ -7,7 +7,7 @@ import {entries, scenarios} from './fixtures/ui-plugin/content.mjs'
 const output = await build({
   stdin: {
     contents:
-      "export * from './src/features/player/playerStore'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
+      "export * from './src/features/player/playerStore';export * from './src/features/player/listeningStatistics'; export {saveTrackTrim,saveSelectedTrims,setTrackTrimScope} from './src/services/trackTrim'; export {useContentVisibility} from './src/services/contentVisibility'; export {indexOfflineTracks,useOfflinePlayback} from './src/features/player/offlinePlayback'; export {setLoudnessMode,setLoudnessPreference,useLoudnessSettings} from './src/services/loudness'",
     resolveDir: process.cwd()
   },
   bundle: true,
@@ -27,19 +27,19 @@ const output = await build({
       name: 'desktop-boundary',
       setup(builder) {
         builder.onResolve({filter: /services\/desktopApi$/}, () => ({path: 'desktop-api', namespace: 'test'}))
-        builder.onResolve({filter: /^@tauri-apps\/api\/core$/}, args => (/(?:^|[\\/])playbackPosition\.ts$/.test(args.importer) ? {path: 'position-api', namespace: 'test'} : undefined))
+        builder.onResolve({filter: /^@tauri-apps\/api\/core$/}, args => (/(?:^|[\\/])(?:playbackPosition|listeningStatistics)\.ts$/.test(args.importer) ? {path: 'position-api', namespace: 'test'} : undefined))
         builder.onLoad({filter: /.*/, namespace: 'test'}, ({path}) => ({
           contents:
             path === 'position-api'
               ? `
       export const isTauri = () => true;
-      export const invoke = async (command,args) => command === 'account_session' ? 'scope'
+      export const invoke = async (command,args) => command==='listening_record' ? globalThis.testApi.samples.push(args) : command === 'account_session' ? 'scope'
         : command === 'playback_checkpoint' ? globalThis.testApi.readCheckpoint?.(args) ?? null
         : args.seconds === undefined ? globalThis.testApi.readPosition ? globalThis.testApi.readPosition(args.trackId) : globalThis.testApi.positions.get(args.trackId) || 0 : globalThis.testApi.writes.push(args);
     `
               : `
       export const inDesktopShell = true;
-      export const recordPlayedTrack = track => globalThis.testApi.record(track);
+      export const preparePlayedTrack = track => globalThis.testApi.prepare(track); export const recordPlayedTrack = track => globalThis.testApi.record(track);
       export const getVideoParts = async () => ({ parts: [] });
       export const getTrackPlaybackUrl = (track, refresh) => globalThis.testApi.resolve(track, refresh);
       export const configureLoudnessMode = async (...args) => globalThis.testApi.configureLoudness?.(...args) ?? {gainDb: 0};
@@ -107,7 +107,8 @@ function setup(snapshot) {
   globalThis.testApi = {
     writes: [],
     positions: new Map(snapshot?.state?.current ? [[snapshot.state.current.id, snapshot.state.progressSeconds || 0]] : []),
-    record: async track => {
+    record: async track => track,
+    prepare: async track => {
       globalThis.testApi.trackDuration = track.durationSeconds
       return track
     },
@@ -125,6 +126,21 @@ const deferred = () => {
   })
   return {promise, resolve}
 }
+
+test('replaying a loaded list applies the intro again but allows manual seeks', async () => {
+  const {store, module, audio} = setup()
+  module.setTrackTrimScope('local')
+  const song = track('1')
+  module.saveTrackTrim(song.id, 42, 0)
+  const playAll = () => store.getState().playFromList([song], song.id, {kind: 'season', title: '合集'}, 0)
+  await playAll()
+  assert.equal(audio[0].currentTime, 42)
+  store.getState().seek(7)
+  assert.equal(audio[0].currentTime, 7)
+  audio[0].currentTime = 66
+  await playAll()
+  assert.equal(audio[0].currentTime, 42)
+})
 
 test('same-video occurrences have separate playback sessions, pause preserves the queue and clear cancels outstanding resolution', async () => {
   const {store, module, audio} = setup()
@@ -257,6 +273,26 @@ test('desktop accepts one end per source and ignores a delayed end after the nex
   player.callbacks.ended()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(store.getState().current.id, '3')
+  listeners.pagehide()
+})
+
+test('desktop sleep after track replaces a deadline, wins over repeat and consumes once', async () => {
+  const {store, audio, listeners, module} = setup()
+  await store.getState().playFromList([track('1'), track('2')], '1')
+  await module.controlDesktopSleep('sleepStart', 60)
+  await module.controlDesktopSleep('sleepAfterTrack')
+  assert.equal(store.getState().sleep.deadline, 0)
+  store.setState({repeatMode: 'one'})
+  audio[0].ended = true
+  audio[0].callbacks.ended()
+  assert.equal(store.getState().current.id, '1')
+  assert.equal(store.getState().status, 'paused')
+  assert.equal(store.getState().progressSeconds, 0)
+  assert.equal(store.getState().sleep.afterTrack, undefined)
+  assert.equal(store.getState().repeatMode, 'one')
+  await module.controlDesktopSleep('sleepAfterTrack')
+  await module.controlDesktopSleep('sleepCancel')
+  assert.equal(store.getState().sleep.afterTrack, undefined)
   listeners.pagehide()
 })
 
@@ -619,7 +655,7 @@ test('offline time updates keep the large queue and library stable and skip unch
 test('changing list during resolution cannot restore the old queue or song', async () => {
   const {store, listeners} = setup(),
     pending = deferred()
-  globalThis.testApi.record = async value => (value.id === '1' ? pending.promise : value)
+  globalThis.testApi.prepare = async value => (value.id === '1' ? pending.promise : value)
   const first = store.getState().playFromList([track('1'), track('2')], '1')
   await store.getState().playFromList([track('3'), track('4')], '4')
   pending.resolve(track('1'))
@@ -1245,7 +1281,7 @@ test('a duration reported after loadedmetadata is awaited rather than treating a
 test('an explicit seek while reading the local record wins over the automatic resume threshold', async () => {
   const {store, audio, listeners} = setup()
   const pending = deferred()
-  testApi.record = () => pending.promise
+  testApi.prepare = () => pending.promise
   store.getState().setResumeThreshold(null)
   const playing = store.getState().play(track('1'))
   await new Promise(setImmediate)
@@ -1854,6 +1890,38 @@ test('missing local audio stops with an actionable error without skipping or ret
   }
 })
 
+test('local playback applies batch intro and outro bounds and allows an individual override', async () => {
+  const tracks = [1, 2].map(n => {
+    const id = 'local:music:00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+    return {...track(String(n)), id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+  })
+  const {store, module, audio} = setup()
+  module.setTrackTrimScope('local')
+  assert.equal(
+    module.saveSelectedTrims(
+      tracks.map(t => t.id),
+      12,
+      10,
+      0,
+      'local'
+    ),
+    undefined
+  )
+  module.saveTrackTrim(tracks[1].id, 7, 5)
+  globalThis.testApi.plan = async () => ({url: 'http://127.0.0.1:1234/music', source: 'local-download'})
+  await store.getState().playFromList(tracks, tracks[0].id)
+  assert.equal(audio[0].currentTime, 12)
+  audio[0].currentTime = 109
+  audio[0].callbacks.timeupdate()
+  assert.equal(store.getState().current.id, tracks[0].id)
+  audio[0].currentTime = 110
+  audio[0].callbacks.timeupdate()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.getState().current.id, tracks[1].id)
+  assert.equal(audio[0].currentTime, 7)
+  audio[0].pause()
+})
+
 test('local library rows restore, skip offline and keep the original queue without requesting video quality or syncing positions', async () => {
   const tracks = [1, 2, 3].map(n => {
     const id = 'local:music:00000000-0000-4000-8000-' + String(n).padStart(12, '0')
@@ -1886,3 +1954,122 @@ test('local library rows restore, skip offline and keep the original queue witho
   listeners.pagehide()
   assert.deepEqual(globalThis.testApi.writes, [])
 })
+
+test('R76 real player seek only, no output', async () => {
+  const {store, module, audio} = setup()
+  const orig = performance.now.bind(performance)
+  testApi.samples = []
+  await store.getState().play(track('1'))
+  let now = 0,
+    tick
+  window.setInterval = cb => {
+    tick = cb
+    return 1
+  }
+  window.clearInterval = () => {}
+  window.removeEventListener = () => {}
+  performance.now = () => now
+  const stop = module.startListeningStatistics()
+  await new Promise(setImmediate)
+  try {
+    assert.equal(store.getState().status, 'playing')
+    assert.equal(store.getState().rate, 1)
+    assert.equal(audio[0].currentTime, 0)
+    now = 999
+    store.getState().seek(1)
+    now = 1000
+    tick()
+    stop()
+
+    assert.equal(testApi.samples.length, 0)
+  } finally {
+    performance.now = orig
+  }
+})
+
+test('R78 failed direct playback', async () => {
+  const {store, listeners} = setup()
+  const recorded = []
+  globalThis.testApi.plan = async () => {
+    throw Error('no source')
+  }
+  globalThis.testApi.record = async t => {
+    recorded.push(t.id)
+    return t
+  }
+  await store.getState().play(track('1'))
+  listeners.pagehide()
+  assert.equal(store.getState().status, 'error')
+  assert.deepEqual(recorded, [])
+})
+
+test('first recovery records once after playback, later renewal does not count again', async () => {
+  const {store} = setup()
+  const recorded = []
+  globalThis.testApi.record = async t => {
+    recorded.push(t.id)
+    return t
+  }
+  globalThis.testApi.plan = async () => {
+    throw Error('no source')
+  }
+  const song = track('1')
+  await store.getState().play(song)
+  assert.deepEqual(recorded, [])
+  globalThis.testApi.plan = async () => ({url: 'local://1'})
+  await store.getState().play(song, 0, true)
+  assert.deepEqual(recorded, ['1'])
+  await store.getState().play(song, 5, true)
+  assert.deepEqual(recorded, ['1'])
+})
+
+for (const outcome of ['failed', 'superseded']) {
+  test(`R78 shuffle commits only heard tracks after a ${outcome} request, including restart and previous`, async () => {
+    const original = Math.random
+    Math.random = () => 0.9
+    let fixture
+    try {
+      fixture = setup()
+    } finally {
+      Math.random = original
+    }
+    const {store, storage, listeners} = fixture
+    const heard = []
+    testApi.record = async song => {
+      heard.push(song.id)
+      return song
+    }
+    await store.getState().playFromList(['1', '2', '3'].map(track), '1')
+    store.getState().toggleShuffle()
+    const gate = deferred()
+    const started = deferred()
+    testApi.plan = async () => {
+      started.resolve()
+      if (outcome === 'failed') throw Error('no source')
+      return gate.promise
+    }
+    const pending = store.getState().next()
+    await started.promise
+    if (outcome === 'failed') {
+      await pending
+      assert.equal(store.getState().status, 'error')
+    }
+    assert.equal(store.getState().current.id, '2')
+    assert.deepEqual(store.getState().shuffleState.history, ['1'])
+    testApi.plan = undefined
+    await store.getState().next()
+    gate.resolve({url: 'local://2'})
+    await pending
+    listeners.pagehide()
+    const persisted = JSON.parse(storage.get('resonance-player-v1'))
+    assert.deepEqual(heard, ['1', '3'])
+    assert.deepEqual(persisted.state.shuffleState.history, heard)
+    assert.deepEqual(persisted.state.shuffleState.played, heard)
+    const restored = setup(persisted).store
+    await restored.getState().previous()
+    assert.equal(restored.getState().current.id, '1')
+    await restored.getState().next()
+    assert.equal(restored.getState().current.id, '3')
+    assert.deepEqual(restored.getState().shuffleState.history, heard)
+  })
+}

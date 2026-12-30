@@ -8,9 +8,9 @@
 | --- | --- |
 | Markdown 文档、变更条目 | 条目格式和路由回归 |
 | 前端、样式、一般应用测试 | Linux 上的应用、插件、UI、标准版与大屏版构建和车机引擎检查 |
-| 共享 Rust 逻辑 | 加跑 Linux 原生检查 |
+| 共享 Rust 逻辑 | 加跑 Linux 原生检查和车机 ARMv7 编译检查 |
 | 插件工具和契约 | 加跑 Linux 原生检查和 Windows 应用测试 |
-| Android、iOS 原生代码 | 加跑对应移动端预览包 |
+| Android、iOS 原生代码 | 加跑对应移动端预览包，Android Rust 和大屏配置变更还会检查 ARMv7 |
 | macOS、Windows 专有 Rust 代码 | 加跑对应系统的原生检查，Windows 还跑应用测试 |
 | 桌面专用打包配置 | 加跑目标平台检查和安装包 |
 | 根依赖、共享构建配置、未知路径或无法取得差异 | 全量自动检查 |
@@ -20,6 +20,18 @@
 - 给 PR 添加 `ci:full` 会立即触发全量自动检查。保留标签时后续提交也跑全量，移除后从下一次提交恢复按需检查。
 - 每天北京时间 02:23 调度夜间检查。与上次成功的夜间检查相比，main 提交未变时只运行范围判断。
 - 全量自动检查覆盖原有自动任务，包括 macOS 原生测试、三端桌面安装包、Android 手机包与 iOS 自签包。涉及共享文件内的条件编译、平台桥接或签名前置改动时，建议合并前加标签验证。鸿蒙打包仍走原构建入口。
+
+## 车机 ARMv7 检查
+
+独立的 `armv7` 任务使用大屏配置，对宿主库执行 `cargo check --locked --lib --target armv7-linux-androideabi`，可发现 32 位类型和条件编译错误。该任务不启动 Gradle，也不打包 APK。链接和真机运行仍需通过大屏构建验证。
+
+在 Linux x86_64 或 macOS 上安装 Android NDK 27.2.12479018、Clang 和 libclang 后，可在仓库根目录复现。
+
+```sh
+pnpm install --frozen-lockfile
+rustup target add armv7-linux-androideabi
+NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" bash scripts/android-check-armv7.sh
+```
 
 ## 手动构建
 

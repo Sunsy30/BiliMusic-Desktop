@@ -1,3 +1,4 @@
+import {OutputSettings} from './OutputSettings'
 import {SongRecognitionSettings} from './SongRecognitionSettings'
 import {ThemeSettings} from './ThemeSettings'
 import {PlayerCompositionSettings} from './PlayerCompositionSettings'
@@ -31,6 +32,7 @@ import {KeepAwakeSettings} from './KeepAwakeSettings'
 import {SyncSettings} from '../sync/SyncSettings'
 import {isMobile, isIOS, isOHOS, isAndroid} from '../../services/platform'
 import {AndroidDownloadDestinationField} from '../downloads/AndroidDownloadDestination'
+import {ohosDownloadLocation, useOHOSBundleName} from '../../services/ohosBundleName'
 import {Cloud, Disc, Download, FolderOpen, LoaderCircle} from '../../shared/icons'
 import {SettingsDisclosure} from './SettingsDisclosure'
 import {useEffect, useState} from 'react'
@@ -41,6 +43,7 @@ import {syncStatus} from '../../services/sync'
 
 export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSettings}: {readonly embedded?: boolean; readonly onOpenExtensions: () => void; readonly onOpenPluginSettings: () => void}) {
   const runtimeAttention = useSyncAttention(state => state.library || state.statistics)
+  const bundleName = useOHOSBundleName()
   const reveal = useSyncAttention(state => state.reveal)
   const desktopDownloadDirectory = !isMobile && inDesktopShell
   const [downloadDirectory, setDownloadDirectory] = useState('')
@@ -99,6 +102,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
           <WindowCloseSettings />
           <ResumeSettings />
           <KeepAwakeSettings />
+          <OutputSettings />
           <LoudnessSettings />
           {isMobile && !isIOS && <AudioFocusSettings />}
           {isMobile && !isIOS && <SystemTitleLyricsSettings />}
@@ -131,7 +135,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
               </div>
               <div>
                 <strong>下载目录</strong>
-                <small>文件管理 → 下载 → app.bilimusic.harmony</small>
+                <small>{ohosDownloadLocation(bundleName)}</small>
               </div>
             </div>
           )}

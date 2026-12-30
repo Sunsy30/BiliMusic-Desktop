@@ -1,4 +1,4 @@
-export type SleepState = {deadline: number; duration: number; expired: boolean}
+export type SleepState = {deadline: number; duration: number; expired: boolean; afterTrack?: boolean}
 export const noSleep: SleepState = {deadline: 0, duration: 0, expired: false}
 
 export function createDesktopSleepTimer(read: () => SleepState, write: (state: SleepState) => void, expire: () => void, clock = Date.now) {
@@ -29,6 +29,16 @@ export function createDesktopSleepTimer(read: () => SleepState, write: (state: S
       const state = {deadline: clock() + seconds * 1000, duration: seconds, expired: false}
       write(state)
       schedule(state)
+    },
+    afterTrack() {
+      clear()
+      write({...noSleep, afterTrack: true})
+    },
+    finishTrack() {
+      if (!read().afterTrack) return false
+      expire()
+      write(noSleep)
+      return true
     },
     cancel() {
       clear()

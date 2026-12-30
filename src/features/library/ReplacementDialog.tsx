@@ -139,8 +139,10 @@ export function ReplacementSearch(props: SearchProps) {
     setRemoved(false)
   }, [entry?.entryId, entry?.revision, session])
   const currentTrackId = target?.trackId ?? currentTrack?.id
+  const boundVideo = currentTrackId?.match(/^bilibili:([^:]+):\d+$/)?.[1]
+  const canChangePart = currentTrack?.id !== currentTrackId || currentTrack?.partCount !== 1
   const applyChoice = async (choice: ImportChoice, keepExisting?: boolean) => {
-    if (locked || savingEntry.current === identity || removed) return
+    if (choice.track.id === currentTrackId || locked || savingEntry.current === identity || removed) return
     savingEntry.current = identity
     setSaving(true)
     setError('')
@@ -248,7 +250,7 @@ export function ReplacementSearch(props: SearchProps) {
   return (
     <div className="import-match-content">
       <div className="import-match-origin">
-        {selection?.cover ?? <Artwork src={song.coverUrl} fallback={<Music2 />} />}
+        {selection?.cover ?? <Artwork variant="thumbnail" src={song.coverUrl} fallback={<Music2 />} />}
         <div>
           <strong>{song.title}</strong>
           <span>
@@ -311,8 +313,16 @@ export function ReplacementSearch(props: SearchProps) {
         {results.map(item => (
           <article className="import-match-result" key={item.bvid}>
             <div className="import-match-video">
-              <button data-focus={`replacement-preview-${item.bvid}`} className="import-match-cover" {...lock} disabled={saving || removed || Boolean(resolving)} aria-label={`试听 ${item.title}`} onClick={() => !locked && void resolve(item, true)}>
-                <Artwork src={item.coverUrl} adaptAspect />
+              <button
+                data-focus={`replacement-preview-${item.bvid}`}
+                className="import-match-cover"
+                {...lock}
+                disabled={saving || removed || Boolean(resolving)}
+                aria-label={item.durationSeconds > 0 ? `试听 ${item.title}，时长 ${formatDuration(item.durationSeconds)}` : `试听 ${item.title}`}
+                onClick={() => !locked && void resolve(item, true)}
+              >
+                <Artwork variant="thumbnail" src={item.coverUrl} adaptAspect />
+                {item.durationSeconds > 0 && <span className="video-result-duration">{formatDuration(item.durationSeconds)}</span>}
                 <span className="import-match-cover-overlay">
                   <Play size={18} fill="currentColor" />
                 </span>
@@ -322,12 +332,25 @@ export function ReplacementSearch(props: SearchProps) {
                 <span className="import-match-uploader">{item.uploaderName}</span>
                 <span className="import-match-facts">
                   <span>{formatMatchPlayCount(item.playCount)} 次播放</span>
-                  <span>{formatDuration(item.durationSeconds)}</span>
                 </span>
               </div>
-              <button data-primary-focus data-focus={`replacement-use-${item.bvid}`} className="import-match-use" {...lock} disabled={saving || removed || Boolean(resolving)} onClick={() => !locked && void resolve(item)} aria-label={`选择视频 ${item.title}`}>
+              {boundVideo === item.bvid && canChangePart && (
+                <button type="button" data-focus={`replacement-parts-${item.bvid}`} className="import-match-use" {...lock} disabled={saving || removed || Boolean(resolving)} onClick={() => !locked && void resolve(item)} aria-label={`查看分 P ${item.title}`}>
+                  分 P
+                </button>
+              )}
+              <button
+                data-primary-focus
+                data-focus={`replacement-use-${item.bvid}`}
+                className="import-match-use"
+                {...lock}
+                data-selected={boundVideo === item.bvid || undefined}
+                disabled={boundVideo === item.bvid || saving || removed || Boolean(resolving)}
+                onClick={() => !locked && void resolve(item)}
+                aria-label={boundVideo === item.bvid ? `已选择 ${item.title}` : `选择视频 ${item.title}`}
+              >
                 {resolving === item.bvid ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}
-                <span>选择</span>
+                <span>{boundVideo === item.bvid ? '已选择' : '选择'}</span>
               </button>
             </div>
             {expanded === item.bvid && parts.length > 1 && (
@@ -342,7 +365,7 @@ export function ReplacementSearch(props: SearchProps) {
                       <strong>{choice.evidence.partTitle || choice.track.title}</strong>
                       <small>{formatDuration(choice.track.durationSeconds)}</small>
                     </span>
-                    <button data-focus={'replacement-part-use-' + choice.track.id} className="import-match-use" {...lock} disabled={saving || removed || choice.track.id === currentTrackId} onClick={() => !locked && void applyChoice(choice)}>
+                    <button data-focus={'replacement-part-use-' + choice.track.id} className="import-match-use" {...lock} data-selected={choice.track.id === currentTrackId || undefined} disabled={saving || removed || choice.track.id === currentTrackId} onClick={() => !locked && void applyChoice(choice)}>
                       {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
                       <span>{choice.track.id === currentTrackId ? '已选' : '使用'}</span>
                     </button>

@@ -5,6 +5,7 @@ struct AutomaticResumePolicy: Codable {
     let thresholdSeconds: Double
     let collection: Bool
     let durationSeconds: Double
+    var introSeconds: Double?
 }
 
 enum ResumePositionError: LocalizedError {
@@ -22,5 +23,8 @@ func playbackStartPosition(_ position: Double, duration: Double, policy: Automat
         throw ResumePositionError.missingDuration
     }
     let resume = policy.enabled && (policy.thresholdSeconds <= 0 || total.isFinite && total >= policy.thresholdSeconds)
-    return resume && position >= 1 && (!total.isFinite || total <= 0 || position < total - 1) ? position : 0
+    let start = resume && position >= 1 && (!total.isFinite || total <= 0 || position < total - 1) ? position : 0
+    guard let intro = policy.introSeconds, intro.isFinite, intro > 0,
+          !total.isFinite || total <= 0 || intro < total - 1 else { return start }
+    return max(start, intro)
 }

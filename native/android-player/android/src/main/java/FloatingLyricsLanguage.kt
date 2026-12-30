@@ -7,6 +7,7 @@ internal enum class FloatingLyricsLanguage(
     ORIGINAL("original", "原文"),
     TRANSLATION("translation", "译文"),
     BILINGUAL("bilingual", "双语"),
+    ROMANIZATION("romanization", "音译"),
     ;
 
     fun next() = entries[(ordinal + 1) % entries.size]

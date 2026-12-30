@@ -1,6 +1,8 @@
+import {stageVisit, type StageRestore} from '../../shared/stageRestore'
+import {TrackNumber} from './TrackNumber'
 import {playbackClick} from '../../shared/playbackClick'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
-import {useListRows} from '../../shared/useListRows'
+import {WindowedRows} from '../../shared/WindowedRows'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {offlineUnavailable, useOfflinePlayback} from '../player/offlinePlayback'
@@ -61,6 +63,8 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState<string>()
+  const epoch = accountEpoch()
+  const draft = useMemo(() => ({epoch, folderId, expanded, visit: stageVisit()}), [epoch, folderId, expanded]).visit
   const [confirm, setConfirm] = useState<FavoriteVideo>()
   const [bvid, setBvid] = useState('')
   const [adding, setAdding] = useState(false)
@@ -69,7 +73,6 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
   useListReveal(list, loadingFolder, visibleVideos.length > 0)
   const initialVideo = useRef<string | undefined>(usePlayerStore.getState().current?.source.bvid)
   const playingIndex = visibleVideos.findIndex(video => video.bvid === currentBvid)
-  const rendered = useListRows(visibleVideos, `linked-folder:${folderId}`, {through: playingIndex})
   const locate = playingIndex >= 0 ? currentBvid : undefined
   const locateCurrent = useLocateCurrentRow(list, true, locate)
   useEffect(() => {
@@ -119,11 +122,14 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
               {refreshing ? '正在同步…' : paused ? '同步暂停' : refreshError ? '同步失败' : refreshedAt ? '已同步' : '等待同步'}
             </span>
           </div>
-          <p>{folder.data?.videos.length ?? playlist.trackCount} 个视频 · 关联 B 站收藏夹</p>
+          <p>
+            {folder.data?.videos.length ?? playlist.trackCount} 个视频 · {playlist.biliReadOnly ? '他人收藏夹 · 只读' : '关联 B 站收藏夹'}
+          </p>
         </div>
       </header>
       <StickyListToolbar className="linked-folder-tools">
         <LinkedSelectionActions
+          readOnly={playlist.biliReadOnly}
           folderId={folderId}
           themeVariant="toolbar"
           total={visibleTracks.length}
@@ -133,10 +139,12 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             <TrackSelectionToolbar selecting={selection.selecting} actions={actions}>
               <div className="library-list-toolbar">
                 <div className="collection-actions">
-                  <button type="button" className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label="添加视频" title="添加视频" disabled={busy} onClick={() => setAdding(value => !value)}>
-                    <Plus size={16} />
-                    <span>添加视频</span>
-                  </button>
+                  {!playlist.biliReadOnly && (
+                    <button type="button" className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label="添加视频" title="添加视频" disabled={busy} onClick={() => setAdding(value => !value)}>
+                      <Plus size={16} />
+                      <span>添加视频</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="collection-flat-button library-select-action"
@@ -165,7 +173,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             </TrackSelectionToolbar>
           )}
         />
-        {adding && (
+        {adding && !playlist.biliReadOnly && (
           <form
             className="playlist-management"
             onSubmit={event => {
@@ -200,7 +208,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
           </button>
         </div>
       )}
-      {confirm && (
+      {confirm && !playlist.biliReadOnly && (
         <ConfirmRemovalDialog
           title="从 B 站收藏夹移除"
           confirmLabel="移除视频"
@@ -225,33 +233,42 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
         </p>
       )}
       {refreshedAt && visibleFolder?.videos.length === 0 ? <p className="batch-message">这个收藏夹里还没有视频</p> : null}
-      <div className="result-list" ref={list} data-track-selecting={selection.selected.length > 0 || undefined}>
-        {rendered.rows.map((video, index) => (
-          <LinkedVideoRow
-            key={video.bvid}
-            folderId={folderId}
-            video={video}
-            entry={visibleTracks[index]}
-            partOverrides={matchedCovers.byPart}
-            queue={queue}
-            title={name}
-            current={currentBvid === video.bvid}
-            expanded={expanded === video.bvid}
-            selection={selection}
-            onOpen={() => setExpanded(value => (value === video.bvid ? undefined : video.bvid))}
-            onRemove={() => {
-              setError('')
-              setConfirm(video)
-            }}
-          />
-        ))}
-        {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-      </div>
+      <WindowedRows rows={visibleVideos} container={list} identity={video => video.bvid} className="result-list" estimate={76} attributes={{'data-track-selecting': selection.selected.length > 0 || undefined}}>
+        {(video, index, measure) => (
+          <div {...measure}>
+            <LinkedVideoRow
+              key={epoch + ':' + folderId + ':' + video.bvid}
+              draft={draft}
+              folderId={folderId}
+              video={video}
+              index={index}
+              entry={visibleTracks[index]}
+              partOverrides={matchedCovers.byPart}
+              queue={queue}
+              title={name}
+              current={currentBvid === video.bvid}
+              expanded={expanded === video.bvid}
+              selection={selection}
+              onOpen={() => setExpanded(value => (value === video.bvid ? undefined : video.bvid))}
+              onRemove={
+                playlist.biliReadOnly
+                  ? undefined
+                  : () => {
+                      setError('')
+                      setConfirm(video)
+                    }
+              }
+            />
+          </div>
+        )}
+      </WindowedRows>
     </section>
   )
 }
 
 function LinkedVideoRow({
+  draft,
+  index,
   folderId,
   video,
   entry,
@@ -264,7 +281,9 @@ function LinkedVideoRow({
   onOpen,
   onRemove
 }: {
+  readonly draft: StageRestore
   readonly folderId: number
+  readonly index: number
   readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>
   readonly entry: Track
   readonly queue: Track[]
@@ -274,7 +293,7 @@ function LinkedVideoRow({
   readonly current: boolean
   readonly selection: MultipartSelection
   readonly onOpen: () => void
-  readonly onRemove: () => void
+  readonly onRemove?: () => void
 }) {
   const offline = useOfflinePlayback()
   const active = useContext(ListActivity)
@@ -326,6 +345,7 @@ function LinkedVideoRow({
           aria-expanded={!selecting && multiple ? expanded : undefined}
           onClick={selecting ? () => selection.toggle(entry.id) : openOrPlay}
         >
+          <TrackNumber index={index} />
           <span
             className="result-cover"
             role="presentation"
@@ -367,7 +387,7 @@ function LinkedVideoRow({
           !selecting &&
           multiple && (
             <ListActivity.Provider value={active}>
-              <LinkedVideoParts onCurrentPart={setHasCurrentPart} folderId={folderId} bvid={video.bvid} partOverrides={partOverrides} queue={queue} title={title} />
+              <LinkedVideoParts draft={draft} onCurrentPart={setHasCurrentPart} folderId={folderId} bvid={video.bvid} partOverrides={partOverrides} queue={queue} title={title} />
             </ListActivity.Provider>
           )
         ))}
@@ -382,7 +402,23 @@ function linkedVideoByline(video: FavoriteVideo, artist: string | undefined, exp
   return [artist, expired ? '已失效' : duration, playCount].filter(Boolean).join(' · ')
 }
 
-function LinkedVideoParts({folderId, bvid, partOverrides, queue, title, onCurrentPart}: {readonly onCurrentPart: (visible: boolean) => void; readonly folderId: number; readonly bvid: string; readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>; readonly queue: Track[]; readonly title: string}) {
+function LinkedVideoParts({
+  draft,
+  folderId,
+  bvid,
+  partOverrides,
+  queue,
+  title,
+  onCurrentPart
+}: {
+  readonly draft: StageRestore
+  readonly onCurrentPart: (visible: boolean) => void
+  readonly folderId: number
+  readonly bvid: string
+  readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>
+  readonly queue: Track[]
+  readonly title: string
+}) {
   const detail = useQuery({queryKey: accountQueryKey('collection-parts', bvid), queryFn: () => getVideoParts(bvid)})
   if (detail.isLoading) return <p className="batch-message">正在加载分 P…</p>
   if (detail.error)
@@ -397,5 +433,5 @@ function LinkedVideoParts({folderId, bvid, partOverrides, queue, title, onCurren
     const track = toTrack(video, part)
     return applyLinkedTrackOverrides(track, partOverrides.get(track.id))
   })
-  return <VideoPartsList onCurrentPart={onCurrentPart} savedContainer locateCurrent linkedFolderId={folderId} queueSource={{kind: 'season', title, origin: 'linked-favorite', playlistKey: `linkedFolder:${folderId}`}} playbackTracks={seasonPlaybackQueue(queue, tracks[0], tracks)} tracks={tracks} />
+  return <VideoPartsList visit={draft} onCurrentPart={onCurrentPart} savedContainer locateCurrent linkedFolderId={folderId} queueSource={{kind: 'season', title, origin: 'linked-favorite', playlistKey: `linkedFolder:${folderId}`}} playbackTracks={seasonPlaybackQueue(queue, tracks[0], tracks)} tracks={tracks} />
 }

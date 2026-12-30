@@ -16,6 +16,30 @@ internal class ShuffleDeck(
     private var cursor = -1
     private var items = emptyList<ShuffleItem>()
 
+    fun snapshot(): Map<String, Any> =
+        mapOf(
+            "version" to 1,
+            "remaining" to remaining.toList(),
+            "played" to played.toList(),
+            "history" to history.toList(),
+            "cursor" to cursor,
+        )
+
+    fun restore(
+        rest: List<String>,
+        used: List<String>,
+        past: List<String>,
+        index: Int,
+    ) {
+        if (index !in -1 until past.size || past.size > 200 || rest.size > 10000 || used.size > 10000) return
+        remaining = rest.toMutableList()
+        played = used.toMutableSet()
+        history = past.toMutableList()
+        cursor = index
+    }
+
+    fun fork() = ShuffleDeck(random).also { it.restore(remaining, played.toList(), history, cursor) }
+
     fun reset() {
         remaining.clear()
         played.clear()

@@ -121,7 +121,7 @@ export function FloatingLyricsSettings() {
                       <span>歌词语言</span>
                       <div className="floating-choice-options floating-language-options" role="group" aria-label="悬浮歌词语言">
                         {floatingLanguages
-                          .filter(item => !isMobile || item.id !== 'romanization')
+                          .filter(item => !isMobile || isAndroid || item.id !== 'romanization')
                           .map(item => (
                             <button key={item.id} type="button" className="ui-btn ui-btn-ghost" aria-pressed={language === item.id} onClick={() => update({language: item.id})}>
                               {item.label}
