@@ -50,9 +50,9 @@ pub struct LibrarySummary {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn app_health(database: State<'_, Database>) -> Result<Health, String> {
-    let connection = database.0.lock().map_err(|_| "database lock poisoned")?;
-    let schema_version = connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
+    let schema_version = database
+        .read(|connection| connection.query_row("PRAGMA user_version", [], |row| row.get(0)))
+        .map_err(|_| "database lock poisoned".to_owned())?
         .map_err(|error| error.to_string())?;
     Ok(Health {
         app: "ready",
@@ -64,17 +64,26 @@ pub fn app_health(database: State<'_, Database>) -> Result<Health, String> {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn library_summary(database: State<'_, Database>) -> Result<LibrarySummary, String> {
-    let connection = database.0.lock().map_err(|_| "database lock poisoned")?;
-    let count = |table: &str| {
-        connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-            row.get::<_, i64>(0)
+    database
+        .read(|connection| {
+            let count = |table: &str| {
+                connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            };
+            Ok(LibrarySummary {
+                tracks: count(
+                    "tracks t JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili'",
+                )
+                .map_err(|error| error.to_string())?,
+                playlists: count("playlists").map_err(|error| error.to_string())?,
+                favorites: count(
+                    "favorites f JOIN tracks t ON t.id=f.track_id JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili'",
+                )
+                .map_err(|error| error.to_string())?,
+            })
         })
-    };
-    Ok(LibrarySummary {
-        tracks: count("tracks t JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili'").map_err(|error| error.to_string())?,
-        playlists: count("playlists").map_err(|error| error.to_string())?,
-        favorites: count("favorites f JOIN tracks t ON t.id=f.track_id JOIN source_items s ON s.id=t.source_item_id WHERE s.provider='bilibili'").map_err(|error| error.to_string())?,
-    })
+        .map_err(|_| "database lock poisoned".to_owned())?
 }
 
 #[tauri::command]
@@ -85,12 +94,12 @@ pub fn library_record_play(
     track: TrackInput,
 ) -> Result<TrackRecord, CommandError> {
     validate_track(&track)?;
-    let mut connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    check_account_session(&connection, &expected_account_session)?;
-    LibraryRepository::record_play(&mut connection, &track).map_err(CommandError::database)
+    database
+        .write_high(|connection| {
+            check_account_session(connection, &expected_account_session)?;
+            LibraryRepository::record_play(connection, &track).map_err(CommandError::database)
+        })
+        .map_err(CommandError::database)?
 }
 
 fn query_library_tracks(
@@ -118,21 +127,18 @@ pub fn library_tracks(
     favorites_only: Option<bool>,
     saved_only: Option<bool>,
 ) -> Result<Vec<TrackRecord>, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    query_library_tracks(&connection, favorites_only, saved_only)
+    database
+        .read(|connection| query_library_tracks(connection, favorites_only, saved_only))
+        .map_err(CommandError::database)?
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn library_recent(database: State<'_, Database>) -> Result<Vec<TrackRecord>, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    LibraryRepository::recent(&connection, 200).map_err(CommandError::database)
+    database
+        .read(|connection| LibraryRepository::recent(connection, 200))
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)
 }
 
 #[tauri::command]
@@ -142,18 +148,19 @@ pub fn library_toggle_favorite(
     expected_account_session: String,
     track_id: String,
 ) -> Result<bool, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    check_account_session(&connection, &expected_account_session)?;
-    if LibraryRepository::get(&connection, &track_id)
+    database
+        .write_high(|connection| {
+            check_account_session(connection, &expected_account_session)?;
+            if LibraryRepository::get(connection, &track_id)
+                .map_err(CommandError::database)?
+                .is_none()
+            {
+                return Err(CommandError::validation("歌曲尚未加入资料库"));
+            }
+            LibraryRepository::toggle_favorite(connection, &track_id)
+                .map_err(CommandError::database)
+        })
         .map_err(CommandError::database)?
-        .is_none()
-    {
-        return Err(CommandError::validation("歌曲尚未加入资料库"));
-    }
-    LibraryRepository::toggle_favorite(&connection, &track_id).map_err(CommandError::database)
 }
 
 #[tauri::command]
@@ -306,18 +313,19 @@ pub fn search_history_clear(
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn playlists_list(database: State<'_, Database>) -> Result<Vec<PlaylistRecord>, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    let mut playlists = PlaylistRepository::list(&connection).map_err(CommandError::database)?;
-    playlists.extend(super::linked_folders::list_as_playlists(&connection)?);
-    playlists.sort_by(|a, b| {
-        b.is_system
-            .cmp(&a.is_system)
-            .then_with(|| b.added_at.total_cmp(&a.added_at))
-    });
-    Ok(playlists)
+    database
+        .read(|connection| {
+            let mut playlists =
+                PlaylistRepository::list(connection).map_err(CommandError::database)?;
+            playlists.extend(super::linked_folders::list_as_playlists(connection)?);
+            playlists.sort_by(|a, b| {
+                b.is_system
+                    .cmp(&a.is_system)
+                    .then_with(|| b.added_at.total_cmp(&a.added_at))
+            });
+            Ok(playlists)
+        })
+        .map_err(CommandError::database)?
 }
 
 #[tauri::command]
@@ -348,10 +356,17 @@ pub fn download_membership(
     videos: Vec<String>,
     search: String,
 ) -> Result<crate::infrastructure::repositories::playlists::DirectoryMembership, CommandError> {
-    let c = database.0.lock().map_err(CommandError::database)?;
-    check_account_session(&c, &expected_account_session)?;
-    crate::infrastructure::repositories::playlists::download_hits(&c, &track_ids, &videos, &search)
-        .map_err(CommandError::database)
+    database
+        .read_with_session(|c, session| {
+            if session != expected_account_session {
+                return Err(CommandError::validation("ACCOUNT_SESSION_EXPIRED"));
+            }
+            crate::infrastructure::repositories::playlists::download_hits(
+                c, &track_ids, &videos, &search,
+            )
+            .map_err(CommandError::database)
+        })
+        .map_err(CommandError::database)?
 }
 
 #[tauri::command]
@@ -368,27 +383,40 @@ pub fn download_directory_page(
     ),
     CommandError,
 > {
-    let c = database.0.lock().map_err(CommandError::database)?;
-    check_account_session(&c, &expected_account_session)?;
-    if let Some(folder) = playlist_id.strip_prefix("bili-folder:") {
-        let mut stmt=c.prepare("SELECT j.value FROM linked_bili_folders,json_each(videos_json) j WHERE folder_id=?1 ORDER BY j.key LIMIT 256 OFFSET ?2").map_err(CommandError::database)?;
-        let mut rows = stmt
-            .query(rusqlite::params![folder, offset])
-            .map_err(CommandError::database)?;
-        let mut videos = vec![];
-        while let Some(r) = rows.next().map_err(CommandError::database)? {
-            videos.push(
-                serde_json::from_str(&r.get::<_, String>(0).map_err(CommandError::database)?)
-                    .map_err(CommandError::database)?,
-            );
-        }
-        return Ok((vec![], videos));
-    }
-    Ok((
-        crate::infrastructure::repositories::playlists::download_page(&c, &playlist_id, offset)
-            .map_err(CommandError::database)?,
-        vec![],
-    ))
+    database
+        .read_with_session(|c, session| {
+            if session != expected_account_session {
+                return Err(CommandError::validation("ACCOUNT_SESSION_EXPIRED"));
+            }
+            if let Some(folder) = playlist_id.strip_prefix("bili-folder:") {
+                let mut stmt = c
+                    .prepare("SELECT j.value FROM linked_bili_folders,json_each(videos_json) j WHERE folder_id=?1 ORDER BY j.key LIMIT 256 OFFSET ?2")
+                    .map_err(CommandError::database)?;
+                let mut rows = stmt
+                    .query(rusqlite::params![folder, offset])
+                    .map_err(CommandError::database)?;
+                let mut videos = vec![];
+                while let Some(r) = rows.next().map_err(CommandError::database)? {
+                    videos.push(
+                        serde_json::from_str(
+                            &r.get::<_, String>(0).map_err(CommandError::database)?,
+                        )
+                        .map_err(CommandError::database)?,
+                    );
+                }
+                return Ok((vec![], videos));
+            }
+            Ok((
+                crate::infrastructure::repositories::playlists::download_page(
+                    c,
+                    &playlist_id,
+                    offset,
+                )
+                .map_err(CommandError::database)?,
+                vec![],
+            ))
+        })
+        .map_err(CommandError::database)?
 }
 
 #[tauri::command]
@@ -397,11 +425,10 @@ pub fn playlist_tracks(
     database: State<'_, Database>,
     playlist_id: String,
 ) -> Result<Vec<TrackRecord>, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    PlaylistRepository::tracks(&connection, &playlist_id).map_err(CommandError::database)
+    database
+        .read(|connection| PlaylistRepository::tracks(connection, &playlist_id))
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)
 }
 
 #[tauri::command]
@@ -586,11 +613,7 @@ pub async fn bili_video_parts(
         return Err(CommandError::validation("无效的 BV 号"));
     }
     let profile = active_profile_id(&database);
-    let session = database
-        .0
-        .lock()
-        .ok()
-        .and_then(|c| crate::infrastructure::database::account_session(&c).ok());
+    let session = database.account_session().ok();
     let detail = provider
         .video_parts_request(
             &bvid,
@@ -608,12 +631,13 @@ pub async fn bili_video_parts(
                 Some(&bvid),
             )
         })?;
-    if let Ok(connection) = database.0.lock()
-        && session.is_some()
-        && crate::infrastructure::database::account_session(&connection).ok() == session
-    {
-        // Cache source names separately from user edits; never create history or favorites.
-        let _ = crate::sync::cache_source_titles(&connection, &detail);
+    if session.is_some() {
+        let _ = database.write_background(|connection| {
+            if crate::infrastructure::database::account_session(connection).ok() == session {
+                // Cache source names separately from user edits; never create history or favorites.
+                let _ = crate::sync::cache_source_titles(connection, &detail);
+            }
+        });
     }
     Ok(detail)
 }
@@ -657,16 +681,16 @@ pub async fn bili_playback_source(
     if !valid_bvid(&bvid) || cid <= 0 {
         return Err(CommandError::validation("无效的播放源标识"));
     }
-    let (quality, session) = {
-        let c = database
-            .0
-            .lock()
-            .map_err(|_| CommandError::database("数据库正忙"))?;
-        (
-            crate::interface::media::preferences(&c).map_err(CommandError::database)?,
-            crate::infrastructure::database::account_session(&c).map_err(CommandError::database)?,
+    let (quality, session) = database
+        .read_with_session(
+            |c, session| -> Result<(crate::interface::media::QualityPreferences, String), CommandError> {
+                Ok((
+                    crate::interface::media::preferences(c).map_err(CommandError::database)?,
+                    session.to_owned(),
+                ))
+            },
         )
-    };
+        .map_err(CommandError::database)??;
     let mut source = provider
         .playback_source_with_quality(&bvid, cid, quality.audio_id)
         .await
@@ -730,13 +754,10 @@ async fn warm_blocks(
     if !valid_bvid(&bvid) || cid <= 0 {
         return Err(CommandError::validation("无效的播放源标识"));
     }
-    let quality = {
-        let c = database
-            .0
-            .lock()
-            .map_err(|_| CommandError::database("数据库正忙"))?;
-        crate::interface::media::preferences(&c).map_err(CommandError::database)?
-    };
+    let quality = database
+        .read(crate::interface::media::preferences)
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)?;
     let (source, initial) = provider
         .playback_startup_sources_with_priority(
             &bvid,
@@ -795,13 +816,10 @@ pub async fn bili_video_source_v2(
     if !valid_bvid(&bvid) || cid <= 0 {
         return Err(CommandError::validation("无效的视频源标识"));
     }
-    let quality = {
-        let c = database
-            .0
-            .lock()
-            .map_err(|_| CommandError::database("数据库正忙"))?;
-        crate::interface::media::preferences(&c).map_err(CommandError::database)?
-    };
+    let quality = database
+        .read(crate::interface::media::preferences)
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)?;
     if refresh.unwrap_or(false) {
         provider.invalidate_playback(&bvid, cid).await;
     }
@@ -1014,24 +1032,24 @@ pub async fn lyrics_search(
         artist.as_deref().unwrap_or("").trim().to_lowercase(),
     ))
     .expect("query key");
-    let cached = {
-        let connection = database
-            .0
-            .lock()
-            .map_err(|_| CommandError::database("数据库正忙"))?;
-        LyricsRepository::cached_search(&connection, &key)
-            .map_err(CommandError::database)?
-            .and_then(|(json, fresh)| {
-                serde_json::from_str::<Vec<LyricCandidate>>(&json)
-                    .ok()
-                    .map(|mut candidates| {
-                        for candidate in &mut candidates {
-                            candidate.normalize_domestic_timing();
-                        }
-                        (candidates, fresh)
+    let cached = database
+        .read(|connection| {
+            LyricsRepository::cached_search(connection, &key)
+                .map_err(CommandError::database)
+                .map(|entry| {
+                    entry.and_then(|(json, fresh)| {
+                        serde_json::from_str::<Vec<LyricCandidate>>(&json).ok().map(
+                            |mut candidates| {
+                                for candidate in &mut candidates {
+                                    candidate.normalize_domestic_timing();
+                                }
+                                (candidates, fresh)
+                            },
+                        )
                     })
-            })
-    };
+                })
+        })
+        .map_err(CommandError::database)??;
     if !force_refresh.unwrap_or(false)
         && let Some((candidates, true)) = &cached
     {
@@ -1047,9 +1065,10 @@ pub async fn lyrics_search(
                 && !result.candidates.is_empty()
                 && let Ok(json) = serde_json::to_string(&result.candidates)
                 && json.len() <= 2_000_000
-                && let Ok(connection) = database.0.lock()
             {
-                let _ = LyricsRepository::cache_search(&connection, &key, &json);
+                let _ = database.write_background(|connection| {
+                    let _ = LyricsRepository::cache_search(connection, &key, &json);
+                });
             }
             let warning = result.warning();
             Ok(LyricSearchResult {
@@ -1114,11 +1133,12 @@ pub fn lyrics_get(
     database: State<'_, Database>,
     track_id: String,
 ) -> Result<Option<StoredLyrics>, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    LyricsRepository::get(&connection, &track_id).map_err(CommandError::database)
+    database
+        .read_with_session(|connection, session| {
+            LyricsRepository::get_with_session(connection, &track_id, session)
+        })
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)
 }
 
 #[tauri::command]
@@ -1135,18 +1155,19 @@ pub fn lyrics_complete_selected(
     }
     serde_json::from_str::<serde_json::Value>(&parsed_json)
         .map_err(|_| CommandError::validation("歌词解析数据无效"))?;
-    let c = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    if crate::infrastructure::database::account_session(&c).map_err(CommandError::database)?
-        != expected.account_session
-    {
-        return Ok(None);
-    }
-    LyricsRepository::complete(&c, &track_id, &expected, &raw_text, &parsed_json)
-        .map_err(CommandError::database)?;
-    LyricsRepository::get(&c, &track_id).map_err(CommandError::database)
+    database
+        .write_high(|c| {
+            if crate::infrastructure::database::account_session(c)
+                .map_err(CommandError::database)?
+                != expected.account_session
+            {
+                return Ok(None);
+            }
+            LyricsRepository::complete(c, &track_id, &expected, &raw_text, &parsed_json)
+                .map_err(CommandError::database)?;
+            LyricsRepository::get(c, &track_id).map_err(CommandError::database)
+        })
+        .map_err(CommandError::database)?
 }
 
 #[tauri::command]
@@ -1180,29 +1201,30 @@ pub fn lyrics_save(
     }
     serde_json::from_str::<serde_json::Value>(&lyrics.parsed_json)
         .map_err(|_| CommandError::validation("歌词解析数据无效"))?;
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    check_account_session(&connection, &expected_account_session)?;
-    if LibraryRepository::get_playable(&connection, &track_id)
-        .map_err(CommandError::database)?
-        .is_none()
-    {
-        return Err(CommandError::validation("歌曲尚未加入资料库"));
-    }
-    if !manual.unwrap_or(false)
-        && let Some(existing) =
-            LyricsRepository::get(&connection, &track_id).map_err(CommandError::database)?
-        && (existing.selected_manually
-            || existing.provider_lyric_id == "cleared"
-            || !existing.raw_text.is_empty())
-    {
-        return Ok(existing);
-    }
-    let saved = LyricsRepository::save(&connection, &track_id, &lyrics, manual.unwrap_or(false))
-        .map_err(CommandError::database)?;
-    drop(connection);
+    let saved = database
+        .write_high(|connection| {
+            check_account_session(connection, &expected_account_session)?;
+            if LibraryRepository::get_playable(connection, &track_id)
+                .map_err(CommandError::database)?
+                .is_none()
+            {
+                return Err(CommandError::validation("歌曲尚未加入资料库"));
+            }
+            if !manual.unwrap_or(false)
+                && let Some(existing) =
+                    LyricsRepository::get(connection, &track_id).map_err(CommandError::database)?
+                && (existing.selected_manually
+                    || existing.provider_lyric_id == "cleared"
+                    || !existing.raw_text.is_empty())
+            {
+                return Ok(Some(existing));
+            }
+            LyricsRepository::save(connection, &track_id, &lyrics, manual.unwrap_or(false))
+                .map(Some)
+                .map_err(CommandError::database)
+        })
+        .map_err(CommandError::database)??
+        .expect("saved lyrics");
     crate::infrastructure::lyric_sidecar::schedule(&app, &track_id);
     Ok(saved)
 }
@@ -1238,13 +1260,15 @@ pub fn lyrics_clear(
     expected_account_session: String,
     expected: StoredLyrics,
 ) -> Result<StoredLyrics, CommandError> {
-    let connection = database.0.lock().map_err(CommandError::database)?;
-    check_account_session(&connection, &expected_account_session)?;
-    check_account_session(&connection, &expected.account_session)?;
-    let cleared = LyricsRepository::clear_if_current(&connection, &expected)
-        .map_err(CommandError::database)?
-        .ok_or_else(|| CommandError::validation("歌词已更新，请重新打开后再移除"))?;
-    drop(connection);
+    let cleared = database
+        .write_high(|connection| {
+            check_account_session(connection, &expected_account_session)?;
+            check_account_session(connection, &expected.account_session)?;
+            LyricsRepository::clear_if_current(connection, &expected)
+                .map_err(CommandError::database)?
+                .ok_or_else(|| CommandError::validation("歌词已更新，请重新打开后再移除"))
+        })
+        .map_err(CommandError::database)??;
     crate::infrastructure::lyric_sidecar::schedule(&app, &cleared.track_id);
     Ok(cleared)
 }
@@ -1259,18 +1283,18 @@ pub fn lyrics_set_bias(
     expected: StoredLyrics,
     bias_source: Option<LyricBiasSource>,
 ) -> Result<LyricBiasWrite, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    write_lyric_bias(
-        &connection,
-        &expected_account_session,
-        &track_id,
-        bias_ms,
-        &expected,
-        bias_source,
-    )
+    database
+        .write_high(|connection| {
+            write_lyric_bias(
+                connection,
+                &expected_account_session,
+                &track_id,
+                bias_ms,
+                &expected,
+                bias_source,
+            )
+        })
+        .map_err(CommandError::database)?
 }
 
 fn write_lyric_bias(
@@ -1597,8 +1621,10 @@ async fn open_external_page(app: &tauri::AppHandle, url: &'static str) -> Result
 pub fn collections_list(
     database: State<'_, Database>,
 ) -> Result<crate::infrastructure::repositories::collections::Collections, String> {
-    let c = database.0.lock().map_err(|_| "数据库正忙")?;
-    crate::infrastructure::repositories::collections::list(&c).map_err(|e| e.to_string())
+    database
+        .read(crate::infrastructure::repositories::collections::list)
+        .map_err(|_| "数据库正忙".to_owned())?
+        .map_err(|e| e.to_string())
 }
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -1607,9 +1633,14 @@ pub fn collection_snapshots(
     expected_account_session: String,
     reference: Option<String>,
 ) -> Result<Vec<collections::CatalogSnapshot>, CommandError> {
-    let c = database.0.lock().map_err(CommandError::database)?;
-    check_account_session(&c, &expected_account_session)?;
-    collections::snapshots(&c, reference.as_deref()).map_err(CommandError::database)
+    database
+        .read_with_session(|c, session| {
+            if session != expected_account_session {
+                return Err(CommandError::validation("ACCOUNT_SESSION_EXPIRED"));
+            }
+            collections::snapshots(c, reference.as_deref()).map_err(CommandError::database)
+        })
+        .map_err(CommandError::database)?
 }
 
 #[tauri::command]

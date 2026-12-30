@@ -2,7 +2,7 @@ use super::*;
 use crate::infrastructure::{migrations, repositories::auth::AuthRepository};
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{fs, path::PathBuf};
 
 const TRACK: &str = "bilibili:BV1xx411c7mD:1";
 
@@ -30,7 +30,7 @@ fn database(root: &TempDirectory, uid: &str) -> (Database, String) {
         fs::write(root.0.join("active-profile"), uid).unwrap();
     }
     let session = account_session(&c).unwrap();
-    (Database(Mutex::new(c), root.0.clone()), session)
+    (Database::from_connection(c, root.0.clone()), session)
 }
 
 fn seed_user(db: &Database, name: &str) {

@@ -1,10 +1,490 @@
 use super::repositories::auth::AuthRepository;
 use super::repositories::downloads::DownloadRepository;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use std::io::ErrorKind;
-use std::sync::Mutex;
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
-pub struct Database(pub Mutex<Connection>, pub std::path::PathBuf);
+/// Bounded SQLite WAL read-only connection pool cap.
+/// Each reader is capped to 1 MiB page cache (`PRAGMA cache_size = -1024`) with
+/// `PRAGMA mmap_size = 0`, keeping total extra SQLite RAM <= 2–3 MiB (#394 R105).
+#[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
+pub const MAX_READ_CONNS: usize = 2;
+#[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
+pub const MAX_READ_CONNS: usize = 3;
+
+/// Per-reader SQLite page cache ceiling in KiB (negative value = KiB in SQLite).
+pub const READ_CACHE_SIZE_KIB: i64 = -1024;
+/// Busy timeout applied to every pooled read-only connection.
+pub const READ_BUSY_TIMEOUT_MS: u64 = 5000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatabaseError {
+    Poisoned,
+    OpenReader(String),
+}
+
+impl std::fmt::Display for DatabaseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Poisoned => write!(f, "数据库正忙"),
+            Self::OpenReader(error) => write!(f, "数据库只读连接不可用：{error}"),
+        }
+    }
+}
+
+impl std::error::Error for DatabaseError {}
+
+/// Write priority for single-writer QoS coordination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritePriority {
+    /// Playback checkpoints, queue commits, interactive user writes, profile switches.
+    High,
+    /// Heavy cloud sync, local backup/restore, bulk playlist imports, cache writes.
+    Background,
+}
+
+/// Observable snapshot of the bounded read-only pool state (for diagnostics & tests).
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadPoolSnapshot {
+    pub generation: u64,
+    pub idle: usize,
+    pub checked_out: usize,
+    pub max_conns: usize,
+    pub file_backed: bool,
+}
+
+struct GateState {
+    active: bool,
+    high_waiters: usize,
+    background_waiters: usize,
+}
+
+struct WriteGate {
+    state: Mutex<GateState>,
+    high_cv: Condvar,
+    bg_cv: Condvar,
+    high_waiters_atomic: AtomicUsize,
+}
+
+impl WriteGate {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(GateState {
+                active: false,
+                high_waiters: 0,
+                background_waiters: 0,
+            }),
+            high_cv: Condvar::new(),
+            bg_cv: Condvar::new(),
+            high_waiters_atomic: AtomicUsize::new(0),
+        }
+    }
+
+    fn acquire(&self, priority: WritePriority) -> Result<GateLease<'_>, DatabaseError> {
+        let mut state = self.state.lock().map_err(|_| DatabaseError::Poisoned)?;
+        match priority {
+            WritePriority::High => {
+                state.high_waiters += 1;
+                self.high_waiters_atomic
+                    .store(state.high_waiters, Ordering::Release);
+                while state.active {
+                    state = match self.high_cv.wait(state) {
+                        Ok(guard) => guard,
+                        Err(poisoned) => {
+                            let mut guard = poisoned.into_inner();
+                            guard.high_waiters = guard.high_waiters.saturating_sub(1);
+                            self.high_waiters_atomic
+                                .store(guard.high_waiters, Ordering::Release);
+                            return Err(DatabaseError::Poisoned);
+                        }
+                    };
+                }
+                state.high_waiters -= 1;
+                self.high_waiters_atomic
+                    .store(state.high_waiters, Ordering::Release);
+                state.active = true;
+            }
+            WritePriority::Background => {
+                state.background_waiters += 1;
+                while state.active || state.high_waiters > 0 {
+                    state = match self.bg_cv.wait(state) {
+                        Ok(guard) => guard,
+                        Err(poisoned) => {
+                            let mut guard = poisoned.into_inner();
+                            guard.background_waiters = guard.background_waiters.saturating_sub(1);
+                            return Err(DatabaseError::Poisoned);
+                        }
+                    };
+                }
+                state.background_waiters -= 1;
+                state.active = true;
+            }
+        }
+        Ok(GateLease(self))
+    }
+
+    fn has_high_waiters(&self) -> bool {
+        self.high_waiters_atomic.load(Ordering::Acquire) > 0
+    }
+
+    fn release(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active = false;
+        if state.high_waiters > 0 {
+            self.high_cv.notify_one();
+        } else if state.background_waiters > 0 {
+            self.bg_cv.notify_one();
+        }
+    }
+}
+
+struct GateLease<'a>(&'a WriteGate);
+
+impl Drop for GateLease<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+struct ReadPoolState {
+    db_path: Option<PathBuf>,
+    generation: u64,
+    account_session: String,
+    idle: Vec<Connection>,
+    checked_out: usize,
+    max_conns: usize,
+}
+
+struct ReadPool {
+    state: Mutex<ReadPoolState>,
+    cv: Condvar,
+}
+
+enum ReadCheckout<'a> {
+    Pooled(PooledReader<'a>),
+    FallbackToPrimary,
+}
+
+struct PooledReader<'a> {
+    pool: &'a ReadPool,
+    conn: Option<Connection>,
+    generation: u64,
+    account_session: String,
+}
+
+impl PooledReader<'_> {
+    fn connection(&self) -> &Connection {
+        self.conn.as_ref().expect("pooled reader active")
+    }
+}
+
+impl Drop for PooledReader<'_> {
+    fn drop(&mut self) {
+        let Some(conn) = self.conn.take() else {
+            return;
+        };
+        let discarded = {
+            let mut state = self
+                .pool
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state.generation == self.generation && state.db_path.is_some() {
+                state.checked_out = state.checked_out.saturating_sub(1);
+                if state.idle.len() + state.checked_out < state.max_conns {
+                    state.idle.push(conn);
+                    self.pool.cv.notify_one();
+                    None
+                } else {
+                    self.pool.cv.notify_one();
+                    Some(conn)
+                }
+            } else {
+                // Stale connection from a previous profile/generation: drop outside lock,
+                // never return to the active pool and never touch the new generation count.
+                Some(conn)
+            }
+        };
+        drop(discarded);
+    }
+}
+
+impl ReadPool {
+    fn new(db_path: Option<PathBuf>, account_session: String, max_conns: usize) -> Self {
+        Self {
+            state: Mutex::new(ReadPoolState {
+                db_path,
+                generation: 1,
+                account_session,
+                idle: Vec::new(),
+                checked_out: 0,
+                max_conns: max_conns.max(1),
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn checkout(&self) -> Result<ReadCheckout<'_>, DatabaseError> {
+        loop {
+            let open_target = {
+                let mut state = self.state.lock().map_err(|_| DatabaseError::Poisoned)?;
+                loop {
+                    if state.db_path.is_none() {
+                        return Ok(ReadCheckout::FallbackToPrimary);
+                    }
+                    if let Some(conn) = state.idle.pop() {
+                        state.checked_out += 1;
+                        return Ok(ReadCheckout::Pooled(PooledReader {
+                            pool: self,
+                            conn: Some(conn),
+                            generation: state.generation,
+                            account_session: state.account_session.clone(),
+                        }));
+                    }
+                    if state.checked_out < state.max_conns {
+                        state.checked_out += 1;
+                        break (
+                            state.db_path.clone().expect("file-backed db_path present"),
+                            state.generation,
+                            state.account_session.clone(),
+                        );
+                    }
+                    state = self.cv.wait(state).map_err(|_| DatabaseError::Poisoned)?;
+                }
+            };
+
+            let (path, generation, account_session) = open_target;
+            match open_read_only_connection(&path) {
+                Ok(conn) => {
+                    let still_current = {
+                        let state = self.state.lock().map_err(|_| DatabaseError::Poisoned)?;
+                        state.generation == generation && state.db_path.is_some()
+                    };
+                    if still_current {
+                        return Ok(ReadCheckout::Pooled(PooledReader {
+                            pool: self,
+                            conn: Some(conn),
+                            generation,
+                            account_session,
+                        }));
+                    }
+                    // Profile switched while opening the reader; drop and retry against the new DB.
+                    drop(conn);
+                }
+                Err(error) => {
+                    let mut state = self
+                        .state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if state.generation != generation {
+                        // Active DB switched while we tried to open the outgoing file; retry.
+                        continue;
+                    }
+                    state.checked_out = state.checked_out.saturating_sub(1);
+                    self.cv.notify_one();
+                    return Err(DatabaseError::OpenReader(error.to_string()));
+                }
+            }
+        }
+    }
+
+    fn reset(&self, new_path: Option<PathBuf>, new_session: String) {
+        let drained = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let drained = std::mem::take(&mut state.idle);
+            state.generation = state.generation.wrapping_add(1);
+            state.db_path = new_path;
+            state.account_session = new_session;
+            state.checked_out = 0;
+            self.cv.notify_all();
+            drained
+        };
+        drop(drained);
+    }
+
+    fn cached_session_if_file_backed(&self) -> Result<Option<String>, DatabaseError> {
+        let state = self.state.lock().map_err(|_| DatabaseError::Poisoned)?;
+        if state.db_path.is_some() {
+            Ok(Some(state.account_session.clone()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn snapshot(&self) -> ReadPoolSnapshot {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ReadPoolSnapshot {
+            generation: state.generation,
+            idle: state.idle.len(),
+            checked_out: state.checked_out,
+            max_conns: state.max_conns,
+            file_backed: state.db_path.is_some(),
+        }
+    }
+}
+
+fn open_read_only_connection(path: &Path) -> rusqlite::Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)?;
+    conn.busy_timeout(Duration::from_millis(READ_BUSY_TIMEOUT_MS))?;
+    conn.execute_batch(&format!(
+        "PRAGMA query_only = ON;
+         PRAGMA cache_size = {READ_CACHE_SIZE_KIB};
+         PRAGMA mmap_size = 0;"
+    ))?;
+    Ok(conn)
+}
+
+fn connection_file_path(connection: &Connection) -> Option<PathBuf> {
+    connection
+        .path()
+        .filter(|path| !path.is_empty() && *path != ":memory:")
+        .map(PathBuf::from)
+}
+
+/// Priority-coordinated single-writer channel paired with a bounded WAL read pool.
+///
+/// Exposed as `Database.0` so existing `database.0.lock()` / `database.0.try_lock()`
+/// call sites continue to compile and automatically participate in write-priority QoS
+/// and dirty-version tracking.
+pub struct WriteChannel {
+    writer: Mutex<Connection>,
+    gate: WriteGate,
+    read_pool: ReadPool,
+    dirty_version: AtomicU64,
+}
+
+impl WriteChannel {
+    fn new(connection: Connection, db_path: Option<PathBuf>, max_read_conns: usize) -> Self {
+        let session = account_session(&connection).unwrap_or_default();
+        Self {
+            writer: Mutex::new(connection),
+            gate: WriteGate::new(),
+            read_pool: ReadPool::new(db_path, session, max_read_conns),
+            dirty_version: AtomicU64::new(0),
+        }
+    }
+
+    /// Acquire the primary writer connection with `WritePriority::High` (default).
+    pub fn lock(&self) -> Result<WriterGuard<'_>, DatabaseError> {
+        self.lock_with_priority(WritePriority::High)
+    }
+
+    /// Acquire the primary writer connection with explicit QoS priority.
+    pub fn lock_with_priority(
+        &self,
+        priority: WritePriority,
+    ) -> Result<WriterGuard<'_>, DatabaseError> {
+        let lease = self.gate.acquire(priority)?;
+        self.finish_lock(lease)
+    }
+
+    /// Consume this channel and return the underlying primary writer connection.
+    pub fn into_inner(self) -> Result<Connection, DatabaseError> {
+        self.writer
+            .into_inner()
+            .map_err(|_| DatabaseError::Poisoned)
+    }
+
+    /// Return a mutable reference to the underlying primary writer connection
+    /// when exclusive ownership is held.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn get_mut(&mut self) -> std::sync::LockResult<&mut Connection> {
+        self.writer.get_mut()
+    }
+
+    fn finish_lock<'a>(&'a self, lease: GateLease<'a>) -> Result<WriterGuard<'a>, DatabaseError> {
+        let guard = self.writer.lock().map_err(|_| DatabaseError::Poisoned)?;
+        let changes_before = guard.total_changes();
+        let initial_path = connection_file_path(&guard);
+        Ok(WriterGuard {
+            guard,
+            _lease: lease,
+            channel: self,
+            changes_before,
+            initial_path,
+            used_mut: false,
+        })
+    }
+
+    fn mark_dirty(&self) {
+        self.dirty_version.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// RAII guard for the single writer connection.
+///
+/// Field declaration order guarantees `guard` unlocks `writer` strictly BEFORE
+/// `_lease` releases `WriteGate` and wakes the next waiter.
+pub struct WriterGuard<'a> {
+    guard: MutexGuard<'a, Connection>,
+    _lease: GateLease<'a>,
+    channel: &'a WriteChannel,
+    changes_before: u64,
+    initial_path: Option<PathBuf>,
+    used_mut: bool,
+}
+
+impl WriterGuard<'_> {
+    fn replace_inner(&mut self, next: Connection, new_path: Option<PathBuf>, new_session: String) {
+        self.channel.read_pool.reset(new_path.clone(), new_session);
+        *self.guard = next;
+        self.initial_path = new_path;
+        self.changes_before = self.guard.total_changes();
+        self.used_mut = false;
+        self.channel.mark_dirty();
+    }
+}
+
+impl Deref for WriterGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+impl DerefMut for WriterGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.used_mut = true;
+        &mut self.guard
+    }
+}
+
+impl Drop for WriterGuard<'_> {
+    fn drop(&mut self) {
+        let changed = self.guard.total_changes() != self.changes_before;
+        if self.used_mut {
+            let current_path = connection_file_path(&self.guard);
+            if current_path != self.initial_path {
+                let new_session = account_session(&self.guard).unwrap_or_default();
+                self.channel.read_pool.reset(current_path, new_session);
+                self.channel.mark_dirty();
+                return;
+            }
+        }
+        if changed {
+            self.channel.mark_dirty();
+        }
+    }
+}
+
+pub struct Database(pub WriteChannel, pub std::path::PathBuf);
 
 pub(crate) const INTERRUPTED_DOWNLOAD_MESSAGE: &str = "上次下载被中断，可以重新下载";
 
@@ -36,7 +516,10 @@ impl Database {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         }
         crate::sync::storage::init(&connection)?;
-        Ok(Self(Mutex::new(connection), data_dir))
+        Ok(Self(
+            WriteChannel::new(connection, Some(path), MAX_READ_CONNS),
+            data_dir,
+        ))
     }
 
     /// Non-destructive in-memory placeholder database used only when opening the
@@ -48,12 +531,168 @@ impl Database {
         let connection = Connection::open_in_memory()?;
         super::migrations::migrate(&connection)?;
         crate::sync::storage::init(&connection)?;
-        Ok(Self(Mutex::new(connection), data_dir))
+        Ok(Self(
+            WriteChannel::new(connection, None, MAX_READ_CONNS),
+            data_dir,
+        ))
+    }
+
+    /// Create a fully migrated in-memory database (primarily for tests).
+    /// Read queries transparently fall back to the primary connection.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn in_memory() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::recovery_fallback(PathBuf::new())
+    }
+
+    /// Wrap an existing SQLite connection as a `Database`.
+    /// Automatically enables the bounded read pool when `connection` is file-backed,
+    /// or falls back to the primary connection for in-memory connections.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn from_connection(connection: Connection, data_dir: std::path::PathBuf) -> Self {
+        let db_path = connection_file_path(&connection);
+        Self(
+            WriteChannel::new(connection, db_path, MAX_READ_CONNS),
+            data_dir,
+        )
     }
 
     pub fn active_database_path(data_dir: &std::path::Path) -> std::path::PathBuf {
         let profile = std::fs::read_to_string(data_dir.join("active-profile")).unwrap_or_default();
         profile_path(data_dir, &profile)
+    }
+
+    /// Execute a read-only query on a pooled `SQLITE_OPEN_READ_ONLY` WAL connection
+    /// without contending on the primary writer mutex. Falls back transparently to
+    /// the primary connection for in-memory databases.
+    pub fn read<T, F>(&self, f: F) -> Result<T, DatabaseError>
+    where
+        F: FnOnce(&Connection) -> T,
+    {
+        match self.0.read_pool.checkout()? {
+            ReadCheckout::Pooled(reader) => Ok(f(reader.connection())),
+            ReadCheckout::FallbackToPrimary => {
+                let conn = self.0.lock_with_priority(WritePriority::High)?;
+                Ok(f(&conn))
+            }
+        }
+    }
+
+    /// Execute a read-only query on a pooled read-only connection, passing the
+    /// active profile's `account_session` token captured consistently with the
+    /// connection's profile generation.
+    pub fn read_with_session<T, F>(&self, f: F) -> Result<T, DatabaseError>
+    where
+        F: FnOnce(&Connection, &str) -> T,
+    {
+        match self.0.read_pool.checkout()? {
+            ReadCheckout::Pooled(reader) => Ok(f(reader.connection(), &reader.account_session)),
+            ReadCheckout::FallbackToPrimary => {
+                let conn = self.0.lock_with_priority(WritePriority::High)?;
+                let session = account_session(&conn)
+                    .map_err(|error| DatabaseError::OpenReader(error.to_string()))?;
+                Ok(f(&conn, &session))
+            }
+        }
+    }
+
+    /// Execute a high-priority write (playback checkpoint, queue commit, interactive edit).
+    /// Strictly preempts queued background writers.
+    pub fn write_high<T, F>(&self, f: F) -> Result<T, DatabaseError>
+    where
+        F: FnOnce(&mut Connection) -> T,
+    {
+        let mut conn = self.0.lock_with_priority(WritePriority::High)?;
+        Ok(f(&mut conn))
+    }
+
+    /// Execute a background-priority write (cloud sync, backup/restore, bulk import).
+    /// Yields to any queued high-priority writer.
+    pub fn write_background<T, F>(&self, f: F) -> Result<T, DatabaseError>
+    where
+        F: FnOnce(&mut Connection) -> T,
+    {
+        let mut conn = self.0.lock_with_priority(WritePriority::Background)?;
+        Ok(f(&mut conn))
+    }
+
+    /// Execute a chunked background write workload as short transactions, yielding
+    /// between batches whenever a high-priority writer arrives.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn write_batched_background<T, E, F>(
+        &self,
+        items: &[T],
+        batch_size: usize,
+        mut f: F,
+    ) -> Result<Result<(), E>, DatabaseError>
+    where
+        F: FnMut(&mut Connection, &[T]) -> Result<(), E>,
+    {
+        let chunk_size = batch_size.max(1);
+        for chunk in items.chunks(chunk_size) {
+            let outcome = self.write_background(|conn| f(conn, chunk))?;
+            if outcome.is_err() {
+                return Ok(outcome);
+            }
+            self.yield_if_high_priority_waiting();
+        }
+        Ok(Ok(()))
+    }
+
+    /// Acquire a `High` priority RAII writer guard.
+    pub fn lock_high(&self) -> Result<WriterGuard<'_>, DatabaseError> {
+        self.0.lock_with_priority(WritePriority::High)
+    }
+
+    /// Acquire a `Background` priority RAII writer guard.
+    pub fn lock_background(&self) -> Result<WriterGuard<'_>, DatabaseError> {
+        self.0.lock_with_priority(WritePriority::Background)
+    }
+
+    /// Lock-free check whether any high-priority writer is currently waiting.
+    pub fn has_high_priority_waiters(&self) -> bool {
+        self.0.gate.has_high_waiters()
+    }
+
+    /// Cooperative yield point for background batch loops between short transactions.
+    pub fn yield_if_high_priority_waiting(&self) {
+        if self.has_high_priority_waiters() {
+            std::thread::yield_now();
+        }
+    }
+
+    /// Monotonic counter incremented whenever a write mutates rows or the active
+    /// profile database switches (supports event-driven sync in ARCH-08 without polling).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn write_dirty_version(&self) -> u64 {
+        self.0.dirty_version.load(Ordering::Acquire)
+    }
+
+    /// Read the active profile's `account_session` token without acquiring the
+    /// writer mutex on file-backed databases.
+    pub fn account_session(&self) -> Result<String, DatabaseError> {
+        if let Some(session) = self.0.read_pool.cached_session_if_file_backed()? {
+            return Ok(session);
+        }
+        let conn = self.0.lock_with_priority(WritePriority::High)?;
+        account_session(&conn).map_err(|error| DatabaseError::OpenReader(error.to_string()))
+    }
+
+    /// Atomically replace the active SQLite connection and drain/invalidate all
+    /// pooled read-only connections from the previous generation.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn replace_connection(&self, next: Connection) -> Result<(), DatabaseError> {
+        let mut current = self.lock_high()?;
+        let new_path = connection_file_path(&next);
+        let new_session =
+            account_session(&next).map_err(|error| DatabaseError::OpenReader(error.to_string()))?;
+        current.replace_inner(next, new_path, new_session);
+        Ok(())
+    }
+
+    /// Inspect current read-pool state (diagnostics & tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn read_pool_snapshot(&self) -> ReadPoolSnapshot {
+        self.0.read_pool.snapshot()
     }
 
     pub fn switch(&self, uid: Option<i64>, cookie: Option<&str>) -> Result<(), String> {
@@ -66,7 +705,7 @@ impl Database {
         cookie: Option<&str>,
         expected_session: Option<&str>,
     ) -> Result<(), String> {
-        let mut current = self.0.lock().map_err(|_| "数据库正忙")?;
+        let mut current = self.lock_high().map_err(|_| "数据库正忙")?;
         if let Some(expected) = expected_session
             && account_session(&current).map_err(|e| e.to_string())? != expected
         {
@@ -127,7 +766,8 @@ impl Database {
             return Err(error.to_string());
         }
         super::repositories::downloads::DownloadRepository::recover_removals(&next);
-        *current = next;
+        let new_session = account_session(&next).map_err(|e| e.to_string())?;
+        current.replace_inner(next, Some(path), new_session);
         Ok(())
     }
 }
@@ -183,7 +823,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        let db = Database(Mutex::new(guest), dir.clone());
+        let db = Database::from_connection(guest, dir.clone());
         let guest_session = account_session(&db.0.lock().unwrap()).unwrap();
         db.switch(Some(42), Some("SESSDATA=test")).unwrap();
         {
@@ -238,7 +878,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let guest = Connection::open(dir.join("resonance.sqlite3")).unwrap();
         super::super::migrations::migrate(&guest).unwrap();
-        let db = Database(Mutex::new(guest), dir.clone());
+        let db = Database::from_connection(guest, dir.clone());
         db.switch(Some(42), Some("SESSDATA=original")).unwrap();
         let original = account_session(&db.0.lock().unwrap()).unwrap();
         std::fs::create_dir(dir.join("active-profile.tmp")).unwrap();
@@ -434,5 +1074,516 @@ mod tests {
         );
         drop(check);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn p95(samples: &mut [Duration]) -> Duration {
+        samples.sort_unstable();
+        let idx = ((samples.len() as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(samples.len().saturating_sub(1));
+        samples[idx]
+    }
+
+    #[test]
+    fn wal_reads_complete_concurrently_without_waiting_for_active_write_transaction() {
+        use std::sync::{Arc, mpsc};
+        use std::time::Instant;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-wal-concurrent-read-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Arc::new(Database::open_at(dir.clone()).unwrap());
+        let initial_dirty = db.write_dirty_version();
+        db.write_high(|conn| {
+            conn.execute(
+                "INSERT INTO playlists(id,name) VALUES('committed','Committed Row')",
+                [],
+            )
+            .unwrap();
+        })
+        .unwrap();
+        let after_seed_dirty = db.write_dirty_version();
+        assert!(after_seed_dirty > initial_dirty);
+
+        // Hold an active BEGIN IMMEDIATE write transaction with an uncommitted insert.
+        let (tx_locked, rx_locked) = mpsc::channel();
+        let (tx_release, rx_release) = mpsc::channel();
+        let writer_db = Arc::clone(&db);
+        let writer = std::thread::spawn(move || {
+            writer_db
+                .write_background(|conn| {
+                    let tx = conn
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .unwrap();
+                    tx.execute(
+                        "INSERT INTO playlists(id,name) VALUES('uncommitted','In Flight')",
+                        [],
+                    )
+                    .unwrap();
+                    tx_locked.send(()).unwrap();
+                    rx_release.recv().unwrap();
+                    tx.commit().unwrap();
+                })
+                .unwrap();
+        });
+
+        rx_locked.recv().unwrap();
+
+        // While the writer holds the write lock & active SQLite write transaction,
+        // run 25 reads through the WAL read pool and confirm none wait on the writer.
+        let mut latencies = Vec::with_capacity(25);
+        let expected_session = db.account_session().unwrap();
+        for _ in 0..25 {
+            let started = Instant::now();
+            let (names, session) = db
+                .read_with_session(|conn, session| {
+                    let mut stmt = conn
+                        .prepare("SELECT name FROM playlists ORDER BY id")
+                        .unwrap();
+                    let names: Vec<String> = stmt
+                        .query_map([], |row| row.get(0))
+                        .unwrap()
+                        .collect::<Result<Vec<_>, _>>()
+                        .unwrap();
+                    (names, session.to_owned())
+                })
+                .unwrap();
+            latencies.push(started.elapsed());
+            assert_eq!(names, vec!["Committed Row".to_owned()]);
+            assert_eq!(session, expected_session);
+        }
+        // Pure reads must not bump dirty version.
+        assert_eq!(db.write_dirty_version(), after_seed_dirty);
+
+        let p95_latency = p95(&mut latencies);
+        assert!(
+            p95_latency < Duration::from_millis(15),
+            "expected concurrent WAL read P95 < 15ms during active write tx, got {p95_latency:?}"
+        );
+
+        tx_release.send(()).unwrap();
+        writer.join().unwrap();
+
+        // After commit, dirty version advances and subsequent reads observe the new row.
+        assert!(db.write_dirty_version() > after_seed_dirty);
+        let names: Vec<String> = db
+            .read(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT name FROM playlists ORDER BY id")
+                    .unwrap();
+                stmt.query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            names,
+            vec!["Committed Row".to_owned(), "In Flight".to_owned()]
+        );
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn high_priority_writes_preempt_queued_background_writers_with_bounded_latency() {
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        use std::sync::{Arc, Mutex as StdMutex, mpsc};
+        use std::time::Instant;
+
+        let dir =
+            std::env::temp_dir().join(format!("bilimusic-qos-priority-{}", uuid::Uuid::new_v4()));
+        let db = Arc::new(Database::open_at(dir.clone()).unwrap());
+
+        // Part 1: Deterministic strict preemption ordering test.
+        let order = Arc::new(StdMutex::new(Vec::<&'static str>::new()));
+        let holder = db.lock_background().unwrap();
+
+        let mut bg_threads = Vec::new();
+        for _ in 0..3 {
+            let db_clone = Arc::clone(&db);
+            let order_clone = Arc::clone(&order);
+            bg_threads.push(std::thread::spawn(move || {
+                db_clone
+                    .write_background(|_| {
+                        order_clone.lock().unwrap().push("bg");
+                    })
+                    .unwrap();
+            }));
+        }
+        // Wait until all 3 background writers are parked on the gate.
+        loop {
+            let queued = db.0.gate.state.lock().unwrap().background_waiters;
+            if queued == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Now enqueue a High priority playback write while 3 background writers are already waiting.
+        let db_high = Arc::clone(&db);
+        let order_high = Arc::clone(&order);
+        let (tx_high_done, rx_high_done) = mpsc::channel();
+        let high_thread = std::thread::spawn(move || {
+            db_high
+                .write_high(|_| {
+                    order_high.lock().unwrap().push("high");
+                })
+                .unwrap();
+            tx_high_done.send(()).unwrap();
+        });
+
+        while !db.has_high_priority_waiters() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Release the initial holder: High MUST acquire strictly before ALL 3 queued background writers!
+        drop(holder);
+        rx_high_done.recv().unwrap();
+        high_thread.join().unwrap();
+        for t in bg_threads {
+            t.join().unwrap();
+        }
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec!["high", "bg", "bg", "bg"],
+            "High priority writer must strictly preempt queued Background writers"
+        );
+
+        // Part 2: Latency regression test while background threads run batched writes.
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut workers = Vec::new();
+        for worker_id in 0..2 {
+            let db_w = Arc::clone(&db);
+            let stop_w = Arc::clone(&stop);
+            workers.push(std::thread::spawn(move || {
+                let items: Vec<usize> = (0..100).collect();
+                let mut round = 0usize;
+                while !stop_w.load(AtomicOrdering::Acquire) {
+                    round += 1;
+                    let _ = db_w.write_batched_background(&items, 5, |conn, chunk| {
+                        let tx = conn.transaction()?;
+                        for item in chunk {
+                            let id = format!("bg-{worker_id}-{round}-{item}");
+                            tx.execute(
+                                "INSERT OR REPLACE INTO playlists(id,name) VALUES(?1,?2)",
+                                [&id, &id],
+                            )?;
+                        }
+                        tx.commit()?;
+                        // Simulate short chunked background work (~1ms per batch).
+                        std::thread::sleep(Duration::from_millis(1));
+                        Ok::<(), rusqlite::Error>(())
+                    });
+                }
+            }));
+        }
+
+        // Let background workers ramp up.
+        std::thread::sleep(Duration::from_millis(10));
+
+        let mut wait_samples = Vec::with_capacity(20);
+        for i in 0..20 {
+            let started = Instant::now();
+            db.write_high(|conn| {
+                let id = format!("checkpoint-{i}");
+                conn.execute(
+                    "INSERT OR REPLACE INTO playlists(id,name) VALUES(?1,?2)",
+                    [&id, "Playback Checkpoint"],
+                )
+                .unwrap();
+            })
+            .unwrap();
+            wait_samples.push(started.elapsed());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        stop.store(true, AtomicOrdering::Release);
+        for w in workers {
+            w.join().unwrap();
+        }
+
+        let p95_wait = p95(&mut wait_samples);
+        assert!(
+            p95_wait <= Duration::from_millis(15),
+            "expected High priority playback write P95 <= 15ms under background load, got {p95_wait:?}"
+        );
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn read_pool_is_lazy_bounded_enforces_memory_pragmas_and_rejects_writes() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-read-pool-bounds-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Arc::new(Database::open_at(dir.clone()).unwrap());
+
+        // Lazy creation: 0 read connections opened on startup!
+        let initial = db.read_pool_snapshot();
+        assert_eq!(initial.idle, 0);
+        assert_eq!(initial.checked_out, 0);
+        assert_eq!(initial.max_conns, MAX_READ_CONNS);
+        assert!(initial.file_backed);
+
+        // Verify PRAGMAs and read-only enforcement on a pooled connection.
+        db.read(|conn| {
+            let query_only: i64 = conn
+                .query_row("PRAGMA query_only", [], |r| r.get(0))
+                .unwrap();
+            let cache_size: i64 = conn
+                .query_row("PRAGMA cache_size", [], |r| r.get(0))
+                .unwrap();
+            let mmap_size: i64 = conn
+                .query_row("PRAGMA mmap_size", [], |r| r.get(0))
+                .unwrap();
+            let busy_timeout: i64 = conn
+                .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(query_only, 1);
+            assert_eq!(cache_size, READ_CACHE_SIZE_KIB);
+            assert_eq!(mmap_size, 0);
+            assert_eq!(busy_timeout, READ_BUSY_TIMEOUT_MS as i64);
+
+            // Any attempted write on a read-pool connection MUST fail safely.
+            let write_attempt = conn.execute(
+                "INSERT INTO playlists(id,name) VALUES('illegal','Must Fail')",
+                [],
+            );
+            assert!(
+                write_attempt.is_err(),
+                "writes on pooled read-only connection must fail"
+            );
+        })
+        .unwrap();
+
+        let after_one = db.read_pool_snapshot();
+        assert_eq!(after_one.idle, 1);
+        assert_eq!(after_one.checked_out, 0);
+
+        // Fan out MAX_READ_CONNS * 3 concurrent readers and verify active readers
+        // NEVER exceed MAX_READ_CONNS.
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut readers = Vec::new();
+        for _ in 0..(MAX_READ_CONNS * 3) {
+            let db_r = Arc::clone(&db);
+            let active_r = Arc::clone(&active);
+            let peak_r = Arc::clone(&peak);
+            readers.push(std::thread::spawn(move || {
+                db_r.read(|conn| {
+                    let now_active = active_r.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+                    peak_r.fetch_max(now_active, AtomicOrdering::SeqCst);
+                    let snap = db_r.read_pool_snapshot();
+                    assert!(snap.checked_out + snap.idle <= MAX_READ_CONNS);
+                    let _: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+                        .unwrap();
+                    std::thread::sleep(Duration::from_millis(8));
+                    active_r.fetch_sub(1, AtomicOrdering::SeqCst);
+                })
+                .unwrap();
+            }));
+        }
+        for r in readers {
+            r.join().unwrap();
+        }
+
+        assert!(
+            peak.load(AtomicOrdering::SeqCst) <= MAX_READ_CONNS,
+            "peak concurrent readers exceeded MAX_READ_CONNS"
+        );
+        let settled = db.read_pool_snapshot();
+        assert_eq!(settled.checked_out, 0);
+        assert!(settled.idle <= MAX_READ_CONNS);
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn profile_switch_and_replace_connection_isolate_and_drain_stale_readers() {
+        use std::sync::{Arc, mpsc};
+
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-profile-pool-isolation-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Arc::new(Database::open_at(dir.clone()).unwrap());
+        db.switch(Some(42), Some("SESSDATA=acctA")).unwrap();
+        db.write_high(|conn| {
+            conn.execute("INSERT INTO playlists(id,name) VALUES('a','Profile A')", [])
+                .unwrap();
+        })
+        .unwrap();
+        let session_a = db.account_session().unwrap();
+
+        // Warm one idle reader on Profile A.
+        let names_a: Vec<String> = db
+            .read(|conn| {
+                let mut stmt = conn.prepare("SELECT name FROM playlists").unwrap();
+                stmt.query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(names_a, vec!["Profile A".to_owned()]);
+        let gen_a = db.read_pool_snapshot().generation;
+        assert_eq!(db.read_pool_snapshot().idle, 1);
+
+        // Hold a reader checked out on Profile A CONCURRENTLY while switching to Profile B!
+        let (tx_checked_out, rx_checked_out) = mpsc::channel();
+        let (tx_finish_old, rx_finish_old) = mpsc::channel();
+        let old_reader_db = Arc::clone(&db);
+        let expected_session_a = session_a.clone();
+        let old_reader = std::thread::spawn(move || {
+            old_reader_db
+                .read_with_session(|conn, session| {
+                    assert_eq!(session, expected_session_a);
+                    tx_checked_out.send(()).unwrap();
+                    rx_finish_old.recv().unwrap();
+                    let name: String = conn
+                        .query_row("SELECT name FROM playlists", [], |r| r.get(0))
+                        .unwrap();
+                    assert_eq!(name, "Profile A");
+                })
+                .unwrap();
+        });
+        rx_checked_out.recv().unwrap();
+
+        // Switch to Profile B while the old Profile A reader is still checked out!
+        db.switch(Some(43), Some("SESSDATA=acctB")).unwrap();
+        let after_switch = db.read_pool_snapshot();
+        assert!(after_switch.generation > gen_a);
+        assert_eq!(after_switch.idle, 0);
+        assert_eq!(after_switch.checked_out, 0);
+
+        let session_b = db.account_session().unwrap();
+        assert_ne!(session_b, session_a);
+        db.write_high(|conn| {
+            conn.execute("INSERT INTO playlists(id,name) VALUES('b','Profile B')", [])
+                .unwrap();
+        })
+        .unwrap();
+
+        // New reads immediately see ONLY Profile B even while the stale Profile A reader is open.
+        let (name_b, seen_session) = db
+            .read_with_session(|conn, session| {
+                let name: String = conn
+                    .query_row("SELECT name FROM playlists", [], |r| r.get(0))
+                    .unwrap();
+                (name, session.to_owned())
+            })
+            .unwrap();
+        assert_eq!(name_b, "Profile B");
+        assert_eq!(seen_session, session_b);
+
+        // Now release the stale Profile A reader: it MUST be dropped, NEVER returned to Profile B's pool!
+        tx_finish_old.send(()).unwrap();
+        old_reader.join().unwrap();
+
+        let snap_after_stale_return = db.read_pool_snapshot();
+        assert_eq!(snap_after_stale_return.checked_out, 0);
+        assert_eq!(
+            snap_after_stale_return.idle, 1,
+            "stale Profile A reader must be dropped and never inserted into Profile B's idle pool"
+        );
+
+        // Multiple subsequent reads must ALL see Profile B.
+        for _ in 0..(MAX_READ_CONNS + 2) {
+            let name: String = db
+                .read(|conn| {
+                    conn.query_row("SELECT name FROM playlists", [], |r| r.get(0))
+                        .unwrap()
+                })
+                .unwrap();
+            assert_eq!(name, "Profile B");
+        }
+
+        // Also verify replace_connection cleanly drains & switches to an in-memory connection.
+        let replacement = Connection::open_in_memory().unwrap();
+        super::super::migrations::migrate(&replacement).unwrap();
+        replacement
+            .execute(
+                "INSERT INTO playlists(id,name) VALUES('mem','Replaced Mem')",
+                [],
+            )
+            .unwrap();
+        let gen_before_replace = db.read_pool_snapshot().generation;
+        db.replace_connection(replacement).unwrap();
+        let after_replace = db.read_pool_snapshot();
+        assert!(after_replace.generation > gen_before_replace);
+        assert!(!after_replace.file_backed);
+        assert_eq!(after_replace.idle, 0);
+        let replaced_name: String = db
+            .read(|conn| {
+                conn.query_row("SELECT name FROM playlists", [], |r| r.get(0))
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(replaced_name, "Replaced Mem");
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn in_memory_database_falls_back_seamlessly_for_reads_and_priority_writes() {
+        let db = Database::in_memory().unwrap();
+        assert!(!db.read_pool_snapshot().file_backed);
+        let initial_dirty = db.write_dirty_version();
+
+        db.write_high(|conn| {
+            conn.execute("INSERT INTO playlists(id,name) VALUES('h','High')", [])
+                .unwrap();
+        })
+        .unwrap();
+        assert!(db.write_dirty_version() > initial_dirty);
+
+        db.write_background(|conn| {
+            conn.execute(
+                "INSERT INTO playlists(id,name) VALUES('b','Background')",
+                [],
+            )
+            .unwrap();
+        })
+        .unwrap();
+
+        let batch = ["c1", "c2", "c3"];
+        db.write_batched_background(&batch, 2, |conn, chunk| {
+            for id in chunk {
+                conn.execute("INSERT INTO playlists(id,name) VALUES(?1,?1)", [id])?;
+            }
+            Ok::<(), rusqlite::Error>(())
+        })
+        .unwrap()
+        .unwrap();
+
+        let session = db.account_session().unwrap();
+        let (count, read_session) = db
+            .read_with_session(|conn, s| {
+                let count: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+                    .unwrap();
+                (count, s.to_owned())
+            })
+            .unwrap();
+        assert_eq!(count, 5);
+        assert_eq!(read_session, session);
+
+        let direct_count: i64 = db
+            .read(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(direct_count, 5);
     }
 }

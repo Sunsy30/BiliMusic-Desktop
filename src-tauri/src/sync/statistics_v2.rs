@@ -35,7 +35,7 @@ fn with<T>(
     cfg: &Config,
     f: impl FnOnce(&Connection) -> Result<T, String>,
 ) -> Result<T, String> {
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
+    let c = db.lock_background().map_err(|_| "数据库正忙")?;
     super::active(db, &cfg.uid)?;
     f(&c)
 }
@@ -45,7 +45,7 @@ fn with_session<T>(
     session: &str,
     f: impl FnOnce(&Connection) -> Result<T, String>,
 ) -> Result<T, String> {
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
+    let c = db.lock_background().map_err(|_| "数据库正忙")?;
     super::active(db, &cfg.uid)?;
     if crate::infrastructure::database::account_session(&c).map_err(err)? != session {
         return Err("同步账号会话已变更".into());
@@ -793,7 +793,7 @@ mod tests {
         )
         .unwrap();
         statistics::init(&c, &path, &cfg.uid).unwrap();
-        Database(std::sync::Mutex::new(c), path)
+        Database::from_connection(c, path)
     }
     fn add(db: &Database, cfg: &Config, seconds: f64) {
         let c = db.0.lock().unwrap();

@@ -1902,7 +1902,7 @@ mod tests {
         }
         DownloadRepository::pause(&connection, "paused").unwrap();
         let session = account_session(&connection).unwrap();
-        let database = Database(connection.into(), std::path::PathBuf::new());
+        let database = Database::from_connection(connection, std::path::PathBuf::new());
         let active = ActiveDownloads::default();
         assert!(
             control_download(

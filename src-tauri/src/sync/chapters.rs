@@ -339,7 +339,7 @@ pub(super) async fn exchange(
 mod tests {
     use super::*;
     use crate::sync::{migration::Genesis, v2_net::Client};
-    use std::{fs, sync::Mutex};
+    use std::fs;
 
     const BV: &str = "BV1qFuQz2EVx";
 
@@ -358,7 +358,7 @@ mod tests {
             super::super::storage::target_key(&cfg.provider, &cfg.uid, &cfg.url, &secret.username)
                 .unwrap();
         super::super::engine::bind_target(&c, cfg, &target).unwrap();
-        Database(Mutex::new(c), root)
+        Database::from_connection(c, root)
     }
 
     fn list(title: &str) -> Vec<SavedChapter> {

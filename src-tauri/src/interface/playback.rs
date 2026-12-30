@@ -25,8 +25,11 @@ pub fn collection_progress(
     Option<crate::infrastructure::repositories::collections::CollectionProgress>,
     CommandError,
 > {
-    let connection = database.0.lock().map_err(CommandError::database)?;
-    crate::infrastructure::repositories::collections::progress(&connection, &reference)
+    database
+        .read(|connection| {
+            crate::infrastructure::repositories::collections::progress(connection, &reference)
+        })
+        .map_err(CommandError::database)?
         .map_err(CommandError::database)
 }
 
@@ -41,31 +44,40 @@ pub fn playback_position(
     scope: Option<String>,
     collection_ref: Option<String>,
 ) -> Result<f64, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
     if let (Some(seconds), Some(observed_at), Some(scope)) = (seconds, observed_at, scope) {
-        if !super::media::playback_account_matches(&connection, &scope)
-            .map_err(CommandError::database)?
-        {
+        let outcome = database
+            .write_high(
+                |connection| -> Result<Option<(Vec<String>, f64)>, CommandError> {
+                    if !super::media::playback_account_matches(connection, &scope)
+                        .map_err(CommandError::database)?
+                    {
+                        return Ok(None);
+                    }
+                    let references =
+                        crate::infrastructure::repositories::collections::sync_progress_for_track(
+                            connection,
+                            collection_ref.as_deref(),
+                            &track_id,
+                            seconds,
+                            observed_at,
+                        )
+                        .map_err(CommandError::database)?;
+                    let position = LibraryRepository::playback_position(connection, &track_id)
+                        .map_err(CommandError::database)?;
+                    Ok(Some((references, position)))
+                },
+            )
+            .map_err(CommandError::database)??;
+        let Some((references, position)) = outcome else {
             return Ok(0.0);
-        }
-        let references = crate::infrastructure::repositories::collections::sync_progress_for_track(
-            &connection,
-            collection_ref.as_deref(),
-            &track_id,
-            seconds,
-            observed_at,
-        )
-        .map_err(CommandError::database)?;
-        let position = LibraryRepository::playback_position(&connection, &track_id)
-            .map_err(CommandError::database)?;
-        drop(connection);
+        };
         emit_collection_progress(&app, references);
         return Ok(position);
     }
-    LibraryRepository::playback_position(&connection, &track_id).map_err(CommandError::database)
+    database
+        .read(|connection| LibraryRepository::playback_position(connection, &track_id))
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)
 }
 
 pub(crate) fn emit_collection_progress(app: &tauri::AppHandle, references: Vec<String>) {
@@ -98,16 +110,15 @@ fn scoped_checkpoint(
     track_id: &str,
     scope: &str,
 ) -> Result<Option<PlaybackCheckpoint>, CommandError> {
-    let connection = database
-        .0
-        .try_lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    if !super::media::playback_account_matches(&connection, scope)
+    database
+        .read_with_session(|connection, session| {
+            if session != scope {
+                return Ok(None);
+            }
+            LibraryRepository::playback_checkpoint(connection, track_id)
+                .map_err(CommandError::database)
+        })
         .map_err(CommandError::database)?
-    {
-        return Ok(None);
-    }
-    LibraryRepository::playback_checkpoint(&connection, track_id).map_err(CommandError::database)
 }
 
 #[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
@@ -317,10 +328,21 @@ pub fn playback_configure_loudness(
     track_id: Option<String>,
     revision: Option<u64>,
 ) -> Result<LoudnessGain, CommandError> {
-    let connection = database.0.lock().map_err(CommandError::database)?;
-    configure_loudness(&connection, &loudness, mode, track_id.as_deref(), revision)
+    database
+        .read_with_session(|connection, account| {
+            configure_loudness_for_account(
+                connection,
+                account,
+                &loudness,
+                mode,
+                track_id.as_deref(),
+                revision,
+            )
+        })
+        .map_err(CommandError::database)?
 }
 
+#[cfg(test)]
 fn configure_loudness(
     c: &rusqlite::Connection,
     loudness: &LoudnessSession,
@@ -329,11 +351,22 @@ fn configure_loudness(
     revision: Option<u64>,
 ) -> Result<LoudnessGain, CommandError> {
     let account = account_session(c).map_err(CommandError::database)?;
+    configure_loudness_for_account(c, &account, loudness, mode, track_id, revision)
+}
+
+fn configure_loudness_for_account(
+    c: &rusqlite::Connection,
+    account: &str,
+    loudness: &LoudnessSession,
+    mode: LoudnessMode,
+    track_id: Option<&str>,
+    revision: Option<u64>,
+) -> Result<LoudnessGain, CommandError> {
     let mut state = loudness.0.lock().map_err(CommandError::database)?;
     if !state.accepts(revision) {
         return Ok(LoudnessGain { gain_db: 0.0 });
     }
-    state.select(&account, Some(mode), revision);
+    state.select(account, Some(mode), revision);
     let gain_db = if let Some(id) = track_id
         && let Some(track) = LibraryRepository::get(c, id).map_err(CommandError::database)?
     {
@@ -535,36 +568,52 @@ async fn playback_plan_with_loudness(
         ref track_id,
         ..
     } = request;
-    let (track, paths, account, operation) = {
-        let connection = database
-            .0
-            .lock()
-            .map_err(|_| CommandError::database("数据库正忙"))?;
-        let track = LibraryRepository::get_playable(&connection, track_id)
-            .map_err(CommandError::database)?
-            .ok_or_else(|| CommandError::new("track_missing", "歌曲不存在", false))?;
-        let mut statement = connection.prepare("SELECT target_path FROM downloads WHERE track_id=?1 AND status='completed' ORDER BY updated_at DESC").map_err(CommandError::database)?;
-        let paths = statement
-            .query_map([track_id], |row| row.get::<_, String>(0))
-            .map_err(CommandError::database)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(CommandError::database)?;
-        let account = account_session(&connection).map_err(CommandError::database)?;
-        let operation = if let Some(options) = &loudness {
-            validate_loudness_scope(options, &account)?;
-            let mut state = options.session.0.lock().map_err(CommandError::database)?;
-            if !state.accepts(options.revision) {
-                None
+    struct PreparedPlanInput {
+        track: TrackRecord,
+        paths: Vec<String>,
+        account: String,
+        operation: Option<(u64, u64)>,
+    }
+    let PreparedPlanInput {
+        track,
+        paths,
+        account,
+        operation,
+    } = database
+        .read_with_session(|connection, session| -> Result<PreparedPlanInput, CommandError> {
+            let track = LibraryRepository::get_playable(connection, track_id)
+                .map_err(CommandError::database)?
+                .ok_or_else(|| CommandError::new("track_missing", "歌曲不存在", false))?;
+            let mut statement = connection
+                .prepare("SELECT target_path FROM downloads WHERE track_id=?1 AND status='completed' ORDER BY updated_at DESC")
+                .map_err(CommandError::database)?;
+            let paths = statement
+                .query_map([track_id], |row| row.get::<_, String>(0))
+                .map_err(CommandError::database)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(CommandError::database)?;
+            let account = session.to_owned();
+            let operation = if let Some(options) = &loudness {
+                validate_loudness_scope(options, &account)?;
+                let mut state = options.session.0.lock().map_err(CommandError::database)?;
+                if !state.accepts(options.revision) {
+                    None
+                } else {
+                    state.select(&account, options.mode, options.revision);
+                    state.operation += 1;
+                    Some((state.operation, state.context_version))
+                }
             } else {
-                state.select(&account, options.mode, options.revision);
-                state.operation += 1;
-                Some((state.operation, state.context_version))
-            }
-        } else {
-            None
-        };
-        (track, paths, account, operation)
-    };
+                None
+            };
+            Ok(PreparedPlanInput {
+                track,
+                paths,
+                account,
+                operation,
+            })
+        })
+        .map_err(CommandError::database)??;
     super::commands::bili_cancel_warm_playback();
     let mut plan = source_plan(&request, &track, paths, &account).await?;
     let fresh = if matches!(
@@ -578,26 +627,43 @@ async fn playback_plan_with_loudness(
     } else {
         None
     };
-    let connection = database.0.lock().map_err(CommandError::database)?;
-    let active_account = account_session(&connection).map_err(CommandError::database)?;
-    if active_account != account {
-        return Err(CommandError::new(
-            "account_changed",
-            "播放账号已变更，请重新播放",
-            false,
-        ));
-    }
-    if let Some(options) = &loudness {
-        validate_loudness_scope(options, &active_account)?;
-    }
-    if let Some(fresh) = &fresh {
-        let _ = LoudnessRepository::save_for_session(&connection, &account, fresh);
-    }
-    let descriptor = fresh.or_else(|| {
-        LoudnessRepository::get(&connection, &track.bvid, track.cid)
-            .ok()
-            .flatten()
-    });
+    let descriptor = if let Some(fresh) = fresh {
+        database
+            .write_high(|connection| {
+                let active_account = account_session(connection).map_err(CommandError::database)?;
+                if active_account != account {
+                    return Err(CommandError::new(
+                        "account_changed",
+                        "播放账号已变更，请重新播放",
+                        false,
+                    ));
+                }
+                if let Some(options) = &loudness {
+                    validate_loudness_scope(options, &active_account)?;
+                }
+                let _ = LoudnessRepository::save_for_session(connection, &account, &fresh);
+                Ok(Some(fresh))
+            })
+            .map_err(CommandError::database)??
+    } else {
+        database
+            .read_with_session(|connection, active_account| {
+                if active_account != account {
+                    return Err(CommandError::new(
+                        "account_changed",
+                        "播放账号已变更，请重新播放",
+                        false,
+                    ));
+                }
+                if let Some(options) = &loudness {
+                    validate_loudness_scope(options, active_account)?;
+                }
+                Ok(LoudnessRepository::get(connection, &track.bvid, track.cid)
+                    .ok()
+                    .flatten())
+            })
+            .map_err(CommandError::database)??
+    };
     plan.loudness_gain_db = global_gain(descriptor.as_ref());
     let mut reserve = true;
     if let Some(options) = loudness {
@@ -1037,7 +1103,7 @@ mod progressive_mp4_tests {
             },
         )
         .unwrap();
-        let db = Database(std::sync::Mutex::new(c), directory.path().to_path_buf());
+        let db = Database::from_connection(c, directory.path().to_path_buf());
         let provider = BilibiliProvider::new().unwrap();
         let proxy = MediaProxy::start().await.unwrap();
         let request = |offline_only| PlaybackPlanRequest {
@@ -1100,7 +1166,7 @@ mod progressive_mp4_tests {
             "durl":[{"order":1,"url":"https://cdn.test/sample.mp4","size":9070502,"length":225419}]
         }), 225).await;
         let proxy = MediaProxy::start().await.unwrap();
-        let db = Database(std::sync::Mutex::new(connection), std::path::PathBuf::new());
+        let db = Database::from_connection(connection, std::path::PathBuf::new());
         for startup in [
             PlaybackStartup::Selected,
             PlaybackStartup::Progressive,

@@ -958,8 +958,8 @@ mod tests {
 
     #[tokio::test]
     async fn refreshes_serialize_per_folder_without_blocking_other_folders() {
-        let db = Database(
-            std::sync::Mutex::new(Connection::open_in_memory().unwrap()),
+        let db = Database::from_connection(
+            Connection::open_in_memory().unwrap(),
             std::path::PathBuf::new(),
         );
         let first = folder_update(&db, 1).unwrap();
@@ -1415,7 +1415,7 @@ mod tests {
     async fn stale_refresh_session_cannot_even_reuse_a_snapshot_of_the_same_account() {
         let connection = Connection::open_in_memory().unwrap();
         crate::infrastructure::migrations::migrate(&connection).unwrap();
-        let db = Database(std::sync::Mutex::new(connection), std::path::PathBuf::new());
+        let db = Database::from_connection(connection, std::path::PathBuf::new());
         let old_account_session = {
             let connection = db.0.lock().unwrap();
             save_folder(

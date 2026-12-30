@@ -8,7 +8,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{MutexGuard, atomic::Ordering};
+use std::sync::atomic::Ordering;
 use tauri::{Manager, WebviewWindow};
 
 const PAGE_SIZE: usize = 50;
@@ -60,7 +60,7 @@ fn account_partition(db: &Database) -> String {
 pub(super) fn lock_storage_account<'a>(
     db: &'a Database,
     expected: &str,
-) -> Result<MutexGuard<'a, rusqlite::Connection>, PluginError> {
+) -> Result<crate::infrastructure::database::WriterGuard<'a>, PluginError> {
     let connection = db.0.lock().map_err(|_| PluginError::Storage)?;
     if account_session(&connection).map_err(|_| PluginError::Storage)? != expected {
         return Err(PluginError::StaleContext);

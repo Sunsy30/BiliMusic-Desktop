@@ -80,6 +80,7 @@ fn caption_timeline(lines: Vec<SubtitleLine>) -> Option<Value> {
     ))
 }
 
+#[cfg(test)]
 fn read_selection(
     connection: &rusqlite::Connection,
     track_id: &str,
@@ -110,11 +111,17 @@ pub(crate) async fn resolve(app: &tauri::AppHandle, payload: &Value) -> Option<V
     let profile = payload["profile"].as_str().unwrap_or(&fallback);
     let database = app.state::<Database>();
     let current_selection = || {
-        let connection = database.0.lock().ok()?;
-        if super::current_profile(app).ok()?.as_str() != profile {
-            return None;
-        }
-        read_selection(&connection, id).ok()
+        database
+            .read_with_session(|connection, session| {
+                if super::current_profile(app).ok().as_deref() != Some(profile) {
+                    return None;
+                }
+                LyricsRepository::get_with_session(connection, id, session)
+                    .ok()
+                    .map(|saved| (session.to_owned(), saved))
+            })
+            .ok()
+            .flatten()
     };
     let (session, saved) = current_selection()?;
     if payload["accountSession"]

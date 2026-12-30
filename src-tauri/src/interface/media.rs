@@ -36,11 +36,10 @@ pub fn preferences(c: &Connection) -> rusqlite::Result<QualityPreferences> {
 pub fn media_preferences(
     database: State<'_, Database>,
 ) -> Result<QualityPreferences, CommandError> {
-    let connection = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    preferences(&connection).map_err(CommandError::database)
+    database
+        .read(preferences)
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)
 }
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -52,13 +51,14 @@ pub fn media_set_preferences(
     if audio_id.is_some_and(|v| v > 40000) || video_height.is_some_and(|v| v > 4320) {
         return Err(CommandError::validation("无效的播放质量"));
     }
-    let c = database
-        .0
-        .lock()
-        .map_err(|_| CommandError::database("数据库正忙"))?;
-    let old = preferences(&c).map_err(CommandError::database)?;
-    c.execute("INSERT INTO playback_preferences(id,audio_id,video_height) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET audio_id=excluded.audio_id,video_height=excluded.video_height",params![audio_id.unwrap_or(old.audio_id),video_height.unwrap_or(old.video_height)]).map_err(CommandError::database)?;
-    preferences(&c).map_err(CommandError::database)
+    database
+        .write_high(|c| {
+            let old = preferences(c)?;
+            c.execute("INSERT INTO playback_preferences(id,audio_id,video_height) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET audio_id=excluded.audio_id,video_height=excluded.video_height",params![audio_id.unwrap_or(old.audio_id),video_height.unwrap_or(old.video_height)])?;
+            preferences(c)
+        })
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)
 }
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -306,32 +306,34 @@ pub async fn record(
     let state = app.state::<crate::sync::SyncState>();
     let _gate = state.account_gate.lock().await;
     let db = app.state::<Database>();
-    let mut c = db.0.lock().map_err(|_| "数据库正忙")?;
-    if !playback_account_matches(&c, expected_session).map_err(|error| error.to_string())? {
-        return Ok(());
-    }
     let active_profile = profile(&db);
-    if !c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tracks WHERE id=?1)",
-            [id],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(|e| e.to_string())?
-    {
-        return Ok(());
-    }
-    let tx = c.transaction().map_err(|e| e.to_string())?;
-    crate::sync::statistics::record(
-        &tx,
-        &db.1,
-        &active_profile,
-        id,
-        seconds,
-        Some(observed_at as f64 / 1000.0),
-        session_id,
-    )?;
-    tx.commit().map_err(|e| e.to_string())
+    db.write_high(|c| {
+        if !playback_account_matches(c, expected_session).map_err(|error| error.to_string())? {
+            return Ok(());
+        }
+        if !c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tracks WHERE id=?1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(());
+        }
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        crate::sync::statistics::record(
+            &tx,
+            &db.1,
+            &active_profile,
+            id,
+            seconds,
+            Some(observed_at as f64 / 1000.0),
+            session_id,
+        )?;
+        tx.commit().map_err(|e| e.to_string())
+    })
+    .map_err(|_| "数据库正忙".to_owned())?
 }
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -511,10 +513,7 @@ mod playback_account_tests {
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir(&dir).unwrap();
-        let db = Database(
-            std::sync::Mutex::new(Connection::open_in_memory().unwrap()),
-            dir.clone(),
-        );
+        let db = Database::from_connection(Connection::open_in_memory().unwrap(), dir.clone());
         db.switch(Some(42), Some("SESSDATA=first")).unwrap();
         let first = account_session(&db.0.lock().unwrap()).unwrap();
         db.switch(Some(43), Some("SESSDATA=second")).unwrap();

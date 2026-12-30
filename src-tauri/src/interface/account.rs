@@ -11,8 +11,7 @@ use tauri::State;
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn account_session(database: State<'_, Database>) -> Result<String, CommandError> {
-    let c = database.0.lock().map_err(CommandError::database)?;
-    crate::infrastructure::database::account_session(&c).map_err(CommandError::database)
+    database.account_session().map_err(CommandError::database)
 }
 pub(super) fn account_session_matches(
     c: &rusqlite::Connection,

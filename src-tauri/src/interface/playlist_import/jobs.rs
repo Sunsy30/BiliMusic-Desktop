@@ -659,7 +659,8 @@ pub(crate) async fn execute_import_job<B, Notify>(
             SingleSongOutcome::Failed(error) => {
                 // E-02 batch single-song fault isolation: mark ONLY this song as
                 // `failed` with its structured diagnostic error and keep advancing!
-                let Ok(connection) = database.0.lock() else {
+                database.yield_if_high_priority_waiting();
+                let Ok(connection) = database.lock_background() else {
                     final_outcome = "failed";
                     break;
                 };
@@ -690,7 +691,8 @@ pub(crate) async fn execute_import_job<B, Notify>(
                 on_change();
             }
             SingleSongOutcome::Missing => {
-                let Ok(connection) = database.0.lock() else {
+                database.yield_if_high_priority_waiting();
+                let Ok(connection) = database.lock_background() else {
                     final_outcome = "failed";
                     break;
                 };
@@ -711,7 +713,8 @@ pub(crate) async fn execute_import_job<B, Notify>(
                 on_change();
             }
             SingleSongOutcome::Matched(track) => {
-                let Ok(connection) = database.0.lock() else {
+                database.yield_if_high_priority_waiting();
+                let Ok(connection) = database.lock_background() else {
                     final_outcome = "failed";
                     break;
                 };

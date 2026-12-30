@@ -122,11 +122,35 @@ impl LyricsRepository {
 
     pub fn get(connection: &Connection, track_id: &str) -> rusqlite::Result<Option<StoredLyrics>> {
         let account_session = super::super::database::account_session(connection)?;
-        connection.query_row(
-            "SELECT track_id,provider,COALESCE(provider_lyric_id,''),raw_text,parsed_json,bias_ms,bias_source,selected_manually,write_token FROM lyrics WHERE track_id=?1",
-            params![track_id],
-            |row| Ok(StoredLyrics { track_id: row.get(0)?, provider: row.get(1)?, provider_lyric_id: row.get(2)?, raw_text: row.get(3)?, parsed_json: row.get(4)?, bias_ms: row.get(5)?, bias_source: row.get(6)?, selected_manually: row.get(7)?, write_token: row.get(8)?, account_session: account_session.clone() }),
-        ).optional()
+        Self::get_with_session(connection, track_id, &account_session)
+    }
+
+    /// Read-only lyrics lookup safe on `PRAGMA query_only = ON` pooled WAL connections.
+    pub fn get_with_session(
+        connection: &Connection,
+        track_id: &str,
+        account_session: &str,
+    ) -> rusqlite::Result<Option<StoredLyrics>> {
+        connection
+            .query_row(
+                "SELECT track_id,provider,COALESCE(provider_lyric_id,''),raw_text,parsed_json,bias_ms,bias_source,selected_manually,write_token FROM lyrics WHERE track_id=?1",
+                params![track_id],
+                |row| {
+                    Ok(StoredLyrics {
+                        track_id: row.get(0)?,
+                        provider: row.get(1)?,
+                        provider_lyric_id: row.get(2)?,
+                        raw_text: row.get(3)?,
+                        parsed_json: row.get(4)?,
+                        bias_ms: row.get(5)?,
+                        bias_source: row.get(6)?,
+                        selected_manually: row.get(7)?,
+                        write_token: row.get(8)?,
+                        account_session: account_session.to_owned(),
+                    })
+                },
+            )
+            .optional()
     }
 
     pub fn complete(

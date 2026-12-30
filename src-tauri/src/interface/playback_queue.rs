@@ -22,8 +22,12 @@ pub async fn playback_queue_read(
     backup: Option<bool>,
 ) -> Result<Value, CommandError> {
     main_only(&window)?;
-    let c = database.0.lock().map_err(CommandError::database)?;
-    playback_queue::read(&c, backup.unwrap_or(false)).map_err(CommandError::database)
+    database
+        .read_with_session(|c, session| {
+            playback_queue::read_with_session(c, session, backup.unwrap_or(false))
+        })
+        .map_err(CommandError::database)?
+        .map_err(CommandError::database)
 }
 
 #[tauri::command]
@@ -35,8 +39,9 @@ pub async fn playback_queue_commit(
     change: Commit,
 ) -> Result<String, CommandError> {
     main_only(&window)?;
-    let mut c = database.0.lock().map_err(CommandError::database)?;
-    playback_queue::commit(&mut c, &session, change)
+    database
+        .write_high(|c| playback_queue::commit(c, &session, change))
+        .map_err(CommandError::database)?
         .map_err(CommandError::database)?
         .ok_or_else(|| CommandError::new("queue_conflict", "账号或队列已更新", false))
 }

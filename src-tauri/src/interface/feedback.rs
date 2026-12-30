@@ -793,8 +793,8 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("bilimusic-feedback-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
-        let database = Database(
-            std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
+        let database = Database::from_connection(
+            rusqlite::Connection::open_in_memory().unwrap(),
             directory.clone(),
         );
         (database, directory)

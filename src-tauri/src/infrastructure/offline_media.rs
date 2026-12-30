@@ -287,7 +287,7 @@ mod tests {
         std::fs::write(&path, b"audio fixture").unwrap();
         DownloadRepository::create(&c, "download", id, path.to_str().unwrap()).unwrap();
         DownloadRepository::complete(&c, "download", 13).unwrap();
-        let db = Database(Mutex::new(c), std::path::PathBuf::new());
+        let db = Database::from_connection(c, std::path::PathBuf::new());
         let request = SubtitleRequest::new(&db, None, track.bvid.clone(), track.cid, None).unwrap();
         let candidate: LyricCandidate = serde_json::from_value(serde_json::json!({
             "id":7,"trackName":"示例歌曲","artistName":"示例歌手","duration":120,"syncedLyrics":"[00:01.20]离线歌词"
