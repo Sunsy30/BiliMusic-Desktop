@@ -34,6 +34,12 @@ final class ShuffleDeck {
 
     func discardProposal() { proposal = nil }
 
+    func proposeOverride(_ incoming: [ShuffleItem], _ current: String, _ target: String) {
+        let draft = fork()
+        draft.observe(incoming, current)
+        proposal = (target, draft)
+    }
+
     func confirm(_ incoming: [ShuffleItem], _ id: String) {
         if let proposal, proposal.0 == id {
             let draft = proposal.1

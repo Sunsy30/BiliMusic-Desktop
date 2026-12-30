@@ -128,3 +128,43 @@ test('negotiated reverse pages include explicit skipped placeholders and preserv
   q.update(mirror({version: 2}))
   assert.equal(q.pagedExpansions, false)
 })
+
+test('Harmony shuffle playNext preserves current track in history and played set without premature consumption', () => {
+  const q = new NativeQueue()
+  const items = [track('1'), track('2'), track('3'), track('4')]
+  const sync = (version, firstTicket) =>
+    q.update(
+      mirror({
+        version,
+        tracks: items,
+        repeatMode: 'all',
+        shuffled: true,
+        playNextEntries: [
+          {id: '4', ticket: firstTicket},
+          {id: '3', ticket: 1}
+        ]
+      })
+    )
+  sync(1, 1)
+  const initialDeck = q.snapshotDeck()
+  assert.equal(q.target('1', 1, true).id, '4')
+  assert.deepEqual(q.snapshotDeck(), initialDeck)
+  // Unconfirmed target does not consume playNext.
+  assert.equal(q.target('1', 1, true).id, '4')
+  q.observe('4')
+  // Track '1' must be preserved in shuffle history so previous returns to '1'.
+  assert.equal(q.target('4', -1, false).id, '1')
+  sync(2, 1)
+  assert.equal(q.target('4', 1, false).id, '3')
+  q.observe('3')
+  sync(3, 1)
+  assert.equal(q.target('3', -1, false).id, '4')
+  q.observe('4')
+  assert.equal(q.target('4', 1, false).id, '3')
+  q.observe('3')
+  // Track '1' must also be in played set so the remaining track in the round is '2'.
+  assert.equal(q.target('3', 1, true).id, '2')
+  q.observe('2')
+  sync(4, 2)
+  assert.equal(q.target('2', 1, true).id, '4')
+})

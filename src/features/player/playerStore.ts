@@ -1210,7 +1210,10 @@ export const usePlayerStore = create<PlayerState>()(
               nativeAutonomousQueue = false
               nativeSession = undefined
               selectDesktopOutput(supported)
-              if (!supported) positionScope = playbackPositionScope()
+              if (!supported) {
+                queueJournal?.handoffToWeb()
+                positionScope = playbackPositionScope()
+              }
             }
           }
           trace.emit('resolve', 'succeeded')

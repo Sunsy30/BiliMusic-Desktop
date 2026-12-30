@@ -79,7 +79,7 @@ impl Service {
             json!({"ticket":self.session,"track":track,"record":!self.confirmed&&!self.renew,"accountSession":self.account}),
         );
         let mut receipt = json!({"ticket":self.session,"owner":format!("{}:{}",self.engine,self.session),"position":p});
-        if self.proposal.is_object() {
+        if self.queue.header["shuffled"] == true && self.proposal.is_object() {
             receipt["shuffleState"] = self.proposal.clone()
         }
         let db = app.state::<Database>();
@@ -100,7 +100,11 @@ impl Service {
                 self.playlist = json!({"key":header["playlistKey"],"id":id,"bvid":track["source"]["bvid"],"session":self.session});
             }
             self.queue.confirmed(&self.track, &self.proposal);
-            app.state::<MediaProxy>().decide_playback(&self.url, true);
+            app.state::<MediaProxy>().decide_playback_plan(
+                &self.url,
+                self.upgrade.as_deref(),
+                true,
+            );
             self.confirmed = true;
         }
         ok

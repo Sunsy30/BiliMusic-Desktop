@@ -263,8 +263,13 @@ pub fn commit(
         progress_stamp(previous.as_deref().ok_or_else(invalid)?)
     };
     let mut next = change.checkpoint;
-    // Mobile clocks do not retransmit the native shuffle deck on every tick.
-    if next["nativeSession"].is_string() && next.get("shuffleState").is_none() {
+    // Mobile clocks do not retransmit the native shuffle deck on every tick,
+    // whereas an explicit `null` clears stale shuffle state when shuffle is disabled.
+    if next.get("shuffleState").is_some_and(Value::is_null) {
+        if let Some(object) = next.as_object_mut() {
+            object.remove("shuffleState");
+        }
+    } else if next["nativeSession"].is_string() && next.get("shuffleState").is_none() {
         let old: Option<String> = tx
             .query_row(
                 "SELECT checkpoint FROM local_queue_head WHERE singleton=1",
@@ -478,5 +483,47 @@ mod tests {
         let after = read(&c, false).unwrap();
         assert_eq!(after["document"], before["document"]);
         assert_eq!(after["checkpoint"]["progressSeconds"], 22);
+    }
+    #[test]
+    fn explicit_null_shuffle_state_clears_saved_deck_while_omitted_tick_preserves_it() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let session = account_session(&c).unwrap();
+        let deck =
+            json!({"version":1,"history":["q-36"],"cursor":0,"played":["q-36"],"remaining":[]});
+        let mut initial = migration();
+        initial.checkpoint = json!({"nativeSession":"native:1","current":"q-36","progressSeconds":10,"shuffleState":deck});
+        let stamp = commit(&mut c, &session, initial).unwrap().unwrap();
+        // Omitted shuffleState on a mobile progress tick preserves the native deck.
+        let stamp = commit(
+            &mut c,
+            &session,
+            Commit {
+                expected: Some(stamp),
+                document: None,
+                checkpoint: json!({"nativeSession":"native:1","current":"q-36","progressSeconds":25}),
+                legacy: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(read(&c, false).unwrap()["checkpoint"]["shuffleState"], deck);
+        // Explicit null shuffleState (shuffle turned off) removes the stale deck.
+        commit(
+            &mut c,
+            &session,
+            Commit {
+                expected: Some(stamp),
+                document: None,
+                checkpoint: json!({"nativeSession":"native:1","current":"q-36","progressSeconds":30,"shuffleState":null}),
+                legacy: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            read(&c, false).unwrap()["checkpoint"]
+                .get("shuffleState")
+                .is_none()
+        );
     }
 }
