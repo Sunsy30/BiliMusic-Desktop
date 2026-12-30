@@ -163,6 +163,7 @@ fn unlock_placement(
 
 // `unlock_placement` is the button position; convert it to the auxiliary
 // window rectangle. The button sits in the window's top-right corner.
+#[cfg(any(not(target_os = "macos"), test))]
 fn unlock_window_rect(button_x: f64, button_y: f64, scale: f64) -> (f64, f64, f64, f64) {
     (
         button_x - (UNLOCK_WINDOW_WIDTH - UNLOCK_WIDTH) * scale,
