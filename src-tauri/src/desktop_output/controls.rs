@@ -26,7 +26,6 @@ fn translate(action: &str, value: f64, state: &Value, volume: f64) -> Option<Val
         "seekBy" => ("seek", pos + value),
         "seekBack" => ("seek", pos - 10.),
         "seekForward" => ("seek", pos + 10.),
-        "volume" => ("volume", value.min(1.)),
         "volumeUp" => ("volume", (volume + 0.05).min(1.)),
         "volumeDown" => ("volume", volume - 0.05),
         _ => return None,

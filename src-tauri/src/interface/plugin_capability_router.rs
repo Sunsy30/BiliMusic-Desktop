@@ -2397,7 +2397,7 @@ fn parse_bvid_url(url: &str) -> Result<(String, Option<i64>, Option<u32>), Plugi
     Ok((bvid, None, page))
 }
 
-#[cfg(any(bm_output, test))]
+#[cfg(bm_output)]
 fn playback_mode_from_header(header: &Value) -> &'static str {
     if header["shuffled"].as_bool() == Some(true) {
         "shuffle"
@@ -2410,7 +2410,7 @@ fn playback_mode_from_header(header: &Value) -> &'static str {
     }
 }
 
-#[cfg(any(bm_output, test))]
+#[cfg(bm_output)]
 fn normalize_player_status(status: Option<&str>) -> &'static str {
     match status {
         Some("playing") => "playing",
