@@ -12,6 +12,7 @@ import {createRoot} from 'react-dom/client'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {isAndroid, isIOS, isOHOS, isMobile} from './services/platform'
 import {installOHOSWindowInsets} from './services/immersiveWindow'
+import {primeOHOSBundleName} from './services/ohosBundleName'
 import {installOverlayBack} from './shared/overlayStack'
 import {installMobileKeyboard} from './shared/mobileKeyboard'
 import {installMobileGestures} from './shared/mobileGestures'
@@ -30,6 +31,7 @@ installMobileGestures()
 installListDivider()
 installMobileKeyboard()
 installOverlayBack()
+if (isOHOS) primeOHOSBundleName()
 const windowLayoutReady = isOHOS ? installOHOSWindowInsets() : undefined
 
 const queryClient = new QueryClient({

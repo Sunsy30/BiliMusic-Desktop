@@ -9,6 +9,7 @@ import {useDownloadBatch} from './downloadBatch'
 import {useDownloadRequest, type DownloadRequest} from './downloadRequest'
 import {isAndroid, isOHOS} from '../../services/platform'
 import {androidDownloadDestination, androidDownloadDestinationKey} from '../../services/androidDownloads'
+import {ohosDownloadLocation, useOHOSBundleName} from '../../services/ohosBundleName'
 import {AndroidDownloadDestinationField} from './AndroidDownloadDestination'
 import {batchDownloadChoices as batchChoices} from './downloadOptions'
 export function DownloadDialogHost() {
@@ -17,6 +18,7 @@ export function DownloadDialogHost() {
 }
 function DownloadDialog({request}: {readonly request: DownloadRequest}) {
   const batchBusy = useDownloadBatch(state => state.busy)
+  const bundleName = useOHOSBundleName()
   const {options, setOptions, starting, error, close, submit} = useDownloadSubmission(request, {
     retryDirectories: request.retryDirectories,
     skipExisting: !request.retryDirectories && request.tracks.length > 1
@@ -81,7 +83,7 @@ function DownloadDialog({request}: {readonly request: DownloadRequest}) {
         </div>
       </div>
       <p className="download-format-hint">{options.exportFormat === 'original' ? '按音源原本的封装保存。' : options.exportFormat === 'flac' ? '无损提取 FLAC 音轨，保留原始采样率和位深。' : progressiveMp4 ? '保存包含音轨和画面的原始 MP4。' : 'Hi-Res 保存为 .flac，AAC 保存为 .m4a，旧版 MP4 保留音画。'}</p>
-      {isOHOS && <p className="download-format-hint">同时保存到文件管理 → 下载 → app.bilimusic.harmony</p>}
+      {isOHOS && <p className="download-format-hint">同时保存到{ohosDownloadLocation(bundleName)}</p>}
       {isAndroid && <AndroidDownloadDestinationField disabled={busy} />}
       {single && quality.isPending && (
         <p role="status" className="batch-message">

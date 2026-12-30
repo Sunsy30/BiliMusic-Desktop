@@ -27,6 +27,7 @@ const output = await build({
               ? 'export default globalThis.ohosTest.native'
               : `
       export const wantAgent = globalThis.ohosTest.wantAgent;
+      export const bundleManager = globalThis.ohosTest.bundleManager;
       export const deviceInfo = { sdkApiVersion: 26 };
       export const webview = { WebviewController: {getDefaultUserAgent: () => 'Chrome/144.0.0.0 ArkWeb/7.0.0.105 Mobile'} };
       export const hilog = { info() {}, error() {}, warn() {} };
@@ -321,6 +322,14 @@ function setup(config = {colorMode: 1}) {
       return {}
     }
   }
+  h.systemBundleName = 'com.example.system'
+  h.bundleManager = {
+    BundleFlag: {GET_BUNDLE_INFO_DEFAULT: 0},
+    getBundleInfoForSelfSync(flag) {
+      assert.equal(flag, 0)
+      return {name: h.systemBundleName}
+    }
+  }
   const module = {exports: {}}
   new Function('require', 'module', 'exports', finalCode)(createRequire(import.meta.url), module, module.exports)
   const openedAbilities = []
@@ -342,6 +351,7 @@ function setup(config = {colorMode: 1}) {
   return {
     plugin,
     command,
+    abilityInfo,
     openedAbilities,
     events,
     themes,
@@ -1935,6 +1945,26 @@ test('Harmony mixing activates only during playback and preserves forced pauses 
     await control('resume')
     assert.equal(h.player.state, 'playing')
     assert.deepEqual(h.mixing, [1, false, 1, false])
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('Harmony reports the installed bundle name and falls back to ability metadata', async () => {
+  const h = setup()
+  try {
+    assert.equal((await h.command('control', {action: 'bundleName'})).value, 'com.example.system')
+    h.mock.systemBundleName = 'com.example.repackaged'
+    assert.equal((await h.command('control', {action: 'bundleName'})).value, 'com.example.repackaged')
+    h.mock.systemBundleName = '   '
+    assert.equal((await h.command('control', {action: 'bundleName'})).value, 'app.bilimusic.localqa')
+    h.mock.bundleManager.getBundleInfoForSelfSync = () => {
+      throw new Error('restricted')
+    }
+    assert.equal((await h.command('control', {action: 'bundleName'})).value, 'app.bilimusic.localqa')
+    h.abilityInfo.bundleName = ''
+    assert.equal((await h.command('control', {action: 'bundleName'})).ok, false)
+    h.abilityInfo.bundleName = 'app.bilimusic.localqa'
   } finally {
     await h.plugin.destroy()
   }

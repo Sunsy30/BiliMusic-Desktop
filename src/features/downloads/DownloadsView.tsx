@@ -19,6 +19,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowLeft, Check, CheckCircle2, ChevronRight, Download, Folder, FolderOutput, ListChecks, LoaderCircle, Minus, Pause, Play, RotateCcw, Search, Share, Trash2, TriangleAlert, X} from '../../shared/icons'
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent} from 'react'
 import {commandErrorMessage, exportDownloads, listDownloads} from '../../services/desktopApi'
+import {ohosDownloadLocation, readOHOSBundleName} from '../../services/ohosBundleName'
 import type {DownloadRecord} from '../../domain/downloads'
 import type {Track} from '../../domain/track'
 import {usePlayerStore} from '../player/playerStore'
@@ -216,7 +217,10 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
     setExporting(true)
     try {
       await exportDownloads(items.map(item => item.id))
-      if (current() && isOHOS) setNotice('已保存到文件管理 → 下载 → app.bilimusic.harmony')
+      if (current() && isOHOS) {
+        const location = await readOHOSBundleName()
+        if (current()) setNotice(`已保存到${ohosDownloadLocation(location)}`)
+      }
       if (current() && isAndroid) setNotice('已保存到下载目录，可在系统文件管理器中查看')
     } catch (cause) {
       if (current()) setError(commandErrorMessage(cause))
