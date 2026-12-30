@@ -349,7 +349,6 @@ function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: bool
     function sync() {
       stop?.()
       stop = undefined
-      if (!document.hidden) trayHidden = false
       const active = playing && !document.hidden && !trayHidden && !preference?.matches
       if (active !== (store.getState().status === 'playing')) store.dispatch({type: 'toggle'})
       if (!active) return
@@ -366,6 +365,10 @@ function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: bool
         {autoFrame: true}
       )
     }
+    const onVisibilityChange = () => {
+      if (!document.hidden) trayHidden = false
+      sync()
+    }
     const onTrayHide = () => {
       trayHidden = true
       stop?.()
@@ -377,7 +380,7 @@ function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: bool
       sync()
     }
     sync()
-    document.addEventListener('visibilitychange', sync)
+    document.addEventListener('visibilitychange', onVisibilityChange)
     window.addEventListener('bm-main-tray', onTrayHide)
     window.addEventListener('pagehide', onTrayHide)
     window.addEventListener('bm-main-recall', onTrayWake)
@@ -385,7 +388,7 @@ function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: bool
     const unsubscribePreference = preference ? subscribeMediaQuery(preference, sync) : undefined
     return () => {
       stop?.()
-      document.removeEventListener('visibilitychange', sync)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('bm-main-tray', onTrayHide)
       window.removeEventListener('pagehide', onTrayHide)
       window.removeEventListener('bm-main-recall', onTrayWake)

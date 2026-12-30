@@ -672,9 +672,10 @@ export class DrawingStageSession {
   }
 
   private suspendInternal(automatic: boolean): void {
-    if (this.disposed || this.suspended) return
-    this.suspended = true
+    if (this.disposed) return
     if (!automatic) this.autoSuspended = false
+    if (this.suspended) return
+    this.suspended = true
     this.starting = false
     this.token++
     this.disposeRenderer()

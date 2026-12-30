@@ -505,8 +505,83 @@ describe('ARCH-11 / D-10: compositor-thread WAAPI iterations: Infinity looping',
     expect(executor.stats().playing).toBe(false)
     expect(executor.stats().paused).toBe(true)
 
+    // Manual pause invoked while hidden-paused cancels auto-resume on recall/visibility restore.
+    executor.resume()
+    expect(executor.stats().playing).toBe(true)
+    scope.dispatchEvent(new CustomEvent('bm-main-tray', {detail: 30}))
+    expect(executor.stats().playing).toBe(false)
+    expect(executor.stats().paused).toBe(true)
+    executor.pause()
+    scope.dispatchEvent(new Event('bm-main-recall'))
+    expect(executor.stats().playing).toBe(false)
+    expect(executor.stats().paused).toBe(true)
+
     executor.release()
     expect(animations[0].cancelCalls).toBe(1)
+  })
+
+  test('stats().progress reflects live compositor loop time and mid-play bindTarget() reconciles playback cleanly', () => {
+    const compiled = compileEffectDoc()
+    const animations: TrackedAnimation[] = []
+    const animate = createAnimationSpy(animations)
+    const contentA = createFakeElement({animate})
+    const contentB = createFakeElement({animate})
+    const contentLegacy = createFakeElement()
+    const scope = createManualScope()
+    const scheduler = new VisualFrameScheduler(scope)
+    const executor = createVisualEffectExecutor(compiled, {
+      mode: 'auto',
+      reducedMotion: false,
+      scheduler,
+      scope,
+      writerRegistry: new VisualWriterRegistry(),
+      durationMs: 2000,
+      targets: {'destination.content': contentA}
+    })
+
+    executor.play({durationMs: 2000, from: 0, to: 1, loop: true, rate: 1})
+    expect(executor.stats().progress).toBe(0)
+    expect(executor.stats().compositorLoopTracks).toBe(1)
+    expect(scheduler.getStats().autoFrameSubscribers).toBe(0)
+
+    // Live compositor progress advances across multiple loop iterations without rAF ticks.
+    animations[0].setVirtualTime(600)
+    expect(executor.stats().progress).toBeCloseTo(0.3, 4)
+    animations[0].setVirtualTime(4800)
+    expect(executor.stats().progress).toBeCloseTo(0.4, 4)
+
+    // Rebinding mid-play to another WAAPI element preserves live progress and stays on compositor thread.
+    executor.bindTarget('destination.content', contentB)
+    expect(animations[0].cancelCalls).toBe(1)
+    expect(animations).toHaveLength(2)
+    expect(animations[1].options.iterations).toBe(Number.POSITIVE_INFINITY)
+    expect(animations[1].currentTime).toBeCloseTo(800, 2)
+    expect(animations[1].playState).toBe('running')
+    expect(executor.stats().playing).toBe(true)
+    expect(executor.stats().compositorLoopTracks).toBe(1)
+    expect(scheduler.getStats().autoFrameSubscribers).toBe(0)
+
+    // Rebinding mid-play to a non-WAAPI element falls back seamlessly to scheduler ticks from live progress.
+    animations[1].setVirtualTime(1200)
+    executor.bindTarget('destination.content', contentLegacy)
+    expect(animations[1].cancelCalls).toBe(1)
+    expect(executor.stats().playing).toBe(true)
+    expect(executor.stats().compositorLoopTracks).toBe(0)
+    expect(scheduler.getStats().autoFrameSubscribers).toBe(1)
+    expect(executor.stats().progress).toBeCloseTo(0.6, 4)
+    expect(contentLegacy.style.getPropertyValue('transform')).toMatch(/^scale\(/)
+
+    // Unbinding all targets stops spinning an empty rAF loop, and rebinding later reactivates cleanly.
+    executor.bindTarget('destination.content', undefined)
+    expect(scheduler.getStats().autoFrameSubscribers).toBe(0)
+    expect(executor.stats().compositorLoopTracks).toBe(0)
+    executor.bindTarget('destination.content', contentB)
+    expect(executor.stats().playing).toBe(true)
+    expect(executor.stats().compositorLoopTracks).toBe(1)
+    expect(scheduler.getStats().autoFrameSubscribers).toBe(0)
+
+    executor.release()
+    expect(scheduler.getStats().autoFrameSubscribers).toBe(0)
   })
 
   test('play() invoked while hidden parks without launching rAF or WAAPI play, then activates on visibility restore, and sampleCompiledEffect skips compositor track IDs', () => {
@@ -1006,6 +1081,16 @@ describe('ARCH-11 / D-10: PixiJS & Canvas static geometry caching and lifecycle 
       expect(session.stats().suspended).toBe(false)
       expect(createCalls).toBe(2)
 
+      // Manual suspend() while already auto-suspended cancels auto-resume on subsequent recall.
+      window.dispatchEvent(new CustomEvent('bm-main-tray', {detail: 30}))
+      expect(session.stats().suspended).toBe(true)
+      session.suspend()
+      window.dispatchEvent(new Event('bm-main-recall'))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(session.stats().suspended).toBe(true)
+      expect(createCalls).toBe(2)
+
       // Static signature helper ignores dynamic layers and distinguishes static style changes.
       const frame = makeFrame()
       const rectSigA = staticDrawingGeometrySignature(makeLayer({id: 'a', kind: 'rect', layer: {color: '#112233'}}), frame, 2)
@@ -1019,5 +1104,45 @@ describe('ARCH-11 / D-10: PixiJS & Canvas static geometry caching and lifecycle 
       session.destroy()
       root.remove()
     }
+  })
+
+  test('PixiJS pipeline releases acquired cache ref-count if createGraphics or addChild throws', () => {
+    let destroyedContexts = 0
+    const root = {
+      addChild() {
+        throw new Error('addChild failed')
+      },
+      removeChild() {},
+      removeChildren() {}
+    } as unknown as Container
+    const renderer = {render() {}} as unknown as Renderer
+    const pipeline = createPixiDrawingPipeline(root, renderer, {
+      createContext: () => {
+        const ctx = {
+          destroyed: false,
+          rect() {
+            return ctx
+          },
+          fill() {
+            return ctx
+          },
+          destroy() {
+            ctx.destroyed = true
+            destroyedContexts++
+          }
+        }
+        return ctx as unknown as GraphicsContext
+      },
+      createGraphics: () =>
+        ({
+          destroy() {}
+        }) as unknown as Graphics
+    })
+
+    expect(() => pipeline.render(makeFrame(), [makeLayer({id: 'boom', kind: 'rect'})])).toThrow('addChild failed')
+    // Because the ref-count was released in catch, trimCache() can evict and destroy the context.
+    pipeline.trimCache()
+    expect(pipeline.cacheStats().size).toBe(0)
+    expect(destroyedContexts).toBe(1)
   })
 })

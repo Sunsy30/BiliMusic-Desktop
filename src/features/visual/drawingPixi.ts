@@ -135,6 +135,25 @@ export function createPixiDrawingPipeline(root: Container, renderer: Pick<Render
   const layerNodes = new Map<string, PixiLayerEntry>()
   const staticCache = new BoundedLruCache<GraphicsContext>(options.maxCacheEntries ?? DRAWING_STATIC_GEOMETRY_CACHE_MAX, destroyGraphicsContext)
 
+  const mountStaticGraphics = (context: GraphicsContext, signature: string): Graphics => {
+    let graphicsLayer: Graphics | undefined
+    try {
+      graphicsLayer = createGraphics(context)
+      root.addChild(graphicsLayer)
+      return graphicsLayer
+    } catch (error) {
+      if (graphicsLayer) {
+        try {
+          graphicsLayer.destroy({context: false})
+        } catch {
+          // Ignore cleanup failure when aborting layer creation.
+        }
+      }
+      staticCache.release(signature)
+      throw error
+    }
+  }
+
   const bindStaticLayer = (id: string, layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number, signature: string): PixiLayerEntry => {
     const existing = layerNodes.get(id)
     if (existing && !existing.ownsContext && existing.staticSignature === signature) {
@@ -147,8 +166,7 @@ export function createPixiDrawingPipeline(root: Container, renderer: Pick<Render
       return next
     })
     if (!existing) {
-      const graphicsLayer = createGraphics(context)
-      root.addChild(graphicsLayer)
+      const graphicsLayer = mountStaticGraphics(context, signature)
       const created: PixiLayerEntry = {graphics: graphicsLayer, staticSignature: signature, ownsContext: false}
       layerNodes.set(id, created)
       return created

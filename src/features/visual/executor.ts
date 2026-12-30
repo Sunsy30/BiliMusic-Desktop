@@ -473,6 +473,30 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     }
   }
 
+  const readCurrentProgress = (): number => {
+    if (!playing || schedulerUnsubscribe !== undefined || durationMs <= 0 || waapiBindings.size === 0) return progress
+    let activeBinding: WaapiBinding | undefined
+    for (const binding of waapiBindings.values()) {
+      if (binding.compositorRunning) {
+        activeBinding = binding
+        break
+      }
+    }
+    const source = activeBinding ?? waapiBindings.values().next().value
+    if (!source) return progress
+    try {
+      const currentTime = source.animation.currentTime
+      if (typeof currentTime !== 'number' || !Number.isFinite(currentTime)) return progress
+      if (source.iterations === Number.POSITIVE_INFINITY) {
+        const wrapped = ((currentTime % durationMs) + durationMs) % durationMs
+        return clamp01(wrapped / durationMs)
+      }
+      return clamp01(currentTime / durationMs)
+    } catch {
+      return progress
+    }
+  }
+
   const completePlayback = () => {
     playing = false
     paused = false
@@ -599,6 +623,11 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       return
     }
     const tracksWithTargets = compiled.tracks.filter(track => targets.has(track.target) && !failedTrackReasons.has(track.id))
+    if (tracksWithTargets.length === 0 && playLoop) {
+      progress = clamp01(startProgress)
+      playToken++
+      return
+    }
     const canLoopOnCompositor = playLoop && playFrom === 0 && playTo === 1 && !audioReactive && mode !== 'base' && mode !== 'none'
     ensureWaapiBindings(canLoopOnCompositor)
     if (canLoopOnCompositor && tracksWithTargets.length > 0) {
@@ -712,26 +741,10 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       startPlayback(from, {durationMs: nextDuration, from, to, loop, rate})
     },
     pause() {
-      if (released || !playing) return
-      if (waapiBindings.size > 0) {
-        let activeBinding: WaapiBinding | undefined
-        for (const binding of waapiBindings.values()) {
-          if (binding.compositorRunning) {
-            activeBinding = binding
-            break
-          }
-        }
-        const first = activeBinding ?? waapiBindings.values().next().value
-        const currentTime = first?.animation.currentTime
-        if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
-          if (first && first.iterations === Number.POSITIVE_INFINITY) {
-            const wrapped = ((currentTime % durationMs) + durationMs) % durationMs
-            progress = clamp01(wrapped / durationMs)
-          } else {
-            progress = clamp01(currentTime / durationMs)
-          }
-        }
-      }
+      if (released) return
+      hiddenPaused = false
+      if (!playing) return
+      progress = readCurrentProgress()
       playing = false
       paused = true
       stopSchedulerLoop()
@@ -796,6 +809,8 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     },
     bindTarget(target, binding) {
       if (released) return
+      const wasPlaying = playing
+      const currentProgress = wasPlaying ? readCurrentProgress() : progress
       for (const [key, holder] of [...leases.entries()]) {
         if (holder.target !== target) continue
         try {
@@ -818,6 +833,10 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       if (binding) targets.set(target, binding)
       else targets.delete(target)
       recomputeGroupTrackCounts()
+      if (wasPlaying && pendingPlayConfig) {
+        progress = currentProgress
+        startPlayback(currentProgress, pendingPlayConfig)
+      }
     },
     release(releaseOptions) {
       if (released) return
@@ -852,7 +871,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         errors: errorCount,
         lastSampleMs,
         peakSampleMs,
-        progress,
+        progress: readCurrentProgress(),
         playing,
         paused,
         released,
