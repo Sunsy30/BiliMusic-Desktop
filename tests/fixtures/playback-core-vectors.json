@@ -1,0 +1,523 @@
+{
+  "schemaVersion": 1,
+  "description": "Cross-platform canonical behavior vectors for playback_core (ARCH-04, D-02, D-09, L-10, L-12).",
+  "advanceScenarios": [
+    {
+      "name": "sequential_auto_end_stops_manual_wraps",
+      "seed": 1,
+      "mode": "sequential",
+      "current": "e1",
+      "items": [
+        { "queueEntryId": "e1", "trackId": "bilibili:BV1a:1", "artist": "Artist A", "bvid": "BV1a" },
+        { "queueEntryId": "e2", "trackId": "bilibili:BV1b:2", "artist": "Artist B", "bvid": "BV1b" },
+        { "queueEntryId": "e3", "trackId": "bilibili:BV1c:3", "artist": "Artist C", "bvid": "BV1c" }
+      ],
+      "steps": [
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e2", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e3", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": null, "expectRestart": false },
+        { "op": "advance", "trigger": "manualNext", "expectTarget": "e1", "expectRestart": false },
+        { "op": "advance", "trigger": "manualPrev", "expectTarget": "e3", "expectRestart": false }
+      ]
+    },
+    {
+      "name": "repeat_all_auto_end_wraps",
+      "seed": 1,
+      "mode": "repeatAll",
+      "current": "e2",
+      "items": [
+        { "queueEntryId": "e1", "trackId": "bilibili:BV1a:1", "artist": "Artist A", "bvid": "BV1a" },
+        { "queueEntryId": "e2", "trackId": "bilibili:BV1b:2", "artist": "Artist B", "bvid": "BV1b" }
+      ],
+      "steps": [
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e1", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e2", "expectRestart": false },
+        { "op": "advance", "trigger": "manualPrev", "expectTarget": "e1", "expectRestart": false }
+      ]
+    },
+    {
+      "name": "repeat_one_auto_repeats_manual_advances_and_preserves_play_next",
+      "seed": 1,
+      "mode": "repeatOne",
+      "current": "e1",
+      "items": [
+        { "queueEntryId": "e1", "trackId": "bilibili:BV1a:1", "artist": "Artist A", "bvid": "BV1a" },
+        { "queueEntryId": "e2", "trackId": "bilibili:BV1b:2", "artist": "Artist B", "bvid": "BV1b" },
+        { "queueEntryId": "e3", "trackId": "bilibili:BV1c:3", "artist": "Artist C", "bvid": "BV1c" }
+      ],
+      "steps": [
+        { "op": "enqueuePlayNext", "queueEntryId": "e3" },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e1", "expectRestart": true, "expectPlayNextRemaining": ["e3"] },
+        { "op": "advance", "trigger": "manualNext", "expectTarget": "e3", "expectRestart": false, "expectConsumedPlayNext": "e3", "expectPlayNextRemaining": [] },
+        { "op": "advance", "trigger": "manualPrev", "expectTarget": "e2", "expectRestart": false }
+      ]
+    },
+    {
+      "name": "shuffle_full_round_boundary_and_history_replay",
+      "seed": 42,
+      "mode": "shuffle",
+      "current": "s0",
+      "items": [
+        { "queueEntryId": "s0", "trackId": "bilibili:BV0:1", "artist": "A0", "bvid": "BV0" },
+        { "queueEntryId": "s1", "trackId": "bilibili:BV1:1", "artist": "A1", "bvid": "BV1" },
+        { "queueEntryId": "s2", "trackId": "bilibili:BV2:1", "artist": "A2", "bvid": "BV2" },
+        { "queueEntryId": "s3", "trackId": "bilibili:BV3:1", "artist": "A3", "bvid": "BV3" }
+      ],
+      "steps": [
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "s2", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "s3", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "s1", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "s0", "expectRestart": false },
+        { "op": "advance", "trigger": "manualPrev", "expectTarget": "s1", "expectRestart": false },
+        { "op": "advance", "trigger": "manualPrev", "expectTarget": "s3", "expectRestart": false },
+        { "op": "advance", "trigger": "manualNext", "expectTarget": "s1", "expectRestart": false },
+        { "op": "advance", "trigger": "manualNext", "expectTarget": "s0", "expectRestart": false }
+      ]
+    },
+    {
+      "name": "play_next_sequential_fifo_and_removal",
+      "seed": 1,
+      "mode": "sequential",
+      "current": "e1",
+      "items": [
+        { "queueEntryId": "e1", "trackId": "bilibili:BV1a:1", "artist": "A", "bvid": "BV1a" },
+        { "queueEntryId": "e2", "trackId": "bilibili:BV1b:2", "artist": "B", "bvid": "BV1b" },
+        { "queueEntryId": "e3", "trackId": "bilibili:BV1c:3", "artist": "C", "bvid": "BV1c" },
+        { "queueEntryId": "e4", "trackId": "bilibili:BV1d:4", "artist": "D", "bvid": "BV1d" }
+      ],
+      "steps": [
+        { "op": "enqueuePlayNext", "queueEntryId": "e4" },
+        { "op": "enqueuePlayNext", "queueEntryId": "e3" },
+        { "op": "remove", "queueEntryIds": ["e4"] },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e3", "expectRestart": false, "expectConsumedPlayNext": "e3", "expectPlayNextRemaining": [] },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": null, "expectRestart": false }
+      ]
+    },
+    {
+      "name": "play_next_survives_shuffle_and_supports_history_walkback",
+      "seed": 42,
+      "mode": "shuffle",
+      "current": "e1",
+      "items": [
+        { "queueEntryId": "e1", "trackId": "bilibili:BV1a:1", "artist": "A", "bvid": "BV1a" },
+        { "queueEntryId": "e2", "trackId": "bilibili:BV1b:2", "artist": "B", "bvid": "BV1b" },
+        { "queueEntryId": "e3", "trackId": "bilibili:BV1c:3", "artist": "C", "bvid": "BV1c" },
+        { "queueEntryId": "e4", "trackId": "bilibili:BV1d:4", "artist": "D", "bvid": "BV1d" }
+      ],
+      "steps": [
+        { "op": "enqueuePlayNext", "queueEntryId": "e3" },
+        { "op": "enqueuePlayNext", "queueEntryId": "e4" },
+        { "op": "remove", "queueEntryIds": ["e4"] },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e3", "expectRestart": false, "expectConsumedPlayNext": "e3", "expectPlayNextRemaining": [] },
+        { "op": "advance", "trigger": "manualPrev", "expectTarget": "e1", "expectRestart": false },
+        { "op": "advance", "trigger": "manualNext", "expectTarget": "e3", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e2", "expectRestart": false }
+      ]
+    },
+    {
+      "name": "duplicate_tracks_differentiated_by_queue_entry_id",
+      "seed": 7,
+      "mode": "sequential",
+      "current": "slot-0",
+      "items": [
+        { "queueEntryId": "slot-0", "trackId": "bilibili:BV1dup:101", "artist": "Artist A", "bvid": "BV1dup" },
+        { "queueEntryId": "slot-1", "trackId": "bilibili:BV1dup:101", "artist": "Artist A", "bvid": "BV1dup" },
+        { "queueEntryId": "slot-2", "trackId": "bilibili:BV1other:202", "artist": "Artist B", "bvid": "BV1other" }
+      ],
+      "steps": [
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "slot-1", "expectRestart": false },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "slot-2", "expectRestart": false },
+        { "op": "enqueuePlayNext", "queueEntryId": "slot-1" },
+        { "op": "remove", "queueEntryIds": ["slot-0"] },
+        { "op": "advance", "trigger": "manualNext", "expectTarget": "slot-1", "expectRestart": false, "expectConsumedPlayNext": "slot-1" },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "slot-2", "expectRestart": false }
+      ]
+    },
+    {
+      "name": "multi_part_expansion_preserves_duplicates_and_play_next",
+      "seed": 11,
+      "mode": "sequential",
+      "current": "e1",
+      "items": [
+        { "queueEntryId": "e1", "trackId": "bilibili:BV1multi:101", "artist": "UP", "bvid": "BV1multi" },
+        { "queueEntryId": "multi-slot", "trackId": "bilibili:BV1multi:0", "artist": "UP", "bvid": "BV1multi", "resolveParts": true },
+        { "queueEntryId": "e3", "trackId": "bilibili:BV1end:301", "artist": "Other", "bvid": "BV1end" }
+      ],
+      "steps": [
+        { "op": "enqueuePlayNext", "queueEntryId": "multi-slot" },
+        {
+          "op": "expandParts",
+          "placeholderEntryId": "multi-slot",
+          "parts": [
+            { "queueEntryId": "multi-p1", "trackId": "bilibili:BV1multi:101", "artist": "UP", "bvid": "BV1multi", "page": 1 },
+            { "queueEntryId": "multi-p2", "trackId": "bilibili:BV1multi:102", "artist": "UP", "bvid": "BV1multi", "page": 2 }
+          ],
+          "expectOrder": ["e1", "multi-p1", "multi-p2", "e3"],
+          "expectPlayNextRemaining": ["multi-p1", "multi-p2"]
+        },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "multi-p1", "expectRestart": false, "expectConsumedPlayNext": "multi-p1" },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "multi-p2", "expectRestart": false, "expectConsumedPlayNext": "multi-p2" },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e3", "expectRestart": false }
+      ]
+    },
+    {
+      "name": "hidden_current_keeps_source_order_position",
+      "seed": 1,
+      "mode": "sequential",
+      "current": "e2",
+      "items": [
+        { "queueEntryId": "e1", "trackId": "bilibili:BV1a:1", "artist": "A", "bvid": "BV1a" },
+        { "queueEntryId": "e2", "trackId": "bilibili:BV1b:2", "artist": "B", "bvid": "BV1b" },
+        { "queueEntryId": "e3", "trackId": "bilibili:BV1c:3", "artist": "C", "bvid": "BV1c" }
+      ],
+      "steps": [
+        { "op": "setHidden", "queueEntryId": "e2", "hidden": true },
+        { "op": "advance", "trigger": "autoEnd", "expectTarget": "e3", "expectRestart": false },
+        { "op": "advance", "trigger": "manualPrev", "expectTarget": "e1", "expectRestart": false }
+      ]
+    }
+  ],
+  "boundsVectors": [
+    {
+      "name": "untrimmed_standard_track",
+      "durationMs": 180000,
+      "bounds": null,
+      "leadMs": 4000,
+      "expectStartMs": 0,
+      "expectEndMs": 180000,
+      "expectPrefetchTriggerMs": 176000,
+      "probes": [
+        { "positionMs": 175999, "expectSkipToEnd": false, "expectPrefetch": false },
+        { "positionMs": 176000, "expectSkipToEnd": false, "expectPrefetch": true },
+        { "positionMs": 179999, "expectSkipToEnd": false, "expectPrefetch": true },
+        { "positionMs": 180000, "expectSkipToEnd": true, "expectPrefetch": false }
+      ]
+    },
+    {
+      "name": "outro_trim_exceeding_4s_triggers_prefetch_relative_to_trimmed_end",
+      "durationMs": 180000,
+      "bounds": { "startMs": 10000, "endMs": 170000 },
+      "leadMs": 4000,
+      "expectStartMs": 10000,
+      "expectEndMs": 170000,
+      "expectPrefetchTriggerMs": 166000,
+      "probes": [
+        { "positionMs": 165999, "expectSkipToEnd": false, "expectPrefetch": false },
+        { "positionMs": 166000, "expectSkipToEnd": false, "expectPrefetch": true },
+        { "positionMs": 169999, "expectSkipToEnd": false, "expectPrefetch": true },
+        { "positionMs": 170000, "expectSkipToEnd": true, "expectPrefetch": false }
+      ]
+    },
+    {
+      "name": "short_trimmed_window_clamps_prefetch_to_effective_start",
+      "durationMs": 10000,
+      "bounds": { "startMs": 8000, "endMs": 10000 },
+      "leadMs": 4000,
+      "expectStartMs": 8000,
+      "expectEndMs": 10000,
+      "expectPrefetchTriggerMs": 8000,
+      "probes": [
+        { "positionMs": 7999, "expectSkipToEnd": false, "expectPrefetch": false },
+        { "positionMs": 8000, "expectSkipToEnd": false, "expectPrefetch": true },
+        { "positionMs": 10000, "expectSkipToEnd": true, "expectPrefetch": false }
+      ]
+    },
+    {
+      "name": "end_exceeding_duration_clamps_to_duration",
+      "durationMs": 120000,
+      "bounds": { "startMs": 5000, "endMs": 150000 },
+      "leadMs": 4000,
+      "expectStartMs": 5000,
+      "expectEndMs": 120000,
+      "expectPrefetchTriggerMs": 116000,
+      "probes": [
+        { "positionMs": 116000, "expectSkipToEnd": false, "expectPrefetch": true },
+        { "positionMs": 120000, "expectSkipToEnd": true, "expectPrefetch": false }
+      ]
+    },
+    {
+      "name": "invalid_bounds_start_greater_than_end_falls_back_to_untrimmed",
+      "durationMs": 180000,
+      "bounds": { "startMs": 170000, "endMs": 160000 },
+      "leadMs": 4000,
+      "expectStartMs": 0,
+      "expectEndMs": 180000,
+      "expectPrefetchTriggerMs": 176000,
+      "probes": [
+        { "positionMs": 165000, "expectSkipToEnd": false, "expectPrefetch": false },
+        { "positionMs": 176000, "expectSkipToEnd": false, "expectPrefetch": true }
+      ]
+    },
+    {
+      "name": "invalid_bounds_start_equals_end_falls_back_to_untrimmed",
+      "durationMs": 180000,
+      "bounds": { "startMs": 90000, "endMs": 90000 },
+      "leadMs": 4000,
+      "expectStartMs": 0,
+      "expectEndMs": 180000,
+      "expectPrefetchTriggerMs": 176000,
+      "probes": []
+    },
+    {
+      "name": "zero_duration_unknown_end_preserves_valid_intro_and_skips_prefetch",
+      "durationMs": 0,
+      "bounds": { "startMs": 12000, "endMs": null },
+      "leadMs": 4000,
+      "expectStartMs": 12000,
+      "expectEndMs": null,
+      "expectPrefetchTriggerMs": null,
+      "probes": [
+        { "positionMs": 50000, "expectSkipToEnd": false, "expectPrefetch": false }
+      ]
+    },
+    {
+      "name": "zero_duration_invalid_bounds_falls_back_to_zero",
+      "durationMs": 0,
+      "bounds": { "startMs": 15000, "endMs": 10000 },
+      "leadMs": 4000,
+      "expectStartMs": 0,
+      "expectEndMs": null,
+      "expectPrefetchTriggerMs": null,
+      "probes": []
+    }
+  ],
+  "presentationMergeVectors": [
+    {
+      "name": "imported_catalog_presentation_never_overwritten_by_binding_refresh",
+      "initial": {
+        "queueEntryId": "entry-1",
+        "sourceEntryId": "import-row-1",
+        "presentation": {
+          "title": "晴天",
+          "displayTitle": "晴天",
+          "artist": "周杰伦",
+          "album": "叶惠美",
+          "coverUrl": "https://catalog.invalid/qingtian.jpg",
+          "importedCatalog": true,
+          "titleOverridden": false
+        },
+        "binding": {
+          "trackId": "bilibili:BV1old:100",
+          "provider": "bilibili",
+          "bvid": "BV1old",
+          "cid": 100,
+          "page": 1,
+          "durationMs": 269000,
+          "bindingVersion": 1,
+          "status": "ready"
+        },
+        "bounds": { "startMs": 5000, "endMs": 260000 }
+      },
+      "incomingBinding": {
+        "trackId": "bilibili:BV1new:200",
+        "provider": "bilibili",
+        "bvid": "BV1new",
+        "cid": 200,
+        "page": 1,
+        "resolvedUrl": "http://127.0.0.1:43210/media/abc",
+        "durationMs": 271000,
+        "bindingVersion": 2,
+        "status": "ready"
+      },
+      "incomingPresentation": {
+        "title": "【Hi-Res】周杰伦-晴天 无损搬运",
+        "displayTitle": "【Hi-Res】周杰伦-晴天 无损搬运",
+        "artist": "音乐搬运工",
+        "album": "B站合集",
+        "coverUrl": "https://bili.invalid/video.jpg",
+        "importedCatalog": false,
+        "titleOverridden": false
+      },
+      "expectMerged": true,
+      "expectPresentation": {
+        "title": "晴天",
+        "displayTitle": "晴天",
+        "artist": "周杰伦",
+        "album": "叶惠美",
+        "coverUrl": "https://catalog.invalid/qingtian.jpg",
+        "importedCatalog": true,
+        "titleOverridden": false
+      },
+      "expectTrackId": "bilibili:BV1new:200",
+      "expectResolvedUrl": "http://127.0.0.1:43210/media/abc",
+      "expectBounds": { "startMs": 5000, "endMs": 260000 }
+    },
+    {
+      "name": "stale_binding_version_is_rejected",
+      "initial": {
+        "queueEntryId": "entry-2",
+        "sourceEntryId": "entry-2",
+        "presentation": {
+          "title": "稻香",
+          "artist": "周杰伦",
+          "importedCatalog": false,
+          "titleOverridden": true
+        },
+        "binding": {
+          "trackId": "bilibili:BV1fresh:300",
+          "provider": "bilibili",
+          "bvid": "BV1fresh",
+          "cid": 300,
+          "page": 1,
+          "resolvedUrl": "http://127.0.0.1:43210/media/fresh",
+          "durationMs": 223000,
+          "bindingVersion": 5,
+          "status": "ready"
+        }
+      },
+      "incomingBinding": {
+        "trackId": "bilibili:BV1stale:100",
+        "provider": "bilibili",
+        "bvid": "BV1stale",
+        "cid": 100,
+        "page": 1,
+        "resolvedUrl": "http://127.0.0.1:43210/media/stale",
+        "durationMs": 220000,
+        "bindingVersion": 4,
+        "status": "ready"
+      },
+      "incomingPresentation": null,
+      "expectMerged": false,
+      "expectPresentation": {
+        "title": "稻香",
+        "artist": "周杰伦",
+        "importedCatalog": false,
+        "titleOverridden": true
+      },
+      "expectTrackId": "bilibili:BV1fresh:300",
+      "expectResolvedUrl": "http://127.0.0.1:43210/media/fresh",
+      "expectBounds": null
+    },
+    {
+      "name": "unresolved_placeholder_backfills_empty_presentation_on_first_resolve",
+      "initial": {
+        "queueEntryId": "entry-3",
+        "sourceEntryId": "plugin-row-3",
+        "presentation": {
+          "title": "",
+          "artist": "",
+          "importedCatalog": false,
+          "titleOverridden": false
+        },
+        "binding": {
+          "trackId": "entry-3",
+          "provider": "queue",
+          "bvid": "",
+          "cid": 0,
+          "page": 0,
+          "durationMs": 0,
+          "bindingVersion": 0,
+          "status": "pending"
+        }
+      },
+      "incomingBinding": {
+        "trackId": "bilibili:BV1ok:505",
+        "provider": "bilibili",
+        "bvid": "BV1ok",
+        "cid": 505,
+        "page": 1,
+        "resolvedUrl": "http://127.0.0.1:43210/media/ok",
+        "durationMs": 240000,
+        "bindingVersion": 1,
+        "status": "ready"
+      },
+      "incomingPresentation": {
+        "title": "夜曲",
+        "displayTitle": "夜曲",
+        "artist": "周杰伦",
+        "album": "十一月的萧邦",
+        "coverUrl": "https://bili.invalid/yequ.jpg",
+        "importedCatalog": false,
+        "titleOverridden": false
+      },
+      "expectMerged": true,
+      "expectPresentation": {
+        "title": "夜曲",
+        "displayTitle": "夜曲",
+        "artist": "周杰伦",
+        "album": "十一月的萧邦",
+        "coverUrl": "https://bili.invalid/yequ.jpg",
+        "importedCatalog": false,
+        "titleOverridden": false
+      },
+      "expectTrackId": "bilibili:BV1ok:505",
+      "expectResolvedUrl": "http://127.0.0.1:43210/media/ok",
+      "expectBounds": null
+    }
+  ],
+  "resumeVectors": [
+    {
+      "name": "disabled_policy_preserves_intro_bound",
+      "savedPositionMs": 45000,
+      "durationMs": 300000,
+      "bounds": { "startMs": 10000, "endMs": 290000 },
+      "policy": { "enabled": false, "thresholdMs": 0, "collection": false },
+      "expectPositionMs": 10000,
+      "expectResumed": false
+    },
+    {
+      "name": "below_threshold_falls_back_to_intro_bound",
+      "savedPositionMs": 45000,
+      "durationMs": 599000,
+      "bounds": { "startMs": 8000, "endMs": null },
+      "policy": { "enabled": true, "thresholdMs": 600000, "collection": false },
+      "expectPositionMs": 8000,
+      "expectResumed": false
+    },
+    {
+      "name": "at_threshold_resumes_valid_checkpoint",
+      "savedPositionMs": 45000,
+      "durationMs": 600000,
+      "bounds": { "startMs": 8000, "endMs": 580000 },
+      "policy": { "enabled": true, "thresholdMs": 600000, "collection": false },
+      "expectPositionMs": 45000,
+      "expectResumed": true
+    },
+    {
+      "name": "checkpoint_inside_intro_clamps_to_intro",
+      "savedPositionMs": 5000,
+      "durationMs": 600000,
+      "bounds": { "startMs": 12000, "endMs": null },
+      "policy": { "enabled": true, "thresholdMs": 0, "collection": false },
+      "expectPositionMs": 12000,
+      "expectResumed": false
+    },
+    {
+      "name": "checkpoint_within_1s_of_trimmed_end_resets_to_intro",
+      "savedPositionMs": 169500,
+      "durationMs": 180000,
+      "bounds": { "startMs": 5000, "endMs": 170000 },
+      "policy": { "enabled": true, "thresholdMs": 0, "collection": false },
+      "expectPositionMs": 5000,
+      "expectResumed": false
+    },
+    {
+      "name": "checkpoint_below_1s_minimum_resets_to_start",
+      "savedPositionMs": 999,
+      "durationMs": 300000,
+      "bounds": null,
+      "policy": { "enabled": true, "thresholdMs": 0, "collection": false },
+      "expectPositionMs": 0,
+      "expectResumed": false
+    },
+    {
+      "name": "short_track_does_not_resume",
+      "savedPositionMs": 500,
+      "durationMs": 900,
+      "bounds": null,
+      "policy": { "enabled": true, "thresholdMs": 0, "collection": false },
+      "expectPositionMs": 0,
+      "expectResumed": false
+    },
+    {
+      "name": "unknown_duration_with_positive_threshold_preserves_intro_in_non_strict_and_errors_in_strict",
+      "savedPositionMs": 85000,
+      "durationMs": 0,
+      "bounds": { "startMs": 5000, "endMs": null },
+      "policy": { "enabled": true, "thresholdMs": 600000, "collection": false },
+      "expectPositionMs": 5000,
+      "expectResumed": false,
+      "expectStrictError": "missingDuration"
+    }
+  ]
+}
