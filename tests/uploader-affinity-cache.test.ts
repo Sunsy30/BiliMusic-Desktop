@@ -35,3 +35,14 @@ test('uploaderAffinityCache evicts rejected requests immediately so retries reco
   expect(third.get('id:42')).toBe(5)
   expect(invoke).toHaveBeenCalledTimes(5)
 })
+
+test('uploaderAffinityCache caches unsupported command errors within TTL to avoid IPC spam', async () => {
+  const {loadRecognitionUploaderAffinities} = await import('../src/services/desktopApi')
+  vi.mocked(invoke).mockResolvedValueOnce('session-unsupported').mockRejectedValueOnce(new Error('unknown command')).mockResolvedValueOnce('session-unsupported')
+
+  const first = await loadRecognitionUploaderAffinities()
+  const second = await loadRecognitionUploaderAffinities()
+  expect(first.size).toBe(0)
+  expect(second.size).toBe(0)
+  expect(invoke).toHaveBeenCalledTimes(3)
+})
