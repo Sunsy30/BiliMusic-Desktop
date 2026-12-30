@@ -78,26 +78,35 @@ test('desktop lyrics editor keeps the save footer above the player dock after ma
     page.setDefaultTimeout(5000)
     await page.setContent(`<!doctype html><html data-layout="desktop" data-platform="desktop" data-theme="${theme}" style="--text-scale:${scale}"><body><div id="root"></div></body></html>`)
     await page.addStyleTag({content: files.css})
+    // Headless macOS overlay scrollbars fade asynchronously after scrolling the
+    // match list and can contaminate the subpixel top edge of footer screenshots
+    // at 1.25x scale. Hide inner scrollbar chrome before any scroll occurs
+    // without changing layout.
+    await page.addStyleTag({
+      content: '.metadata-editor-content, .metadata-match-results { scrollbar-width: none; } .metadata-editor-content::-webkit-scrollbar, .metadata-match-results::-webkit-scrollbar { display: none; }'
+    })
     await page.addScriptTag({content: files.js})
     await page.getByRole('button', {name: '匹配歌曲信息'}).click()
     await page.locator('.metadata-match-result').last().click()
     const dialogOverflowY = await page.locator('.metadata-dialog').evaluate(el => getComputedStyle(el).overflowY)
     assert.equal(dialogOverflowY, 'hidden', 'Metadata dialog must keep overflow-y: hidden so only its inner content scrolls')
-    // Headless macOS overlay scrollbars fade asynchronously after scrolling the
-    // match list and can contaminate the subpixel top edge of footer screenshots
-    // at 1.25x scale. Hide the inner scrollbar chrome without changing layout.
-    await page.addStyleTag({content: '.metadata-editor-content::-webkit-scrollbar{display:none}'})
     const footer = page.locator('.metadata-dialog > footer')
     const save = footer.getByRole('button', {name: '保存修改'})
     const bounds = await save.boundingBox()
     assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= height, 'Save must be visible without scrolling the dialog')
+    const footerBox = await footer.boundingBox()
+    assert.ok(footerBox && footerBox.width > 48, 'Metadata footer must have measurable bounds')
+    // Inset horizontally past the dialog's 22px bottom corner radius so the
+    // screenshot compares the opaque footer surface and buttons without sampling
+    // translucent backdrop pixels outside the rounded corners.
+    const footerClip = {x: footerBox.x + 24, y: footerBox.y, width: footerBox.width - 48, height: footerBox.height}
     // An inert dock still paints over the editor even when Playwright can click through it.
-    const withDock = await footer.screenshot()
+    const withDock = await page.screenshot({clip: footerClip, animations: 'disabled'})
     const dock = page.locator('.player-dock')
     await dock.evaluate(el => {
       el.style.visibility = 'hidden'
     })
-    const withoutDock = await footer.screenshot()
+    const withoutDock = await page.screenshot({clip: footerClip, animations: 'disabled'})
     await dock.evaluate(el => {
       el.style.visibility = ''
     })

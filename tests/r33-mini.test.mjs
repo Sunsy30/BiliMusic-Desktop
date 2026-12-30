@@ -42,7 +42,7 @@ const mocks = {
     }
     usePlayerStore.getState = () => new Proxy(globalThis.__r33Mini.state, {get(target, prop) { return prop in methods ? methods[prop] : target[prop] }})
   `,
-  desktopApi: 'export const inDesktopShell = false; export const commandErrorMessage = cause => String(cause); export const getStoredLyrics = async () => null;',
+  desktopApi: 'Object.defineProperty(exports, "inDesktopShell", {get: () => globalThis.__r33Mini.inDesktopShell === true, enumerable: true}); exports.commandErrorMessage = cause => String(cause); exports.getStoredLyrics = async () => null;',
   immersiveWindow: 'export const setMiniPlayerPanel = async value => { globalThis.__r33Mini.panel.push(value) };',
   'useBiliSubtitles': 'export const useBiliSubtitles = () => ({active:false, lines:undefined}); export const useStoredPlaybackLyrics = () => ({saved:{data:{biasMs:0}}, lyrics:[]});',
   playingChapter: 'export const usePlayingChapter = () => undefined;',
@@ -50,7 +50,7 @@ const mocks = {
   useVolumeWheel: 'export const useVolumeWheel = () => undefined;',
   EntryList: 'export const EntryList = () => null;',
   Artwork: "import {createElement} from 'react'; export const Artwork = ({src}) => createElement('span', {'data-artwork': src ? '1' : '0'});",
-  'api/window': 'export const getCurrentWindow = () => ({hide: async () => undefined});'
+  'api/window': "export const getCurrentWindow = () => ({hide: async () => { globalThis.__r33Mini.calls.push('window-hide') }, close: async () => { globalThis.__r33Mini.calls.push('window-close') }});"
 }
 const bundle = await build({
   stdin: {contents: "export {MiniPlayer} from './src/features/player/MiniPlayer'", resolveDir: process.cwd()},
@@ -241,4 +241,17 @@ test('mini player keeps the built-in volume popover when its accessory is unavai
   assert.equal(root.hasAttribute('data-volume-expanded'), false)
   assert.equal(titleOccurrences(view.container, title), 1)
   view.unmount()
+})
+
+test('mini player close button routes through unified window close lifecycle instead of raw hide', async () => {
+  globalThis.__r33Mini.calls = []
+  globalThis.__r33Mini.inDesktopShell = true
+  try {
+    const view = render(React.createElement(api.MiniPlayer, {busy: false, onRestore: () => globalThis.__r33Mini.calls.push('restore'), onFavorite: () => undefined, favoritePending: false, onError: () => undefined}))
+    fireEvent.click(view.getByRole('button', {name: '关闭窗口'}))
+    assert.deepEqual(globalThis.__r33Mini.calls, ['window-close'])
+    view.unmount()
+  } finally {
+    globalThis.__r33Mini.inDesktopShell = false
+  }
 })
