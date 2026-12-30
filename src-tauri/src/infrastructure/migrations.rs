@@ -639,4 +639,44 @@ mod tests {
             0
         );
     }
+
+    #[test]
+    fn v22_upgrade_adds_background_jobs_tables_and_cascades_rows() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            "DROP TABLE playlist_import_job_rows;
+             DROP TABLE playlist_import_jobs;
+             DELETE FROM schema_migrations WHERE version=23;
+             PRAGMA user_version=22;",
+        )
+        .unwrap();
+        migrate(&c).unwrap();
+        migrate(&c).unwrap();
+        assert_eq!(
+            c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            VERSION
+        );
+        c.execute_batch(
+            "INSERT INTO playlist_import_jobs(id,playlist_id,name,source,state,message)
+             VALUES('job-1','import:job-1','测试导入','netease','paused','暂停');
+             INSERT INTO playlist_import_job_rows(job_id,row_order,song_json,status)
+             VALUES('job-1',0,'{\"sourceId\":\"1\",\"title\":\"晴天\",\"artists\":[\"周杰伦\"]}','pending');",
+        )
+        .unwrap();
+        c.execute("DELETE FROM playlist_import_jobs WHERE id='job-1'", [])
+            .unwrap();
+        let remaining_rows: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM playlist_import_job_rows WHERE job_id='job-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            remaining_rows, 0,
+            "deleting a playlist_import_jobs row must cascade to playlist_import_job_rows"
+        );
+    }
 }

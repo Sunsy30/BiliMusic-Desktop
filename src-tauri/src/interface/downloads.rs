@@ -73,18 +73,23 @@ pub struct DownloadRemovalResult {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_remove_many(
+    app: tauri::AppHandle,
     proxy: State<'_, crate::infrastructure::media_proxy::MediaProxy>,
     database: State<'_, Database>,
     download_ids: Vec<String>,
     expected_account_session: String,
 ) -> Result<DownloadRemovalResult, CommandError> {
-    let connection = database.0.lock().map_err(CommandError::database)?;
-    super::account::check_account_session(&connection, &expected_account_session)?;
-    let result = remove_downloads(&connection, download_ids);
-    let _ = crate::infrastructure::offline_subtitles::prune(
-        &connection,
-        proxy.cache().ok().map(|cache| cache.as_ref()),
-    );
+    let result = {
+        let connection = database.0.lock().map_err(CommandError::database)?;
+        super::account::check_account_session(&connection, &expected_account_session)?;
+        let result = remove_downloads(&connection, download_ids);
+        let _ = crate::infrastructure::offline_subtitles::prune(
+            &connection,
+            proxy.cache().ok().map(|cache| cache.as_ref()),
+        );
+        result
+    };
+    emit_queue_changed(&app);
     Ok(result)
 }
 
@@ -312,6 +317,7 @@ enum DownloadControl {
     Run,
     Pause,
     Cancel,
+    AccountSwitch,
 }
 
 type DownloadKey = (String, String);
@@ -325,6 +331,25 @@ struct ActiveEntry {
 pub struct ActiveDownloads {
     inner: Mutex<HashMap<DownloadKey, ActiveEntry>>,
     next_token: std::sync::atomic::AtomicU64,
+}
+
+impl ActiveDownloads {
+    /// Interrupts every in-flight download when the active account switches or
+    /// logs out, without deleting the previous account's persisted download rows.
+    pub fn cancel_all(&self) {
+        let senders: Vec<_> = self
+            .inner
+            .lock()
+            .unwrap()
+            .values()
+            .map(|entry| entry.sender.clone())
+            .collect();
+        for sender in senders {
+            sender.send_modify(|signal| {
+                *signal = DownloadControl::AccountSwitch;
+            });
+        }
+    }
 }
 
 struct ActiveDownload<'a> {
@@ -453,9 +478,12 @@ async fn control_download(
             .get(&key)
             .map(|entry| entry.sender.clone());
         if let Some(sender) = &sender {
-            // Once requested, cancellation takes precedence over pausing.
+            // Once requested, account-switch abort and cancellation take precedence over pausing.
             sender.send_modify(|signal| {
-                if *signal != DownloadControl::Cancel {
+                if !matches!(
+                    *signal,
+                    DownloadControl::Cancel | DownloadControl::AccountSwitch
+                ) {
                     *signal = control;
                 }
             });
@@ -487,7 +515,7 @@ async fn control_download(
     Ok(match control {
         DownloadControl::Pause => status.as_deref() == Some("paused"),
         DownloadControl::Cancel => status.is_none(),
-        DownloadControl::Run => false,
+        DownloadControl::Run | DownloadControl::AccountSwitch => false,
     })
 }
 
@@ -1131,6 +1159,10 @@ fn finish_download_attempt<H: publish::PublishHooks>(
                 outcome: DownloadOutcome::Cancelled,
                 published: None,
             });
+        }
+        DownloadControl::AccountSwitch => {
+            job.retire();
+            return Err(CommandError::validation("ACCOUNT_SESSION_EXPIRED"));
         }
         DownloadControl::Run => {}
     }

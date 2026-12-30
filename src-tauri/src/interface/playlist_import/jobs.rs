@@ -157,6 +157,16 @@ impl PlaylistImportJobs {
         }
     }
 
+    pub(crate) fn stop_active_for_session(
+        &self,
+        connection: &rusqlite::Connection,
+        expected_session: &str,
+    ) -> Result<(), CommandError> {
+        check_account_session(connection, expected_session)?;
+        self.stop_active();
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn has_live_worker(&self) -> bool {
         self.active.lock().unwrap().is_some()
@@ -591,7 +601,15 @@ pub(crate) async fn execute_import_job<B, Notify>(
                 break;
             }
             SingleSongOutcome::PauseBatch(error) => {
-                if error.code == "account_changed" {
+                if error.code == "account_changed" || error.message == "ACCOUNT_SESSION_EXPIRED" {
+                    final_outcome = "cancelled";
+                    break;
+                }
+                let Ok(connection) = database.0.lock() else {
+                    final_outcome = "failed";
+                    break;
+                };
+                if check_account_session(&connection, session).is_err() {
                     final_outcome = "cancelled";
                     break;
                 }
@@ -605,23 +623,20 @@ pub(crate) async fn execute_import_job<B, Notify>(
                     None,
                 );
                 let job_err = ImportJobError::from(&attached);
-                if let Ok(connection) = database.0.lock()
-                    && check_account_session(&connection, session).is_ok()
-                {
-                    let retries = PlaylistImportJobRepository::load_by_id(&connection, job_id)
-                        .ok()
-                        .flatten()
-                        .map_or(0, |j| j.retries.saturating_add(1));
-                    let _ = PlaylistImportJobRepository::update_job(
-                        &connection,
-                        job_id,
-                        "paused",
-                        &job_err.message,
-                        retries,
-                        job_err.retry_at,
-                        Some(&job_err),
-                    );
-                }
+                let retries = PlaylistImportJobRepository::load_by_id(&connection, job_id)
+                    .ok()
+                    .flatten()
+                    .map_or(0, |j| j.retries.saturating_add(1));
+                let _ = PlaylistImportJobRepository::update_job(
+                    &connection,
+                    job_id,
+                    "paused",
+                    &job_err.message,
+                    retries,
+                    job_err.retry_at,
+                    Some(&job_err),
+                );
+                drop(connection);
                 final_outcome = "failed";
                 on_change();
                 break;
@@ -629,6 +644,14 @@ pub(crate) async fn execute_import_job<B, Notify>(
             SingleSongOutcome::Failed(error) => {
                 // E-02 batch single-song fault isolation: mark ONLY this song as
                 // `failed` with its structured diagnostic error and keep advancing!
+                let Ok(connection) = database.0.lock() else {
+                    final_outcome = "failed";
+                    break;
+                };
+                if check_account_session(&connection, session).is_err() {
+                    final_outcome = "cancelled";
+                    break;
+                }
                 let profile = active_profile_id(database);
                 let attached = error.attach_diagnostic(
                     diagnostics,
@@ -639,35 +662,37 @@ pub(crate) async fn execute_import_job<B, Notify>(
                     None,
                 );
                 let row_err = ImportJobError::from(&attached);
-                if let Ok(connection) = database.0.lock()
-                    && check_account_session(&connection, session).is_ok()
-                {
-                    let _ = PlaylistImportJobRepository::update_row(
-                        &connection,
-                        job_id,
-                        row.order,
-                        "failed",
-                        None,
-                        Some(&row_err.message),
-                        Some(&row_err),
-                    );
-                }
+                let _ = PlaylistImportJobRepository::update_row(
+                    &connection,
+                    job_id,
+                    row.order,
+                    "failed",
+                    None,
+                    Some(&row_err.message),
+                    Some(&row_err),
+                );
+                drop(connection);
                 on_change();
             }
             SingleSongOutcome::Missing => {
-                if let Ok(connection) = database.0.lock()
-                    && check_account_session(&connection, session).is_ok()
-                {
-                    let _ = PlaylistImportJobRepository::update_row(
-                        &connection,
-                        job_id,
-                        row.order,
-                        "missing",
-                        None,
-                        Some("暂未找到合适版本"),
-                        None,
-                    );
+                let Ok(connection) = database.0.lock() else {
+                    final_outcome = "failed";
+                    break;
+                };
+                if check_account_session(&connection, session).is_err() {
+                    final_outcome = "cancelled";
+                    break;
                 }
+                let _ = PlaylistImportJobRepository::update_row(
+                    &connection,
+                    job_id,
+                    row.order,
+                    "missing",
+                    None,
+                    Some("暂未找到合适版本"),
+                    None,
+                );
+                drop(connection);
                 on_change();
             }
             SingleSongOutcome::Matched(track) => {
@@ -864,10 +889,9 @@ pub async fn playlist_import_job_create(
         .map(|(order, song)| (order, song.normalized_for_import()))
         .collect();
 
-    jobs.stop_active();
     let snapshot = {
         let connection = database.0.lock().map_err(CommandError::database)?;
-        check_account_session(&connection, &request.expected_account_session)?;
+        jobs.stop_active_for_session(&connection, &request.expected_account_session)?;
         PlaylistImportJobRepository::create_job(
             &connection,
             &job_id,
@@ -1027,11 +1051,10 @@ pub async fn playlist_import_job_retry_playlist(
     jobs: State<'_, PlaylistImportJobs>,
     request: PlaylistImportRetryPlaylistRequest,
 ) -> Result<Option<ImportJobSnapshot>, CommandError> {
-    jobs.stop_active();
     let job_id = format!("retry:{}:{}", request.playlist_id, uuid::Uuid::new_v4());
     let (snapshot, should_spawn) = {
         let connection = database.0.lock().map_err(CommandError::database)?;
-        check_account_session(&connection, &request.expected_account_session)?;
+        jobs.stop_active_for_session(&connection, &request.expected_account_session)?;
         let entries = imported_entries::list(&connection, &request.playlist_id)
             .map_err(CommandError::validation)?;
         let pending = PlaylistImportJobRepository::create_retry_job(
@@ -1094,10 +1117,9 @@ pub async fn playlist_import_job_pause(
     jobs: State<'_, PlaylistImportJobs>,
     expected_account_session: String,
 ) -> Result<Option<ImportJobSnapshot>, CommandError> {
-    jobs.stop_active();
     let snapshot = {
         let connection = database.0.lock().map_err(CommandError::database)?;
-        check_account_session(&connection, &expected_account_session)?;
+        jobs.stop_active_for_session(&connection, &expected_account_session)?;
         let Some(stored) = PlaylistImportJobRepository::load_active(&connection)
             .map_err(CommandError::database)?
         else {
@@ -1133,10 +1155,9 @@ pub async fn playlist_import_job_clear(
     jobs: State<'_, PlaylistImportJobs>,
     expected_account_session: String,
 ) -> Result<(), CommandError> {
-    jobs.stop_active();
     {
         let connection = database.0.lock().map_err(CommandError::database)?;
-        check_account_session(&connection, &expected_account_session)?;
+        jobs.stop_active_for_session(&connection, &expected_account_session)?;
         PlaylistImportJobRepository::clear_active(&connection).map_err(CommandError::database)?;
     }
     emit_job_changed(&app);
@@ -1467,6 +1488,148 @@ mod tests {
         assert_eq!(finished.rows[2].status, "saved");
         drop(conn);
         drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn stale_session_cannot_stop_live_import_job_and_switch_does_not_leak_diagnostics() {
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-import-acct-iso-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let db = std::sync::Arc::new(Database::open_at(dir.clone()).unwrap());
+        let diagnostics = Diagnostics::open(dir.join("diag"));
+        let jobs = PlaylistImportJobs::default();
+
+        // 1. Stale session MUST NOT kill a live job belonging to the current session.
+        let current_session = {
+            let conn = db.0.lock().unwrap();
+            account_session(&conn).unwrap()
+        };
+        let mut live_cancel = jobs.claim("job-live", &current_session).unwrap();
+        {
+            let conn = db.0.lock().unwrap();
+            let err = jobs
+                .stop_active_for_session(&conn, "stale-previous-session")
+                .unwrap_err();
+            assert_eq!(err.message, "ACCOUNT_SESSION_EXPIRED");
+        }
+        assert!(
+            jobs.is_live("job-live", &current_session),
+            "stale session must leave live job untouched"
+        );
+        assert!(!*live_cancel.borrow_and_update());
+        jobs.release("job-live", &current_session);
+
+        // 2. Account switch mid-request (both Failed and PauseBatch) must write
+        //    ZERO DB rows and ZERO diagnostics into the newly switched profile.
+        let job_id = "job-before-switch";
+        let playlist_id = "import:job-before-switch";
+        let rows = vec![(0, test_song("1", "晴天", "周杰伦"))];
+        let old_session = {
+            let conn = db.0.lock().unwrap();
+            PlaylistImportJobRepository::create_job(
+                &conn,
+                job_id,
+                playlist_id,
+                "切号前歌单",
+                "netease",
+                &rows,
+            )
+            .unwrap();
+            let seed_rows: Vec<SeedRow> = rows
+                .iter()
+                .map(|(order, song)| SeedRow {
+                    order: *order,
+                    song: song.clone(),
+                })
+                .collect();
+            imported_entries::seed(&conn, playlist_id, "切号前歌单", "netease", &seed_rows)
+                .unwrap();
+            account_session(&conn).unwrap()
+        };
+
+        for err_kind in ["unexpected_fail", "pause_batch"] {
+            // Re-enter guest profile for each case before switching to uid 99999.
+            db.switch(None, None).unwrap();
+            let session_a = {
+                let conn = db.0.lock().unwrap();
+                let _ =
+                    PlaylistImportJobRepository::reset_rows_to_pending(&conn, job_id, true, true);
+                PlaylistImportJobRepository::update_job(
+                    &conn,
+                    job_id,
+                    "matching",
+                    "正在匹配歌曲",
+                    0,
+                    None,
+                    None,
+                )
+                .unwrap();
+                account_session(&conn).unwrap()
+            };
+            assert_ne!(session_a, "");
+            let _ = &old_session;
+
+            let db_for_search = std::sync::Arc::clone(&db);
+            let kind = err_kind.to_owned();
+            let backend = MockBackend {
+                search_fn: Box::new(move |_| {
+                    // Simulate user logging into account 99999 while search is in flight.
+                    db_for_search
+                        .switch(Some(99999), Some("SESSDATA=new"))
+                        .unwrap();
+                    if kind == "pause_batch" {
+                        Err(CommandError::new(
+                            "bili_verification_required",
+                            "需要完成验证",
+                            true,
+                        ))
+                    } else {
+                        Err(CommandError::provider("malformed search payload"))
+                    }
+                }),
+                detail_fn: Box::new(|_| unreachable!("detail should not be called")),
+            };
+
+            let cancel = jobs.claim(job_id, &session_a).unwrap();
+            execute_import_job(
+                &db,
+                &backend,
+                &diagnostics,
+                None,
+                &jobs,
+                job_id,
+                &session_a,
+                cancel,
+                Duration::ZERO,
+                || {},
+            )
+            .await;
+
+            assert!(!jobs.has_live_worker());
+            // New profile (99999) must have ZERO import jobs and ZERO leaked diagnostics!
+            let new_profile_job = {
+                let conn = db.0.lock().unwrap();
+                PlaylistImportJobRepository::load_active(&conn).unwrap()
+            };
+            assert!(
+                new_profile_job.is_none(),
+                "old account worker must never write into new account's database ({err_kind})"
+            );
+            let leaked = diagnostics
+                .snapshot_filtered("99999".to_owned(), None, Some(Area::Import))
+                .await
+                .unwrap();
+            assert!(
+                leaked.is_empty(),
+                "old account error must never leak diagnostics into new account profile 99999 ({err_kind}), got {} records",
+                leaked.len()
+            );
+        }
+
+        drop(db);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

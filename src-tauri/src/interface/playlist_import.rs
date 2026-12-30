@@ -17,6 +17,7 @@ use tauri::State;
 mod apple;
 pub mod jobs;
 mod matcher;
+mod t2s_table;
 pub use jobs::PlaylistImportJobs;
 const MAX_BODY: usize = 8 * 1024 * 1024;
 

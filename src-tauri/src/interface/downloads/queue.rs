@@ -28,6 +28,13 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 
 pub const DOWNLOAD_QUEUE_CHANGED_EVENT: &str = "download-queue-changed";
+const MAX_BATCH_FAILURES: usize = 50;
+
+fn is_account_session_error(error: &CommandError) -> bool {
+    error.code == "account_changed"
+        || error.message == "ACCOUNT_SESSION_EXPIRED"
+        || error.message == "账号已变更"
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
@@ -142,6 +149,16 @@ impl DownloadQueueState {
         }
     }
 
+    /// Clears volatile session/batch tracking when the active account switches
+    /// or logs out so the incoming profile starts with a clean queue snapshot.
+    pub fn clear_session(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.running_session = None;
+        inner.active_id = None;
+        inner.batch_session = None;
+        inner.batch = None;
+    }
+
     fn try_claim_worker(&self, session: &str) -> bool {
         let mut inner = self.inner.lock().unwrap();
         if inner.running_session.as_deref() == Some(session) {
@@ -149,6 +166,24 @@ impl DownloadQueueState {
         }
         inner.running_session = Some(session.to_owned());
         true
+    }
+
+    /// Atomically verifies the session & presence of queued work while the
+    /// caller holds `database.0`, then claims the worker under `queue.inner`
+    /// (`database.0 -> queue.inner` lock order, matching `snapshot()` and
+    /// `drain_queue_with()`). Prevents lost-wakeup races on worker exit.
+    fn try_claim_if_queued(&self, connection: &rusqlite::Connection, session: &str) -> bool {
+        if check_account_session(connection, session).is_err() {
+            return false;
+        }
+        let has_queued = DownloadRepository::next_queued(connection)
+            .ok()
+            .flatten()
+            .is_some();
+        if !has_queued {
+            return false;
+        }
+        self.try_claim_worker(session)
     }
 
     fn set_active_id(&self, session: &str, active_id: Option<String>) {
@@ -180,8 +215,10 @@ impl DownloadQueueState {
             Ok(DownloadOutcome::Skipped) => batch.skipped += 1,
             Ok(DownloadOutcome::Cancelled) => batch.total = batch.total.saturating_sub(1),
             Ok(DownloadOutcome::Paused) => {}
-            Err(error) if error.code != "account_changed" => {
-                batch.failures.push(format!("{title}：{}", error.message));
+            Err(error) if !is_account_session_error(error) => {
+                if batch.failures.len() < MAX_BATCH_FAILURES {
+                    batch.failures.push(format!("{title}：{}", error.message));
+                }
             }
             Err(_) => {}
         }
@@ -264,18 +301,14 @@ fn validate_queue_item(
 
 fn ensure_worker_running(app: &tauri::AppHandle, session: &str) {
     let queue = app.state::<DownloadQueueState>();
-    let has_queued = {
+    let claimed = {
         let database = app.state::<Database>();
         let Ok(connection) = database.0.lock() else {
             return;
         };
-        check_account_session(&connection, session).is_ok()
-            && DownloadRepository::next_queued(&connection)
-                .ok()
-                .flatten()
-                .is_some()
+        queue.try_claim_if_queued(&connection, session)
     };
-    if !has_queued || !queue.try_claim_worker(session) {
+    if !claimed {
         return;
     }
     let app_handle = app.clone();
@@ -312,8 +345,10 @@ fn ensure_worker_running(app: &tauri::AppHandle, session: &str) {
 /// Drains all `queued` downloads for `session` sequentially.
 ///
 /// Pausing an item returns `Ok(DownloadOutcome::Paused)` and immediately
-/// advances to the next `queued` item (`U-11`). When no `queued` items remain,
-/// the worker releases its claim and returns so zero idle tasks stay resident.
+/// advances to the next `queued` item (`U-11`). Checking for empty queue and
+/// releasing the worker happen atomically under `database.0 -> queue.inner` so
+/// concurrent enqueues can never suffer a lost wakeup, and pre-start errors
+/// transition still-`queued` rows to `failed` so tight loops are impossible.
 pub(crate) async fn drain_queue_with<Notify, Run, Fut>(
     database: &Database,
     queue: &DownloadQueueState,
@@ -328,31 +363,60 @@ pub(crate) async fn drain_queue_with<Notify, Run, Fut>(
     loop {
         let next = {
             let Ok(connection) = database.0.lock() else {
+                queue.release_worker(session);
                 break;
             };
-            if check_account_session(&connection, session).is_err() {
-                break;
+            let item = if check_account_session(&connection, session).is_err() {
+                None
+            } else {
+                DownloadRepository::next_queued(&connection).ok().flatten()
+            };
+            if item.is_none() {
+                queue.release_worker(session);
             }
-            match DownloadRepository::next_queued(&connection) {
-                Ok(item) => item,
-                Err(_) => break,
-            }
+            item
         };
         let Some(item) = next else {
             break;
         };
+        let item_id = item.id.clone();
         let title = item.track.title.clone();
-        queue.set_active_id(session, Some(item.id.clone()));
+        queue.set_active_id(session, Some(item_id.clone()));
         on_change();
         let outcome = run_item(item).await;
+        if matches!(&outcome, Err(error) if is_account_session_error(error)) {
+            queue.release_worker(session);
+            break;
+        }
+        let session_still_valid = {
+            let Ok(connection) = database.0.lock() else {
+                queue.release_worker(session);
+                break;
+            };
+            if check_account_session(&connection, session).is_err() {
+                false
+            } else {
+                if let Err(error) = &outcome
+                    && DownloadRepository::status(&connection, &item_id)
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        == Some("queued")
+                {
+                    let _ =
+                        DownloadRepository::fail_unfinished(&connection, &item_id, &error.message);
+                }
+                true
+            }
+        };
+        if !session_still_valid {
+            queue.release_worker(session);
+            break;
+        }
         queue.set_active_id(session, None);
         queue.record_outcome(session, &title, &outcome);
         on_change();
-        if matches!(&outcome, Err(error) if error.code == "account_changed") {
-            break;
-        }
     }
-    queue.release_worker(session);
     on_change();
 }
 
@@ -784,6 +848,234 @@ mod tests {
                 .unwrap();
             assert_eq!(orphan_options, 0, "no orphan download_options may remain");
         }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn pre_start_error_marks_queued_row_failed_and_exits_without_looping() {
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-dl-prestart-err-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(dir.clone()).unwrap();
+        let missing_dir = dir.join("removed-directory");
+        let options = DownloadOptions {
+            directory: missing_dir.to_string_lossy().into_owned(),
+            audio_id: 30280,
+            export_format: "original".into(),
+            skip_existing: false,
+        };
+        let session = {
+            let mut conn = db.0.lock().unwrap();
+            LibraryRepository::upsert(&mut conn, &sample_track(1, "失效目录曲")).unwrap();
+            DownloadRepository::enqueue(&conn, "d-bad", "bilibili:BV1GJ411x7h7:1", &options)
+                .unwrap();
+            account_session(&conn).unwrap()
+        };
+
+        let queue = DownloadQueueState::default();
+        assert!(queue.try_claim_worker(&session));
+        let attempts = StdMutex::new(0usize);
+        drain_queue_with(
+            &db,
+            &queue,
+            &session,
+            || {},
+            |_item| {
+                *attempts.lock().unwrap() += 1;
+                // Simulate run_download failing before DownloadRepository::start
+                // (e.g. canonicalize() fails on a deleted directory).
+                std::future::ready(Err(CommandError::validation("下载目录不存在或不可访问")))
+            },
+        )
+        .await;
+
+        assert_eq!(
+            *attempts.lock().unwrap(),
+            1,
+            "worker must fail a pre-start error once and never spin in a tight loop"
+        );
+        assert!(!queue.is_running());
+        let conn = db.0.lock().unwrap();
+        assert_eq!(
+            DownloadRepository::status(&conn, "d-bad")
+                .unwrap()
+                .as_deref(),
+            Some("failed")
+        );
+        let snapshot = queue.snapshot(&conn, Vec::new()).unwrap();
+        let failures = snapshot.batch.unwrap().failures;
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].contains("下载目录不存在或不可访问"));
+        drop(conn);
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn concurrent_enqueue_during_worker_exit_never_strands_queued_item() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir =
+            std::env::temp_dir().join(format!("bilimusic-dl-wakeup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Arc::new(Database::open_at(dir.clone()).unwrap());
+        let queue = Arc::new(DownloadQueueState::default());
+        let options = DownloadOptions {
+            directory: dir.to_string_lossy().into_owned(),
+            audio_id: 30280,
+            export_format: "original".into(),
+            skip_existing: false,
+        };
+        let session = {
+            let mut conn = db.0.lock().unwrap();
+            for cid in 1..=20 {
+                LibraryRepository::upsert(&mut conn, &sample_track(cid, &format!("并发曲{cid}")))
+                    .unwrap();
+            }
+            account_session(&conn).unwrap()
+        };
+
+        let processed = Arc::new(AtomicUsize::new(0));
+        // Repeatedly enqueue items concurrently while an active drain worker is
+        // finishing and exiting; atomic database.0 -> queue.inner claim/release
+        // guarantees every enqueued item is picked up with zero stranded rows.
+        for cid in 1..=20 {
+            let id = format!("d-{cid}");
+            let track_id = format!("bilibili:BV1GJ411x7h7:{cid}");
+            let should_spawn = {
+                let conn = db.0.lock().unwrap();
+                DownloadRepository::enqueue(&conn, &id, &track_id, &options).unwrap();
+                queue.try_claim_if_queued(&conn, &session)
+            };
+            if should_spawn {
+                let db_clone = Arc::clone(&db);
+                let queue_clone = Arc::clone(&queue);
+                let session_clone = session.clone();
+                let dir_clone = dir.clone();
+                let processed_clone = Arc::clone(&processed);
+                tokio::spawn(async move {
+                    drain_queue_with(
+                        &db_clone,
+                        &queue_clone,
+                        &session_clone,
+                        || {},
+                        |item| {
+                            let db_inner = Arc::clone(&db_clone);
+                            let dir_inner = dir_clone.clone();
+                            let processed_inner = Arc::clone(&processed_clone);
+                            async move {
+                                tokio::task::yield_now().await;
+                                let conn = db_inner.0.lock().unwrap();
+                                DownloadRepository::start(
+                                    &conn,
+                                    &item.id,
+                                    &item.track_id,
+                                    &item.options,
+                                )
+                                .unwrap();
+                                let target = dir_inner.join(format!("{}.m4a", item.id));
+                                std::fs::write(&target, b"ok").unwrap();
+                                DownloadRepository::write_completed_row(
+                                    &conn,
+                                    &item.id,
+                                    &target.to_string_lossy(),
+                                    2,
+                                    "fp",
+                                )
+                                .unwrap();
+                                processed_inner.fetch_add(1, Ordering::SeqCst);
+                                Ok(DownloadOutcome::Completed)
+                            }
+                        },
+                    )
+                    .await;
+                });
+            }
+            tokio::task::yield_now().await;
+        }
+
+        // Wait briefly for spawned workers to finish draining all 20 items.
+        for _ in 0..200 {
+            if !queue.is_running() && processed.load(Ordering::SeqCst) == 20 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(processed.load(Ordering::SeqCst), 20);
+        assert!(!queue.is_running());
+        let conn = db.0.lock().unwrap();
+        assert_eq!(DownloadRepository::queue_counts(&conn).unwrap().queued, 0);
+        drop(conn);
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn account_switch_stops_active_downloads_and_exits_worker_without_recording_failure() {
+        let dir = std::env::temp_dir().join(format!("bilimusic-dl-acct-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(dir.clone()).unwrap();
+        let options = DownloadOptions {
+            directory: dir.to_string_lossy().into_owned(),
+            audio_id: 30280,
+            export_format: "original".into(),
+            skip_existing: false,
+        };
+        let session = {
+            let mut conn = db.0.lock().unwrap();
+            LibraryRepository::upsert(&mut conn, &sample_track(1, "切号前下载")).unwrap();
+            DownloadRepository::enqueue(&conn, "d-acct", "bilibili:BV1GJ411x7h7:1", &options)
+                .unwrap();
+            account_session(&conn).unwrap()
+        };
+
+        // ActiveDownloads::cancel_all() immediately signals in-flight receivers.
+        let active = ActiveDownloads::default();
+        let (tx, rx) = tokio::sync::watch::channel(super::super::DownloadControl::Run);
+        active.inner.lock().unwrap().insert(
+            (session.clone(), "d-acct".into()),
+            super::super::ActiveEntry {
+                sender: tx,
+                token: 1,
+            },
+        );
+        active.cancel_all();
+        assert!(*rx.borrow() == super::super::DownloadControl::AccountSwitch);
+
+        // When run_item fails with ACCOUNT_SESSION_EXPIRED or "账号已变更",
+        // drain_queue_with exits cleanly without marking the row failed or
+        // appending to batch.failures.
+        let queue = DownloadQueueState::default();
+        assert!(queue.try_claim_worker(&session));
+        drain_queue_with(
+            &db,
+            &queue,
+            &session,
+            || {},
+            |_item| std::future::ready(Err(CommandError::validation("ACCOUNT_SESSION_EXPIRED"))),
+        )
+        .await;
+
+        assert!(!queue.is_running());
+        let conn = db.0.lock().unwrap();
+        assert_eq!(
+            DownloadRepository::status(&conn, "d-acct")
+                .unwrap()
+                .as_deref(),
+            Some("queued"),
+            "account expiry must leave the previous account's queued row untouched"
+        );
+        let snapshot = queue.snapshot(&conn, Vec::new()).unwrap();
+        assert!(
+            snapshot.batch.is_none(),
+            "account expiry must not pollute batch.failures"
+        );
+        drop(conn);
         drop(db);
         std::fs::remove_dir_all(dir).unwrap();
     }

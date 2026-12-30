@@ -77,6 +77,11 @@ struct Patterns {
     work_prefix: Regex,
     soundtrack: Regex,
     year: Regex,
+    bracket_tag: Regex,
+    dash_pair: Regex,
+    colon_pair: Regex,
+    trailing_paren: Regex,
+    presentation_noise: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -169,6 +174,14 @@ fn patterns() -> &'static Patterns {
         .unwrap(),
         soundtrack: Regex::new(r"主[题題]曲|片[头頭]曲|片尾曲|插曲").unwrap(),
         year: Regex::new(r"(?:19|20)\d{2}").unwrap(),
+        bracket_tag: Regex::new(r"【[^【】]*】|\[[^\[\]]*\]").unwrap(),
+        dash_pair: Regex::new(r"^(.+?)\s*[-–—]\s*(.+)$").unwrap(),
+        colon_pair: Regex::new(r"^([^:：]{1,40})[:：]\s*(\S.*)$").unwrap(),
+        trailing_paren: Regex::new(r"^(.+?)\s*[（(]([^()（）]+)[）)]$").unwrap(),
+        presentation_noise: Regex::new(
+            r"(?i)^(?:官方|无损|音质|高音质|高清|超清|纯享|完整|完整版|歌词|字幕|歌词版|字幕版|原声|音乐|歌曲|歌单|合集|专辑|现场|翻唱|伴奏|纯音乐|试听|推荐|收藏|循环|单曲循环|单曲|录音室|母带|原唱|演唱|主题曲|片头曲|片尾曲|插曲|影视|电影|动画|动漫|番剧|游戏|mv|official|audio|video|lyric|lyrics|hi[- ]?res|flac|mp3|wav|ost|hd|hq|4k|2k|8k|60fps|1080p|pv|op|ed|bgm|\d+p|\d+k|[\d.\s/|+_-]+)+$",
+        )
+        .unwrap(),
     })
 }
 
@@ -225,8 +238,12 @@ fn readable_song_text(text: &str) -> String {
     decode_song_text(text).to_lowercase()
 }
 
+fn simplify_zh(text: &str) -> String {
+    text.chars().map(super::t2s_table::simplify_char).collect()
+}
+
 fn song_words(text: &str) -> String {
-    let lower = readable_song_text(text);
+    let lower = simplify_zh(&readable_song_text(text));
     let mut result = String::with_capacity(lower.len());
     let mut in_space = true;
     for ch in lower.chars() {
@@ -279,7 +296,7 @@ fn replace_title_labels(
 }
 
 fn song_editions(text: &str) -> HashSet<SongEdition> {
-    let readable = readable_song_text(text);
+    let readable = simplify_zh(&readable_song_text(text));
     patterns()
         .editions
         .iter()
@@ -483,6 +500,132 @@ fn cold_upload_penalty(has_popular: bool, conflict: bool, plays: u64, comments: 
     }
 }
 
+fn clean_explicit_artist_candidate(raw: &str) -> Option<String> {
+    let p = patterns();
+    let stripped = p.bracket_tag.replace_all(raw, " ");
+    let trimmed = stripped
+        .trim()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '-' | '–' | '—' | ':' | '：' | '|' | '丨' | '/' | '·' | ',' | '，' | ' '
+            )
+        })
+        .trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 28 {
+        return None;
+    }
+    let folded = simplify_zh(&readable_song_text(trimmed));
+    if folded.is_empty()
+        || p.presentation_noise.is_match(&folded)
+        || p.core_label_noise.is_match(&folded)
+        || p.recording_label.is_match(&folded)
+        || p.hires.is_match(&folded)
+        || !song_editions(trimmed).is_empty()
+    {
+        return None;
+    }
+    let id = song_text_identity(trimmed);
+    if id.is_empty() || id.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Extracts explicit artist attributions paired with the matched song title
+/// inside a candidate video title (e.g. `歌手《歌名》`, `歌手 - 歌名`,
+/// `歌名 - 歌手`, `歌手：歌名`, `歌名（歌手）`), ignoring presentation tags.
+fn extract_explicit_artists(title: &str, wanted_titles: &[String]) -> Vec<String> {
+    let p = patterns();
+    let decoded = decode_song_text(title);
+    let mut found = Vec::new();
+    let matches_wanted = |segment: &str| {
+        let core = core_song_title(segment);
+        wanted_titles
+            .iter()
+            .any(|wanted| contains_song_title(&core, wanted))
+    };
+
+    // 1. Quoted song titles: `歌手《歌名》`, `《歌名》- 歌手`, `《歌名》原唱：歌手`.
+    for cap in p.quotes.captures_iter(&decoded) {
+        let Some(whole) = cap.get(0) else {
+            continue;
+        };
+        let Some(inner) = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)) else {
+            continue;
+        };
+        if !matches_wanted(inner.as_str()) {
+            continue;
+        }
+        let before = &decoded[..whole.start()];
+        let prefix_start = before.floor_char_boundary(before.len().saturating_sub(36));
+        if p.work_prefix.is_match(&before[prefix_start..]) {
+            continue;
+        }
+        if let Some(artist) = clean_explicit_artist_candidate(before) {
+            found.push(artist);
+        }
+        let after = decoded[whole.end()..].trim();
+        let after_cleaned = after
+            .strip_prefix("原唱")
+            .or_else(|| after.strip_prefix("演唱"))
+            .unwrap_or(after);
+        if after.starts_with(['-', '–', '—', ':', '：', '|', '丨'])
+            || after.starts_with("原唱")
+            || after.starts_with("演唱")
+        {
+            let head = after_cleaned
+                .trim_start_matches(['-', '–', '—', ':', '：', '|', '丨', ' '])
+                .split(['【', '[', '(', '（', '|', '丨'])
+                .next()
+                .unwrap_or("");
+            if let Some(artist) = clean_explicit_artist_candidate(head) {
+                found.push(artist);
+            }
+        }
+    }
+
+    // 2. Dash / colon / trailing paren pairs after stripping presentation brackets.
+    let cleaned = p.bracket_tag.replace_all(&decoded, " ");
+    let cleaned = cleaned.trim();
+    if let Some(cap) = p.dash_pair.captures(cleaned) {
+        let left = cap.get(1).map_or("", |m| m.as_str().trim());
+        let right = cap.get(2).map_or("", |m| m.as_str().trim());
+        let left_matches = matches_wanted(left);
+        let right_matches = matches_wanted(right);
+        if right_matches && !left_matches {
+            if let Some(artist) = clean_explicit_artist_candidate(left) {
+                found.push(artist);
+            }
+        } else if left_matches && !right_matches {
+            let right_head = right.split(['(', '（', '|', '丨']).next().unwrap_or(right);
+            if let Some(artist) = clean_explicit_artist_candidate(right_head) {
+                found.push(artist);
+            }
+        }
+    } else if let Some(cap) = p.colon_pair.captures(cleaned) {
+        let left = cap.get(1).map_or("", |m| m.as_str().trim());
+        let right = cap.get(2).map_or("", |m| m.as_str().trim());
+        if matches_wanted(right)
+            && !matches_wanted(left)
+            && let Some(artist) = clean_explicit_artist_candidate(left)
+        {
+            found.push(artist);
+        }
+    } else if let Some(cap) = p.trailing_paren.captures(cleaned) {
+        let main_part = cap.get(1).map_or("", |m| m.as_str().trim());
+        let paren = cap.get(2).map_or("", |m| m.as_str().trim());
+        if matches_wanted(main_part)
+            && !matches_wanted(paren)
+            && let Some(artist) = clean_explicit_artist_candidate(paren)
+        {
+            found.push(artist);
+        }
+    }
+
+    found
+}
+
 fn rank_candidates(
     song: &Song,
     candidates: &[CandidateEvidence],
@@ -570,6 +713,9 @@ fn rank_candidates(
             .iter()
             .filter(|artist| contains_song_title(&context, artist))
             .count();
+        let explicit_artists = extract_explicit_artists(title, &wanted_titles);
+        let artist_conflict =
+            !artists.is_empty() && !explicit_artists.is_empty() && artist_hits == 0;
         let version_conflict = song_version_conflict(&song.title, &context);
         let actual_duration = if candidate.details_verified {
             candidate.duration_seconds.unwrap_or(0.0)
@@ -640,7 +786,8 @@ fn rank_candidates(
                 .any(|w| song_text_identity(&candidate_core) == song_text_identity(w))
             || title.contains(['《', '「', '“']);
         let eligible_identity = exact && strong_identity && short_clear;
-        let identity_conflict = version_conflict || giant_duration_conflict || medley;
+        let identity_conflict =
+            version_conflict || artist_conflict || giant_duration_conflict || medley;
 
         let uploader_affinity = candidate
             .uploader_id
@@ -683,7 +830,8 @@ fn rank_candidates(
                 35.0
             } else {
                 0.0
-            };
+            }
+            - if artist_conflict { 40.0 } else { 0.0 };
         scored.push(ScoredRaw {
             candidate,
             base_score,
@@ -1078,5 +1226,126 @@ mod tests {
     fn ascii_word_boundary_prevents_star_matching_starlight() {
         assert!(!contains_song_title("Starlight Official MV", "Star"));
         assert!(contains_song_title("Star - Official MV", "Star"));
+    }
+
+    #[test]
+    fn matches_traditional_and_simplified_chinese_titles_and_artists() {
+        let trad_song = sample_song("紅豆", "周杰倫", Some(255.0));
+        let simp_upload = CandidateEvidence {
+            bvid: "BV1GJ411x7h7".into(),
+            cid: Some(11),
+            page: Some(1),
+            aid: Some(11),
+            title: "周杰伦《红豆》无损音质".into(),
+            video_title: Some("周杰伦《红豆》无损音质".into()),
+            part_title: Some("红豆".into()),
+            description: None,
+            uploader_name: Some("华语经典".into()),
+            uploader_id: Some(7),
+            cover_url: None,
+            duration_seconds: Some(255.0),
+            part_count: Some(1),
+            details_verified: true,
+            play_count: Some(50_000),
+            comment_count: Some(200),
+        };
+        let picked = choose_import_match(&trad_song, &[simp_upload], &HashMap::new())
+            .expect("Traditional Chinese query must match Simplified Bilibili upload");
+        assert_eq!(picked.bvid, "BV1GJ411x7h7");
+
+        // Reverse: Simplified query against Traditional upload.
+        let simp_song = sample_song("红豆", "陈奕迅", Some(240.0));
+        let trad_upload = CandidateEvidence {
+            bvid: "BV1Wr4218772".into(),
+            cid: Some(12),
+            page: Some(1),
+            aid: Some(12),
+            title: "陳奕迅《紅豆》官方MV".into(),
+            video_title: Some("陳奕迅《紅豆》官方MV".into()),
+            part_title: Some("紅豆".into()),
+            description: None,
+            uploader_name: Some("音樂館".into()),
+            uploader_id: Some(8),
+            cover_url: None,
+            duration_seconds: Some(240.0),
+            part_count: Some(1),
+            details_verified: true,
+            play_count: Some(60_000),
+            comment_count: Some(240),
+        };
+        let picked_rev = choose_import_match(&simp_song, &[trad_upload], &HashMap::new())
+            .expect("Simplified Chinese query must match Traditional Bilibili upload");
+        assert_eq!(picked_rev.bvid, "BV1Wr4218772");
+    }
+
+    #[test]
+    fn rejects_conflicting_explicit_artist_for_long_title_with_matching_duration() {
+        // 7-character title + matching duration would satisfy strong_identity
+        // without artistHits; explicit conflicting artist must still block auto-match.
+        let song = sample_song("不为谁而作的歌", "林俊杰", Some(265.0));
+        let wrong_quoted = CandidateEvidence {
+            bvid: "BV1GJ411x7h7".into(),
+            cid: Some(21),
+            page: Some(1),
+            aid: Some(21),
+            title: "周杰伦《不为谁而作的歌》".into(),
+            video_title: Some("周杰伦《不为谁而作的歌》".into()),
+            part_title: Some("不为谁而作的歌".into()),
+            description: None,
+            uploader_name: Some("某UP".into()),
+            uploader_id: Some(9),
+            cover_url: None,
+            duration_seconds: Some(265.0),
+            part_count: Some(1),
+            details_verified: true,
+            play_count: Some(300_000),
+            comment_count: Some(1200),
+        };
+        let wrong_dash = CandidateEvidence {
+            bvid: "BV1Wr4218772".into(),
+            cid: Some(22),
+            page: Some(1),
+            aid: Some(22),
+            title: "【无损音质】陈奕迅 - 不为谁而作的歌".into(),
+            video_title: Some("【无损音质】陈奕迅 - 不为谁而作的歌".into()),
+            part_title: Some("不为谁而作的歌".into()),
+            description: None,
+            uploader_name: Some("另一UP".into()),
+            uploader_id: Some(10),
+            cover_url: None,
+            duration_seconds: Some(265.0),
+            part_count: Some(1),
+            details_verified: true,
+            play_count: Some(300_000),
+            comment_count: Some(1200),
+        };
+        assert!(
+            choose_import_match(&song, &[wrong_quoted, wrong_dash], &HashMap::new()).is_none(),
+            "explicit conflicting artist must block automatic import acceptance"
+        );
+
+        // Unattributed upload with presentation tag only and matching duration
+        // should still be eligible (presentation tag is not an explicit artist).
+        let unattributed = CandidateEvidence {
+            bvid: "BV1xx411c7mD".into(),
+            cid: Some(23),
+            page: Some(1),
+            aid: Some(23),
+            title: "【无损音质】不为谁而作的歌".into(),
+            video_title: Some("【无损音质】不为谁而作的歌".into()),
+            part_title: Some("不为谁而作的歌".into()),
+            description: None,
+            uploader_name: Some("音乐分享".into()),
+            uploader_id: Some(11),
+            cover_url: None,
+            duration_seconds: Some(265.0),
+            part_count: Some(1),
+            details_verified: true,
+            play_count: Some(100_000),
+            comment_count: Some(500),
+        };
+        let picked = choose_import_match(&song, &[unattributed], &HashMap::new())
+            .expect("presentation-only bracket tag must not be treated as artist conflict");
+        assert_eq!(picked.bvid, "BV1xx411c7mD");
     }
 }
