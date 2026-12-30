@@ -297,12 +297,18 @@ input.settings-range-slider[type="range"]:focus-visible::-moz-range-thumb {
 .sync-attention-message { margin:0 0 16px;padding:11px 14px;border-radius:10px;background:color-mix(in srgb,#c77d32 10%,transparent);color:var(--ink);font-size:var(--text-13);line-height:1.6; }
 :root[data-theme="dark"] .sync-warning-label { color:#efb874; }
 
-.settings-card.output-setting > .ui-select { min-width: 0; max-width: min(38vw, 22rem); }
+.settings-card.output-setting > .ui-select { min-width: 0; max-width: 22rem; }
+@media (max-width: 58rem) {
+  .settings-card.output-setting > .ui-select { max-width: 38vw; }
+}
 @media (max-width: 560px) {
   .settings-group-body .settings-card.output-setting {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto 1fr;
     row-gap: 10px;
+  }
+  .settings-group-body .settings-card.output-setting > div:nth-child(2) {
+    min-width: 0;
   }
   .settings-card.output-setting > .ui-select {
     grid-column: 2;
