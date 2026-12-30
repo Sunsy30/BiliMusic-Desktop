@@ -2410,11 +2410,12 @@ async fn update_window(
                 "窗口更新过于频繁",
             ));
         }
-        record.frame = frame.clone();
+        let packet = crate::floating_lyrics::lyric_packet(&mut record.frame, frame)
+            .map_err(|_| internal())?;
         record.light = light;
         record.last_update_ms = Some(now);
         record.refresh(now);
-        app.emit_to(&record.label, FRAME_EVENT, frame.clone())
+        app.emit_to(&record.label, FRAME_EVENT, packet)
             .map_err(|_| internal())?;
         (record.label.clone(), record.transparent)
     };

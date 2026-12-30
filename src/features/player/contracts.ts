@@ -2,14 +2,21 @@ import type {FloatingLanguage} from '../../domain/lyricTimeline'
 import type {Track} from '../../domain/track'
 export type NativeCapabilities = {autonomousQueue: boolean; seamlessSourceSwitch: boolean; nativeSleepTimer: boolean; snapshotRebind: boolean}
 export type NativeAudioState = {
+  playlistProgress?: {key: string; id: string; bvid?: string; session: string}
+  queueLength?: number
+  shuffleState?: import('../../domain/shuffle').ShuffleState
   capabilities?: NativeCapabilities
   engineInstanceId?: string
   sessionId?: string
+  awaitingHandoff?: boolean
   diagnosticId?: string
   sourceRevision?: number
   autonomousQueue?: boolean
   queueVersion?: number
   track?: Track & {queueId?: string; queueRevision?: number; queueEntryId?: string; bindingVersion?: number; bindingStatus?: string}
+  expansionVersion?: number
+  expansionOffset?: number
+  hasExpansions?: boolean
   expandedEntries?: Record<string, Track[]>
   recoveryAttempted?: boolean
   sleepDeadline?: number

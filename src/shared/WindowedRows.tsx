@@ -1,4 +1,6 @@
-import {Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
+import {resources} from './listResources'
+import {StageVisible} from './useListMotion'
+import {useContext, Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer, type Range, type VirtualItem, type Virtualizer} from '@tanstack/react-virtual'
 import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
 import {RowGroup} from './Rows'
@@ -19,6 +21,7 @@ type Props<T> = {
   spatialNavigation?: boolean
   rowGroup?: boolean
   enabled?: boolean
+  pinnedKey?: string
   onRange?: (start: number, end: number) => void
 }
 const focusSelector = '[data-row-primary],button:not([disabled]),[tabindex="0"]'
@@ -76,14 +79,14 @@ function rangeWithFocus(range: Range, focus: number) {
   return indexes
 }
 function navigation(event: KeyboardEvent, index: number, count: number) {
-  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented || (event.target as Element).closest('input, textarea, [contenteditable]')) return
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented || (event.target as Element).closest('input, textarea, [contenteditable], .order-drag-handle')) return
   const target = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: count - 1}[event.key]
   if (target !== undefined && target >= 0 && target < count) return target
 }
 // A non-zero transition duration (including the reduced-motion reset) can
 // leave the old spacer height in layout for one frame and clamp the next scroll.
 function spacer(key: string, height: number) {
-  return <div key={key} aria-hidden="true" style={{height, transitionProperty: 'none'}} />
+  return <div key={key} data-window-spacer="" aria-hidden="true" style={{height, gridColumn: '1/-1', width: '100%', transitionProperty: 'none'}} />
 }
 function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, margin: number, gap: number, measure: Measure['ref']) {
   let end = margin
@@ -116,7 +119,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   const keys = useMemo(() => rows.map(identity), [rows, identity])
   const getItemKey = useCallback((index: number) => keys[index], [keys])
   const [focused, setFocused] = useState<string>()
-  const focus = focused === undefined ? -1 : keys.indexOf(focused)
+  const retained = props.pinnedKey ?? focused
+  const focus = retained === undefined ? -1 : keys.indexOf(retained)
   const rangeExtractor = useCallback((range: Range) => rangeWithFocus(range, focus), [focus])
   const active = Boolean(enabled && scroll)
   const measure = useCallback((element: HTMLElement, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLElement, HTMLElement>) => {
@@ -156,7 +160,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     measureElement: measure,
     observeElementRect: observeRect,
     getItemKey,
-    overscan: 8,
+    overscan: resources.overscan,
     rangeExtractor,
     scrollMargin: margin,
     gap
@@ -266,7 +270,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     return () => host.removeEventListener('keydown', onKeyDown)
   }, [host, active, rows.length, virtual, spatialNavigation])
   const limit = !enabled || geometry?.scroll === null ? rows.length : 20
-  const content = active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
+  const visible = useContext(StageVisible)
+  const content = !visible ? spacer('paused', total) : active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
   if (rowGroup) {
     return (
       <RowGroup
@@ -299,5 +304,40 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     >
       {content}
     </div>
+  )
+}
+
+// Measure a complete flex line, not each cell as a vertical row. The inner
+// flex container can still wrap oversized artwork without clipping it.
+export function GalleryRows<T>(props: Readonly<Omit<Props<T>, 'children'> & {children: (row: T) => ReactNode}>) {
+  const {rows, identity, container, children, pinnedKey, ...rest} = props
+  const [columns, setColumns] = useState(1)
+  useLayoutEffect(() => {
+    const host = container?.current
+    if (!host || typeof ResizeObserver === 'undefined') return
+    const update = () => {
+      const style = getComputedStyle(host)
+      const height = parseFloat(style.getPropertyValue('--library-cover-height'))
+      const gap = parseFloat(style.columnGap) || 0
+      if (!host.clientWidth) return
+      const tracks = style.gridTemplateColumns?.split(' ').filter(Boolean).length || 1
+      setColumns(style.display === 'flex' && height ? Math.max(1, Math.floor((host.clientWidth + gap) / (height + 64 + gap))) : tracks)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(host)
+    update()
+    return () => observer.disconnect()
+  }, [container])
+  const lines = useMemo(() => Array.from({length: Math.ceil(rows.length / columns)}, (_, i) => rows.slice(i * columns, (i + 1) * columns)), [rows, columns])
+  const lineKey = (line: readonly T[]) => identity(line[0])
+  const pinned = pinnedKey === undefined ? undefined : lines.find(line => line.some(row => identity(row) === pinnedKey))
+  return (
+    <WindowedRows {...rest} rowGroup container={container} rows={lines} identity={lineKey} pinnedKey={pinned && lineKey(pinned)} estimate={rest.estimate ?? 68}>
+      {(line, _index, measure) => (
+        <div {...measure} data-gallery-line="" style={{display: 'inherit', gridColumn: '1/-1', gridTemplateColumns: 'inherit', flexWrap: 'wrap', gap: 'inherit', width: '100%', minWidth: 0}}>
+          {line.map(children)}
+        </div>
+      )}
+    </WindowedRows>
   )
 }

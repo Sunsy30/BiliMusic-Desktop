@@ -53,6 +53,7 @@ test('playlist, player and restored queue share catalog presentation but recordi
   assert.equal(JSON.stringify(a.withTrackTitle(JSON.parse(JSON.stringify(track)))), JSON.stringify(track))
   let recorded
   f.invoke = async (command, args) => {
+    if (command === 'account_session') return 'scope'
     recorded = args.track
     return stored
   }

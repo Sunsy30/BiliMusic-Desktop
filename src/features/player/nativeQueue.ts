@@ -1,5 +1,7 @@
+import {documentSession} from '../../shared/documentSession'
 import {invoke} from '@tauri-apps/api/core'
 import {requireRandomUuid} from '../../shared/randomUuid'
+import type {ShuffleState} from '../../domain/shuffle'
 import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
@@ -44,7 +46,7 @@ export async function nativeQueueEnvelope(
   repeatMode: string,
   shuffled: boolean,
   threshold: ResumeThreshold,
-  source?: {occurrences?: EntryQueue; offlineOnly?: boolean; collectionRef?: string; kind: string; entryOrigins?: Record<string, string[]>; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]}
+  source?: {shuffleState?: ShuffleState; occurrences?: EntryQueue; offlineOnly?: boolean; collectionRef?: string; kind: string; entryOrigins?: Record<string, string[]>; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]}
 ) {
   const owner = (queueOwner ??= requireRandomUuid())
   const epoch = accountEpoch(),
@@ -62,20 +64,31 @@ export async function nativeQueueEnvelope(
     ...(source?.occurrences ? projectOccurrences(source.occurrences, source.entryOrigins) : {}),
     repeatMode,
     shuffled,
+    ...(shuffled && source?.shuffleState ? {shuffleState: source.shuffleState} : {}),
     autoResume: threshold !== null,
     resumeThresholdSeconds: threshold,
     collectionPlayback: Boolean(source?.collectionRef) || source?.kind === 'season',
     collectionRef: source?.collectionRef,
     ...(source?.offlineOnly ? {offlineOnly: true} : {}),
     accountSession,
+    expansionProtocol: 1,
     version: currentVersion,
     owner
   }
 }
 
-export async function writeNativeQueue(plugin: 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>) {
+export async function writeNativeQueue(plugin: 'desktop-output' | 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>) {
   const epoch = accountEpoch()
   const envelope = await nativeQueueEnvelope(...args)
+  if (plugin === 'desktop-output') {
+    envelope.owner = (await documentSession()) ?? envelope.owner
+    Object.assign(envelope, {playlistKey: (args[4] as {playlistKey?: string} | undefined)?.playlistKey})
+    const extra = new Map(args[0].map(t => [t.id, t as Track & {bounds?: unknown; checkpointBinding?: unknown}]))
+    for (const t of envelope.tracks) {
+      const item = extra.get(t.id)
+      Object.assign(t, {bounds: item?.bounds, checkpointBinding: item?.checkpointBinding})
+    }
+  }
   // Keep the complete native queue for background playback. Send track payloads
   // in order, and publish order, visibility and play-next metadata only at commit.
   const pageSize = 512
@@ -86,7 +99,8 @@ export async function writeNativeQueue(plugin: 'android-player' | 'ios-player' |
     if (revision !== version) break
     const header = offset + pageSize >= total ? envelope : {owner, accountSession, version: revision, repeatMode, shuffled}
     const page = total <= pageSize ? envelope : {...header, tracks: envelope.tracks.slice(offset, offset + pageSize), pageOffset: offset, pageTotal: total}
-    await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(page)} : page)
+    if (plugin === 'desktop-output') await invoke('desktop_audio', {request: {action: 'queue', page}})
+    else await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(page)} : page)
   }
   if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
   return envelope.accountSession

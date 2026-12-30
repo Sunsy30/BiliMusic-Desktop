@@ -1,5 +1,5 @@
 import {invoke, isTauri} from '@tauri-apps/api/core'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {getPlayerReadonlyState, subscribePlayerReadonly} from '../player/playerShell'
 import {logicalPlaybackIdentity, playbackClock} from '../player/playerStore'
 import {getVisualComposition, subscribeVisualComposition} from '../visual/composition'

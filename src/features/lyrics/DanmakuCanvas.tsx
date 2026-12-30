@@ -206,6 +206,7 @@ export const DanmakuCanvas = memo(function DanmakuCanvas({items, scale, opacity,
     }
     const observer = new ResizeObserver(requestResize)
     observer.observe(canvas)
+    window.addEventListener('memorypressure', releaseSprites)
     window.addEventListener('resize', requestResize)
     window.visualViewport?.addEventListener('resize', requestResize)
     screen.orientation?.addEventListener('change', requestResize)
@@ -217,6 +218,7 @@ export const DanmakuCanvas = memo(function DanmakuCanvas({items, scale, opacity,
       cancelAnimationFrame(frame)
       cancelAnimationFrame(resizeFrame)
       observer.disconnect()
+      window.removeEventListener('memorypressure', releaseSprites)
       window.removeEventListener('resize', requestResize)
       window.visualViewport?.removeEventListener('resize', requestResize)
       screen.orientation?.removeEventListener('change', requestResize)

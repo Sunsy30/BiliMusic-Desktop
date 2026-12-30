@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
@@ -7,6 +6,7 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {build} from 'esbuild'
 import {renderToStaticMarkup} from 'react-dom/server'
+import {runSwiftFixture} from './helpers/swift.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -119,9 +119,7 @@ test('iOS ducking recovery requires a trigger, active playback and a clear audio
         )
       ].join('\n')
     )
-    const env = {...process.env, DEVELOPER_DIR: '/Applications/Xcode.app/Contents/Developer'}
-    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '-module-cache-path', join(dir, 'module-cache'), 'native/ios-player/ios/Sources/DuckingRecovery.swift', main, '-o', join(dir, 'test')], {env})
-    execFileSync(join(dir, 'test'))
+    runSwiftFixture(dir, ['native/ios-player/ios/Sources/DuckingRecovery.swift'])
   } finally {
     await rm(dir, {recursive: true, force: true})
   }

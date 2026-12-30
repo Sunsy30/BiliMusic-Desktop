@@ -645,6 +645,7 @@ function tauriInitScript(records) {
       const invokeCounts = {};
       const metadata = {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}};
       window.isTauri = true;
+      window.__BM_DOCUMENT__ = 'freeze34-document';
       window.__TAURI_INTERNALS__ = {
         metadata,
         transformCallback: callback => { const id = Math.floor(Math.random() * 1e9); window['_' + id] = callback; return id; },

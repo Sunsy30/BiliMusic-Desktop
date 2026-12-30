@@ -1,3 +1,4 @@
+import {OutputSettings} from './OutputSettings'
 import {SongRecognitionSettings} from './SongRecognitionSettings'
 import {ThemeSettings} from './ThemeSettings'
 import {PlayerCompositionSettings} from './PlayerCompositionSettings'
@@ -99,6 +100,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
           <WindowCloseSettings />
           <ResumeSettings />
           <KeepAwakeSettings />
+          <OutputSettings />
           <LoudnessSettings />
           {isMobile && !isIOS && <AudioFocusSettings />}
           {isMobile && !isIOS && <SystemTitleLyricsSettings />}

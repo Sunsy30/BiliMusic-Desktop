@@ -1,10 +1,10 @@
 import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
-import {useEffect, useRef, useState, type ReactNode} from 'react'
+import {useState, type ReactNode} from 'react'
 import {Download, FolderPlus, ListPlus, SkipForward, Sparkles, Trash2} from '../../shared/icons'
 import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
-import {accountEpoch} from '../../services/accountScope'
-import {commandErrorMessage, removeLinkedVideos} from '../../services/desktopApi'
+import {useSelectionOperation} from './useSelectionOperation'
+import {removeLinkedVideos} from '../../services/desktopApi'
 import type {LinkedFolder} from '../../domain/bilibili'
 import type {Track} from '../../domain/track'
 import {chooseDownload} from '../downloads/downloadRequest'
@@ -40,33 +40,12 @@ export function LinkedSelectionActions({
 }) {
   const [trimTracks, setTrimTracks] = useState<Track[]>()
   const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
+  const {busy, run} = useSelectionOperation(setMessage, folderId)
   const matching = useLinkedMatchControls(folderId)
   const [confirmed, setConfirmed] = useState<string[]>()
-  const alive = useRef(false)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
-  const run = async (action: () => Promise<void>) => {
-    const epoch = accountEpoch()
-    setBusy(true)
-    setMessage('')
-    try {
-      await action()
-    } catch (cause) {
-      if (alive.current && epoch === accountEpoch()) setMessage(commandErrorMessage(cause))
-    } finally {
-      if (alive.current && epoch === accountEpoch()) setBusy(false)
-    }
-  }
   const apply = (target: 'trim' | 'queue' | 'playlist' | 'download') =>
-    run(async () => {
-      const epoch = accountEpoch()
+    run(async current => {
       const intent = playbackIntent()
-      const current = () => alive.current && epoch === accountEpoch()
       const result = await resolveSelectedTracks(selection.selected, current)
       if (!result || !current()) return
       const {tracks, failed} = result

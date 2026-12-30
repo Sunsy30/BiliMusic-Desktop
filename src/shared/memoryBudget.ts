@@ -17,12 +17,12 @@ export type MemoryLease = {
 
 const MIB = 1024 * 1024
 
-// Independent WebView budgets. Decoded images and page resources reuse the
-// existing plugin limits; drawing covers backing buffers and reconstructable
-// canvas sprites.
+// Native auxiliary pages render snapshots. They never receive a second
+// pool for private resource handles or standard-page data.
+export const viewGeneration = (globalThis as typeof globalThis & {__BM_VIEW_GENERATION__?: string}).__BM_VIEW_GENERATION__
 export const MEMORY_LIMITS: Readonly<Record<MemoryKind, number>> = Object.freeze({
-  decoded: 64 * MIB,
-  page: 64 * MIB,
+  decoded: viewGeneration ? 0 : 64 * MIB,
+  page: viewGeneration ? 0 : 64 * MIB,
   draw: 32 * MIB
 })
 

@@ -79,7 +79,7 @@ export async function loadRecognitionUploaderAffinities(): Promise<ReadonlyMap<s
 }
 
 const scopedCommands = new Set(
-  'library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track download_pause download_cancel mobile_export_download'.split(
+  'download_directory_page download_membership library_record_play library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track download_pause download_cancel mobile_export_download'.split(
     ' '
   )
 )
@@ -160,6 +160,12 @@ export async function prepareRecommendationTracks(tracks: Track[]): Promise<Trac
 }
 export const getVideoSource = (bvid: string, cid: number, refresh = false, compatible = false) => invoke<VideoSource>('bili_video_source_v2', {request: {bvid, cid, refresh, compatible}})
 export const getDanmaku = (cid: number) => invoke<DanmakuItem[]>('bili_danmaku', {cid})
+
+export async function preparePlayedTrack(track: Track): Promise<Track> {
+  if (!inDesktopShell || isLocalTrack(track)) return track
+  const stored = await scopedInvoke<StoredTrack>('library_save_track', {track: toTrackInput(track)})
+  return withTrackTitle({...sourceTrack(track), ...fromStoredTrack(stored), sourceTitleContext: stored.sourceTitleContext || track.sourceTitleContext, videoTitle: stored.sourceVideoTitle || track.videoTitle, partCount: track.partCount})
+}
 
 export async function recordPlayedTrack(track: Track): Promise<Track> {
   // The device library owns this record. Inserting it into the online library
@@ -283,24 +289,28 @@ export async function getStoredLyrics(trackId: string, offlineOnly = globalThis.
   if (stored?.provider === 'bilibili') return null
   if (!stored && isLocalTrackId(trackId)) return readLocalMusicLyrics(trackId)
   if (!offlineOnly && stored && !stored.rawText && stored.provider !== 'local') {
-    try {
-      const candidate = await restoreSelectedLyrics(stored, epoch)
-      if (epoch !== accountEpoch()) return null
-      const lines = candidate ? candidateLines(candidate) : []
-      if (candidate && lines.length && stored.writeToken && stored.accountSession) {
-        const completed = await invoke<StoredLyrics | null>('lyrics_complete_selected', {trackId, expected: stored, rawText: candidate.syncedLyrics || candidate.plainLyrics || '', parsedJson: JSON.stringify(lines)})
-        if (epoch !== accountEpoch()) return null
-        if (completed?.rawText) window.dispatchEvent(new CustomEvent('bilimusic-lyrics-updated', {detail: completed}))
-        return completed
-      }
-    } catch {
-      /* Re-read the selection below: it may have changed during the failed request. */
-    }
-    if (epoch !== accountEpoch()) return null
-    const current = await invoke<StoredLyrics | null>('lyrics_get', {trackId})
-    return epoch === accountEpoch() ? current : null
+    return completeStoredLyrics(stored, trackId, epoch)
   }
   return epoch === accountEpoch() ? stored : null
+}
+
+async function completeStoredLyrics(stored: StoredLyrics, trackId: string, epoch: number) {
+  try {
+    const candidate = await restoreSelectedLyrics(stored, epoch)
+    if (epoch !== accountEpoch()) return null
+    const lines = candidate ? candidateLines(candidate) : []
+    if (candidate && lines.length && stored.writeToken && stored.accountSession) {
+      const completed = await invoke<StoredLyrics | null>('lyrics_complete_selected', {trackId, expected: stored, rawText: candidate.syncedLyrics || candidate.plainLyrics || '', parsedJson: JSON.stringify(lines)})
+      if (epoch !== accountEpoch()) return null
+      if (completed?.rawText) window.dispatchEvent(new CustomEvent('bilimusic-lyrics-updated', {detail: completed}))
+      return completed
+    }
+  } catch {
+    /* Re-read the selection below: it may have changed during the failed request. */
+  }
+  if (epoch !== accountEpoch()) return null
+  const current = await invoke<StoredLyrics | null>('lyrics_get', {trackId})
+  return epoch === accountEpoch() ? current : null
 }
 
 export async function saveStoredLyrics(trackId: string, candidate: LyricCandidate, lines: LyricLine[], manual: boolean): Promise<StoredLyrics> {
@@ -340,6 +350,9 @@ export async function listPlaylists(): Promise<Playlist[]> {
 }
 export const createPlaylist = (name: string) => write<Playlist>('playlist_create', {name})
 export const createLinkedPlaylist = (name: string) => write<Playlist>('bili_linked_create', {name})
+export const downloadMembership = (trackIds: string[], videos: string[], search: string) => scopedInvoke<[[string, string, boolean][], string[]]>('download_membership', {trackIds, videos, search})
+export const downloadDirectoryPage = (playlistId: string, offset: number) => scopedInvoke<[StoredTrack[], import('../domain/bilibili').FavoriteVideo[]]>('download_directory_page', {playlistId, offset})
+
 export async function listPlaylistTracks(playlistId: string): Promise<Track[]> {
   if (!inDesktopShell) return []
   const epoch = accountEpoch()
@@ -502,7 +515,9 @@ function assertLocalBackupAccount(epoch: number) {
 
 async function localBackupPlatform() {
   const {isAndroid, isIOS, isOHOS} = await import('./platform')
-  return isAndroid ? 'android-player' : isIOS ? 'ios-player' : isOHOS ? 'ohos-player' : undefined
+  if (isAndroid) return 'android-player'
+  if (isIOS) return 'ios-player'
+  return isOHOS ? 'ohos-player' : undefined
 }
 
 async function pickBackupDirectory(title: string) {
