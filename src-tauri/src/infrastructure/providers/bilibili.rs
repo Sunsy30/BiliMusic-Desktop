@@ -1300,12 +1300,14 @@ impl BilibiliProvider {
         };
         let data = match self.wbi_salt_cached(false).await {
             Ok((salt, from_cache)) => {
+                self.check_request_epoch(epoch)?;
                 let url = build_wbi_url(&salt);
                 match self.search_response(url, web_origin.clone()).await {
                     Ok(data) => data,
                     Err(error) if from_cache && wbi::is_retryable_failure(&error) => {
                         self.invalidate_wbi_salt(epoch).await;
                         let fresh = self.wbi_salt_fresh(false).await?;
+                        self.check_request_epoch(epoch)?;
                         let retry_url = build_wbi_url(&fresh);
                         match self.search_response(retry_url, web_origin).await {
                             Ok(data) => data,
@@ -2584,27 +2586,42 @@ fn envelope_data<T: DeserializeOwned>(
     value: serde_json::Value,
     write: bool,
 ) -> Result<T, ProviderError> {
-    let invalid = || {
+    let invalid = |code: Option<i64>| {
         if write {
             ProviderError::WriteUnconfirmed
         } else {
+            match code {
+                Some(code) => eprintln!(
+                    "[bilibili] stage={} status={} code={code} decode=schema_mismatch",
+                    lease.stage().as_str(),
+                    status.as_u16()
+                ),
+                None => eprintln!(
+                    "[bilibili] stage={} status={} decode=envelope_mismatch",
+                    lease.stage().as_str(),
+                    status.as_u16()
+                ),
+            }
             ProviderError::UnexpectedResponse
         }
     };
     let envelope: Envelope<serde_json::Value> =
-        serde_json::from_value(value).map_err(|_| invalid())?;
+        serde_json::from_value(value).map_err(|_| invalid(None))?;
+    let code = envelope.code;
     inspect_code(
         lease,
         status,
         headers,
-        envelope.code,
+        code,
         envelope.data.as_ref(),
         envelope.message,
     )?;
     match envelope.data {
-        Some(data) => serde_json::from_value(data).map_err(|_| invalid()),
-        None if write => serde_json::from_value(serde_json::Value::Null).map_err(|_| invalid()),
-        None => Err(ProviderError::UnexpectedResponse),
+        Some(data) => serde_json::from_value(data).map_err(|_| invalid(Some(code))),
+        None if write => {
+            serde_json::from_value(serde_json::Value::Null).map_err(|_| invalid(Some(code)))
+        }
+        None => Err(invalid(Some(code))),
     }
 }
 

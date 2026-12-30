@@ -108,6 +108,7 @@ impl BilibiliProvider {
                     signed
                 };
                 let (salt, from_cache) = self.wbi_salt_cached(false).await?;
+                self.check_request_epoch(epoch)?;
                 let signed = build_url(&salt);
                 let stage = requests::Stage::for_url(&signed);
                 let data: Value = match self
@@ -123,6 +124,7 @@ impl BilibiliProvider {
                     Err(error) if from_cache && wbi::is_retryable_failure(&error) => {
                         self.invalidate_wbi_salt(epoch).await;
                         let fresh = self.wbi_salt_fresh(false).await?;
+                        self.check_request_epoch(epoch)?;
                         let retry_url = build_url(&fresh);
                         match self
                             .get_data_for(

@@ -398,9 +398,18 @@ async fn pull_video_pages<Fut>(
 where
     Fut: std::future::Future<Output = Result<FavoritePage, CommandError>>,
 {
-    Ok(pull_video_pages_detailed(expected, request, progress)
-        .await?
-        .videos)
+    let pulled = pull_video_pages_detailed(expected, request, progress).await?;
+    let expected_count = expected.max(0) as usize;
+    let accounted = pulled.videos.len() + pulled.unavailable + pulled.duplicates;
+    if expected_count > 0 && accounted < expected_count {
+        eprintln!(
+            "[bilibili] favorite media_count drift: expected={expected_count} videos={} unavailable={} duplicates={}",
+            pulled.videos.len(),
+            pulled.unavailable,
+            pulled.duplicates
+        );
+    }
+    Ok(pulled.videos)
 }
 
 async fn pull_video_pages_detailed<Fut>(
@@ -463,14 +472,6 @@ where
         }
         progress(videos.len());
         if !result.has_more {
-            let expected_count = expected.max(0) as usize;
-            let accounted = videos.len() + unavailable + duplicates;
-            if expected_count > 0 && accounted < expected_count {
-                eprintln!(
-                    "[bilibili] favorite media_count drift: expected={expected_count} videos={} unavailable={unavailable} duplicates={duplicates}",
-                    videos.len()
-                );
-            }
             return Ok(PulledVideoPages {
                 videos,
                 unavailable,
@@ -1195,6 +1196,23 @@ mod tests {
         assert_eq!(invalid_then_valid.videos.len(), 4);
         assert!(invalid_then_valid.videos.iter().all(|v| v.attr == 0));
         assert_eq!(invalid_then_valid.unavailable, 21);
+
+        // 2b. Single-page all-deleted folder (expected > 0, all 20 items attr != 0, !has_more)
+        //     succeeds with zero playable tracks and records all 20 as unavailable.
+        let single_page_all_deleted = pull_video_pages_detailed(
+            20,
+            |page| {
+                assert_eq!(page, 1);
+                let items = (0..20).map(|n| make_video(n, 9, "已失效视频")).collect();
+                std::future::ready(Ok(make_page(items, false)))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert!(single_page_all_deleted.videos.is_empty());
+        assert_eq!(single_page_all_deleted.unavailable, 20);
+        assert_eq!(single_page_all_deleted.duplicates, 0);
 
         // 3. Bilibili media_count drift (expected=92, cleanly finishes at !has_more with 90 items).
         let drifted = pull_video_pages_detailed(
