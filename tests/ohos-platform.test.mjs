@@ -239,14 +239,16 @@ import ohos
 manifest = pathlib.Path(sys.argv[2]).read_text(encoding='utf-8')
 rendered = ohos.render_overlay_manifest(manifest, root=pathlib.Path('/repo'), sources=pathlib.Path('/sources'))
 data = tomllib.loads(rendered)
+dep_tables = [data.get('dependencies', {}), data.get('build-dependencies', {})]
+for target in data.get('target', {}).values():
+  dep_tables.append(target.get('dependencies', {}))
+  dep_tables.append(target.get('build-dependencies', {}))
 print(json.dumps({
   'features': data.get('features', {}),
-  'deps': sorted(set(data.get('dependencies', {})) | set(data.get('build-dependencies', {})) | {
-    name for target in data.get('target', {}).values() for name in target.get('dependencies', {})
-  }),
+  'deps': sorted({name for table in dep_tables for name in table}),
   'optionalDeps': sorted({
     name
-    for table in [data.get('dependencies', {}), data.get('build-dependencies', {}), *(target.get('dependencies', {}) for target in data.get('target', {}).values())]
+    for table in dep_tables
     for name, spec in table.items()
     if isinstance(spec, dict) and spec.get('optional')
   }),
@@ -268,9 +270,9 @@ print(json.dumps({
         const prefix = entry.split('/')[0]
         if (prefix.endsWith('?')) {
           const base = prefix.slice(0, -1)
-          assert.ok(optionalDeps.has(base) || features.has(base), `OHOS overlay feature ${feature} references missing optional dep/feature ${entry}`)
+          assert.ok(optionalDeps.has(base), `OHOS overlay feature ${feature} references missing or non-optional dep ${entry}`)
         } else {
-          assert.ok(deps.has(prefix) || features.has(prefix), `OHOS overlay feature ${feature} references missing dep/feature ${entry}`)
+          assert.ok(deps.has(prefix), `OHOS overlay feature ${feature} references missing dep ${entry}`)
         }
       } else {
         assert.ok(features.has(entry) || optionalDeps.has(entry), `OHOS overlay feature ${feature} references unknown feature ${entry}`)

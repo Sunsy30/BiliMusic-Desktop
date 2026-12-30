@@ -129,6 +129,10 @@ def bundle_name():
     return value
 
 
+def format_toml_key(key):
+    return key if re.fullmatch(r'[A-Za-z0-9_-]+', key) else json.dumps(key)
+
+
 def sanitize_features(manifest_text):
     data = tomllib.loads(manifest_text)
     features = data.get('features')
@@ -153,34 +157,30 @@ def sanitize_features(manifest_text):
         if '/' in entry:
             prefix = entry.split('/', 1)[0]
             if prefix.endswith('?'):
-                base = prefix[:-1]
-                return base in optional_deps or base in available_features
-            return prefix in available_deps or prefix in available_features
+                return prefix[:-1] in optional_deps
+            return prefix in available_deps
         return entry in available_features or entry in optional_deps
 
-    rewrites = {}
-    for name, entries in features.items():
-        filtered = [entry for entry in entries if keep(entry)]
-        if filtered != entries:
-            rewrites[name] = filtered
-    if not rewrites:
+    sanitized = {name: [entry for entry in entries if keep(entry)] for name, entries in features.items()}
+    if sanitized == features:
         return manifest_text
 
-    def replace_table(match):
-        section = match.group(0)
-        for name, filtered in rewrites.items():
-            key = re.escape(name)
-            value = json.dumps(filtered)
-            section = re.sub(
-                rf'^({key}|"{key}"|\'{key}\')\s*=\s*\[[^\]]*\]',
-                lambda m: f'{m.group(1)} = {value}',
-                section,
-                count=1,
-                flags=re.M | re.S,
-            )
-        return section
-
-    return re.sub(r'^\[features\][^\n]*\n.*?(?=^\[|\Z)', replace_table, manifest_text, count=1, flags=re.M | re.S)
+    lines = ['[features]']
+    for name, entries in sanitized.items():
+        lines.append(f'{format_toml_key(name)} = {json.dumps(entries)}')
+    body = '\n'.join(lines)
+    updated, count = re.subn(
+        r'^[ \t]*\[features\][^\n]*\n.*?(?=^[ \t]*\[|\Z)',
+        lambda m: body + ('\n\n' if m.end() < len(manifest_text) else '\n'),
+        manifest_text,
+        count=1,
+        flags=re.M | re.S,
+    )
+    if count != 1:
+        raise RuntimeError('Failed to rewrite [features] table in OHOS overlay manifest')
+    if tomllib.loads(updated).get('features') != sanitized:
+        raise RuntimeError('Rewritten [features] table did not round-trip cleanly')
+    return updated
 
 
 def render_overlay_manifest(manifest, root=ROOT, sources=SOURCES):

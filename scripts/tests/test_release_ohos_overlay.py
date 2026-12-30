@@ -102,10 +102,10 @@ class HarmonyReleaseOverlayTests(unittest.TestCase):
                     prefix = entry.split('/', 1)[0]
                     if prefix.endswith('?'):
                         base = prefix[:-1]
-                        if base not in optional_deps and base not in available_features:
-                            raise AssertionError(f'feature {feature!r} references missing optional target {entry!r}')
-                    elif prefix not in available_deps and prefix not in available_features:
-                        raise AssertionError(f'feature {feature!r} references missing dependency/feature {entry!r}')
+                        if base not in optional_deps:
+                            raise AssertionError(f'feature {feature!r} references missing or non-optional target {entry!r}')
+                    elif prefix not in available_deps:
+                        raise AssertionError(f'feature {feature!r} references missing dependency {entry!r}')
                 elif entry not in available_features and entry not in optional_deps:
                     raise AssertionError(f'feature {feature!r} references unknown feature {entry!r}')
 
@@ -128,15 +128,20 @@ version = "0.1.0"
 [features]
 default = ["kept-flag"]
 kept-flag = []
-endpoint-lab = ["dep:cpal", "dep:symphonia", "kept-flag"]
-multiline-feature = [
+cpal = ["dep:cpal"]
+endpoint-lab = ["dep:cpal", "dep:symphonia", "cpal/jack", "cpal?/asio", "kept-flag"]
+  multiline-feature = [
+  # [bracketed comment]
   "dep:kept-opt",
   "dep:stripped-opt",
   "stripped-dep/foo",
+  "missing?/feat",
   "stripped-opt?/bar",
   "axum/ws",
+  "axum?/ws",
   "kept-opt?/baz",
 ]
+"quoted.feature" = ["dep:stripped-opt", "kept-flag"]
 
 [dependencies]
 axum = "0.8"
@@ -157,6 +162,8 @@ strip = true
 '''
         rendered = ohos.render_overlay_manifest(sample, root=Path('/repo'), sources=Path('/sources'))
         manifest = tomllib.loads(rendered)
+        self.assertEqual(manifest['features']['cpal'], [])
         self.assertEqual(manifest['features']['endpoint-lab'], ['kept-flag'])
         self.assertEqual(manifest['features']['multiline-feature'], ['dep:kept-opt', 'axum/ws', 'kept-opt?/baz'])
+        self.assertEqual(manifest['features']['quoted.feature'], ['kept-flag'])
         self._assert_manifest_features_valid(manifest)
