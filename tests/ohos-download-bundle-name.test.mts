@@ -62,14 +62,28 @@ async function bundleFixture(contents, mocks = []) {
   return module.exports
 }
 
-afterEach(() => {
+const activeClients = new Set()
+
+function createTestClient() {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}}})
+  activeClients.add(client)
+  return client
+}
+
+afterEach(async () => {
   cleanup()
+  for (const client of activeClients) client.clear()
+  activeClients.clear()
   window.dispatchEvent(new Event('bilimusic-account-changing'))
   localStorage.clear()
   document.body.innerHTML = ''
+  await new Promise(resolve => setTimeout(resolve, 0))
 })
 
-after(() => removeDom(dom))
+after(async () => {
+  await new Promise(resolve => setTimeout(resolve, 0))
+  removeDom(dom)
+})
 
 test('OHOS download location default matches the build default', async () => {
   const script = await readFile('scripts/ohos.py', 'utf8')
@@ -163,7 +177,7 @@ test('Harmony download dialogs show the installed bundle name in the download lo
   ])
   const track = {id: 'bilibili:BVtest:1', source: {provider: 'bilibili', bvid: 'BVtest', cid: 1, page: 1}, title: '歌曲 1', durationSeconds: 180, liked: false}
   fixture.chooseDownload([track])
-  const client = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}}})
+  const client = createTestClient()
   const container = document.body.appendChild(document.createElement('div'))
   render(createElement(QueryClientProvider, {client}, createElement(fixture.DownloadDialogHost)), {container})
   await waitFor(() => assert.ok(screen.getByRole('dialog', {name: '下载歌曲'})))
@@ -196,7 +210,7 @@ test('Harmony export notices show the installed bundle name', async () => {
     [/services\/platform$/, platformMock],
     [/ohosBundleName$/, bundleMock]
   ])
-  const client = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}}})
+  const client = createTestClient()
   const container = document.body.appendChild(document.createElement('main'))
   render(createElement(QueryClientProvider, {client}, createElement(fixture.DownloadsView)), {container})
   await screen.findByText('山村少年')
