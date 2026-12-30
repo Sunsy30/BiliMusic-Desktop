@@ -1,8 +1,8 @@
-import {invoke} from '@tauri-apps/api/core'
 import type {ImportedEntry, ImportedEntriesSnapshot} from '../domain/importedEntry'
 import type {ImportChoice, ImportSong} from './playlistImportModel'
 import type {Track} from '../domain/track'
 import {accountEpoch} from './accountScope'
+import {commands} from './bindings.gen'
 import {inDesktopShell} from './desktopApi'
 import {sourceTrack} from '../domain/importedPresentation'
 export type {ImportedEntry, ImportedEntriesSnapshot} from '../domain/importedEntry'
@@ -17,29 +17,29 @@ export function importTrackInput(track: Track) {
   return {
     id: track.id,
     bvid: track.source.bvid,
-    aid: track.source.aid,
+    aid: track.source.aid ?? null,
     cid: track.source.cid,
     page: track.source.page,
     sourceTitle: track.videoTitle || track.title,
-    sourceTitleContext: track.sourceTitleContext,
+    sourceTitleContext: track.sourceTitleContext ?? null,
     title: track.title,
-    artist: track.artist,
-    album: track.album,
-    coverUrl: track.coverUrl,
+    artist: track.artist ?? null,
+    album: track.album ?? null,
+    coverUrl: track.coverUrl ?? null,
     durationSeconds: track.durationSeconds,
-    uploaderId: track.source.uploaderId,
-    uploaderName: track.source.uploaderName
+    uploaderId: track.source.uploaderId ?? null,
+    uploaderName: track.source.uploaderName ?? null
   }
 }
 export async function importAccountSession() {
   const epoch = accountEpoch()
-  const session = inDesktopShell ? await invoke<string>('account_session') : `preview:${epoch}`
+  const session = inDesktopShell ? await commands.accountSession() : `preview:${epoch}`
   current(epoch)
   return session
 }
 export async function loadImportedEntries(playlistId: string): Promise<ImportedEntriesSnapshot> {
   const epoch = accountEpoch()
-  const snapshot = inDesktopShell ? await invoke<ImportedEntriesSnapshot>('playlist_import_entries', {playlistId}) : {session: `preview:${epoch}`, entries: preview.get(`${epoch}:${playlistId}`) || []}
+  const snapshot = inDesktopShell ? ((await commands.playlistImportEntries(playlistId)) as ImportedEntriesSnapshot) : {session: `preview:${epoch}`, entries: preview.get(`${epoch}:${playlistId}`) || []}
   current(epoch)
   return snapshot
 }
@@ -48,7 +48,7 @@ export async function seedImportedEntries(playlistId: string, name: string, sour
     expectedSession = session || (await importAccountSession())
   current(epoch)
   let snapshot: ImportedEntriesSnapshot
-  if (inDesktopShell) snapshot = await invoke<ImportedEntriesSnapshot>('playlist_import_seed', {expectedSession, playlistId, name, source, rows})
+  if (inDesktopShell) snapshot = (await commands.playlistImportSeed(expectedSession, playlistId, name, source, rows)) as ImportedEntriesSnapshot
   else {
     if (expectedSession !== `preview:${epoch}`) throw sessionExpired()
     const key = `${epoch}:${playlistId}`
@@ -62,8 +62,13 @@ export async function seedImportedEntries(playlistId: string, name: string, sour
 export async function bindImportedEntries(playlistId: string, changes: ImportBindingChange[], session: string): Promise<ImportedEntriesSnapshot> {
   const epoch = accountEpoch()
   let snapshot: ImportedEntriesSnapshot
-  if (inDesktopShell) snapshot = await invoke<ImportedEntriesSnapshot>('playlist_import_bind', {expectedSession: session, playlistId, changes: changes.map(c => ({...c, track: importTrackInput(c.track)}))})
-  else {
+  if (inDesktopShell) {
+    snapshot = (await commands.playlistImportBind(
+      session,
+      playlistId,
+      changes.map(c => ({...c, track: importTrackInput(c.track)}))
+    )) as ImportedEntriesSnapshot
+  } else {
     if (session !== `preview:${epoch}`) throw sessionExpired()
     const key = `${epoch}:${playlistId}`,
       before = preview.get(key) || []
@@ -90,7 +95,7 @@ export async function removeUnmatchedImportedEntry(entry: ImportedEntry, session
   const {playlistId, entryId, revision} = entry
   let snapshot: ImportedEntriesSnapshot
   if (inDesktopShell) {
-    snapshot = await invoke('playlist_import_remove_missing', {expectedSession: session, playlistId, entryId, expectedRevision: revision})
+    snapshot = (await commands.playlistImportRemoveMissing(session, playlistId, entryId, revision)) as ImportedEntriesSnapshot
   } else {
     if (session !== `preview:${epoch}`) throw sessionExpired()
     const key = `${epoch}:${playlistId}`

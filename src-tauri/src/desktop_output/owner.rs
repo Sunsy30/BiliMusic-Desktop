@@ -94,10 +94,12 @@ impl Service {
             receipt["shuffleState"] = self.proposal.clone()
         }
         let db = app.state::<Database>();
-        let ok = db.0.lock().is_ok_and(|mut c| {
-            crate::playback_service::accept(&mut c, &mut slot, &self.account, id, &receipt)
-                .unwrap_or(false)
-        });
+        let ok = db
+            .write_high(|c| {
+                crate::playback_service::accept(c, &mut slot, &self.account, id, &receipt)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
         if ok && !self.confirmed {
             let header = &self.queue.header;
             let inserted = header["playNextEntries"]

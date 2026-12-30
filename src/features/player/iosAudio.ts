@@ -2,8 +2,7 @@ import {useLoudnessSettings} from '../../services/loudness'
 import type {NativeControlAction} from './contracts'
 import {isDetachedServiceStopped, normalizeNativeAction, normalizeNativeSnapshot} from './contracts'
 import {createSnapshotOrder} from './snapshotOrder'
-import {writeNativeQueue} from './nativeQueue'
-import {sourceTrack} from '../../domain/importedPresentation'
+import {mirrorTrack, writeNativeQueue} from './nativeQueue'
 import {addPluginListener, invoke, type PluginListener} from '@tauri-apps/api/core'
 import type {Track} from '../../domain/track'
 import {createNativeClock} from './nativeClock'
@@ -90,7 +89,7 @@ export async function playIOSAudio(track: Track, url: string, position: number, 
     loudnessGainDb,
     url,
     id: track.id,
-    track: sourceTrack(track),
+    track: mirrorTrack(track),
     position,
     volume,
     playing,
@@ -120,7 +119,7 @@ export const snapshotIOSAudio = async () => {
   clock.update(state, performance.now())
   return normalizeNativeSnapshot(state)
 }
-export const prepareIOSAudio = (track: Track, position = 0) => invoke('plugin:ios-player|control', {action: 'prepare', id: track.id, track: sourceTrack(track), value: position})
+export const prepareIOSAudio = (track: Track, position = 0) => invoke('plugin:ios-player|control', {action: 'prepare', id: track.id, track: mirrorTrack(track), value: position})
 export function iosPlaybackClock() {
   return clock.position(performance.now())
 }

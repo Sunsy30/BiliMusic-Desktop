@@ -16,7 +16,7 @@ use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio::sync::Notify;
@@ -85,7 +85,7 @@ fn file_device(dir: PathBuf, cfg: &Config) -> Database {
         [serde_json::to_string(cfg).unwrap()],
     )
     .unwrap();
-    Database(Mutex::new(c), dir)
+    Database::from_connection(c, dir)
 }
 
 fn profile_device(dir: &Path, uid: &str, cfg: &Config) -> Database {
@@ -97,7 +97,7 @@ fn profile_device(dir: &Path, uid: &str, cfg: &Config) -> Database {
         [serde_json::to_string(cfg).unwrap()],
     )
     .unwrap();
-    Database(Mutex::new(c), dir.to_path_buf())
+    Database::from_connection(c, dir.to_path_buf())
 }
 
 fn sql(db: &Database, sql: &str) {
@@ -593,7 +593,7 @@ async fn legacy_sqlite_upgrade_and_old_client_writeback_preserve_confirmed_edits
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 22);
+    assert_eq!(version, 23);
     let (bias, source): (String, String) = c
         .query_row(
             "SELECT l.bias_source,m.source FROM lyrics l JOIN metadata_overrides m ON m.track_id=l.track_id WHERE l.track_id=?1",
@@ -617,7 +617,7 @@ async fn legacy_sqlite_upgrade_and_old_client_writeback_preserve_confirmed_edits
         [serde_json::to_string(&cfg).unwrap()],
     )
     .unwrap();
-    let a = Database(Mutex::new(c), dir.clone());
+    let a = Database::from_connection(c, dir.clone());
 
     assert!(run_sync(&a, &cfg, &secret).await.conflicts.is_empty());
 
@@ -1344,7 +1344,7 @@ async fn legacy_cloud_configs_are_unconnected_with_zero_http_requests_and_preser
         let c = Connection::open(dir.join("profile.sqlite3")).unwrap();
         migrations::migrate(&c).unwrap();
         storage::init(&c).unwrap();
-        let db = Database(Mutex::new(c), dir.clone());
+        let db = Database::from_connection(c, dir.clone());
         add_track(&db, T1, "Unconfigured Song", 180);
         sql(
             &db,

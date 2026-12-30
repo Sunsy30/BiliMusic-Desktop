@@ -44,9 +44,10 @@ internal object WidgetProgressRing {
     }
 
     /**
-     * Standard-host variant used by the long-lyrics layout: same rounded frame and clockwise fill,
-     * with the cover radius, ring thickness and bar color supplied by the caller so the ring follows
-     * the selected widget density and the standard progress colors.
+     * Standard-host variant used by the standard 2×2 and long-lyrics layouts: same rounded frame
+     * and clockwise fill, with the cover radius and ring thickness supplied by the caller so the
+     * ring follows the selected widget density. The progress bar keeps the theme color while the
+     * ring uses the shared green ring color so it stands out against the cover.
      */
     fun drawStandard(
         context: Context,
@@ -63,7 +64,7 @@ internal object WidgetProgressRing {
             duration,
             radiusPx,
             strokePx,
-            context.getColor(R.color.widget_progress),
+            context.getColor(R.color.widget_progress_ring),
         )
 
     private fun drawFrame(

@@ -34,18 +34,59 @@ if (!globalThis.CustomEvent)
     }
   }
 function setup(t, invoke = async () => ({statistics: false})) {
-  const fixture = {epoch: 0, calls: [], invalidations: [], library: []}
+  let now = 0
+  let nextTimerId = 1
+  const timers = new Map()
+  const fixture = {
+    epoch: 0,
+    calls: [],
+    invalidations: [],
+    library: [],
+    intervalCalls: 0,
+    scheduledDelays: [],
+    get pendingTimers() {
+      return timers.size
+    },
+    advance(ms) {
+      const target = now + ms
+      while (true) {
+        let nextId = null
+        let nextAt = Infinity
+        for (const [id, entry] of timers.entries()) {
+          if (entry.at <= target && entry.at < nextAt) {
+            nextAt = entry.at
+            nextId = id
+          }
+        }
+        if (nextId === null) break
+        const entry = timers.get(nextId)
+        timers.delete(nextId)
+        now = entry.at
+        entry.fn()
+      }
+      now = target
+    }
+  }
   fixture.invoke = (...args) => {
     fixture.calls.push(args)
     return invoke(...args)
   }
   globalThis.statisticsSyncTest = fixture
   globalThis.window = Object.assign(new EventTarget(), {
-    setInterval(fn) {
-      fixture.tick = fn
-      return 1
+    setInterval() {
+      fixture.intervalCalls++
+      throw new Error('backgroundSync must not register a setInterval polling loop')
     },
-    clearInterval() {}
+    clearInterval() {},
+    setTimeout(fn, delay = 0) {
+      const id = nextTimerId++
+      fixture.scheduledDelays.push(delay)
+      timers.set(id, {fn, at: now + delay})
+      return id
+    },
+    clearTimeout(id) {
+      timers.delete(id)
+    }
   })
   globalThis.document = Object.assign(new EventTarget(), {hidden: false})
   const module = {exports: {}}
@@ -54,12 +95,27 @@ function setup(t, invoke = async () => ({statistics: false})) {
   t.after(fixture.stop)
   return fixture
 }
-test('one lifecycle bridge reports hints; the Rust policy owns cadence', async t => {
-  const f = setup(t)
+test('event-driven bridge never uses setInterval and wakes only on real events or nextDueMs', async t => {
+  const f = setup(t, async (_cmd, args) => ({
+    statistics: false,
+    nextDueMs: args.hint === 'configured' ? 180_000 : null
+  }))
   await flush()
+  assert.equal(f.intervalCalls, 0)
   assert.deepEqual(f.calls, [['sync_background', {hint: 'configured', bulkImport: false}]])
-  f.tick()
+  assert.deepEqual(f.scheduledDelays, [180_000])
+  // Sitting idle for 60 seconds fires ZERO sync_background IPC calls.
+  f.advance(60_000)
   await flush()
+  assert.equal(f.calls.length, 1, '0 IPC calls during 60 seconds of idle time')
+  // Advancing to the exact nextDueMs deadline fires one single-shot tick.
+  f.advance(120_000)
+  await flush()
+  assert.deepEqual(
+    f.calls.map(c => c[1].hint),
+    ['configured', 'tick']
+  )
+  assert.equal(f.pendingTimers, 0, 'no timer scheduled when Rust returns nextDueMs: null')
   window.dispatchEvent(new Event('bilimusic-data-changed'))
   await flush()
   window.dispatchEvent(new Event('bilimusic-statistics-sync-requested'))
@@ -68,7 +124,46 @@ test('one lifecycle bridge reports hints; the Rust policy owns cadence', async t
     f.calls.map(c => c[1].hint),
     ['configured', 'tick', 'data', 'statistics']
   )
-  assert.equal(f.invalidations.length, 0, 'an admission-only heartbeat does not refetch UI data')
+  assert.equal(f.invalidations.length, 0, 'an admission-only wake does not refetch UI data')
+})
+test('unconfigured idle session schedules zero timers and zero IPC calls over 60 seconds', async t => {
+  const f = setup(t, async () => ({statistics: false}))
+  await flush()
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.pendingTimers, 0)
+  f.advance(60_000)
+  await flush()
+  assert.equal(f.calls.length, 1)
+})
+test('single-flight coalesces concurrent triggers within the same account epoch', async t => {
+  const pending = []
+  const f = setup(
+    t,
+    () =>
+      new Promise(resolve => {
+        pending.push(resolve)
+      })
+  )
+  assert.equal(f.calls.length, 1)
+  // Multiple concurrent events while configured is in flight must NOT overlap IPC calls.
+  window.dispatchEvent(new Event('online'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  window.dispatchEvent(new Event('bilimusic-statistics-sync-requested'))
+  window.dispatchEvent(new Event('bilimusic-data-changed'))
+  window.dispatchEvent(new Event('bilimusic-data-changed'))
+  await flush()
+  assert.equal(f.calls.length, 1, 'only 1 in-flight sync_background call at a time')
+  // Settling the first call runs at most one coalesced highest-priority follow-up ('data').
+  pending.shift()({statistics: false, nextDueMs: 180_000})
+  await flush()
+  assert.deepEqual(
+    f.calls.map(c => c[1].hint),
+    ['configured', 'data']
+  )
+  pending.shift()({statistics: false, nextDueMs: 10_000})
+  await flush()
+  assert.equal(f.calls.length, 2)
+  assert.equal(f.scheduledDelays.at(-1), 10_000)
 })
 test('switching accounts suppresses old results and follows up for the new account', async t => {
   let release
@@ -82,7 +177,7 @@ test('switching accounts suppresses old results and follows up for the new accou
   const finishOld = release
   f.epoch++
   window.dispatchEvent(new Event('bilimusic-account-changing'))
-  f.tick()
+  window.dispatchEvent(new Event('bilimusic-data-changed'))
   await flush()
   assert.equal(f.calls.length, 1)
   window.dispatchEvent(new Event('bilimusic-account-changed'))
@@ -95,12 +190,15 @@ test('switching accounts suppresses old results and follows up for the new accou
   await flush()
   assert.equal(f.invalidations.length, 1)
 })
-test('hidden and stopped views never start work; resume and network recovery report hints', async t => {
-  const f = setup(t)
+test('hidden and stopped views cancel timers and never start work; resume and network recovery report hints', async t => {
+  const f = setup(t, async () => ({statistics: false, nextDueMs: 15_000}))
   await flush()
+  assert.equal(f.pendingTimers, 1)
   document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(f.pendingTimers, 0, 'hiding the view clears any pending wake timer')
   window.dispatchEvent(new Event('online'))
-  f.tick()
+  f.advance(60_000)
   await flush()
   assert.equal(f.calls.length, 1)
   document.hidden = false
@@ -113,8 +211,9 @@ test('hidden and stopped views never start work; resume and network recovery rep
     ['configured', 'foreground', 'online']
   )
   f.stop()
+  assert.equal(f.pendingTimers, 0, 'stopping clears any pending wake timer')
   window.dispatchEvent(new Event('online'))
-  f.tick()
+  f.advance(60_000)
   await flush()
   assert.equal(f.calls.length, 3)
 })
@@ -131,7 +230,11 @@ test('IPC failures do not produce a frontend retry loop', async t => {
   await flush()
   assert.equal(f.calls.length, 1)
   assert.equal(f.invalidations.length, 0)
-  f.tick()
+  assert.equal(f.pendingTimers, 0)
+  f.advance(60_000)
+  await flush()
+  assert.equal(f.calls.length, 1, 'IPC failure schedules no automatic timer retry')
+  window.dispatchEvent(new Event('online'))
   await flush()
   assert.equal(f.calls.length, 2)
 })
@@ -140,13 +243,13 @@ test('bulk import hints coalesce library work until matching and saving finish',
   await flush()
   for (const state of ['matching', 'saving', 'waiting']) {
     f.job = {state}
-    f.tick()
+    window.dispatchEvent(new Event('bilimusic-data-changed'))
     await flush()
     assert.equal(f.calls.at(-1)[1].bulkImport, true)
   }
   for (const state of ['paused', 'done']) {
     f.job = {state}
-    f.tick()
+    window.dispatchEvent(new Event('bilimusic-data-changed'))
     await flush()
     assert.equal(f.calls.at(-1)[1].bulkImport, false)
   }

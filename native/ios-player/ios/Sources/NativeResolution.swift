@@ -13,6 +13,7 @@ struct PlayArgs: Decodable {
     let loudnessRevision: Double?
     let upgradeUrl: String?
     let automaticResume: AutomaticResumePolicy?
+    let bounds: PlaybackBounds?
     let diagnosticId: String?
     let accountSession: String?
 }
@@ -47,6 +48,7 @@ struct ResolvedTrack: Decodable {
     let errorCode: String?
     let upgradeUrl: String?
     let automaticResume: AutomaticResumePolicy?
+    let bounds: PlaybackBounds?
     let position: Double?
     let entryId: String?
     let parts: [QueueTrack]?

@@ -8,6 +8,7 @@ import {hasLayoutTreeContent, renderLayoutTree, type LayoutTreePolicies} from '.
 import {resolveReadOnlyVisualRegionPlan, type ReadOnlyVisualRegionRole} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
 import {previewRegionSelectionProps, useVisualPreviewContext} from './visualPreviewContext'
+import {hasExplicitVisualLayoutTokens, visualSlotForNodeId, visualSurfaceContractAttributes} from './slotContract'
 
 export type VisualReadOnlyWidget = {
   readonly target: string
@@ -156,6 +157,7 @@ function renderReadOnlyRegion(node: VisualLayoutNode, nodeKey: string, context: 
       data-region-role={role}
       data-accept={accept}
       data-layout-id={node.id}
+      data-visual-slot={visualSlotForNodeId(node.id)}
       style={nodeStyle(node)}
       {...selectionProps}
     >
@@ -169,7 +171,7 @@ function readOnlyTreePolicies(context: ReadOnlyRenderContext): LayoutTreePolicie
     container: ({node, key, className, style, children, hasContent}) => {
       if (!hasContent) return null
       return (
-        <div key={key} className={className} data-anchor={node.anchor} data-layout-id={node.id} style={style}>
+        <div key={key} className={className} data-anchor={node.anchor} data-layout-id={node.id} data-visual-slot={visualSlotForNodeId(node.id)} style={style}>
           {children}
         </div>
       )
@@ -195,7 +197,21 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
   }, [appearance, layoutRef, optionLayout, override, surface, width])
   const resolvedStyleOverrides = useMemo(() => styleOverrides ?? visualStyleOverridesForLayout(appearance, `layout:${surface}`, layoutRef), [appearance, layoutRef, styleOverrides, surface])
   const effectiveParams = appearance?.params ?? params
-  const tokens = useMemo(() => visualLayoutTokens(effectiveParams, layout.presentation), [effectiveParams, layout.presentation])
+  const hasExplicitTokens = useMemo(() => hasExplicitVisualLayoutTokens(effectiveParams), [effectiveParams])
+  const tokens = useMemo(() => (layout.presentation || hasExplicitTokens ? visualLayoutTokens(effectiveParams, layout.presentation) : {}), [effectiveParams, hasExplicitTokens, layout.presentation])
+  const isBuiltinLayout = layoutRef.startsWith('builtin/')
+  const surfaceContract = visualSurfaceContractAttributes({
+    surface: layout.surface,
+    isBuiltin: isBuiltinLayout,
+    surfaceActive: authorized,
+    hasLayoutOverride: Boolean(override && override.layoutRef === layoutRef),
+    hasUserAdjustments: false,
+    hasButtonBindingOverrides: false,
+    hasPresentation: Boolean(layout.presentation),
+    hasStyleOverrides: resolvedStyleOverrides.length > 0,
+    hasExplicitTokens,
+    dynamicDock: false
+  })
   const widgetMap = useMemo(() => new Map((readOnlyWidgets ?? []).map(widget => [widget.target, widget])), [readOnlyWidgets])
   const primaryRoles = useMemo(() => {
     const roles = new Set<ReadOnlyVisualRegionRole>()
@@ -223,7 +239,7 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
   } as CSSProperties
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
   return (
-    <div className={surfaceClass} data-visual-layout={layout.surface} data-layout-preview={preview || undefined} style={surfaceStyle} onPointerDown={onPointerDown} {...surfaceAttributes}>
+    <div className={surfaceClass} data-visual-layout={layout.surface} data-layout-preview={preview || undefined} {...surfaceContract} style={surfaceStyle} onPointerDown={onPointerDown} {...surfaceAttributes}>
       {authorized ? (
         <LayoutPresentationBoundary presentation={layout.presentation} styleOverrides={resolvedStyleOverrides}>
           {renderLayoutTree(root, 0, 'root', readOnlyTreePolicies(context))}

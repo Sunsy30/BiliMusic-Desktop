@@ -79,6 +79,20 @@ pub unsafe extern "C" fn bilimusic_ios_resume_checkpoint(raw: *const c_char) -> 
         .unwrap_or(std::ptr::null_mut())
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bilimusic_ios_mobile_plan(raw: *const c_char) -> *mut c_char {
+    if raw.is_null() {
+        return std::ptr::null_mut();
+    }
+    serde_json::from_slice::<Value>(unsafe { CStr::from_ptr(raw) }.to_bytes())
+        .ok()
+        .and_then(|payload| {
+            CString::new(crate::mobile_plan::plan_mobile_playback_json(payload).to_string()).ok()
+        })
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Swift owns the input C string; copy it synchronously before starting asynchronous work.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bilimusic_ios_resolve(request: i64, raw: *const c_char) {

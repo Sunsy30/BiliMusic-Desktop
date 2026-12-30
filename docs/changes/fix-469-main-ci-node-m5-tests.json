@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "修复主线 CI 中 9 个 Node/M5 验收测试失败，补齐精简 DOM 环境保护与歌单导入后台任务测试桩。",
+  "detail": "在 visual/host.ts 与 runtime/recovery.ts 清理扩展主题 DOM/事件时补齐 dataset、style.removeProperty、querySelectorAll 与 CustomEvent/Event 存在性保护；为 playlistImport.ts 增加并发运行代次防重入保护避免暂停/切换新任务后滞后会话回调误创建旧导入；同步补全 r27-visual-host-wiring.test.mjs、r33-window-layout-guard.test.mjs 与 playlist-matching-v2.test.mjs 针对 ARCH-02/ARCH-12 新导出及 Rust 后台任务命令的测试桩。"
+}

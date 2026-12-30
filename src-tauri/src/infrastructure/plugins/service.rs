@@ -62,7 +62,8 @@ pub struct ServiceRoute {
 
 mod application;
 pub use application::{
-    ApplicationRead, ApplicationRouteKind, RouteError, application_service_route,
+    ApplicationRead, ApplicationRouteKind, ApplicationServiceRoute, RouteError,
+    application_service_route, parse_declarative_service_routes, resolve_application_service_route,
 };
 
 impl ServiceDescriptor {

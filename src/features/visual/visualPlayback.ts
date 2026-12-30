@@ -345,10 +345,11 @@ function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: bool
     const preference = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const scheduler = getSharedVisualScheduler()
     let stop: (() => void) | undefined
+    let trayHidden = false
     function sync() {
       stop?.()
       stop = undefined
-      const active = playing && !document.hidden && !preference?.matches
+      const active = playing && !document.hidden && !trayHidden && !preference?.matches
       if (active !== (store.getState().status === 'playing')) store.dispatch({type: 'toggle'})
       if (!active) return
       let previous = scheduler.now()
@@ -364,12 +365,34 @@ function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: bool
         {autoFrame: true}
       )
     }
+    const onVisibilityChange = () => {
+      if (!document.hidden) trayHidden = false
+      sync()
+    }
+    const onTrayHide = () => {
+      trayHidden = true
+      stop?.()
+      stop = undefined
+      if (store.getState().status === 'playing') store.dispatch({type: 'toggle'})
+    }
+    const onTrayWake = () => {
+      trayHidden = false
+      sync()
+    }
     sync()
-    document.addEventListener('visibilitychange', sync)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('bm-main-tray', onTrayHide)
+    window.addEventListener('pagehide', onTrayHide)
+    window.addEventListener('bm-main-recall', onTrayWake)
+    window.addEventListener('pageshow', onTrayWake)
     const unsubscribePreference = preference ? subscribeMediaQuery(preference, sync) : undefined
     return () => {
       stop?.()
-      document.removeEventListener('visibilitychange', sync)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('bm-main-tray', onTrayHide)
+      window.removeEventListener('pagehide', onTrayHide)
+      window.removeEventListener('bm-main-recall', onTrayWake)
+      window.removeEventListener('pageshow', onTrayWake)
       unsubscribePreference?.()
     }
   }, [store, sampleOnly, playing])

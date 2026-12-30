@@ -64,7 +64,7 @@ impl Profile {
             [serde_json::to_string(cfg).unwrap()],
         )
         .unwrap();
-        Self(Database(std::sync::Mutex::new(c), path))
+        Self(Database::from_connection(c, path))
     }
     fn sql(&self, sql: &str) {
         self.0.0.lock().unwrap().execute_batch(sql).unwrap();

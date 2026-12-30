@@ -20,6 +20,7 @@ import {useManagedVisibilityScope} from '../shared/useManagedVisibilityScope'
 import {ensureVisibility, useContentVisibility, useVisibilityRules} from '../services/contentVisibility'
 import {VisibilityControls} from '../shared/VisibilityControls'
 import {matchesTrackSearch} from '../shared/ListSearch'
+import {useListSearchInput} from '../runtime/appShellCore'
 import {trackSubtitle} from '../domain/sourceTitle'
 import {accountKeyAt, accountQueryKey} from '../services/queryKeys'
 import {collectionPlayAction, prepareListPlayback, trackListEntry} from '../features/player/listPlayback'
@@ -349,10 +350,11 @@ export function LargeLibrary({tab, setTab, navigate, folder, filterState}: {read
 }
 
 export function ListFilter({value, onChange, label = '搜索列表中的音乐'}: {readonly value: string; readonly onChange: (value: string) => void; readonly label?: string}) {
+  const inputProps = useListSearchInput({value, onChange})
   return (
     <label className="large-search">
       <Search size={22} />
-      <input data-primary-focus aria-label={label} placeholder={label} value={value} onChange={e => onChange(e.target.value)} />
+      <input data-primary-focus aria-label={label} placeholder={label} value={value} onChange={e => onChange(e.target.value)} {...inputProps} />
       {value && (
         <button aria-label="清空搜索" onClick={() => onChange('')}>
           <X size={20} />
@@ -1144,6 +1146,7 @@ const catalog = (action: string, mid: number | undefined, page: number, keyword 
 
 export function LargeSearch({query, setQuery, navigate, kind, setKind, onBack}: {readonly kind: 'video' | 'creator'; readonly setKind: (kind: 'video' | 'creator') => void; readonly query: string; readonly setQuery: (q: string) => void; readonly navigate: Navigate; readonly onBack: () => void}) {
   const [input, setInput] = useState(query)
+  const searchInputProps = useListSearchInput({value: input, onChange: setInput})
   const inputRef = useRef<HTMLInputElement>(null)
   const videoTab = useRef<HTMLButtonElement>(null)
   const focusResults = useRef(false)
@@ -1193,7 +1196,7 @@ export function LargeSearch({query, setQuery, navigate, kind, setKind, onBack}: 
           }}
         >
           <Search size={22} />
-          <input ref={inputRef} data-primary-focus data-focus="search-input" value={input} onChange={event => setInput(event.target.value)} placeholder="搜索歌曲、歌手或 BV 号" aria-label="搜索歌曲、歌手、BV 号或链接" />
+          <input ref={inputRef} data-primary-focus data-focus="search-input" value={input} onChange={event => setInput(event.target.value)} placeholder="搜索歌曲、歌手或 BV 号" aria-label="搜索歌曲、歌手、BV 号或链接" {...searchInputProps} />
           {(input || query) && (
             <button type="button" className="large-icon" aria-label="清空搜索" onClick={clear}>
               <X size={19} />
@@ -1298,6 +1301,7 @@ export function LargeCreator({route, navigate, replace}: {readonly route: Extrac
       if (active()) setResuming(false)
     }
   }
+  const creatorSearchInputProps = useListSearchInput({value: input, onChange: setInput})
   return (
     <>
       <header className="large-page-heading">
@@ -1338,7 +1342,7 @@ export function LargeCreator({route, navigate, replace}: {readonly route: Extrac
               }}
             >
               <Search size={22} />
-              <input data-primary-focus aria-label="搜索这个UP主的视频" placeholder="搜索这个UP主的视频" value={input} onChange={e => setInput(e.target.value)} />
+              <input data-primary-focus aria-label="搜索这个UP主的视频" placeholder="搜索这个UP主的视频" value={input} onChange={e => setInput(e.target.value)} {...creatorSearchInputProps} />
               <button type="submit">搜索</button>
             </form>
           </div>

@@ -954,7 +954,7 @@ mod snapshot_tests {
             )
             .unwrap();
         assert!(recorded);
-        let db = Database(std::sync::Mutex::new(guest), dir.clone());
+        let db = Database::from_connection(guest, dir.clone());
         let mut snapshot = CatalogSnapshot {
             reference: "season:1:2".into(),
             title: "Original".into(),

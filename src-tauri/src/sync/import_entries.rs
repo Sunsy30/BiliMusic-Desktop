@@ -499,7 +499,7 @@ mod tests {
             [serde_json::to_string(cfg).unwrap()],
         )
         .unwrap();
-        Database(std::sync::Mutex::new(c), root)
+        Database::from_connection(c, root)
     }
     fn seed(db: &Database, n: usize) {
         let c = db.0.lock().unwrap();

@@ -151,6 +151,9 @@ pub(super) async fn transition(
     if !current() {
         return Err(stale());
     }
+    let incoming_bounds = payload["track"].get("bounds").cloned();
+    let incoming_imported_entry = payload["track"].get("importedEntry").cloned();
+    let incoming_source_meta = payload["track"].get("importedSourceMetadata").cloned();
     let skip = || Ok(visibility_skip(&binding.target.entry_id));
     payload["track"] = if row["status"] == "ready" {
         row["track"].clone()
@@ -168,6 +171,24 @@ pub(super) async fn transition(
         }
         answer["track"].clone()
     };
+    if let Some(bounds) = incoming_bounds
+        && bounds.is_object()
+        && payload["track"].get("bounds").is_none()
+    {
+        payload["track"]["bounds"] = bounds;
+    }
+    if let Some(entry) = incoming_imported_entry
+        && entry.is_object()
+        && payload["track"].get("importedEntry").is_none()
+    {
+        payload["track"]["importedEntry"] = entry;
+    }
+    if let Some(meta) = incoming_source_meta
+        && meta.is_object()
+        && payload["track"].get("importedSourceMetadata").is_none()
+    {
+        payload["track"]["importedSourceMetadata"] = meta;
+    }
     read()?;
     let mut result = resolve_inner(app, payload, &current, trace).await?;
     let mut c = db.0.lock().map_err(CommandError::database)?;

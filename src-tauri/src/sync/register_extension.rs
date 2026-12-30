@@ -282,7 +282,7 @@ impl RegisterExtension {
         let net = Client::cached(cfg, secret, db.1.join(self.cache_dir).join(&target))?;
         let with =
             |operation: &mut dyn FnMut(&Connection) -> Result<(), String>| -> Result<(), String> {
-                let c = db.0.lock().map_err(|_| "数据库正忙")?;
+                let c = db.lock_background().map_err(|_| "数据库正忙")?;
                 super::active(db, &cfg.uid)?;
                 let config = super::config_from_connection(&c)?.ok_or("同步连接已改变")?;
                 let active_target: String = c

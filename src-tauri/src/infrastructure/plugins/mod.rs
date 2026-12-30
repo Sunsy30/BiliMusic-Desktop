@@ -96,9 +96,11 @@ pub(crate) fn known_permission(name: &str) -> bool {
     permissions_generated::PERMISSIONS.contains(&name)
 }
 pub use service::{
-    ApplicationRead, ApplicationRouteKind, RouteError, ServiceAuth, ServiceDescriptor,
-    application_service_route,
+    ApplicationRead, ApplicationRouteKind, ApplicationServiceRoute, RouteError, ServiceAuth,
+    ServiceDescriptor,
 };
+#[cfg(test)]
+pub use service::{application_service_route, parse_declarative_service_routes};
 pub use settings::{Configuration, SettingsSnapshot, SettingsUpdate};
 pub use statistics::{MarketStats, Rated};
 pub(crate) use statistics::{plugin_statistics_authorized, plugin_statistics_available};

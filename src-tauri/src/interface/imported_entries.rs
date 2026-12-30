@@ -89,6 +89,14 @@ pub async fn playlist_import_bind(
         let c = database.0.lock().map_err(CommandError::database)?;
         checked(&c, &expected_session)?;
         imported_entries::bind(&c, &playlist_id, &changes).map_err(CommandError::validation)?;
+        for change in &changes {
+            let _ = crate::infrastructure::repositories::playlist_import_jobs::PlaylistImportJobRepository::sync_manual_binding(
+                &c,
+                &playlist_id,
+                &change.entry_id,
+                &change.track.id,
+            );
+        }
         snapshot(&c, &playlist_id)
     })
     .await

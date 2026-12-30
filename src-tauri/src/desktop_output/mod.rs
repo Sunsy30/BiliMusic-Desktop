@@ -701,8 +701,16 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
                 return Ok(json!(true));
             }
             let db = app.state::<crate::infrastructure::database::Database>();
-            let c = db.0.lock().map_err(|_| "数据库正忙")?;
-            let unsupported:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM local_audio WHERE track_id IN (SELECT value FROM json_each(?1)) AND (lower(path) LIKE '%.ogg' OR lower(path) LIKE '%.opus'))",[request["locals"].to_string()],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let unsupported: bool = db
+                .read(|c| {
+                    c.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM local_audio WHERE track_id IN (SELECT value FROM json_each(?1)) AND (lower(path) LIKE '%.ogg' OR lower(path) LIKE '%.opus'))",
+                        [request["locals"].to_string()],
+                        |r| r.get(0),
+                    )
+                })
+                .map_err(|_| "数据库正忙".to_owned())?
+                .map_err(|e| e.to_string())?;
             return if unsupported {
                 allow_web(pinned)
             } else {
@@ -802,20 +810,29 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         }
         "bindingChanges" => {
             let db = app.state::<crate::infrastructure::database::Database>();
-            let c = db.0.lock().map_err(|_| "数据库正忙")?;
-            return crate::infrastructure::playback_queue::binding_changes(&c, &request)
+            return db
+                .read_with_session(|c, session| {
+                    crate::infrastructure::playback_queue::binding_changes_with_session(
+                        c, session, &request,
+                    )
+                })
+                .map_err(|_| "数据库正忙".to_owned())?
                 .map_err(|e| e.to_string());
         }
         "queuePage" => {
             let db = app.state::<crate::infrastructure::database::Database>();
-            let c = db.0.lock().map_err(|_| "数据库正忙")?;
             let offset = request["offset"].as_u64().unwrap_or(0) as usize;
-            let mut page = crate::infrastructure::playback_queue::read_range(
-                &c,
-                false,
-                Some((offset, if offset == 0 { 64 } else { 512 })),
-            )
-            .map_err(|e| e.to_string())?;
+            let mut page = db
+                .read_with_session(|c, session| {
+                    crate::infrastructure::playback_queue::read_range_with_session(
+                        c,
+                        session,
+                        false,
+                        Some((offset, if offset == 0 { 64 } else { 512 })),
+                    )
+                })
+                .map_err(|_| "数据库正忙".to_owned())?
+                .map_err(|e| e.to_string())?;
             if page["session"] == s.account && !s.track.is_null() {
                 page["playback"] = s.state.clone();
             }

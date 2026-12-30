@@ -219,7 +219,7 @@ fn with<T>(
     cfg: &Config,
     f: impl FnOnce(&Connection) -> Result<T, String>,
 ) -> Result<T, String> {
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
+    let c = db.lock_background().map_err(|_| "数据库正忙")?;
     super::active(db, &cfg.uid)?;
     f(&c)
 }
@@ -229,7 +229,7 @@ pub(super) fn with_session<T>(
     session: &str,
     f: impl FnOnce(&Connection) -> Result<T, String>,
 ) -> Result<T, String> {
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
+    let c = db.lock_background().map_err(|_| "数据库正忙")?;
     super::active(db, &cfg.uid)?;
     if crate::infrastructure::database::account_session(&c).map_err(err)? != session {
         return Err("同步账号会话已变更".into());
@@ -1054,7 +1054,7 @@ fn outcome(view: &View, conflicts: Vec<Conflict>, changed: bool) -> Outcome {
         chapters_error: None,
         favorite_order_error: None,
         records: view.snapshot.records.len(),
-        bytes: serde_json::to_vec(view).map_or(0, |v| v.len()),
+        bytes: super::model::serialized_byte_len(view).unwrap_or(0),
         changed,
     }
 }
@@ -1617,7 +1617,7 @@ mod tests {
             [serde_json::to_string(cfg).unwrap()],
         )
         .unwrap();
-        Database(std::sync::Mutex::new(c), dir)
+        Database::from_connection(c, dir)
     }
     fn change(db: &Database, sql: &str) {
         db.0.lock().unwrap().execute_batch(sql).unwrap();

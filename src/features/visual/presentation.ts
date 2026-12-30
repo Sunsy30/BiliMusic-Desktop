@@ -266,6 +266,17 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
   const handles = new Map<MountInternal, VisualRoleMount>()
   const visibilityPaused = new Set<VisualEffectExecutor>()
   const visibilityTarget = typeof document !== 'undefined' ? document : undefined
+  type WindowEventTargetLike = {
+    addEventListener?: (type: string, listener: EventListener) => void
+    removeEventListener?: (type: string, listener: EventListener) => void
+  }
+  const scopeTarget = options.scope as unknown as WindowEventTargetLike | undefined
+  let windowTarget: WindowEventTargetLike | undefined
+  if (scopeTarget && typeof scopeTarget.addEventListener === 'function' && typeof scopeTarget.removeEventListener === 'function') {
+    windowTarget = scopeTarget
+  } else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    windowTarget = window
+  }
   const emptyComposition = emptyVisualComposition()
   let currentSnapshot = fixedSnapshot ?? getVisualSelection()
   const fixedComposition = options.composition
@@ -276,6 +287,7 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
   let unsubscribeSelection: (() => void) | undefined
   let unsubscribeComposition: (() => void) | undefined
   let disposed = false
+  let trayHidden = false
   let hidden = false
   let compileCount = 0
   let compileFailures = 0
@@ -699,10 +711,8 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     }
   }
 
-  function onVisibilityChange() {
-    if (disposed) return
-    const nextHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'
-    if (nextHidden === hidden) return
+  function syncHidden(nextHidden: boolean) {
+    if (disposed || nextHidden === hidden) return
     hidden = nextHidden
     if (hidden) {
       for (const mount of mounts) {
@@ -727,6 +737,23 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
         // Ignore executors whose target went away while hidden.
       }
     }
+  }
+
+  function onVisibilityChange() {
+    if (disposed) return
+    const documentHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    if (!documentHidden) trayHidden = false
+    syncHidden(documentHidden || trayHidden)
+  }
+
+  const onTrayHide: EventListener = () => {
+    trayHidden = true
+    syncHidden(true)
+  }
+
+  const onTrayWake: EventListener = () => {
+    trayHidden = false
+    syncHidden(typeof document !== 'undefined' && document.visibilityState === 'hidden')
   }
 
   function onSelection(snapshot: VisualSelectionSnapshot, change: {readonly kind: SelectionChangeKind}) {
@@ -785,6 +812,10 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     currentAppearance = resolveVisualEffectiveAppearance(currentSnapshot, currentComposition)
   }
   visibilityTarget?.addEventListener?.('visibilitychange', onVisibilityChange)
+  windowTarget?.addEventListener?.('bm-main-tray', onTrayHide)
+  windowTarget?.addEventListener?.('pagehide', onTrayHide)
+  windowTarget?.addEventListener?.('bm-main-recall', onTrayWake)
+  windowTarget?.addEventListener?.('pageshow', onTrayWake)
   applySnapshot(currentSnapshot, 'commit')
 
   const presenter: VisualPresenter = {
@@ -812,6 +843,10 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
       unsubscribeComposition?.()
       unsubscribeComposition = undefined
       visibilityTarget?.removeEventListener?.('visibilitychange', onVisibilityChange)
+      windowTarget?.removeEventListener?.('bm-main-tray', onTrayHide)
+      windowTarget?.removeEventListener?.('pagehide', onTrayHide)
+      windowTarget?.removeEventListener?.('bm-main-recall', onTrayWake)
+      windowTarget?.removeEventListener?.('pageshow', onTrayWake)
       for (const mount of [...mounts]) {
         mount.disposed = true
         releaseExecutor(mount)

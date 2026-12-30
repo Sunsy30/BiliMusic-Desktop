@@ -597,9 +597,7 @@ class PlayerPlugin: Plugin {
             state.revision = generation
             let key = queueKey(args.id)
             awaitingStart = true
-            let suppliedTrack = args.track?.id == args.id ? args.track : nil
-            let preparedTrack = state.track?.id == args.id ? state.track : nil
-            state.track = tracks.first { $0.queueKey == key } ?? suppliedTrack ?? preparedTrack
+            state.track = resolveActivePlayTrack(args: args, tracks: tracks, key: key, prepared: state.track)
             prepareArtwork(for: state.track)
             state.duration = state.track?.durationSeconds ?? 0
             userVolume = Float(min(1, max(0, args.volume ?? 1)))
@@ -1114,7 +1112,9 @@ class PlayerPlugin: Plugin {
         state.stopped = false
         state.status = autoplay ? "buffering" : "paused"
         startPosition = position
-        initialSeekPending = position > 0 || automaticResume != nil
+        let hasIntro = !observesStartPosition && !recoveryAttempted && position == 0 &&
+            effectiveRestartPosition(for: state.track, duration: state.duration) > 0
+        initialSeekPending = position > 0 || automaticResume != nil || hasIntro
         initialUserSeek = observesStartPosition
         mediaSourceInvalidated = false
         NSLog("BiliMusic audio start: host=%@ port=%ld position=%.3f", url.host ?? "", url.port ?? 0, position)
@@ -1129,23 +1129,7 @@ class PlayerPlugin: Plugin {
             DispatchQueue.main.async {
                 guard let self = self, self.generation == request, item === self.player.currentItem else { return }
                 if item.status == .failed {
-                    let error = item.error as NSError?
-                    if let error {
-                        NSLog("BiliMusic audio item failed: %@ (%ld)", error.domain, error.code)
-                        var underlying = error
-                        for _ in 0 ..< 4 {
-                            if let failedURL = underlying.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
-                                NSLog(
-                                    "BiliMusic failing endpoint: host=%@ port=%ld",
-                                    failedURL.host ?? "",
-                                    failedURL.port ?? 0
-                                )
-                            }
-                            guard let next = underlying.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
-                            NSLog("BiliMusic underlying audio error: %@ (%ld)", next.domain, next.code)
-                            underlying = next
-                        }
-                    }
+                    logPlaybackItemFailure(item)
                     self.playbackFailed()
                     return
                 }
@@ -1156,12 +1140,18 @@ class PlayerPlugin: Plugin {
                     if duration.isFinite, duration > 0 {
                         self.state.duration = duration
                     }
+                    let bounds = resolveTrackBounds(self.state.track, duration: duration)
                     let position: Double
-                    do { position = try playbackStartPosition(
-                        self.startPosition,
-                        duration: duration,
-                        policy: self.playbackRecovery.automaticResume
-                    ) } catch { self.fail(error.localizedDescription, code: "duration_unavailable")
+                    do {
+                        position = try resolveTrackStartPosition(
+                            self.startPosition,
+                            duration: duration,
+                            policy: self.playbackRecovery.automaticResume,
+                            bounds: bounds,
+                            applyStandaloneIntro: !self.initialUserSeek && !self.recoveryAttempted
+                        )
+                    } catch {
+                        self.fail(error.localizedDescription, code: "duration_unavailable")
                         return
                     }
                     self.playbackRecovery.chosePosition()
@@ -1363,8 +1353,8 @@ class PlayerPlugin: Plugin {
                 try activate()
             }
             let position = player.currentTime().seconds
-            if didFinishTrack || (state.duration > 0 && position.isFinite && position >= state.duration - 0.25) {
-                seek(0)
+            if shouldRestartOnResume(state.track, state.duration, position, didFinishTrack) {
+                seek(effectiveRestartPosition(for: state.track, duration: state.duration))
             }
             desiredPlaying = true
             player.rate = playbackRate
@@ -1684,8 +1674,9 @@ class PlayerPlugin: Plugin {
             let position = player.currentTime().seconds
             guard position.isFinite else { return }
             let duration = state.duration
+            let effectiveEnd = resolveTrackBounds(state.track, duration: duration)?.endSeconds ?? duration
             observedPosition = completed || didFinishTrack || position < 1 ||
-                (duration > 0 && position >= duration - 1) ? 0 : position
+                (effectiveEnd > 0 && position >= effectiveEnd - 1) ? 0 : position
             positionObservedAt = Int64(Date().timeIntervalSince1970 * 1000)
         }
         guard positionObservedAt > 0 else { return }
@@ -1757,6 +1748,11 @@ class PlayerPlugin: Plugin {
             }
             if duration.isFinite, duration > 0 {
                 state.duration = duration
+            }
+            if state.advancing, desiredPlaying, !didFinishTrack, !seekPending, !initialSeekPending,
+               shouldAdvanceAtBoundsEnd(state.track, duration: state.duration, position: state.position) {
+                advance(1, ended: true)
+                return
             }
             if desiredPlaying, player.timeControlStatus == .playing {
                 savePosition()
@@ -1838,7 +1834,7 @@ class PlayerPlugin: Plugin {
         lastNowPlayingID = id
         lastNowPlayingLyric = currentNotificationLyric()
         let text = notificationMediaText(
-            title: state.track?.title ?? "BiliMusic",
+            title: displayTitle(for: state.track),
             artist: state.track?.artist ?? "歌手未知",
             lyric: lastNowPlayingLyric
         )
@@ -1947,7 +1943,8 @@ class PlayerPlugin: Plugin {
         }
         let track = target.flatMap { id in tracks.first { $0.queueKey == id } }
         if direction < 0, track == nil || target == current {
-            if state.position > 0 { seek(0) }
+            let restartAt = effectiveRestartPosition(for: state.track, duration: state.duration)
+            if state.position != restartAt { seek(restartAt) }
         } else if let track {
             resolve(track)
         } else if ended {
@@ -2097,7 +2094,9 @@ class PlayerPlugin: Plugin {
         }
         let explicitPosition = result.track?.id == nil || result.track?.id == state.id ? resolutionSeekPosition : nil
         resolutionSeekPosition = nil
-        if let track = result.track {
+        if let rawTrack = result.track {
+            let existing = tracks.first(where: { $0.queueKey == rawTrack.queueKey })?.bounds ?? state.track?.bounds
+            let track = mergedTrackBounds(rawTrack, fallbacks: [result.bounds, existing]) ?? rawTrack
             if let key = track.queueEntryId, let index = tracks.firstIndex(where: { $0.queueKey == key }) {
                 tracks[index] = track
                 queueCursor = key

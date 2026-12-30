@@ -11,8 +11,7 @@ use tauri::State;
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn account_session(database: State<'_, Database>) -> Result<String, CommandError> {
-    let c = database.0.lock().map_err(CommandError::database)?;
-    crate::infrastructure::database::account_session(&c).map_err(CommandError::database)
+    database.account_session().map_err(CommandError::database)
 }
 pub(super) fn account_session_matches(
     c: &rusqlite::Connection,
@@ -61,6 +60,24 @@ pub async fn bili_qr_login_generate(
         .map_err(CommandError::bilibili)
 }
 
+fn stop_background_jobs_for_account_switch(app: &tauri::AppHandle) {
+    if let Some(jobs) =
+        tauri::Manager::try_state::<crate::interface::playlist_import::PlaylistImportJobs>(app)
+    {
+        jobs.stop_active();
+    }
+    if let Some(active) =
+        tauri::Manager::try_state::<crate::interface::downloads::ActiveDownloads>(app)
+    {
+        active.cancel_all();
+    }
+    if let Some(queue) =
+        tauri::Manager::try_state::<crate::interface::downloads::DownloadQueueState>(app)
+    {
+        queue.clear_session();
+    }
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_qr_login_poll(
@@ -95,12 +112,14 @@ pub async fn bili_qr_login_poll(
             return Err(CommandError::validation("B 站账号已变更，请重试"));
         }
         sync.interrupt();
+        stop_background_jobs_for_account_switch(&app);
         provider
             .commit_session_cookie(Some(cookie.clone()), || {
                 database.switch_profile(Some(uid), Some(cookie), Some(&expected_session))
             })
             .await
             .map_err(CommandError::database)?;
+        sync.reset_caches();
         tauri::Manager::state::<crate::infrastructure::media_proxy::MediaProxy>(&app)
             .end_account()
             .await;
@@ -205,12 +224,14 @@ pub async fn bili_logout(
     sync: State<'_, crate::sync::SyncState>,
 ) -> Result<(), CommandError> {
     sync.interrupt();
+    stop_background_jobs_for_account_switch(&app);
     let _gate = sync.gate.lock().await;
     let _account = sync.account_gate.lock().await;
     provider
         .commit_session_cookie(None, || database.switch(None, None))
         .await
         .map_err(CommandError::database)?;
+    sync.reset_caches();
     tauri::Manager::state::<crate::infrastructure::media_proxy::MediaProxy>(&app)
         .end_account()
         .await;

@@ -8,13 +8,13 @@ use crate::infrastructure::{
         playlists::PlaylistRepository,
     },
 };
-use std::{fs, path::Path, sync::Mutex};
+use std::{fs, path::Path};
 
 fn library(root: &Path) -> (Database, String) {
     let c = Connection::open_in_memory().unwrap();
     migrate(&c).unwrap();
     let session = account_session(&c).unwrap();
-    (Database(Mutex::new(c), root.to_owned()), session)
+    (Database::from_connection(c, root.to_owned()), session)
 }
 
 // One second of silent, unsigned 8-bit mono PCM. No external files or network.

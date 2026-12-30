@@ -48,9 +48,18 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
+struct CachedStatus {
+    dirty_version: u64,
+    session: String,
+    active_profile: String,
+    status: Status,
+}
+
 #[derive(Default)]
 pub struct SyncState {
     scheduler: std::sync::Mutex<scheduler::Scheduler>,
+    background: std::sync::Mutex<background::BackgroundScheduleState>,
+    status_cache: std::sync::Mutex<Option<CachedStatus>>,
     exchange_gate: tokio::sync::Mutex<()>,
     pub gate: tokio::sync::Mutex<()>,
     pub statistics_gate: tokio::sync::Mutex<()>,
@@ -61,7 +70,16 @@ pub struct SyncState {
     active: std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>,
 }
 impl SyncState {
+    pub fn reset_caches(&self) {
+        if let Ok(mut bg) = self.background.lock() {
+            bg.reset();
+        }
+        if let Ok(mut status) = self.status_cache.lock() {
+            *status = None;
+        }
+    }
     pub fn interrupt(&self) {
+        self.reset_caches();
         self.source_hydration.cancel();
         if let Ok(active) = self.statistics_active.lock()
             && let Some(token) = active.as_ref()
@@ -113,7 +131,7 @@ impl Default for Config {
         }
     }
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[cfg_attr(all(test, desktop), serde(rename = "SyncStatus"))]
 #[serde(rename_all = "camelCase")]
@@ -153,8 +171,8 @@ impl Outcome {
     }
 }
 fn config(db: &Database) -> Result<Config, String> {
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
-    Ok(config_from_connection(&c)?.unwrap_or_default())
+    db.read(|c| Ok(config_from_connection(c)?.unwrap_or_default()))
+        .map_err(|_| "数据库正忙".to_owned())?
 }
 fn config_from_connection(c: &rusqlite::Connection) -> Result<Option<Config>, String> {
     let s: Option<String> = c
@@ -260,77 +278,115 @@ fn secret(
     }
 }
 pub(super) fn status_for_database(database: &Database) -> Result<Status, String> {
-    let c = database.0.lock().map_err(|_| "数据库正忙")?;
-    let saved = config_from_connection(&c)?.unwrap_or_default();
-    let supported = is_supported_provider(&saved.provider);
-    let mut cfg = effective_config(saved);
-    // Local import/export remains available even when no sync connection was made.
-    if cfg.uid.is_empty() {
-        let uid = std::fs::read_to_string(database.1.join("active-profile")).unwrap_or_default();
-        if !uid.is_empty() && uid.bytes().all(|c| c.is_ascii_digit()) {
-            cfg.uid = uid;
-        }
-    }
-    let last = if supported {
-        c.query_row(
-            "SELECT value FROM sync_info WHERE key='last_success:' || (SELECT value FROM sync_info WHERE key='active_target')",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-    } else {
-        None
-    };
-    let (snapshot, track_repair, local_error) = if cfg.uid.is_empty() {
-        (None, None, None)
-    } else {
-        match storage::export(&c, &cfg.uid, cfg.history) {
-            Ok(snap) => (Some(snap), None, None),
-            Err(error) if error.ends_with(model::MISSING_TRACK) => {
-                let repair = repair::preview(&c, cfg.history)?;
-                let local_error = repair.is_none().then_some(error);
-                (None, repair, local_error)
+    let active_profile =
+        std::fs::read_to_string(database.1.join("active-profile")).unwrap_or_default();
+    database
+        .read_with_session(|c, session| {
+            let saved = config_from_connection(c)?.unwrap_or_default();
+            let supported = is_supported_provider(&saved.provider);
+            let mut cfg = effective_config(saved);
+            // Local import/export remains available even when no sync connection was made.
+            if cfg.uid.is_empty()
+                && !active_profile.is_empty()
+                && active_profile.bytes().all(|b| b.is_ascii_digit())
+            {
+                cfg.uid = active_profile.clone();
             }
-            Err(error) => (None, None, Some(error)),
-        }
-    };
-    Ok(Status {
-        visibility_error: if supported {
-            sync_area_error(&c, "visibility-error")?
-        } else {
-            None
-        },
-        import_error: if supported {
-            sync_area_error(&c, "import-error")?
-        } else {
-            None
-        },
-        chapters_error: if supported {
-            sync_area_error(&c, "chapters-error")?
-        } else {
-            None
-        },
-        favorite_order_error: if supported {
-            sync_area_error(&c, "favorite-order-error")?
-        } else {
-            None
-        },
-        local_error,
-        config: cfg,
-        track_repair,
-        last_success: last,
-        records: snapshot.as_ref().map_or(0, |s| s.records.len()),
-        bytes: snapshot
-            .as_ref()
-            .map_or(0, |s| serde_json::to_vec(s).unwrap().len()),
-    })
+            let last = if supported {
+                c.query_row(
+                    "SELECT value FROM sync_info WHERE key='last_success:' || (SELECT value FROM sync_info WHERE key='active_target')",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+            } else {
+                None
+            };
+            let (records, bytes, track_repair, local_error) = if cfg.uid.is_empty() {
+                (0, 0, None, None)
+            } else {
+                match storage::export_with_bytes(c, &cfg.uid, cfg.history) {
+                    Ok((snap, bytes)) => (snap.records.len(), bytes, None, None),
+                    Err(error) if error.ends_with(model::MISSING_TRACK) => {
+                        let repair = repair::preview_with_session(c, session, cfg.history)?;
+                        let local_error = repair.is_none().then_some(error);
+                        (0, 0, repair, local_error)
+                    }
+                    Err(error) => (0, 0, None, Some(error)),
+                }
+            };
+            Ok(Status {
+                visibility_error: if supported {
+                    sync_area_error(c, "visibility-error")?
+                } else {
+                    None
+                },
+                import_error: if supported {
+                    sync_area_error(c, "import-error")?
+                } else {
+                    None
+                },
+                chapters_error: if supported {
+                    sync_area_error(c, "chapters-error")?
+                } else {
+                    None
+                },
+                favorite_order_error: if supported {
+                    sync_area_error(c, "favorite-order-error")?
+                } else {
+                    None
+                },
+                local_error,
+                config: cfg,
+                track_repair,
+                last_success: last,
+                records,
+                bytes,
+            })
+        })
+        .map_err(|_| "数据库正忙".to_owned())?
+}
+
+fn status_for_database_cached(database: &Database, state: &SyncState) -> Result<Status, String> {
+    let dirty_version = database.write_dirty_version();
+    let active_profile =
+        std::fs::read_to_string(database.1.join("active-profile")).unwrap_or_default();
+    let session = database
+        .account_session()
+        .map_err(|_| "数据库正忙".to_owned())?;
+    if let Ok(cache) = state.status_cache.lock()
+        && let Some(cached) = cache.as_ref()
+        && cached.dirty_version == dirty_version
+        && cached.session == session
+        && cached.active_profile == active_profile
+    {
+        return Ok(cached.status.clone());
+    }
+    let status = status_for_database(database)?;
+    if database.write_dirty_version() == dirty_version
+        && let Ok(mut cache) = state.status_cache.lock()
+    {
+        *cache = Some(CachedStatus {
+            dirty_version,
+            session,
+            active_profile,
+            status: status.clone(),
+        });
+    }
+    Ok(status)
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn sync_status(database: State<'_, Database>) -> Result<Status, String> {
-    status_for_database(&database)
+pub async fn sync_status(app: AppHandle) -> Result<Status, String> {
+    tokio::task::spawn_blocking(move || {
+        let database = app.state::<Database>();
+        let state = app.state::<SyncState>();
+        status_for_database_cached(&database, &state)
+    })
+    .await
+    .map_err(|_| "读取同步状态失败".to_owned())?
 }
 
 fn sync_area_error(c: &rusqlite::Connection, key: &str) -> Result<Option<String>, String> {
@@ -436,7 +492,8 @@ pub async fn sync_connect_v2(
     settings.enabled = true;
     settings.initialized = false;
     save(&database, &settings)?;
-    sync_status(database)
+    state.reset_caches();
+    sync_status(app).await
 }
 
 /// Deprecated flat-argument form of [`sync_connect_v2`], kept for plugin and
@@ -494,7 +551,9 @@ pub async fn sync_pause(
 ) -> Result<(), String> {
     state.interrupt();
     let _gate = state.gate.lock().await;
-    pause_sync_config(&database, paused)
+    let result = pause_sync_config(&database, paused);
+    state.reset_caches();
+    result
 }
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -507,11 +566,13 @@ pub async fn sync_disconnect(
     let _gate = state.gate.lock().await;
     let mut c = config(&database)?;
     if !is_supported_provider(&c.provider) {
+        state.reset_caches();
         return Ok(());
     }
     c.enabled = false;
     c.initialized = false;
     save(&database, &c)?;
+    state.reset_caches();
     if !c.uid.is_empty() {
         secret(&app, &c, None, true)?;
     }
@@ -522,20 +583,23 @@ pub async fn sync_disconnect(
 pub fn sync_conflict_options(
     database: State<'_, Database>,
 ) -> Result<engine::ConflictMenu, String> {
-    let c = database.0.lock().map_err(|_| "数据库正忙")?;
-    let cfg = config_from_connection(&c)?.ok_or("尚未连接同步服务")?;
-    if !is_supported_provider(&cfg.provider) {
-        return Err("尚未连接同步服务".into());
-    }
-    active(&database, &cfg.uid)?;
-    let target: String = c
-        .query_row(
-            "SELECT value FROM sync_info WHERE key='active_target'",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|_| "尚未连接同步目标")?;
-    engine::get(&c, &target, "conflict-menu")?.ok_or("请先预览同步冲突".into())
+    database
+        .read(|c| {
+            let cfg = config_from_connection(c)?.ok_or("尚未连接同步服务")?;
+            if !is_supported_provider(&cfg.provider) {
+                return Err("尚未连接同步服务".into());
+            }
+            active(&database, &cfg.uid)?;
+            let target: String = c
+                .query_row(
+                    "SELECT value FROM sync_info WHERE key='active_target'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "尚未连接同步目标")?;
+            engine::get(c, &target, "conflict-menu")?.ok_or("请先预览同步冲突".into())
+        })
+        .map_err(|_| "数据库正忙".to_owned())?
 }
 pub(super) fn validate_sync_config(cfg: &Config) -> Result<(), String> {
     if !is_supported_provider(&cfg.provider) {
@@ -708,9 +772,12 @@ pub fn sync_current_track(
     database: State<'_, Database>,
     track_id: String,
 ) -> Result<Option<crate::infrastructure::repositories::library::TrackRecord>, String> {
-    let c = database.0.lock().map_err(|_| "数据库正忙")?;
-    crate::infrastructure::repositories::library::LibraryRepository::get(&c, &track_id)
-        .map_err(|e| e.to_string())
+    database
+        .read(|c| {
+            crate::infrastructure::repositories::library::LibraryRepository::get(c, &track_id)
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|_| "数据库正忙".to_owned())?
 }
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -721,10 +788,9 @@ pub async fn sync_export(
     let _gate = state.gate.lock().await;
     let uid = std::fs::read_to_string(database.1.join("active-profile")).unwrap_or_default();
     active(&database, &uid)?;
-    let snapshot = {
-        let c = database.0.lock().map_err(|_| "数据库正忙")?;
-        storage::export(&c, &uid, true)?
-    };
+    let snapshot = database
+        .read(|c| storage::export(c, &uid, true))
+        .map_err(|_| "数据库正忙".to_owned())??;
     let path = database.1.join(format!("sync-backup-{uid}.json"));
     std::fs::write(&path, serde_json::to_vec_pretty(&snapshot).unwrap())
         .map_err(|_| "无法保存备份")?;

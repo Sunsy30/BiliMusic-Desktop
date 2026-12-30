@@ -168,3 +168,21 @@ test('Harmony shuffle playNext preserves current track in history and played set
   sync(4, 2)
   assert.equal(q.target('2', 1, true).id, '4')
 })
+
+test('Harmony NativeQueue.resolved deduplicates by queueEntryId instead of track.id (L-12)', () => {
+  const q = new NativeQueue()
+  const occ1 = track('dup', {queueEntryId: 'slot-1', queueId: 'q1', bindingVersion: 1})
+  const occ2 = track('dup', {queueEntryId: 'slot-2', queueId: 'q1', bindingVersion: 1})
+  const multiPart = track('entry', {resolveParts: true})
+  q.update(mirror({tracks: [occ1, multiPart, occ2], entryOrder: ['slot-1', 'entry', 'slot-2']}))
+  assert.deepEqual(
+    q.tracks.map(item => q.key(item)),
+    ['slot-1', 'entry', 'slot-2']
+  )
+  q.resolved({entryId: 'entry', parts: [a, b]})
+  assert.deepEqual(
+    q.tracks.map(item => q.key(item)),
+    ['slot-1', 'a', 'b', 'slot-2']
+  )
+  assert.equal(q.tracks.filter(item => item.id === 'dup').length, 2, 'both duplicate occurrences with distinct queueEntryId must survive part expansion')
+})

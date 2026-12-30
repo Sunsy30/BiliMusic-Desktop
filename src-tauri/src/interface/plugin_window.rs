@@ -738,6 +738,20 @@ pub(crate) fn with_registered_window<R>(
         .with_registered_window(label, action)
 }
 
+pub(crate) fn active_count_for_instance(app: &AppHandle, instance: &str) -> usize {
+    app.try_state::<PluginWindows>()
+        .and_then(|state| {
+            state.state.lock().ok().map(|inner| {
+                inner
+                    .records
+                    .values()
+                    .filter(|record| record.instance == instance)
+                    .count()
+            })
+        })
+        .unwrap_or(0)
+}
+
 pub(crate) fn release_instance(app: &AppHandle, instance: &str) {
     if let Some(state) = app.try_state::<PluginWindows>() {
         state.release_instance(app, instance);

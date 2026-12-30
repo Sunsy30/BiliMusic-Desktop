@@ -12,8 +12,9 @@ import {useOfflinePlayback} from '../player/offlinePlayback'
 import {useDownloadDirectories, type DownloadMode} from './useDownloadDirectories'
 import {directoryRows, downloadQueueSource, downloadCount, downloadTitle, matchesDirectoryName, matchesDownload, matchesDownloadDirectory, matchesDownloadTrack, type DirectoryRow} from '../../domain/downloadDirectories'
 import {isIOS, isAndroid, isOHOS, isMobile} from '../../services/platform'
-import {cancelDownload, pauseActiveDownload, removeQueuedTrack, resumeDownload, useDownloadBatch, visibleDownloadQueue} from './downloadBatch'
+import {bootDownloadQueue, cancelDownload, pauseActiveDownload, resumeDownload, retryFailedDownload, useDownloadBatch, visibleDownloadQueue} from './downloadBatch'
 import {focusSearch} from '../../shared/focusSearch'
+import {useListSearchInput} from '../../shared/listSearchController'
 import {FloatingListAction} from '../../shared/FloatingListActions'
 import {StickyListToolbar} from '../../shared/StickyListToolbar'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
@@ -59,7 +60,7 @@ function DownloadStateIcon({status, preparing}: {readonly status: DownloadRecord
 
 export function DownloadsView({active = true, fill}: {active?: boolean; fill?: boolean} = {}) {
   const client = useQueryClient()
-  const {batch, busy, queued, active: activeItem, pausedId, controlling} = useDownloadBatch()
+  const {batch, busy, queued, active: activeItem, activeId, pausedCount, controlling} = useDownloadBatch()
   const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
   const downloadVisualActive = visualTaskEffectActive(visualSelection, 'task.download')
   const [error, setError] = useState<unknown>(null)
@@ -89,7 +90,6 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
   }, [active, refetchDownloads])
   const stored = useListDataDuringNavigation(downloads.data, 'downloads') ?? emptyRecords
   const records = useMemo(() => visibleDownloadQueue(stored, queued, activeItem), [stored, queued, activeItem])
-  const queuedIds = useMemo(() => new Set(queued.map(item => item.id)), [queued])
   const epoch = accountEpoch()
   const selectedId = selection?.epoch === epoch ? selection.id : undefined
   const retryDownloadList = () => {
@@ -97,6 +97,9 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
     void downloads.refetch()
   }
   const offline = useOfflinePlayback()
+  useEffect(() => {
+    void bootDownloadQueue(client, !offline.offline)
+  }, [client, epoch, offline.offline])
   const keyword = search.trim().toLowerCase()
   const directories = useDownloadDirectories(records, mode, active, keyword, selectedId, Boolean(selectedId && showAll))
   const groups = mode === 'collections' ? directories.collectionGroups : directories.playlistGroups
@@ -185,10 +188,11 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
     [directoryEntries, catalogPlayback]
   )
   const playLocal = (track: Track) => usePlayerStore.getState().playFromList(playableTracks, track.id, downloadQueueSource(group))
-  const control = async (item: DownloadRecord, operation: 'pause' | 'cancel') => {
+  const control = async (item: DownloadRecord, operation: 'pause' | 'cancel' | 'resume') => {
     setError(null)
     try {
       if (operation === 'pause') await pauseActiveDownload(item, client)
+      else if (operation === 'resume') await resumeDownload(item, client)
       else await cancelDownload(item, client)
     } catch (cause) {
       if (epoch === accountEpoch()) setError(cause)
@@ -205,7 +209,10 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
     setError(null)
     try {
       if (item.status === 'completed') await playLocal(track)
-      else chooseDownload([track], item.status === 'missing' ? undefined : retryDirectory(item))
+      else if (item.status === 'failed' && item.options) {
+        const retried = await retryFailedDownload(item, client)
+        if (!retried && current()) chooseDownload([track], item.options.directory || retryDirectory(item))
+      } else chooseDownload([track], item.status === 'missing' ? undefined : item.options?.directory || retryDirectory(item))
     } catch (cause) {
       if (current()) setError(cause)
     } finally {
@@ -246,6 +253,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
           })()
         }
       : undefined
+  const downloadSearchInputProps = useListSearchInput({onEscape: closeSearch})
   useEffect(() => {
     const reset = () => {
       setExporting(false)
@@ -261,13 +269,30 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
   const selectedExports = removal.selected.filter(item => item.status === 'completed')
   const selectedRetries = removal.selected.filter(item => item.track && canRetryDownload(item))
   const retrySelected = () => {
-    const tracks = selectedRetries.flatMap(item => (item.track ? [item.track] : []))
-    const destinations = Object.fromEntries(selectedRetries.flatMap(item => (item.status === 'failed' ? [[item.trackId, retryDirectory(item)]] : [])))
-    chooseDownload(tracks, undefined, destinations)
+    const directFailed = selectedRetries.filter(item => item.status === 'failed' && Boolean(item.options))
+    const dialogItems = selectedRetries.filter(item => !(item.status === 'failed' && Boolean(item.options)))
+    if (directFailed.length) {
+      void (async () => {
+        setError(null)
+        try {
+          for (const item of directFailed) {
+            if (epoch !== accountEpoch()) return
+            await retryFailedDownload(item, client)
+          }
+        } catch (cause) {
+          if (epoch === accountEpoch()) setError(cause)
+        }
+      })()
+    }
+    if (dialogItems.length) {
+      const tracks = dialogItems.flatMap(item => (item.track ? [item.track] : []))
+      const destinations = Object.fromEntries(dialogItems.flatMap(item => (item.status === 'failed' ? [[item.trackId, item.options?.directory || retryDirectory(item)]] : [])))
+      chooseDownload(tracks, undefined, destinations)
+    }
   }
   const visibleList = atDirectory ? visibleGroups : rows
   let batchStatus = busy ? '下载任务' : '下载完成'
-  if (pausedId) batchStatus = '下载已暂停'
+  if (!busy && pausedCount > 0) batchStatus = '下载已暂停'
   const emptyTitle = group ? '此目录暂无下载' : '还没有下载'
   return (
     <section className="downloads-view library-tab-content">
@@ -294,20 +319,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
             {searchOpen ? (
               <div className="collections-search downloads-search">
                 <Search size={16} aria-hidden="true" />
-                <input
-                  ref={searchInput}
-                  type="search"
-                  aria-label="搜索下载"
-                  placeholder="搜索歌曲、目录或 BV 号"
-                  value={search}
-                  onChange={event => setSearch(event.currentTarget.value)}
-                  onKeyDown={event => {
-                    if (event.key === 'Escape') {
-                      event.stopPropagation()
-                      closeSearch()
-                    }
-                  }}
-                />
+                <input ref={searchInput} type="search" aria-label="搜索下载" placeholder="搜索歌曲、目录或 BV 号" value={search} onChange={event => setSearch(event.currentTarget.value)} {...downloadSearchInputProps} />
                 <button type="button" className="ui-btn ui-btn-ghost" data-theme-part="button" data-theme-variant="toolbar" aria-label="关闭搜索" onClick={closeSearch}>
                   <X size={16} />
                 </button>
@@ -477,12 +489,11 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                 const completedFormat = completed ? downloadFormat(item.targetPath) : ''
                 const detail = item.status === 'queued' ? '' : [completedFormat, item.receivedBytes > 0 ? formatBytes(item.receivedBytes) : '', item.totalBytes && !completed ? formatBytes(item.totalBytes) : ''].filter(Boolean).join(item.totalBytes && !completed ? ' / ' : ' · ')
                 const selecting = removal.selecting && canRemove
-                const queuedLocally = queuedIds.has(item.id)
-                const preparing = item.status === 'queued' && activeItem?.id === item.id
+                const preparing = item.status === 'queued' && (activeItem?.id === item.id || activeId === item.id)
                 const statusLabel = preparing ? '准备下载' : status
                 const subtitle = detail ? `${statusLabel} · ${detail}` : statusLabel
                 const resumable = item.status === 'paused' && item.track && item.options
-                const taskDisabled = controlling || preparing || (item.status === 'paused' && activeItem?.id === item.id)
+                const taskDisabled = controlling || preparing || (item.status === 'paused' && (activeItem?.id === item.id || activeId === item.id))
                 const menu = completed && track ? {play: () => void act(item), downloadRecord: item, removeDownload: () => removal.request([item]), rowPrimary: 'none' as const} : undefined
                 return (
                   <MediaRow
@@ -538,25 +549,18 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                               <Trash2 size={17} />
                             </button>
                           )}
-                          {item.status === 'downloading' && (
+                          {(item.status === 'downloading' || item.status === 'queued') && (
                             <button type="button" className="icon-action" aria-label="暂停下载" title="暂停下载" disabled={taskDisabled} onClick={() => void control(item, 'pause')}>
                               <Pause size={17} />
                             </button>
                           )}
                           {resumable && (
-                            <button type="button" className="icon-action" aria-label="继续下载" title="继续下载" disabled={taskDisabled || Boolean(activeItem) || Boolean(pausedId && pausedId !== item.id) || offline.offline} onClick={() => resumeDownload(item, client)}>
+                            <button type="button" className="icon-action" aria-label="继续下载" title="继续下载" disabled={taskDisabled || offline.offline} onClick={() => void control(item, 'resume')}>
                               <Play size={17} />
                             </button>
                           )}
                           {(item.status === 'queued' || item.status === 'downloading' || item.status === 'paused') && (
-                            <button
-                              type="button"
-                              className="icon-action"
-                              aria-label={item.status === 'downloading' ? '取消下载' : '移除下载任务'}
-                              title={item.status === 'downloading' ? '取消下载' : '移除下载任务'}
-                              disabled={taskDisabled}
-                              onClick={() => (queuedLocally ? removeQueuedTrack(item.id) : void control(item, 'cancel'))}
-                            >
+                            <button type="button" className="icon-action" aria-label={item.status === 'downloading' ? '取消下载' : '移除下载任务'} title={item.status === 'downloading' ? '取消下载' : '移除下载任务'} disabled={taskDisabled} onClick={() => void control(item, 'cancel')}>
                               {item.status === 'paused' ? <Trash2 size={17} /> : <X size={17} />}
                             </button>
                           )}
@@ -579,7 +583,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
       {diagnostics && <DiagnosticsViewer initialArea="download" onClose={() => setDiagnostics(false)} />}
       {removal.pending && (
         <CollectionDialog title="删除下载" onClose={removal.cancel} canClose={removal.canClose} className="download-removal-dialog">
-          {batch && (busy || pausedId || batch.failures.length > 0) && (
+          {batch && (busy || pausedCount > 0 || batch.failures.length > 0) && (
             <div className="batch-message" role="status">
               {batchStatus}
               {' · '}
