@@ -208,12 +208,26 @@ function isAdjustmentList(value: unknown): value is readonly VisualRegionAdjustm
   return Array.isArray(value)
 }
 
-function normalizeAdjustmentEntry(rawList: readonly unknown[], budget: {remaining: number}, strict: boolean): readonly VisualRegionAdjustment[] | undefined {
+function normalizeRawAdjustmentList(rawList: readonly unknown[], strict: boolean): VisualRegionAdjustment[] | undefined {
   if (strict && rawList.length > MAX_ADJUSTMENTS_PER_ENTRY) return undefined
   const list: VisualRegionAdjustment[] = []
   for (const raw of rawList.slice(0, MAX_ADJUSTMENTS_PER_ENTRY)) {
     const adjustment = normalizeVisualRegionAdjustment(raw)
-    if (!adjustment) continue
+    if (adjustment) list.push(adjustment)
+  }
+  return list
+}
+
+function mergeAdjustmentLists(existing: readonly VisualRegionAdjustment[], incoming: readonly VisualRegionAdjustment[], strict: boolean): VisualRegionAdjustment[] | undefined {
+  const incomingRegions = new Set(incoming.map(item => item.region))
+  const combined = [...existing.filter(item => !incomingRegions.has(item.region)), ...incoming]
+  if (combined.length <= MAX_ADJUSTMENTS_PER_ENTRY) return combined
+  return strict ? undefined : combined.slice(0, MAX_ADJUSTMENTS_PER_ENTRY)
+}
+
+function applyNodeBudget(list: readonly VisualRegionAdjustment[], budget: {remaining: number}, strict: boolean): readonly VisualRegionAdjustment[] | undefined {
+  const accepted: VisualRegionAdjustment[] = []
+  for (const adjustment of list) {
     if (adjustment.op === 'replace') {
       const nodes = countNodes(adjustment.node)
       if (nodes > budget.remaining) {
@@ -222,29 +236,51 @@ function normalizeAdjustmentEntry(rawList: readonly unknown[], budget: {remainin
       }
       budget.remaining -= nodes
     }
-    list.push(adjustment)
+    accepted.push(adjustment)
   }
-  return Object.freeze(list)
+  return Object.freeze(accepted)
 }
 
 type InspectedAdjustments = {readonly ok: true; readonly value: Record<string, readonly VisualRegionAdjustment[]>} | {readonly ok: false}
 
-function parseVisualLayoutAdjustments(value: unknown, strict: boolean): InspectedAdjustments {
-  if (!plain(value)) return {ok: true, value: {}}
-  const rawEntries = Object.entries(value)
-  if (strict && rawEntries.length > MAX_ADJUSTMENT_ENTRIES) return {ok: false}
+function addAdjustmentMapEntry(merged: Map<string, VisualRegionAdjustment[]>, key: string, list: VisualRegionAdjustment[], strict: boolean): boolean {
+  const existing = merged.get(key)
+  if (!existing) {
+    if (merged.size >= MAX_ADJUSTMENT_ENTRIES) return !strict
+    merged.set(key, list)
+    return true
+  }
+  const combined = mergeAdjustmentLists(existing, list, strict)
+  if (!combined) return false
+  merged.set(key, combined)
+  return true
+}
+
+function finalizeMergedAdjustments(merged: ReadonlyMap<string, readonly VisualRegionAdjustment[]>, strict: boolean): InspectedAdjustments {
   const result: Record<string, readonly VisualRegionAdjustment[]> = {}
   const budget = {remaining: MAX_ADJUSTMENT_NODES}
-  for (const [rawKey, rawList] of rawEntries.slice(0, MAX_ADJUSTMENT_ENTRIES)) {
+  for (const [key, list] of merged) {
+    const accepted = applyNodeBudget(list, budget, strict)
+    if (!accepted) return {ok: false}
+    if (accepted.length) result[key] = accepted
+  }
+  return {ok: true, value: result}
+}
+
+function parseVisualLayoutAdjustments(value: unknown, strict: boolean): InspectedAdjustments {
+  if (!plain(value)) return {ok: true, value: {}}
+  const merged = new Map<string, VisualRegionAdjustment[]>()
+  for (const [rawKey, rawList] of Object.entries(value)) {
     if (DANGEROUS.has(rawKey) || !isUnknownArray(rawList)) continue
     const parsed = parseVisualLayoutAdjustmentKey(rawKey)
     if (!parsed) continue
-    const key = `${parsed.scope}|${parsed.target}|${parsed.layoutRef}`
-    const list = normalizeAdjustmentEntry(rawList, budget, strict)
+    const list = normalizeRawAdjustmentList(rawList, strict)
     if (!list) return {ok: false}
-    if (list.length) result[key] = list
+    if (!list.length) continue
+    const key = `${parsed.scope}|${parsed.target}|${parsed.layoutRef}`
+    if (!addAdjustmentMapEntry(merged, key, list, strict)) return {ok: false}
   }
-  return {ok: true, value: result}
+  return finalizeMergedAdjustments(merged, strict)
 }
 
 export function inspectVisualLayoutAdjustments(value: unknown): InspectedAdjustments {

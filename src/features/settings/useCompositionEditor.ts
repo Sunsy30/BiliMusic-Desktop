@@ -30,13 +30,13 @@ import {
   listVisualContributions,
   mergeVisualCompositionImport,
   missingVisualDependencies,
-  moveLayoutRegion,
   normalizeButtonBindingCompositionRef,
   normalizeButtonBindingLayoutRef,
   normalizeButtonBindingSurface,
   normalizeVisualComposition,
   normalizeVisualLyricScale,
   parseVisualInstanceParamEntryKey,
+  parseVisualLayoutAdjustmentKey,
   parseVisualCompositionImport,
   createBuiltinDefaultDraft,
   mergePresetDocument,
@@ -55,6 +55,7 @@ import {
   visualActiveCompositionRef,
   visualActivePresetOptions,
   visualAdjustmentScopeChain,
+  visualLayoutAdjustmentKey,
   visualLayoutTarget,
   visualInstanceParamIdentityKey,
   visualCompositionDraft,
@@ -167,8 +168,22 @@ function compareText(left: string, right: string) {
   return 0
 }
 
+function findVisibleSiblingRegions(node: VisualLayoutNode, id: string): readonly string[] | undefined {
+  const children = node.children
+  if (!children?.length) return undefined
+  if (children.some(child => child.type === 'region' && child.id === id && !child.hidden)) {
+    return children.filter((child): child is VisualLayoutNode & {readonly id: string} => child.type === 'region' && Boolean(child.id) && !child.hidden).map(child => child.id)
+  }
+  for (const child of children) {
+    const found = findVisibleSiblingRegions(child, id)
+    if (found) return found
+  }
+  return undefined
+}
+
 function findMoveAnchor(root: VisualLayoutNode, id: string, direction: -1 | 1): {readonly before: string} | {readonly after: string} | undefined {
-  const ids = collectLayoutRegions(root).map(region => region.id)
+  const ids = findVisibleSiblingRegions(root, id)
+  if (!ids) return undefined
   const index = ids.indexOf(id)
   if (index < 0) return undefined
   const anchorId = ids[index + direction]
@@ -234,6 +249,23 @@ function rehomeLegacyButtonBindings(raw: VisualCompositionState['composition']['
   return buttonBindings
 }
 
+function rehomeLegacyAdjustments(adjustments: VisualCompositionState['composition']['adjustments'], targetScopeKey: string): VisualCompositionState['composition']['adjustments'] {
+  if (!adjustments) return undefined
+  const result: Record<string, readonly VisualRegionAdjustment[]> = {}
+  for (const [key, value] of Object.entries(adjustments)) {
+    const parsed = parseVisualLayoutAdjustmentKey(key)
+    if (parsed && parsed.scope === 'global' && targetScopeKey !== 'global') {
+      const targetKey = visualLayoutAdjustmentKey(targetScopeKey, parsed.target, parsed.layoutRef)
+      if (targetKey) {
+        result[targetKey] = value
+        continue
+      }
+    }
+    result[key] = value
+  }
+  return Object.keys(result).length ? result : undefined
+}
+
 function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: string): {readonly state: VisualCompositionState; readonly sourceScope: string} {
   // Legacy v1 exports kept regions/global intents and params in shared fields,
   // while scoped global exports keep them under paramsByScope.global. Re-home
@@ -255,6 +287,7 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
   delete optionParams.global
   if (globalOptionParams) optionParams[targetScopeKey] = Object.freeze({...optionParams[targetScopeKey], ...globalOptionParams})
   const buttonBindings = rehomeLegacyButtonBindings(state.composition.buttonBindings, targetScopeKey)
+  const adjustments = rehomeLegacyAdjustments(state.composition.adjustments, targetScopeKey)
   const legacyParamOwners = {...(state.composition.legacyParamOwners ?? {})}
   const globalParamOwners = legacyParamOwners.global
   delete legacyParamOwners.global
@@ -267,6 +300,7 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
         ...state.composition,
         params: {},
         layouts: rehomeLegacyLayouts(state.composition.layouts, targetScopeKey),
+        ...(adjustments ? {adjustments} : {adjustments: undefined}),
         paramsByScope: Object.keys(paramsByScope).length ? paramsByScope : {},
         instanceParams: Object.keys(instanceParams).length ? instanceParams : {},
         optionParams: Object.keys(optionParams).length ? optionParams : {},
@@ -382,33 +416,20 @@ async function readImportFile(file: File): Promise<{readonly ok: true; readonly 
   }
 }
 
-function createMoveDraft(draftView: VisualCompositionState, context: DraftEditContext, layoutTarget: string, selectedLayoutRef: string, effectiveRoot: VisualLayoutNode | undefined, layoutResolution: ReturnType<typeof resolveVisualLayout>, id: string, direction: -1 | 1): VisualCompositionState | undefined {
+function createMoveDraft(draftView: VisualCompositionState, context: DraftEditContext, layoutTarget: string, selectedLayoutRef: string, effectiveRoot: VisualLayoutNode | undefined, id: string, direction: -1 | 1): VisualCompositionState | undefined {
   if (!effectiveRoot || !selectedLayoutRef) return undefined
   const anchor = findMoveAnchor(effectiveRoot, id, direction)
-  if (anchor) {
-    const adjustment: VisualRegionAdjustment = 'before' in anchor ? {op: 'move', region: id, before: anchor.before} : {op: 'move', region: id, after: anchor.after}
-    return withScopedDraftRegionAdjustment(draftView, {
-      scope: context.scope,
-      device: context.device,
-      window: context.window,
-      platform: context.platform,
-      target: layoutTarget,
-      layoutRef: selectedLayoutRef,
-      region: id,
-      adjustment
-    })
-  }
-  if (!layoutResolution) return undefined
-  const moved = moveLayoutRegion(effectiveRoot, id, direction)
-  if (!moved) return undefined
-  return withScopedDraftLayout(draftView, {
+  if (!anchor) return undefined
+  const adjustment: VisualRegionAdjustment = 'before' in anchor ? {op: 'move', region: id, before: anchor.before} : {op: 'move', region: id, after: anchor.after}
+  return withScopedDraftRegionAdjustment(draftView, {
     scope: context.scope,
     device: context.device,
     window: context.window,
     platform: context.platform,
     target: layoutTarget,
     layoutRef: selectedLayoutRef,
-    root: moved
+    region: id,
+    adjustment
   })
 }
 
@@ -900,6 +921,7 @@ function restoreCompositionDraft(draft: VisualCompositionState, scopeKey: string
     layouts: draft.composition.layouts,
     ...(draft.composition.paramsByScope ? {paramsByScope: draft.composition.paramsByScope} : {}),
     ...(draft.composition.legacyParamOwners ? {legacyParamOwners: draft.composition.legacyParamOwners} : {}),
+    ...(draft.composition.buttonBindings ? {buttonBindings: draft.composition.buttonBindings} : {}),
     ...(draft.composition.adjustments ? {adjustments: draft.composition.adjustments} : {}),
     ...(optionParams ? {optionParams} : {}),
     ...(instanceParams ? {instanceParams} : {})
@@ -1288,9 +1310,10 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     const composition = lockVisualLegacyParamOwners(snapshot, next.composition, {context: {platform: currentPlatform, device: previewDevice, window: editWindow}})
     changeDraftState(composition === next.composition ? next : {...next, composition})
   }
+  const canMoveRegion = (id: string, direction: -1 | 1) => Boolean(effectiveRoot && findMoveAnchor(effectiveRoot, id, direction))
   const moveRegion = (id: string, direction: -1 | 1) => {
     if (readOnlyPreview) return
-    const next = createMoveDraft(draftView, editContext, effectiveTarget, selectedLayoutRef, effectiveRoot, layoutResolution, id, direction)
+    const next = createMoveDraft(draftView, editContext, effectiveTarget, selectedLayoutRef, effectiveRoot, id, direction)
     if (next) updateComposition(next)
   }
   const removeRegion = (id: string) => {
@@ -1671,6 +1694,7 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     undo: undoDraft,
     redo: redoDraft,
     discardDraft: discardDraftSafe,
+    canMoveRegion,
     moveRegion,
     removeRegion,
     restoreRegion,

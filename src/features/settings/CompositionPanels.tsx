@@ -54,6 +54,7 @@ export type CompositionLayoutPanelProps = {
   readonly disabled?: boolean
   readonly onLayoutChoice: (value: string) => void
   readonly onSelectRegion: (id: string) => void
+  readonly canMoveRegion?: (id: string, direction: -1 | 1) => boolean
   readonly onMove: (id: string, direction: -1 | 1) => void
   readonly onRemove: (id: string) => void
   readonly onRestoreRegion?: (id: string) => void
@@ -79,6 +80,7 @@ function RegionRows({
   disabled,
   mode,
   onSelectRegion,
+  canMoveRegion,
   onMove,
   onRemove
 }: Readonly<{
@@ -93,6 +95,7 @@ function RegionRows({
   disabled: boolean
   mode: CompositionRegionMode
   onSelectRegion: (id: string) => void
+  canMoveRegion?: (id: string, direction: -1 | 1) => boolean
   onMove: (id: string, direction: -1 | 1) => void
   onRemove: (id: string) => void
 }>) {
@@ -104,6 +107,8 @@ function RegionRows({
         const entry = previewSnapshot?.byTarget[`region:${region.id}`]
         const reason = entry?.kind === 'builtin' ? entry.reason : undefined
         const fullIndex = allRegions.findIndex(item => item.id === region.id)
+        const canMoveUp = canMoveRegion ? canMoveRegion(region.id, -1) : fullIndex > 0
+        const canMoveDown = canMoveRegion ? canMoveRegion(region.id, 1) : fullIndex >= 0 && fullIndex < allRegions.length - 1
         return (
           <div key={region.id} className={`composition-region${current ? ' selected' : ''}`} role="listitem" data-region-id={region.id} data-material-role="row">
             <button type="button" className="ui-btn ui-btn-ghost composition-region-main" aria-pressed={current} title={region.id} data-focus={`composition-region-${region.id}`} onClick={() => onSelectRegion(region.id)}>
@@ -112,10 +117,10 @@ function RegionRows({
               {reason && <em>{REASON_LABELS[reason] ?? reason}</em>}
             </button>
             <div className="composition-region-tools">
-              <button type="button" className="ui-btn ui-btn-ghost" aria-label={`上移 ${region.id}`} disabled={disabled || fullIndex <= 0} onClick={() => onMove(region.id, -1)}>
+              <button type="button" className="ui-btn ui-btn-ghost" aria-label={`上移 ${region.id}`} disabled={disabled || !canMoveUp} onClick={() => onMove(region.id, -1)}>
                 <ArrowUp size={14} aria-hidden="true" />
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost" aria-label={`下移 ${region.id}`} disabled={disabled || fullIndex < 0 || fullIndex >= allRegions.length - 1} onClick={() => onMove(region.id, 1)}>
+              <button type="button" className="ui-btn ui-btn-ghost" aria-label={`下移 ${region.id}`} disabled={disabled || !canMoveDown} onClick={() => onMove(region.id, 1)}>
                 <ArrowDown size={14} aria-hidden="true" />
               </button>
               <button type="button" className="ui-btn ui-btn-ghost" aria-label={`移除 ${region.id}`} title={region.requiredAction ? '宿主保护必需动作，不能移除' : '隐藏区域'} disabled={disabled || Boolean(region.requiredAction)} onClick={() => onRemove(region.id)}>
@@ -237,6 +242,7 @@ export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
             disabled={disabled}
             mode={mode}
             onSelectRegion={props.onSelectRegion}
+            canMoveRegion={props.canMoveRegion}
             onMove={props.onMove}
             onRemove={props.onRemove}
           />
