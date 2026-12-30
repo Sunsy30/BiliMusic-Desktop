@@ -191,6 +191,12 @@ impl Drop for PooledReader<'_> {
         let Some(conn) = self.conn.take() else {
             return;
         };
+        // Belt-and-suspenders: ensure no pooled connection ever returns to `idle`
+        // holding an open WAL read transaction / snapshot.
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        let reusable = conn.is_autocommit();
         let discarded = {
             let mut state = self
                 .pool
@@ -199,7 +205,7 @@ impl Drop for PooledReader<'_> {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if state.generation == self.generation && state.db_path.is_some() {
                 state.checked_out = state.checked_out.saturating_sub(1);
-                if state.idle.len() + state.checked_out < state.max_conns {
+                if reusable && state.idle.len() + state.checked_out < state.max_conns {
                     state.idle.push(conn);
                     self.pool.cv.notify_one();
                     None
@@ -350,6 +356,14 @@ fn open_read_only_connection(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+fn peek_account_session(connection: &Connection) -> Option<String> {
+    connection
+        .query_row("SELECT token FROM temp.account_session", [], |row| {
+            row.get(0)
+        })
+        .ok()
+}
+
 fn connection_file_path(connection: &Connection) -> Option<PathBuf> {
     connection
         .path()
@@ -412,12 +426,14 @@ impl WriteChannel {
         let guard = self.writer.lock().map_err(|_| DatabaseError::Poisoned)?;
         let changes_before = guard.total_changes();
         let initial_path = connection_file_path(&guard);
+        let initial_session = peek_account_session(&guard);
         Ok(WriterGuard {
             guard,
             _lease: lease,
             channel: self,
             changes_before,
             initial_path,
+            initial_session,
             used_mut: false,
         })
     }
@@ -437,14 +453,18 @@ pub struct WriterGuard<'a> {
     channel: &'a WriteChannel,
     changes_before: u64,
     initial_path: Option<PathBuf>,
+    initial_session: Option<String>,
     used_mut: bool,
 }
 
 impl WriterGuard<'_> {
     fn replace_inner(&mut self, next: Connection, new_path: Option<PathBuf>, new_session: String) {
-        self.channel.read_pool.reset(new_path.clone(), new_session);
+        self.channel
+            .read_pool
+            .reset(new_path.clone(), new_session.clone());
         *self.guard = next;
         self.initial_path = new_path;
+        self.initial_session = Some(new_session);
         self.changes_before = self.guard.total_changes();
         self.used_mut = false;
         self.channel.mark_dirty();
@@ -471,8 +491,13 @@ impl Drop for WriterGuard<'_> {
         let changed = self.guard.total_changes() != self.changes_before;
         if self.used_mut {
             let current_path = connection_file_path(&self.guard);
-            if current_path != self.initial_path {
-                let new_session = account_session(&self.guard).unwrap_or_default();
+            let current_session = peek_account_session(&self.guard);
+            let path_changed = current_path != self.initial_path;
+            let session_changed = current_session != self.initial_session;
+            if path_changed || session_changed {
+                let new_session = current_session
+                    .or_else(|| account_session(&self.guard).ok())
+                    .unwrap_or_default();
                 self.channel.read_pool.reset(current_path, new_session);
                 self.channel.mark_dirty();
                 return;
@@ -562,14 +587,24 @@ impl Database {
     }
 
     /// Execute a read-only query on a pooled `SQLITE_OPEN_READ_ONLY` WAL connection
-    /// without contending on the primary writer mutex. Falls back transparently to
-    /// the primary connection for in-memory databases.
+    /// inside a consistent `BEGIN DEFERRED` read snapshot without contending on the
+    /// primary writer mutex. Falls back transparently to the primary connection for
+    /// in-memory databases.
     pub fn read<T, F>(&self, f: F) -> Result<T, DatabaseError>
     where
         F: FnOnce(&Connection) -> T,
     {
         match self.0.read_pool.checkout()? {
-            ReadCheckout::Pooled(reader) => Ok(f(reader.connection())),
+            ReadCheckout::Pooled(reader) => {
+                let tx = reader
+                    .connection()
+                    .unchecked_transaction()
+                    .map_err(|error| DatabaseError::OpenReader(error.to_string()))?;
+                let result = f(&tx);
+                // Explicitly close the read snapshot before returning the reader to `idle`.
+                let _ = tx.finish();
+                Ok(result)
+            }
             ReadCheckout::FallbackToPrimary => {
                 let conn = self.0.lock_with_priority(WritePriority::High)?;
                 Ok(f(&conn))
@@ -577,15 +612,24 @@ impl Database {
         }
     }
 
-    /// Execute a read-only query on a pooled read-only connection, passing the
-    /// active profile's `account_session` token captured consistently with the
-    /// connection's profile generation.
+    /// Execute a read-only query on a pooled read-only connection inside a consistent
+    /// `BEGIN DEFERRED` read snapshot, passing the active profile's `account_session`
+    /// token captured consistently with the connection's profile generation.
     pub fn read_with_session<T, F>(&self, f: F) -> Result<T, DatabaseError>
     where
         F: FnOnce(&Connection, &str) -> T,
     {
         match self.0.read_pool.checkout()? {
-            ReadCheckout::Pooled(reader) => Ok(f(reader.connection(), &reader.account_session)),
+            ReadCheckout::Pooled(reader) => {
+                let tx = reader
+                    .connection()
+                    .unchecked_transaction()
+                    .map_err(|error| DatabaseError::OpenReader(error.to_string()))?;
+                let result = f(&tx, &reader.account_session);
+                // Explicitly close the read snapshot before returning the reader to `idle`.
+                let _ = tx.finish();
+                Ok(result)
+            }
             ReadCheckout::FallbackToPrimary => {
                 let conn = self.0.lock_with_priority(WritePriority::High)?;
                 let session = account_session(&conn)
@@ -1585,5 +1629,331 @@ mod tests {
             })
             .unwrap();
         assert_eq!(direct_count, 5);
+    }
+
+    #[test]
+    fn pooled_read_peeks_cached_loudness_without_write_error_on_file_backed_db() {
+        use crate::domain::loudness::LoudnessDescriptor;
+        use crate::infrastructure::repositories::loudness::LoudnessRepository;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-wal-loudness-peek-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Database::open_at(dir.clone()).unwrap();
+        let session = db.account_session().unwrap();
+        let descriptor = LoudnessDescriptor::from_volume(
+            "BVloudtest1",
+            7,
+            &serde_json::json!({ "measured_i": -12.0 }),
+        )
+        .unwrap();
+
+        db.write_high(|conn| {
+            LoudnessRepository::save_for_session(conn, &session, &descriptor).unwrap();
+        })
+        .unwrap();
+
+        // Pooled read-only connection MUST read cached loudness accurately via `peek`
+        // (whereas `get` attempts `UPDATE loudness_cache` and fails on `query_only = ON`).
+        let (peeked, get_result) = db
+            .read_with_session(|conn, active_session| {
+                assert_eq!(active_session, session);
+                let peeked = LoudnessRepository::peek(conn, "BVloudtest1", 7).unwrap();
+                let get_result = LoudnessRepository::get(conn, "BVloudtest1", 7);
+                (peeked, get_result)
+            })
+            .unwrap();
+
+        let loaded = peeked.expect("cached loudness must be returned on file-backed read pool");
+        assert_eq!(loaded.gain_db(), -7.0);
+        assert!(
+            get_result.is_err(),
+            "LoudnessRepository::get performs UPDATE and must fail on query_only pooled reader"
+        );
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pooled_read_lists_and_reads_custom_ordered_imported_playlist_on_file_backed_db() {
+        use crate::infrastructure::repositories::imported_entries::{self, Change, SeedRow, Song};
+        use crate::infrastructure::repositories::library::TrackInput;
+        use crate::infrastructure::repositories::playlists::{self, PlaylistRepository};
+
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-wal-imported-playlist-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Database::open_at(dir.clone()).unwrap();
+        let playlist_id = format!("import:{}", uuid::Uuid::new_v4());
+        let rows = vec![
+            SeedRow {
+                order: 0,
+                song: Song {
+                    source_id: "src-1".into(),
+                    title: "First Song".into(),
+                    artists: vec!["Artist A".into()],
+                    aliases: vec![],
+                    duration_seconds: Some(180.0),
+                    album: None,
+                    cover_url: Some("https://cover.example/first.jpg".into()),
+                },
+            },
+            SeedRow {
+                order: 1,
+                song: Song {
+                    source_id: "src-2".into(),
+                    title: "Second Song".into(),
+                    artists: vec!["Artist B".into()],
+                    aliases: vec![],
+                    duration_seconds: Some(200.0),
+                    album: None,
+                    cover_url: Some("https://cover.example/second.jpg".into()),
+                },
+            },
+        ];
+
+        let (entry_0, entry_1) = db
+            .write_high(|conn| {
+                imported_entries::seed(conn, &playlist_id, "Imported Mix", "netease", &rows)
+                    .unwrap();
+                let entries = imported_entries::list(conn, &playlist_id).unwrap();
+                assert_eq!(entries.len(), 2);
+                let changes = vec![
+                    Change {
+                        entry_id: entries[0].entry_id.clone(),
+                        expected_revision: entries[0].revision.clone(),
+                        track: TrackInput {
+                            id: "bilibili:BV1GJ411x7h7:1".into(),
+                            bvid: "BV1GJ411x7h7".into(),
+                            aid: None,
+                            cid: 1,
+                            page: 1,
+                            source_title: "First".into(),
+                            source_title_context: None,
+                            title: "First".into(),
+                            artist: Some("Artist A".into()),
+                            album: None,
+                            cover_url: Some("https://cover.example/first.jpg".into()),
+                            duration_seconds: 180,
+                            uploader_id: None,
+                            uploader_name: None,
+                        },
+                        mode: "automatic".into(),
+                    },
+                    Change {
+                        entry_id: entries[1].entry_id.clone(),
+                        expected_revision: entries[1].revision.clone(),
+                        track: TrackInput {
+                            id: "bilibili:BV1GJ411x7h8:2".into(),
+                            bvid: "BV1GJ411x7h8".into(),
+                            aid: None,
+                            cid: 2,
+                            page: 1,
+                            source_title: "Second".into(),
+                            source_title_context: None,
+                            title: "Second".into(),
+                            artist: Some("Artist B".into()),
+                            album: None,
+                            cover_url: Some("https://cover.example/second.jpg".into()),
+                            duration_seconds: 200,
+                            uploader_id: None,
+                            uploader_name: None,
+                        },
+                        mode: "automatic".into(),
+                    },
+                ];
+                imported_entries::bind(conn, &playlist_id, &changes).unwrap();
+                // Reverse the order so custom_tracks + imported_entries::entry_ids_by_track runs!
+                crate::sync::playlist_order::save(
+                    conn,
+                    &dir,
+                    &playlist_id,
+                    &[entries[1].entry_id.clone(), entries[0].entry_id.clone()],
+                )
+                .unwrap();
+                (entries[0].entry_id.clone(), entries[1].entry_id.clone())
+            })
+            .unwrap();
+        assert_ne!(entry_0, entry_1);
+
+        // Execute playlists_list, playlist_tracks, and download_page on a query_only pooled WAL reader.
+        let (listed, tracks, page) = db
+            .read(|conn| {
+                let listed = PlaylistRepository::list(conn).unwrap();
+                let tracks = PlaylistRepository::tracks(conn, &playlist_id).unwrap();
+                let page = playlists::download_page(conn, &playlist_id, 0).unwrap();
+                (listed, tracks, page)
+            })
+            .unwrap();
+
+        let imported = listed
+            .iter()
+            .find(|p| p.id == playlist_id)
+            .expect("imported playlist must appear in playlists_list");
+        assert_eq!(
+            imported.cover_url.as_deref(),
+            Some("https://cover.example/second.jpg"),
+            "ordered cover must reflect the reordered first track"
+        );
+        let track_ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            track_ids,
+            vec!["bilibili:BV1GJ411x7h8:2", "bilibili:BV1GJ411x7h7:1"]
+        );
+        let page_ids: Vec<&str> = page.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(page_ids, track_ids);
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pooled_read_maintains_consistent_deferred_snapshot_and_releases_tx_before_idle() {
+        use std::sync::{Arc, mpsc};
+
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-wal-deferred-snapshot-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Arc::new(Database::open_at(dir.clone()).unwrap());
+        db.write_high(|conn| {
+            conn.execute("INSERT INTO playlists(id,name) VALUES('p1','Initial')", [])
+                .unwrap();
+        })
+        .unwrap();
+
+        let (tx_snapshot_acquired, rx_snapshot_acquired) = mpsc::channel();
+        let (tx_write_committed, rx_write_committed) = mpsc::channel();
+
+        let reader_db = Arc::clone(&db);
+        let reader = std::thread::spawn(move || {
+            reader_db
+                .read(|conn| {
+                    assert!(
+                        !conn.is_autocommit(),
+                        "pooled read closure must execute inside an explicit BEGIN DEFERRED transaction"
+                    );
+                    let first_count: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+                        .unwrap();
+                    assert_eq!(first_count, 1);
+
+                    // Wait for the main thread to commit a second row while our read tx stays open.
+                    tx_snapshot_acquired.send(()).unwrap();
+                    rx_write_committed.recv().unwrap();
+
+                    // Second SELECT in the same `database.read` closure MUST see the exact same snapshot!
+                    let second_count: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+                        .unwrap();
+                    assert_eq!(
+                        second_count, 1,
+                        "multi-statement pooled read must observe a consistent point-in-time snapshot"
+                    );
+                })
+                .unwrap();
+        });
+
+        rx_snapshot_acquired.recv().unwrap();
+        db.write_high(|conn| {
+            conn.execute(
+                "INSERT INTO playlists(id,name) VALUES('p2','Concurrent Commit')",
+                [],
+            )
+            .unwrap();
+        })
+        .unwrap();
+        tx_write_committed.send(()).unwrap();
+        reader.join().unwrap();
+
+        // Reader returned to idle cleanly with its read transaction closed!
+        let snap = db.read_pool_snapshot();
+        assert_eq!(snap.checked_out, 0);
+        assert_eq!(snap.idle, 1);
+
+        // Next read observes the committed second row.
+        let latest_count: i64 = db
+            .read(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(latest_count, 2);
+
+        // Because idle readers do NOT hold open transactions, WAL truncate checkpoint is unblocked!
+        let (busy, _log, _checkpointed): (i64, i64, i64) = db
+            .write_high(|conn| {
+                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            busy, 0,
+            "idle pooled reader must release its read transaction so WAL checkpointing is never pinned"
+        );
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn writer_guard_drop_resets_read_pool_and_session_on_same_path_connection_replacement() {
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-same-path-replace-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Database::open_at(dir.clone()).unwrap();
+        let same_path = Database::active_database_path(&dir);
+
+        // Warm one idle pooled reader.
+        let _: i64 = db
+            .read(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+                    .unwrap()
+            })
+            .unwrap();
+        let gen_before = db.read_pool_snapshot().generation;
+        assert_eq!(db.read_pool_snapshot().idle, 1);
+        let session_before = db.account_session().unwrap();
+        let dirty_before = db.write_dirty_version();
+
+        // Directly replace the writer connection via DerefMut at the EXACT SAME file path
+        // (matching the pattern used in sync/engine.rs & sync/statistics_v2.rs tests).
+        {
+            let mut guard = db.0.lock().unwrap();
+            *guard = Connection::open(&same_path).unwrap();
+        }
+
+        let snap_after = db.read_pool_snapshot();
+        assert!(
+            snap_after.generation > gen_before,
+            "same-path connection replacement must bump ReadPool generation"
+        );
+        assert_eq!(
+            snap_after.idle, 0,
+            "same-path connection replacement must drain old idle readers"
+        );
+        assert!(db.write_dirty_version() > dirty_before);
+
+        let session_after = db.account_session().unwrap();
+        assert_ne!(
+            session_after, session_before,
+            "cached account_session must refresh after same-path connection replacement"
+        );
+        let primary_session = account_session(&db.0.lock().unwrap()).unwrap();
+        assert_eq!(session_after, primary_session);
+
+        let pooled_session = db
+            .read_with_session(|_conn, session| session.to_owned())
+            .unwrap();
+        assert_eq!(pooled_session, primary_session);
+
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

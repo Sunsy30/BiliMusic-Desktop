@@ -371,7 +371,7 @@ fn configure_loudness_for_account(
         && let Some(track) = LibraryRepository::get(c, id).map_err(CommandError::database)?
     {
         let descriptor =
-            LoudnessRepository::get(c, &track.bvid, track.cid).map_err(CommandError::database)?;
+            LoudnessRepository::peek(c, &track.bvid, track.cid).map_err(CommandError::database)?;
         state.gain(id, descriptor.as_ref(), Instant::now())
     } else {
         0.0
@@ -658,7 +658,7 @@ async fn playback_plan_with_loudness(
                 if let Some(options) = &loudness {
                     validate_loudness_scope(options, active_account)?;
                 }
-                Ok(LoudnessRepository::get(connection, &track.bvid, track.cid)
+                Ok(LoudnessRepository::peek(connection, &track.bvid, track.cid)
                     .ok()
                     .flatten())
             })
