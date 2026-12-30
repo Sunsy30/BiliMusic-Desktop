@@ -134,14 +134,16 @@ test.each([false, true])('multi-file and directory imports use the system picker
   expect(mocks.stop).toHaveBeenCalledTimes(1)
 })
 
-test.each([
-  {large: false, directory: true},
-  {large: true, directory: true},
-  {large: false, directory: false},
-  {large: true, directory: false}
-])('cancelling import keeps the playlist, filter and selection (large=$large, directory=$directory)', async ({large, directory}) => {
+const emptyImports = [
+  {name: 'cancel folder', directory: true, inPlaylist: true, cancelled: true, duplicates: 0, failed: 0, notice: ''},
+  {name: 'cancel files', directory: false, inPlaylist: false, cancelled: true, duplicates: 0, failed: 0, notice: ''},
+  {name: 'duplicates only', directory: false, inPlaylist: true, cancelled: false, duplicates: 2, failed: 0, notice: '已导入 0 首 · 跳过重复 2 首'},
+  {name: 'empty folder', directory: true, inPlaylist: true, cancelled: false, duplicates: 0, failed: 0, notice: '已导入 0 首'},
+  {name: 'all failed', directory: true, inPlaylist: true, cancelled: false, duplicates: 0, failed: 2, notice: '已导入 0 首 · 失败 2 首'}
+]
+test.each(emptyImports.flatMap(item => [false, true].map(large => ({...item, large}))))('$name keeps the playlist, filter and selection (large=$large)', async ({large, directory, inPlaylist, cancelled, duplicates, failed, notice}) => {
   show(large)
-  if (directory) {
+  if (inPlaylist) {
     await click('lists')
     await click('list-mix')
   }
@@ -155,11 +157,11 @@ test.each([
   await click('import')
   await click(directory ? 'directory' : 'files')
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('local_music_import', {expectedAccountSession: 'session', directory}, undefined))
-  expect(screen.getByLabelText('切换本地歌单').textContent).toBe(directory ? playlist.name : '全部歌曲')
-  await act(async () => finish({cancelled: true, imported: 0, duplicates: 0, failed: 0}))
+  expect(screen.getByLabelText('切换本地歌单').textContent).toBe(inPlaylist ? playlist.name : '全部歌曲')
+  await act(async () => finish({cancelled, imported: 0, duplicates, failed}))
   expect(mocks.stop).toHaveBeenCalledTimes(1)
-  expect(useLocalMusic.getState()).toMatchObject({importing: false, notice: ''})
-  expect(screen.getByLabelText('切换本地歌单').textContent).toBe(directory ? playlist.name : '全部歌曲')
+  expect(useLocalMusic.getState()).toMatchObject({importing: false, notice})
+  expect(screen.getByLabelText('切换本地歌单').textContent).toBe(inPlaylist ? playlist.name : '全部歌曲')
   expect(document.querySelector('.local-row[data-selected] strong')?.textContent).toBe('音乐 1')
   expect(reads()).toBe(before)
   await click('exit')

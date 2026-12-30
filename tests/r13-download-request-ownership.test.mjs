@@ -282,31 +282,41 @@ for (const [name, Host] of [
     assert.equal(useDownloadRequest.getState().request.directory, '/second')
     assert.equal(downloads.length, 0)
   })
-}
 
-test('account change mid-submit keeps newer options and request intact', async () => {
-  installInvoke()
-  localStorage.setItem(downloadOptionsStorageKey, JSON.stringify({audioId: 30280, exportFormat: 'auto'}))
-  const first = track(1, 'First')
-  const second = track(2, 'Second')
-  chooseDownload([first], '/music')
-  renderHost()
-  await waitFor(() => assert.equal(screen.getByRole('button', {name: '开始下载'}).disabled, false))
-  fireEvent.click(screen.getByRole('button', {name: '开始下载'}))
-  const newerOptions = JSON.stringify({audioId: 30251, exportFormat: 'flac'})
-  act(() => {
-    advanceAccountEpoch()
-    chooseDownload([second], '/music')
-    localStorage.setItem(downloadOptionsStorageKey, newerOptions)
+  test(name + ' download dialog keeps the new request and preferences when switching accounts mid-submit', async () => {
+    const downloads = installInvoke()
+    localStorage.setItem(downloadOptionsStorageKey, JSON.stringify({audioId: 30280, exportFormat: 'auto'}))
+    const first = track(1, 'First')
+    const second = track(2, 'Second')
+    chooseDownload([first], '/music')
+    renderHost(Host)
+    await waitFor(() => assert.equal(startButton().disabled, false))
+    fireEvent.click(startButton())
+
+    const newerOptions = JSON.stringify({audioId: 30251, exportFormat: 'flac'})
+    act(() => {
+      advanceAccountEpoch()
+      localStorage.setItem(downloadOptionsStorageKey, newerOptions)
+      chooseDownload([second], '/music')
+    })
+    // Wait for the new account's quality query to render before submitting again.
+    await waitFor(() => {
+      assert.ok(screen.queryByText(second.title))
+      assert.equal(startButton().disabled, false)
+    })
+    assert.equal(useDownloadRequest.getState().request.tracks[0].id, second.id)
+    assert.equal(localStorage.getItem(downloadOptionsStorageKey), newerOptions)
+    assert.equal(downloads.length, 0)
+
+    fireEvent.click(startButton())
+    await waitFor(() => assert.equal(downloads.length, 1))
+    await waitFor(() => assert.equal(useDownloadBatch.getState().busy, false))
+    assert.equal(downloads[0].trackId, second.id)
+    assert.equal(downloads[0].audioId, 30251)
+    assert.equal(downloads[0].exportFormat, 'flac')
+    assert.equal(useDownloadRequest.getState().request, null)
   })
-  await act(async () => {
-    await Promise.resolve()
-    await new Promise(resolve => setImmediate(resolve))
-  })
-  assert.equal(useDownloadRequest.getState().request.tracks[0].id, second.id)
-  assert.equal(localStorage.getItem(downloadOptionsStorageKey), newerOptions)
-  act(() => clearDownloadRequest())
-})
+}
 
 test('architecture exceptions keep no R13 state write entries', async () => {
   const exceptions = JSON.parse(await readFile('tests/fixtures/architecture-exceptions.json', 'utf8'))

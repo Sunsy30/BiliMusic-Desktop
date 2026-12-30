@@ -79,6 +79,7 @@ pub fn library_summary(database: State<'_, Database>) -> Result<LibrarySummary, 
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn library_record_play(
     database: State<'_, Database>,
+    expected_account_session: String,
     track: TrackInput,
 ) -> Result<TrackRecord, CommandError> {
     validate_track(&track)?;
@@ -86,6 +87,7 @@ pub fn library_record_play(
         .0
         .lock()
         .map_err(|_| CommandError::database("数据库正忙"))?;
+    check_account_session(&connection, &expected_account_session)?;
     LibraryRepository::record_play(&mut connection, &track).map_err(CommandError::database)
 }
 
@@ -309,6 +311,58 @@ pub fn playlist_create(
     check_account_session(&connection, &expected_account_session)?;
     PlaylistRepository::create(&connection, &uuid::Uuid::new_v4().to_string(), &name)
         .map_err(CommandError::database)
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn download_membership(
+    database: State<'_, Database>,
+    expected_account_session: String,
+    track_ids: Vec<String>,
+    videos: Vec<String>,
+    search: String,
+) -> Result<crate::infrastructure::repositories::playlists::DirectoryMembership, CommandError> {
+    let c = database.0.lock().map_err(CommandError::database)?;
+    check_account_session(&c, &expected_account_session)?;
+    crate::infrastructure::repositories::playlists::download_hits(&c, &track_ids, &videos, &search)
+        .map_err(CommandError::database)
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn download_directory_page(
+    database: State<'_, Database>,
+    expected_account_session: String,
+    playlist_id: String,
+    offset: u32,
+) -> Result<
+    (
+        Vec<TrackRecord>,
+        Vec<crate::infrastructure::providers::bilibili::FavoriteVideo>,
+    ),
+    CommandError,
+> {
+    let c = database.0.lock().map_err(CommandError::database)?;
+    check_account_session(&c, &expected_account_session)?;
+    if let Some(folder) = playlist_id.strip_prefix("bili-folder:") {
+        let mut stmt=c.prepare("SELECT j.value FROM linked_bili_folders,json_each(videos_json) j WHERE folder_id=?1 ORDER BY j.key LIMIT 256 OFFSET ?2").map_err(CommandError::database)?;
+        let mut rows = stmt
+            .query(rusqlite::params![folder, offset])
+            .map_err(CommandError::database)?;
+        let mut videos = vec![];
+        while let Some(r) = rows.next().map_err(CommandError::database)? {
+            videos.push(
+                serde_json::from_str(&r.get::<_, String>(0).map_err(CommandError::database)?)
+                    .map_err(CommandError::database)?,
+            );
+        }
+        return Ok((vec![], videos));
+    }
+    Ok((
+        crate::infrastructure::repositories::playlists::download_page(&c, &playlist_id, offset)
+            .map_err(CommandError::database)?,
+        vec![],
+    ))
 }
 
 #[tauri::command]
@@ -594,9 +648,42 @@ pub async fn bili_playback_source(
     Ok(source)
 }
 
+static WARMING: std::sync::Mutex<Option<tokio_util::sync::CancellationToken>> =
+    std::sync::Mutex::new(None);
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn bili_cancel_warm_playback() {
+    if let Some(token) = WARMING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        token.cancel()
+    }
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_warm_playback(
+    provider: State<'_, BilibiliProvider>,
+    database: State<'_, Database>,
+    media_proxy: State<'_, MediaProxy>,
+    bvid: String,
+    cid: i64,
+) -> Result<(), CommandError> {
+    let token = tokio_util::sync::CancellationToken::new();
+    if let Some(old) = WARMING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(token.clone())
+    {
+        old.cancel()
+    }
+    tokio::select! {
+        biased;
+        _=token.cancelled()=>Ok(()),
+        result=warm_blocks(provider,database,media_proxy,bvid,cid)=>result,
+    }
+}
+
+async fn warm_blocks(
     provider: State<'_, BilibiliProvider>,
     database: State<'_, Database>,
     media_proxy: State<'_, MediaProxy>,

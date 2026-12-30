@@ -60,6 +60,7 @@ vi.mock('../src/services/desktopApi', () => ({
     await fixture.plan?.()
     return {url: 'url'}
   },
+  preparePlayedTrack: async (track: Track) => track,
   recordPlayedTrack: async (track: unknown) => track,
   getVideoParts: async () => (fixture.parts ? fixture.parts() : {parts: []})
 }))

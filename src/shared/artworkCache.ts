@@ -1,3 +1,4 @@
+import {resources} from './listResources'
 import type {ArtworkSource} from './artworkQueue'
 import {memoryAvailable, reserveMemory} from './memoryBudget'
 
@@ -9,7 +10,7 @@ type Entry = {
   owner: string
   refs: number
   expires: number
-  memory: ReturnType<typeof reserveMemory>
+  expiry?: ReturnType<typeof setTimeout>
   evict: () => void
 }
 const instanceLimit = 16 * 1024 * 1024
@@ -43,35 +44,56 @@ export function createArtworkCache() {
     }
   }
 
-  function store(source: ArtworkSource, image: Decoded) {
+  // Reserve against the same per-instance and process limits as the final
+  // image. A merged read owns one lease until the last borrower detaches.
+  function reserve(source: ArtworkSource, cost: number) {
+    const owner = source.instance
+    const memory = reserveMemory('decoded', 0)
+    let released = false
+    function adjust(next: number): 'instance' | 'host' | undefined {
+      if (released || !Number.isSafeInteger(next) || next < 0 || next > instanceLimit) throw new Error('artwork memory limit')
+      const delta = next - memory.bytes
+      const charge = () => (retained.get(owner) ?? 0) + delta
+      if (delta > 0) {
+        evictIdle(
+          () => charge() <= instanceLimit,
+          cached => cached.owner === owner
+        )
+        if (charge() > instanceLimit) return 'instance'
+        const fits = () => bytes + delta <= hostLimit && memoryAvailable('decoded') >= delta
+        evictIdle(fits, () => true)
+        if (!fits()) return 'host'
+      }
+      const balance = charge()
+      if (balance) retained.set(owner, balance)
+      else retained.delete(owner)
+      bytes += delta
+      peak = Math.max(peak, bytes)
+      memory.set(next)
+      return undefined
+    }
+    if (adjust(cost)) throw new Error('artwork memory limit')
+    return {
+      adjust,
+      release() {
+        if (released) return
+        adjust(0)
+        released = true
+        memory.release()
+      }
+    }
+  }
+
+  function store(source: ArtworkSource, image: Decoded, memory: ReturnType<typeof reserve>) {
     const key = artworkKey(source)
     const owner = source.instance
-    const charge = () => (retained.get(owner) ?? 0) + image.cost
-    // Active rows always take precedence. Never evict an unrelated instance
-    // just to fit a plugin which already exhausted its individual allowance.
-    if (image.cost > instanceLimit) throw new Error('artwork memory limit')
-    evictIdle(
-      () => charge() <= instanceLimit,
-      cached => cached.owner === owner
-    )
-    if (charge() > instanceLimit) throw new Error('artwork memory limit')
-    evictIdle(
-      () => bytes + image.cost <= hostLimit,
-      () => true
-    )
-    if (bytes + image.cost > hostLimit) throw new Error('artwork memory limit')
-    evictIdle(
-      () => memoryAvailable('decoded') >= image.cost,
-      () => true
-    )
-    if (memoryAvailable('decoded') < image.cost) throw new Error('artwork memory limit')
+    if (memory.adjust(image.cost)) throw new Error('artwork memory limit')
     images.get(key)?.evict()
-    const memory = reserveMemory('decoded', image.cost)
     const entry: Entry = {
       key,
       owner,
       image,
-      memory,
+
       refs: 0,
       expires: Date.now() + 600_000,
       evict() {
@@ -79,36 +101,38 @@ export function createArtworkCache() {
         images.delete(key)
         source.signal.removeEventListener('abort', entry.evict)
         idle.delete(entry)
-        const balance = (retained.get(owner) ?? 0) - image.cost
-        if (balance > 0) retained.set(owner, balance)
-        else retained.delete(owner)
-        bytes -= image.cost
+        clearTimeout(entry.expiry)
         memory.release()
         image.dispose()
       }
     }
     images.set(key, entry)
     source.signal.addEventListener('abort', entry.evict, {once: true})
-    retained.set(owner, charge())
-    bytes += image.cost
-    if (bytes > peak) peak = bytes
+
     return entry
   }
 
   function borrow(entry: Entry): ReleaseArtwork {
     idle.delete(entry)
+    clearTimeout(entry.expiry)
     entry.refs++
     let released = false
     return discard => {
       if (released) return
       released = true
       if (--entry.refs || images.get(entry.key) !== entry) return
-      if (discard || entry.expires <= Date.now()) entry.evict()
+      if (discard || bytes > resources.idleBytes || entry.expires <= Date.now()) entry.evict()
       else {
         idle.add(entry)
-        if (idle.size > 128) idle.values().next().value?.evict()
+        entry.expiry = setTimeout(entry.evict, Math.min(5000, Math.max(0, entry.expires - Date.now())))
+        if (idle.size > resources.idle) idle.values().next().value?.evict()
       }
     }
   }
-  return {lookup, store, borrow, stats: () => ({bytes, peak, entries: images.size, idle: idle.size})}
+  const trim = () =>
+    evictIdle(
+      () => false,
+      () => true
+    )
+  return {lookup, reserve, store, borrow, trim, stats: () => ({bytes, peak, entries: images.size, idle: idle.size})}
 }

@@ -41,7 +41,9 @@ test('recording a play and reading a stored old title keep the short chapter and
   globalThis.window = new EventTarget()
   let input
   globalThis.titleIpc = async (cmd, args) => {
+    if (cmd === 'account_session') return 'scope'
     assert.equal(cmd, 'library_record_play')
+    assert.equal(args.expectedAccountSession, 'scope')
     input = args.track
     return stored
   }

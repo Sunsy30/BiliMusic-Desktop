@@ -1,0 +1,11 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "linux-x64-deb",
+    "linux-x64-appimage",
+    "linux-arm64-deb",
+    "linux-arm64-appimage"
+  ],
+  "summary": "对照 Linux WebKit 缓存并响应可用的内存压力信号。",
+  "detail": "保留原生托盘。托盘创建失败时继续启动，收起改为最小化。可用时接 GIO 内存告警，复用插件页面闲置缓存清理。未开启窗口卸载。"
+}

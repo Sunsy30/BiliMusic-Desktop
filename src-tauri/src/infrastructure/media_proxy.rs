@@ -14,7 +14,61 @@ use reqwest::Client;
 use std::pin::Pin;
 #[cfg(any(target_os = "ios", test))]
 use std::sync::atomic::AtomicBool;
-type BlockProgress = (Arc<Vec<u8>>, bool, Option<String>);
+// One watch value per cache block, irrespective of the number or speed of
+// readers. Do not pin arbitrary network buffers or queue updates per reader.
+const MAX_SHARED_FRAMES: usize = 256;
+
+#[derive(Default)]
+struct BlockProgress {
+    frames: Vec<axum::body::Bytes>,
+    // Pathologically small packets must not allocate one descriptor per byte.
+    tail: Vec<u8>,
+    finished: Option<Result<(), &'static str>>,
+}
+
+impl BlockProgress {
+    fn append(&mut self, packet: &[u8]) {
+        if packet.is_empty() {
+            return;
+        }
+        if self.frames.len() < MAX_SHARED_FRAMES {
+            self.frames.push(axum::body::Bytes::copy_from_slice(packet));
+        } else {
+            self.tail.extend_from_slice(packet);
+        }
+    }
+
+    fn contiguous(&self, length: usize) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(length);
+        for frame in &self.frames {
+            bytes.extend_from_slice(frame);
+        }
+        bytes.extend_from_slice(&self.tail);
+        bytes
+    }
+}
+
+#[derive(Default)]
+struct BlockCursor {
+    frame: usize,
+    tail: usize,
+}
+
+impl BlockCursor {
+    fn next(&mut self, progress: &BlockProgress) -> Option<axum::body::Bytes> {
+        if let Some(frame) = progress.frames.get(self.frame) {
+            self.frame += 1;
+            return Some(frame.clone());
+        }
+        if self.tail < progress.tail.len() {
+            let delta = axum::body::Bytes::copy_from_slice(&progress.tail[self.tail..]);
+            self.tail = progress.tail.len();
+            return Some(delta);
+        }
+        None
+    }
+}
+
 type BlockReceiver = tokio::sync::watch::Receiver<BlockProgress>;
 type BlockStream =
     Pin<Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send>>;
@@ -69,11 +123,57 @@ struct MediaEntry {
 
 #[derive(Clone)]
 struct ProxyState {
+    leases: Arc<std::sync::Mutex<RouteLeases>>,
     access_token: String,
     client: Arc<RwLock<Client>>,
     entries: Arc<RwLock<HashMap<String, MediaEntry>>>,
     cache: Option<Arc<PlaybackCache>>,
     app: Option<tauri::AppHandle>,
+}
+
+// IDs only, never strong references to files, tracks or cache blocks. Retain
+// the previous reader during a handoff until the next reader is established.
+#[derive(Default)]
+struct RouteLeases {
+    playback: Vec<String>,
+    readers: std::collections::VecDeque<String>,
+    pending: Vec<(String, Instant)>,
+}
+
+impl ProxyState {
+    fn make_room(&self, entries: &mut HashMap<String, MediaEntry>) {
+        if entries.len() < MAX_ENTRIES {
+            return;
+        }
+        let now = Instant::now();
+        let leases = self.leases.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(key) = entries
+            .iter()
+            .filter(|(id, _)| {
+                !leases.playback.contains(id)
+                    && !leases.readers.contains(id)
+                    && !leases
+                        .pending
+                        .iter()
+                        .any(|(key, until)| key == *id && *until > now)
+            })
+            .min_by_key(|(_, e)| e.expires_at)
+            .map(|(k, _)| k.clone())
+        {
+            entries.remove(&key);
+        }
+    }
+    fn reading(&self, id: &str) {
+        let mut leases = self.leases.lock().unwrap_or_else(|e| e.into_inner());
+        // Reads include probes and speculative decoders, never an ownership signal.
+        let readers = &mut leases.readers;
+        if readers.front().is_some_and(|key| key == id) {
+            return;
+        }
+        readers.retain(|key| key != id);
+        readers.push_front(id.into());
+        readers.truncate(2);
+    }
 }
 
 struct ProxyServer {
@@ -126,6 +226,7 @@ impl MediaProxy {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let state = ProxyState {
+            leases: Default::default(),
             access_token: Uuid::new_v4().simple().to_string(),
             client: Arc::new(RwLock::new(Self::build_client()?)),
             entries: Arc::new(RwLock::new(HashMap::new())),
@@ -255,6 +356,36 @@ impl MediaProxy {
             .await
             .map_err(|_| "起播缓存预热超时".to_owned())?
     }
+    #[cfg(bm_output)]
+    pub(crate) async fn owns_audio_route(&self, url: &str) -> bool {
+        let Some(id) = url.strip_prefix(&self.local_url("").await) else {
+            return false;
+        };
+        let id = id.split('?').next().unwrap_or_default();
+        let id = id.strip_suffix("/index.m3u8").unwrap_or(id);
+        self.state
+            .entries
+            .read()
+            .await
+            .get(id)
+            .is_some_and(|entry| entry.expires_at > Instant::now())
+    }
+    // A successful native exchange may follow another preparation. Promote
+    // its actual live route, never a different plan's pending reservation.
+    #[cfg(bm_output)]
+    pub(crate) fn adopt_output_route(&self, url: &str) {
+        let Some(raw) = url.split('?').next() else {
+            return;
+        };
+        let mut parts = raw.trim_end_matches("/index.m3u8").rsplit('/');
+        let Some(id) = parts.next() else { return };
+        if parts.next() != Some(self.state.access_token.as_str()) {
+            return;
+        }
+        let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
+        leases.playback = vec![id.to_owned()];
+        leases.pending.retain(|(k, _)| k != id);
+    }
     async fn local_url(&self, id: &str) -> String {
         let server = self.server.lock().await;
         format!("{}/{}/{}", server.base_url, self.state.access_token, id)
@@ -273,6 +404,55 @@ impl MediaProxy {
     ) -> Result<(), super::providers::bilibili::ProviderError> {
         *self.state.client.write().await = Self::build_client()?;
         Ok(())
+    }
+
+    pub(crate) async fn end_account(&self) {
+        let mut entries = self.state.entries.write().await;
+        entries.clear();
+        *self.state.leases.lock().unwrap_or_else(|e| e.into_inner()) = RouteLeases::default();
+    }
+
+    pub(crate) fn reserve_playback(&self, url: &str, upgrade: Option<&str>) {
+        let until = Instant::now() + Duration::from_secs(30);
+        let pending = std::iter::once(url)
+            .chain(upgrade)
+            .filter_map(|url| {
+                let raw = url.split('?').next()?;
+                let mut parts = raw.strip_suffix("/index.m3u8").unwrap_or(raw).rsplit('/');
+                let id = parts.next()?;
+                (parts.next()? == self.state.access_token).then(|| (id.to_owned(), until))
+            })
+            .collect();
+        self.state
+            .leases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending = pending;
+    }
+
+    pub(crate) fn decide_playback(&self, url: &str, accepted: bool) {
+        let Some(raw) = url.split('?').next() else {
+            return;
+        };
+        let mut parts = raw.strip_suffix("/index.m3u8").unwrap_or(raw).rsplit('/');
+        let Some(id) = parts.next() else { return };
+        if parts.next() != Some(self.state.access_token.as_str()) {
+            return;
+        }
+        let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if !leases
+            .pending
+            .iter()
+            .any(|(key, until)| key == id && *until > now)
+        {
+            return;
+        }
+        let plan = std::mem::take(&mut leases.pending);
+        if accepted {
+            // Both the startup stream and its optional upgrade belong to this plan.
+            leases.playback = plan.into_iter().map(|(key, _)| key).collect();
+        }
     }
 
     pub async fn register_stream(
@@ -310,14 +490,7 @@ impl MediaProxy {
             entry.expires_at = Instant::now() + ENTRY_LIFETIME;
             return self.local_url(id).await;
         }
-        if entries.len() >= MAX_ENTRIES
-            && let Some(oldest) = entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.expires_at)
-                .map(|(id, _)| id.clone())
-        {
-            entries.remove(&oldest);
-        }
+        self.state.make_room(&mut entries);
         entries.insert(
             media_id.clone(),
             MediaEntry {
@@ -340,14 +513,7 @@ impl MediaProxy {
         let id = Uuid::new_v4().simple().to_string();
         let mut entries = self.state.entries.write().await;
         entries.retain(|_, entry| entry.expires_at > Instant::now());
-        if entries.len() >= MAX_ENTRIES
-            && let Some(oldest) = entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.expires_at)
-                .map(|(id, _)| id.clone())
-        {
-            entries.remove(&oldest);
-        }
+        self.state.make_room(&mut entries);
         entries.insert(
             id.clone(),
             MediaEntry {
@@ -393,6 +559,7 @@ impl MediaProxy {
         let raw = url.strip_suffix("/index.m3u8").unwrap_or(url);
         let local = self.local_url(&id).await;
         let mut entries = self.state.entries.write().await;
+        entries.retain(|_, entry| entry.expires_at > Instant::now());
         let Some(mut entry) = raw
             .rsplit('/')
             .next()
@@ -413,14 +580,7 @@ impl MediaProxy {
             FragmentManifest::Pending(_) => FragmentManifest::Pending(local.clone()),
         });
         entries.retain(|_, value| value.expires_at > Instant::now());
-        if entries.len() >= MAX_ENTRIES
-            && let Some(oldest) = entries
-                .iter()
-                .min_by_key(|(_, value)| value.expires_at)
-                .map(|(key, _)| key.clone())
-        {
-            entries.remove(&oldest);
-        }
+        self.state.make_room(&mut entries);
         entries.insert(id.clone(), entry);
         drop(entries);
         if raw != url {
@@ -625,14 +785,7 @@ impl MediaProxy {
         let id = Uuid::new_v4().simple().to_string();
         let mut entries = self.state.entries.write().await;
         entries.retain(|_, v| v.expires_at > Instant::now());
-        if entries.len() >= MAX_ENTRIES
-            && let Some(key) = entries
-                .iter()
-                .min_by_key(|(_, v)| v.expires_at)
-                .map(|(k, _)| k.clone())
-        {
-            entries.remove(&key);
-        }
+        self.state.make_room(&mut entries);
         entries.insert(
             id.clone(),
             MediaEntry {
@@ -712,10 +865,13 @@ async fn proxy_manifest(
     }
     let entry = {
         let mut entries = state.entries.write().await;
-        entries.get_mut(&id).map(|entry| {
-            entry.expires_at = Instant::now() + ENTRY_LIFETIME;
-            entry.clone()
-        })
+        entries
+            .get_mut(&id)
+            .filter(|entry| entry.expires_at > Instant::now())
+            .map(|entry| {
+                entry.expires_at = Instant::now() + ENTRY_LIFETIME;
+                entry.clone()
+            })
     };
     let Some(entry) = entry else {
         return status_response(StatusCode::GONE);
@@ -964,8 +1120,7 @@ impl CachedAudio {
         // Fetch at most one cache block ahead. The first packet reaches the
         // decoder immediately, including Safari's tiny format probe; finishing
         // this bounded block also coalesces overlapping probes/seeks.
-        let (sender, receiver) =
-            tokio::sync::watch::channel((Arc::new(Vec::<u8>::new()), false, None::<String>));
+        let (sender, receiver) = tokio::sync::watch::channel(BlockProgress::default());
         self.active.lock().await.insert(index, receiver.clone());
         // Readers join the live block as soon as its headers are validated.
         // In particular, a second AVPlayer request after its 2-byte probe must
@@ -975,34 +1130,35 @@ impl CachedAudio {
         let app = state.app.clone();
         tokio::spawn(async move {
             futures_util::pin_mut!(stream);
-            let mut bytes = Vec::new();
-            while let Some(chunk) = stream.next().await {
-                match chunk {
-                    Ok(chunk) if bytes.len() + chunk.len() <= CHUNK_SIZE as usize => {
-                        bytes.extend_from_slice(&chunk);
-                        sender.send_replace((Arc::new(bytes.clone()), false, None));
+            let expected = span.1 - span.0 + 1;
+            let mut received = 0;
+            while let Some(packet) = stream.next().await {
+                match packet {
+                    Ok(packet) if packet.len() as u64 <= expected.min(CHUNK_SIZE) - received => {
+                        received += packet.len() as u64;
+                        sender.send_modify(|block| block.append(&packet));
                     }
                     _ => {
-                        sender.send_replace((
-                            Arc::new(bytes),
-                            true,
-                            Some("音频片段下载中断，可重新播放继续".into()),
-                        ));
+                        sender.send_modify(|block| {
+                            block.finished = Some(Err("音频片段下载中断，可重新播放继续"));
+                        });
                         audio.active.lock().await.remove(&index);
                         return;
                     }
                 }
             }
-            if bytes.len() as u64 != span.1 - span.0 + 1 {
-                sender.send_replace((Arc::new(bytes), true, Some("音频片段尚未完整缓存".into())));
+            if received != expected {
+                sender.send_modify(|block| block.finished = Some(Err("音频片段尚未完整缓存")));
                 audio.active.lock().await.remove(&index);
                 return;
             }
-            // Persist only complete blocks and respect clear-cache generations.
+            // Only the persistence path needs contiguous data. Release the
+            // watch guard before disk I/O and preserve clear-cache generations.
+            let bytes = sender.borrow().contiguous(received as usize);
             let saved = audio
                 .cache
                 .write(&audio.variant, span.2, index, &bytes, audio.generation);
-            sender.send_replace((Arc::new(bytes), true, None));
+            sender.send_modify(|block| block.finished = Some(Ok(())));
             audio.active.lock().await.remove(&index);
             if let Ok(saved) = saved {
                 if saved.evicted
@@ -1021,22 +1177,21 @@ impl CachedAudio {
 
 fn block_progress_stream(receiver: BlockReceiver) -> BlockStream {
     Box::pin(futures_util::stream::unfold(
-        (receiver, 0usize),
-        |(mut receiver, cursor)| async move {
+        Some((receiver, BlockCursor::default())),
+        |state| async move {
+            let (mut receiver, mut cursor) = state?;
             loop {
-                if cursor == usize::MAX {
-                    return None;
+                let (next, finished) = {
+                    let block = receiver.borrow_and_update();
+                    (cursor.next(&block), block.finished)
+                };
+                if let Some(chunk) = next {
+                    return Some((Ok(chunk), Some((receiver, cursor))));
                 }
-                let (bytes, done, error) = receiver.borrow_and_update().clone();
-                if cursor < bytes.len() {
-                    let chunk = axum::body::Bytes::copy_from_slice(&bytes[cursor..]);
-                    return Some((Ok(chunk), (receiver, bytes.len())));
-                }
-                if let Some(error) = error {
-                    return Some((Err(std::io::Error::other(error)), (receiver, usize::MAX)));
-                }
-                if done || cursor == usize::MAX || receiver.changed().await.is_err() {
-                    return None;
+                match finished {
+                    Some(Ok(())) => return None,
+                    Some(Err(message)) => return Some((Err(std::io::Error::other(message)), None)),
+                    None => receiver.changed().await.ok()?,
                 }
             }
         },
@@ -1162,7 +1317,10 @@ async fn proxy_media(
     let entry = {
         let mut entries = state.entries.write().await;
         // An active long audiobook must not lose its local route after 24 hours.
-        if let Some(entry) = entries.get_mut(&media_id).filter(|v| v.cached.is_some()) {
+        if let Some(entry) = entries
+            .get_mut(&media_id)
+            .filter(|v| v.cached.is_some() && v.expires_at > Instant::now())
+        {
             entry.expires_at = Instant::now() + Duration::from_secs(24 * 3600);
         }
         entries.get(&media_id).cloned()
@@ -1207,7 +1365,14 @@ async fn proxy_media(
     } else {
         None
     };
+    let audio = entry.content_type.starts_with("audio/")
+        || entry.cached.is_some()
+        || entry.local_path.is_some();
     let response = serve_media_entry(&state, &media_id, entry, &request_headers).await;
+    if audio && method == Method::GET && response.status().is_success() {
+        state.reading(&media_id);
+    }
+
     match patch {
         Some(offset) => neutralize_legacy_edit(response, offset as u64),
         None => response,
@@ -1918,6 +2083,40 @@ pub(crate) fn audio_mime(path: &std::path::Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn slow_and_late_readers_share_packets_and_drain_bounded_tail_before_error() {
+        use futures_util::StreamExt;
+        let (tx, rx) = tokio::sync::watch::channel(super::BlockProgress::default());
+        let mut fast = super::block_progress_stream(rx.clone());
+        let mut slow = super::block_progress_stream(rx.clone());
+        let mut expected = Vec::new();
+        for n in 0..super::MAX_SHARED_FRAMES + 17 {
+            let b = n as u8;
+            expected.push(b);
+            tx.send_modify(|block| block.append(&[b]));
+            let frame = fast.next().await.unwrap().unwrap();
+            assert_eq!(frame.as_ref(), &[b]);
+            if n == 0 {
+                let other = slow.next().await.unwrap().unwrap();
+                assert_eq!(frame.as_ptr(), other.as_ptr());
+            }
+        }
+        drop(fast);
+        let late = super::block_progress_stream(rx);
+        assert_eq!(tx.borrow().frames.len(), super::MAX_SHARED_FRAMES);
+        assert_eq!(tx.borrow().tail.len(), 17);
+        assert_eq!(tx.borrow().contiguous(expected.len()), expected);
+        tx.send_modify(|block| block.finished = Some(Err("interrupted")));
+        for (mut reader, offset) in [(slow, 1), (late, 0)] {
+            let mut result = Vec::new();
+            while let Ok(bytes) = reader.next().await.unwrap() {
+                result.extend_from_slice(&bytes);
+            }
+            assert_eq!(result, expected[offset..]);
+            assert!(reader.next().await.is_none());
+        }
+    }
+
     use super::MediaProxy;
 
     // Windows refuses to delete a directory while `index.sqlite3` still has an
@@ -3366,6 +3565,49 @@ mod tests {
         assert_eq!(super::byte_range(Some("bytes=100-"), 100), None);
         assert_eq!(super::byte_range(Some("bytes=3-2"), 100), None);
         assert_eq!(super::byte_range(Some("bytes=0-2,5-8"), 100), None);
+    }
+
+    #[tokio::test]
+    async fn paused_route_survives_temporary_registrations() {
+        let proxy = super::MediaProxy::start().await.unwrap();
+        let path = std::env::temp_dir().join(format!("range-{}.m4a", uuid::Uuid::new_v4()));
+        tokio::fs::write(&path, b"0123456789").await.unwrap();
+        let url = proxy.register_local(path.clone()).await;
+        proxy.reserve_playback(&url, None);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 200);
+        proxy.decide_playback(&url, true);
+        for cancel in [false, true] {
+            let other = proxy.register_local(path.clone()).await;
+            proxy.reserve_playback(&other, None);
+            assert_eq!(client.get(&other).send().await.unwrap().status(), 200);
+            if cancel {
+                proxy.decide_playback(&other, false);
+            }
+        }
+        let pending = proxy.register_local(path.clone()).await;
+        proxy.reserve_playback(&pending, None);
+        for _ in 0..25 {
+            let temp = proxy.register_local(path.clone()).await;
+            assert_eq!(client.get(temp).send().await.unwrap().status(), 200);
+        }
+        assert_eq!(client.head(&pending).send().await.unwrap().status(), 200);
+        assert_eq!(proxy.state.entries.read().await.len(), super::MAX_ENTRIES);
+        let res = client
+            .get(&url)
+            .header("range", "bytes=4-6")
+            .send()
+            .await
+            .unwrap();
+        tokio::fs::remove_file(path).await.unwrap();
+        assert_eq!(res.status(), 206);
+        assert_eq!(res.bytes().await.unwrap().as_ref(), b"456");
+        #[cfg(target_os = "macos")]
+        assert!(proxy.owns_audio_route(&url).await);
+        proxy.end_account().await;
+        #[cfg(target_os = "macos")]
+        assert!(!proxy.owns_audio_route(&url).await);
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 410);
     }
 
     #[tokio::test]

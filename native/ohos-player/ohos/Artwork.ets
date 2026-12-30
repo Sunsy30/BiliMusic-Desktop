@@ -10,10 +10,21 @@ export class Artwork {
   private request: rcp.Session | null = null;
   private pixels: image.PixelMap | null = null;
 
+  private reading: image.PixelMap | undefined = undefined;
+
+  beginRead(pixels: image.PixelMap | undefined): void { this.reading = pixels; }
+
+  endRead(): void {
+    const pixels = this.reading;
+    this.reading = undefined;
+    if (pixels && pixels !== this.pixels) pixels.release().catch(() => {});
+  }
+
   clear(): void {
     this.generation += 1;
     this.request?.close();this.request=null;
-    this.pixels?.release().catch(() => {}); this.pixels = null;
+    if (this.pixels && this.reading !== this.pixels) this.pixels.release().catch(() => {});
+    this.pixels = null;
   }
 
   async load(value: string | undefined, install: (pixels: image.PixelMap) => Promise<void>): Promise<void> {
@@ -28,10 +39,26 @@ export class Artwork {
     try {
       const headers: rcp.RequestHeaders = {'Referer':'https://www.bilibili.com/','User-Agent':'Mozilla/5.0 BiliMusic'};
       const configuration: rcp.Configuration = {transfer:{timeout:{connectMs:5000,transferMs:10000}}};
-      const response=await request.fetch(new rcp.Request(url,'GET',headers,undefined,undefined,undefined,configuration));
-      if(generation !== this.generation) return;
-      const bytes=response.body;
-      if(response.statusCode!==200 || !bytes || bytes.byteLength===0 || bytes.byteLength>4*1024*1024)return;
+      const limit = 4 * 1024 * 1024;
+      const chunks: ArrayBuffer[] = [];
+      let size = 0;
+      const query = new rcp.Request(url,'GET',headers,undefined,undefined,undefined,configuration);
+      query.destination = (chunk: ArrayBuffer): void => {
+        if (generation !== this.generation || chunk.byteLength > limit - size) {
+          size = -1;
+          chunks.length = 0;
+          if (this.request === request) { this.request = null; request.close(); }
+          throw new Error('cover cancelled or too large');
+        }
+        if (chunk.byteLength > 0) { chunks.push(chunk); size += chunk.byteLength; }
+      };
+      const response = await request.fetch(query);
+      if (generation !== this.generation || response.statusCode !== 200 || size <= 0) return;
+      const bytes = new ArrayBuffer(size);
+      const buffer = new Uint8Array(bytes);
+      let at = 0;
+      for (const chunk of chunks) { buffer.set(new Uint8Array(chunk), at); at += chunk.byteLength; }
+      chunks.length = 0;
       stage='decode';
       source = image.createImageSource(bytes);
       const info = await source.getImageInfo();
@@ -42,9 +69,9 @@ export class Artwork {
       } });
       if (generation !== this.generation) return;
       stage='publish';
-      await install(pixels);
-      if (generation !== this.generation) return;
-      this.pixels = pixels; pixels = null;
+      this.pixels = pixels;
+      pixels = null;
+      await install(this.pixels);
     } catch (error) {
       // Artwork must not stop audio, and URLs/credentials never enter the log.
       if (generation === this.generation) hilog.warn(0xB110, 'BiliMusicPlayer', 'Artwork failed; stage=%{public}s code=%{public}d',stage,(error as BusinessError).code ?? -1);

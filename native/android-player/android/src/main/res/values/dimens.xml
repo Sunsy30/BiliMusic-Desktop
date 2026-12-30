@@ -12,8 +12,8 @@
     A values-vivo/ folder would be the natural place for the second set, but aapt2 rejects it
     ("invalid configuration 'vivo'"): the platform has no per-ODM resource qualifier. Hence the
     parallel dimens names + parallel layouts, selected at bind time by WidgetHostScale.
-    Keep widget_music_2x2_vivo.xml / widget_music_2x4_vivo.xml structurally identical to the base
-    layouts; only the @dimen/@drawable references differ.
+    The wide vivo widget uses widget_cover_size_vivo as an upper bound so its artwork can
+    shrink on shorter launcher cells without pushing the playback controls out of view.
 -->
 <resources>
     <dimen name="widget_pad">19dp</dimen>

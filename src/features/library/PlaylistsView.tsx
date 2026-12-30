@@ -1,7 +1,6 @@
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
-import {useListRows} from '../../shared/useListRows'
-import {RowGroup} from '../../shared/Rows'
+import {GalleryRows} from '../../shared/WindowedRows'
 import {useRef, useState} from 'react'
 import {useListPreferences, playlistEntity} from '../../services/listPreferences'
 import {rankList} from '../../services/listOrdering'
@@ -129,16 +128,12 @@ export function PlaylistsView({
 
 function PlaylistGrid({playlists, organizer, loading, active, failed, onOpen, onRemoved}: {readonly playlists: Playlist[]; readonly loading: boolean; readonly active: boolean; readonly failed: boolean; readonly organizer: Organizer; readonly onOpen: (id: string) => void; readonly onRemoved: (id: string) => void}) {
   const root = useRef<HTMLDivElement>(null)
-  const rendered = useListRows(playlists, 'playlists', {active, all: organizer.editing})
   useListReveal(root, loading, playlists.length > 0, active)
   if (loading) return <ListSkeleton label="正在读取歌单" />
   if (!playlists.length) return failed ? null : <p className="collection-empty">还没有歌单，点击右上角新建或导入。</p>
   return (
-    <RowGroup divided={false} ref={root} className="playlist-grid library-gallery" {...organizer.listProps}>
-      {rendered.rows.map(playlist => (
-        <PlaylistEntry gallery key={playlist.id} playlist={playlist} order={{organizer, id: playlistEntity(playlist)}} onOpen={() => onOpen(playlist.id)} onRemoved={() => onRemoved(playlist.id)} />
-      ))}
-      {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-    </RowGroup>
+    <GalleryRows rows={playlists} identity={playlistEntity} container={root} className="playlist-grid library-gallery" attributes={organizer.listProps} pinnedKey={organizer.pinnedKey}>
+      {playlist => <PlaylistEntry gallery key={playlist.id} playlist={playlist} order={{organizer, id: playlistEntity(playlist)}} onOpen={() => onOpen(playlist.id)} onRemoved={() => onRemoved(playlist.id)} />}
+    </GalleryRows>
   )
 }

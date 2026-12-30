@@ -325,7 +325,7 @@ function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent
           )}
           {catalog.map(item => (
             <button type="button" key={item.trackId} className="metadata-match-result" aria-pressed={selectedCatalogId === item.trackId} onClick={() => pickCatalog(item)}>
-              <Artwork src={item.artworkUrl} />
+              <Artwork variant="thumbnail" src={item.artworkUrl} />
               <span>
                 <strong>{item.trackName}</strong>
                 <small>
