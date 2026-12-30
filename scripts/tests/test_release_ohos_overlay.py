@@ -167,3 +167,46 @@ strip = true
         self.assertEqual(manifest['features']['multiline-feature'], ['dep:kept-opt', 'axum/ws', 'kept-opt?/baz'])
         self.assertEqual(manifest['features']['quoted.feature'], ['kept-flag'])
         self._assert_manifest_features_valid(manifest)
+
+    def test_prepare_hap_rewrites_shuffle_imports_for_all_player_ets_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / 'artifacts/ohos'
+            sources = base / 'sources'
+            app = base / 'workspace/src-tauri'
+            project = app / 'gen/ohos'
+            for path in (
+                sources / 'ability/package',
+                sources / 'ability/native_ability/src/main/ets',
+                sources / 'ability/native_ability/src/main/resources',
+                project / 'AppScope/resources/base/media',
+                project / 'entry/src/main/resources/base/media',
+                project / 'entry/src/main/ets/entryability',
+            ):
+                path.mkdir(parents=True, exist_ok=True)
+            studio = root / 'deveco'
+            sdk = root / 'sdk/openharmony'
+            (sdk / 'native').mkdir(parents=True, exist_ok=True)
+            (sdk / 'native/oh-uni-package.json').write_text(
+                json.dumps({'apiVersion': '20', 'platformVersion': '6.0.0'}),
+                encoding='utf-8',
+            )
+            fake_env = {'DEVECO_HOME': str(studio), 'OHOS_HOME': str(sdk)}
+            with patch.object(ohos, 'BASE', base), \
+                    patch.object(ohos, 'SOURCES', sources), \
+                    patch.object(ohos, 'APP', app), \
+                    patch.object(ohos, 'sdk_env', return_value=(fake_env, 'aarch64-unknown-linux-ohos')), \
+                    patch.object(ohos, 'run'):
+                ohos.prepare_hap()
+            ets = project / 'entry/src/main/ets/entryability'
+            expected_player_ets = {p.name for p in (ohos.ROOT / 'native/ohos-player/ohos').glob('*.ets')}
+            self.assertEqual(set(ohos.OHOS_PLAYER_ETS_FILES), expected_player_ets)
+            self.assertTrue((ets / 'Shuffle.ets').is_file())
+            for name in ('PlayerPlugin.ets', 'NativeQueue.ets'):
+                staged = (ets / name).read_text(encoding='utf-8')
+                self.assertIn("'./Shuffle'", staged, f'{name} must import ./Shuffle after prepare_hap()')
+                self.assertNotIn('../../../src/domain/shuffle', staged)
+            for staged_file in ets.glob('*.ets'):
+                content = staged_file.read_text(encoding='utf-8')
+                self.assertNotIn('../../../src/domain/shuffle', content,
+                                 f'{staged_file.name} retained unrewritten shuffle import')
