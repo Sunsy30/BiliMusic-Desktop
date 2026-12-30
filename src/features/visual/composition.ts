@@ -1863,8 +1863,9 @@ function pruneScopedLayoutTokenParams(paramsByScope: VisualComposition['paramsBy
 /** Cross-scope atomic draft builder for restoring one layout target (`layout:<surface>`)
  * to built-in defaults. Masks inherited scope-chain adjustments (global -> platform ->
  * device -> window) and clears surface-associated optionParams (including hide rules),
- * instanceParams, buttonBindings, active layout-token params and legacy builtin overrides
- * while preserving unrelated surfaces, global intents and other devices. */
+ * instanceParams, buttonBindings, scope-chain layout-token params and legacy builtin
+ * overrides while preserving unrelated surfaces, legacy global flat params, global
+ * intents and other devices. */
 export function createBuiltinTargetRestoreDraft(current: VisualCompositionState, context: BuiltinDraftContext, targetInput: string, snapshot?: VisualSelectionSnapshot): VisualCompositionState {
   const target = normalizeVisualTarget(targetInput)
   if (!target || !target.startsWith('layout:')) return current
@@ -1887,7 +1888,7 @@ export function createBuiltinTargetRestoreDraft(current: VisualCompositionState,
   const optionParams = pruneOptionParamsForScopes(current.composition.optionParams, chainKeys, optionIds)
   const instanceParams = pruneInstanceParamsForScopes(current.composition.instanceParams, chainKeys, target)
   const buttonBindings = pruneButtonBindingsForScopes(current.composition.buttonBindings, chainKeys, surface)
-  const paramsByScope = pruneScopedLayoutTokenParams(current.composition.paramsByScope, activeKeys)
+  const paramsByScope = pruneScopedLayoutTokenParams(current.composition.paramsByScope, chainKeys)
   const composition = normalizeVisualComposition({
     version: 1,
     params: current.composition.params,
@@ -1919,14 +1920,21 @@ export function createBuiltinDefaultDraft(current: VisualCompositionState, conte
   const masked = maskInheritedAdjustmentsDraft(preset, current, context)
   if (!options.clearInheritedRules) return masked
   const chainKeys = visualScopeChainKeys(context)
+  const layouts = removeLayoutEntries(masked.composition.layouts, key => {
+    const entryScope = layoutEntryDevice(key)
+    if (!chainKeys.includes(entryScope)) return false
+    const entry = masked.composition.layouts[key]
+    return Boolean(visualLayoutReferenceKey(entry?.layoutRef)?.startsWith('builtin/'))
+  })
+  const paramsByScope = pruneScopedLayoutTokenParams(masked.composition.paramsByScope, chainKeys)
   const optionParams = pruneOptionParamsForScopes(masked.composition.optionParams, chainKeys)
   const instanceParams = pruneInstanceParamsForScopes(masked.composition.instanceParams, chainKeys)
   const buttonBindings = pruneButtonBindingsForScopes(masked.composition.buttonBindings, chainKeys)
   const composition = normalizeVisualComposition({
     version: 1,
     params: masked.composition.params,
-    layouts: masked.composition.layouts,
-    ...(masked.composition.paramsByScope ? {paramsByScope: masked.composition.paramsByScope} : {}),
+    layouts,
+    ...(paramsByScope ? {paramsByScope} : {}),
     ...(instanceParams ? {instanceParams} : {}),
     ...(masked.composition.legacyParamOwners ? {legacyParamOwners: masked.composition.legacyParamOwners} : {}),
     ...(optionParams ? {optionParams} : {}),

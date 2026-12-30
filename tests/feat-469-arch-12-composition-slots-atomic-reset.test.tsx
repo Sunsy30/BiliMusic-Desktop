@@ -10,6 +10,7 @@ import {
   VISUAL_SURFACE_OVERRIDE_CSS_VARS,
   VISUAL_SURFACE_OVERRIDE_DATA_ATTRS,
   assignAction,
+  createBuiltinDefaultDraft,
   createBuiltinTargetRestoreDraft,
   deriveHostButtonCapabilities,
   emptyVisualIntents,
@@ -35,7 +36,7 @@ import {
   type VisualLayoutDocument,
   type VisualLayoutNode
 } from '../src/features/visual/index'
-import {VisualSurfaceLayout} from '../src/features/visual/VisualLayoutView'
+import {VisualLayoutView, VisualSurfaceLayout} from '../src/features/visual/VisualLayoutView'
 import {VisualLayoutViewReadOnly} from '../src/features/visual/VisualLayoutViewReadOnly'
 import {collectEffectiveVisualAdjustments} from '../src/features/visual/layoutAdjustments'
 import {beginEmbeddedView, dismissEmbeddedView, useEmbeddedExtensionView} from '../src/features/plugins/embeddedView'
@@ -326,16 +327,28 @@ describe('ARCH-12 & L-14: cross-scope atomic builtin restore transaction', () =>
     }
   })
 
-  test('restoreVisualBuiltinPreference(preset) with resetAppearance atomically clears cross-scope rules and appearance overrides while respecting stale revision guards', async () => {
+  test('restoreVisualBuiltinPreference(preset) with resetAppearance atomically clears cross-scope rules, inherited builtin layout overrides, layout tokens and style[data-extension-theme-styles] while respecting stale revision guards', async () => {
     const {storage} = createMemoryStorage()
     const stop = installVisualHost({storage})
     try {
       await refreshVisualExtensions([], {platform: 'macos', device: 'desktop', reducedMotion: false})
+      const damagedPluginOverride = {
+        layoutRef: 'arch12.pkg/layouts/player',
+        root: {type: 'column' as const, id: 'player.page', children: [{type: 'space' as const}]}
+      }
       setVisualComposition(
         normalizeVisualComposition({
           version: 1,
-          params: {},
-          layouts: {},
+          params: {accent: '#ff0044', custom_flag: 'keep'},
+          layouts: {
+            'desktop|layout:player': damagedPluginOverride,
+            'tablet|layout:player': damagedPluginOverride
+          },
+          paramsByScope: {
+            global: {face: '#220022', glow: 12},
+            macos: {blur: 10},
+            tablet: {face: '#332211'}
+          },
           adjustments: {
             [visualLayoutAdjustmentKey('global', 'layout:player', 'builtin/player@1')!]: [{op: 'hide', region: 'player.cover'}]
           },
@@ -355,6 +368,10 @@ describe('ARCH-12 & L-14: cross-scope atomic builtin restore transaction', () =>
       localStorage.setItem('bilimusic-extension-theme-boot', '{"v":1,"plugin":"broken.theme"}')
       document.documentElement.dataset.extensionTheme = 'broken.theme'
       document.documentElement.style.setProperty('--cyan', '#ff0000')
+      const themeStyleNode = document.createElement('style')
+      themeStyleNode.dataset.extensionThemeStyles = ''
+      themeStyleNode.textContent = 'body { color: magenta; }'
+      document.head.append(themeStyleNode)
 
       // Stale revision must reject before mutating visual state or appearance storage.
       const stale = await restoreVisualBuiltinPreference({
@@ -366,6 +383,7 @@ describe('ARCH-12 & L-14: cross-scope atomic builtin restore transaction', () =>
       expect(stale).toEqual({ok: false, reason: 'stale_context'})
       expect(localStorage.getItem('bilimusic-extension-theme')).toBe('broken.theme:main')
       expect(localStorage.getItem('bilimusic-extension-theme-boot')).toBe('{"v":1,"plugin":"broken.theme"}')
+      expect(document.querySelector('style[data-extension-theme-styles]') !== null).toBe(true)
 
       const themeEvents: unknown[] = []
       const onThemeSelected = (event: Event) => themeEvents.push((event as CustomEvent).detail)
@@ -377,18 +395,59 @@ describe('ARCH-12 & L-14: cross-scope atomic builtin restore transaction', () =>
         window.removeEventListener('bilimusic-extension-theme-selected', onThemeSelected)
       }
 
-      expect(getVisualComposition().optionParams?.global).toBeUndefined()
-      expect(getVisualComposition().optionParams?.tablet?.[BUILTIN_PLAYER_COMPOSITION_REF]).toEqual({show_cover: false})
-      expect(getVisualComposition().buttonBindings?.global).toBeUndefined()
-      expect(getVisualComposition().buttonBindings?.tablet).toBeDefined()
+      const nextComposition = getVisualComposition()
+      expect(nextComposition.layouts['desktop|layout:player']).toBeUndefined()
+      expect(nextComposition.layouts['tablet|layout:player']).toBeDefined()
+      // Legacy flat global params stay intact for sibling devices while active desktop scope resolves cleanly to builtin defaults.
+      expect(nextComposition.params).toEqual({accent: '#ff0044', custom_flag: 'keep'})
+      expect(nextComposition.paramsByScope?.global).toBeUndefined()
+      expect(nextComposition.paramsByScope?.macos).toBeUndefined()
+      expect(nextComposition.paramsByScope?.tablet).toEqual({face: '#332211'})
+      expect(nextComposition.optionParams?.global).toBeUndefined()
+      expect(nextComposition.optionParams?.tablet?.[BUILTIN_PLAYER_COMPOSITION_REF]).toEqual({show_cover: false})
+      expect(nextComposition.buttonBindings?.global).toBeUndefined()
+      expect(nextComposition.buttonBindings?.tablet).toBeDefined()
+
+      const resolvedPlayer = resolveVisualSurfaceLayout(getVisualSelection(), nextComposition, 'player')
+      expect(resolvedPlayer?.entry.kind).toBe('builtin')
+      expect(resolvedPlayer?.params.accent).toBeUndefined()
+      expect(resolvedPlayer?.params.face).toBeUndefined()
+      expect(resolvedPlayer?.params.glow).toBeUndefined()
+      expect(resolvedPlayer?.params.blur).toBeUndefined()
+      expect(findRegion(resolvedPlayer?.layout.root, 'player.cover')).toBeDefined()
+      expect(findRegion(resolvedPlayer?.layout.root, 'player.cover')?.hidden).not.toBe(true)
+
       expect(localStorage.getItem('bilimusic-extension-theme')).toBe('default')
       expect(localStorage.getItem('bilimusic-extension-theme-boot')).toBeNull()
       expect(document.documentElement.dataset.extensionTheme).toBeUndefined()
       expect(document.documentElement.style.getPropertyValue('--cyan')).toBe('')
+      expect(document.querySelector('style[data-extension-theme-styles]') === null).toBe(true)
       expect(themeEvents).toEqual([{plugin: 'default', themeId: ''}])
     } finally {
+      for (const node of Array.from(document.querySelectorAll('style[data-extension-theme-styles]'))) node.remove()
       stop()
     }
+  })
+
+  test('createBuiltinDefaultDraft(clearInheritedRules) strips inherited global/platform builtin/* complete-tree overrides while preserving sibling devices', () => {
+    const legacyBuiltinTree = {layoutRef: 'builtin/player@1', root: {type: 'column' as const, id: 'player.page', children: [{type: 'space' as const}]}}
+    const siblingPluginTree = {layoutRef: 'arch12.pkg/layouts/player', root: {type: 'column' as const, id: 'player.page', children: [{type: 'space' as const}]}}
+    const rawState = {
+      intents: emptyVisualIntents(),
+      composition: {
+        version: 1 as const,
+        params: {},
+        layouts: {
+          'global|layout:player': legacyBuiltinTree,
+          'macos|layout:player': legacyBuiltinTree,
+          'tablet|layout:player': siblingPluginTree
+        }
+      }
+    }
+    const restored = createBuiltinDefaultDraft(rawState, {platform: 'macos', device: 'desktop', window: 'main'}, {clearInheritedRules: true})
+    expect(restored.composition.layouts['global|layout:player']).toBeUndefined()
+    expect(restored.composition.layouts['macos|layout:player']).toBeUndefined()
+    expect(restored.composition.layouts['tablet|layout:player']).toEqual(siblingPluginTree)
   })
 
   test('createBuiltinTargetRestoreDraft returns unchanged state for non-layout targets', () => {
@@ -408,9 +467,14 @@ describe('ARCH-12: composable UI style slot contract & builtin reset DOM cleanup
       setVisualComposition(
         normalizeVisualComposition({
           version: 1,
-          params: {},
+          params: {face: '#101010', accent: '#ff00ff', custom_keep: 'ok'},
           layouts: {},
-          paramsByScope: {desktop: {face: '#112233', ink: '#f8fafc', accent: '#ff0088'}},
+          paramsByScope: {
+            global: {ink: '#eeeeee', glow: 8},
+            macos: {blur: 14},
+            desktop: {face: '#112233', ink: '#f8fafc', accent: '#ff0088'},
+            tablet: {face: '#332211'}
+          },
           optionParams: {global: {[BUILTIN_PLAYER_COMPOSITION_REF]: {show_cover: false, lyric_align: 'end'}}},
           buttonBindings: {desktop: makeSwappedButtonBindings('desktop')}
         })
@@ -456,9 +520,66 @@ describe('ARCH-12: composable UI style slot contract & builtin reset DOM cleanup
       expect(restoredSurface.querySelector('style')).toBeNull()
       expect(restoredSurface.querySelector('[data-visual-slot="media.cover"]')).not.toBeNull()
       expect(restoredSurface.querySelector('[data-visual-slot="control.mode"]')).not.toBeNull()
+
+      // Inherited scope-chain layout tokens are pruned while legacy flat params & sibling devices stay intact in storage
+      // and never leak --layout-* variables onto the restored built-in surface.
+      const nextComp = getVisualComposition()
+      expect(nextComp.params).toEqual({face: '#101010', accent: '#ff00ff', custom_keep: 'ok'})
+      expect(nextComp.paramsByScope?.global).toBeUndefined()
+      expect(nextComp.paramsByScope?.macos).toBeUndefined()
+      expect(nextComp.paramsByScope?.desktop).toBeUndefined()
+      expect(nextComp.paramsByScope?.tablet).toEqual({face: '#332211'})
       view.unmount()
     } finally {
       stop()
+    }
+  })
+
+  test('builtin/player-bar@1 emits bar.* slot attributes matching visual-composition.css bar layout selectors', async () => {
+    const builtinBar = getVisualBuiltinLayout('player-bar')!
+    const css = await readFile(join(process.cwd(), 'src/styles/visual-composition.css'), 'utf8')
+    const view = render(
+      <div className="player-dock" data-wide-tablet-dock="">
+        <VisualLayoutView
+          layout={builtinBar.document}
+          layoutRef={builtinBar.reference}
+          surface="player-bar"
+          params={{}}
+          className="builtin-bar-layout"
+          slots={{
+            volume: (
+              <>
+                <button type="button" className="dock-mute-toggle">
+                  静音
+                </button>
+                <input type="range" aria-label="音量" />
+              </>
+            )
+          }}
+        />
+      </div>
+    )
+    try {
+      expect(view.container.querySelector('[data-visual-slot="bar.root"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-visual-slot="bar.track-group"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-visual-slot="bar.track-lyrics"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-visual-slot="bar.center"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-visual-slot="bar.controls"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-visual-slot="bar.tools"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-visual-slot="player.volume"]')).not.toBeNull()
+
+      // Verify both visual-composition.css bar-layout slot selectors match real rendered builtin/player-bar@1 DOM nodes.
+      expect(view.container.querySelector(".player-dock[data-wide-tablet-dock] > .builtin-bar-layout [data-visual-slot='bar.track-group']")).not.toBeNull()
+      expect(view.container.querySelector(".player-dock[data-wide-tablet-dock] > .builtin-bar-layout [data-visual-slot='bar.track-lyrics']")).not.toBeNull()
+      expect(view.container.querySelector(".builtin-bar-layout [data-visual-slot='bar.tools'] [data-visual-slot='player.volume'] > .dock-mute-toggle")).not.toBeNull()
+      expect(view.container.querySelector(".builtin-bar-layout [data-visual-slot='bar.tools'] [data-visual-slot='player.volume'] > input")).not.toBeNull()
+
+      expect(css).toContain(".player-dock[data-wide-tablet-dock] > .builtin-bar-layout [data-visual-slot='bar.track-group']")
+      expect(css).toContain(".player-dock[data-wide-tablet-dock] > .builtin-bar-layout [data-visual-slot='bar.track-lyrics']")
+      expect(css).toContain(".builtin-bar-layout [data-visual-slot='bar.tools'] [data-visual-slot='player.volume'] > .dock-mute-toggle")
+      expect(css).toContain(".builtin-bar-layout [data-visual-slot='bar.tools'] [data-visual-slot='player.volume'] > input")
+    } finally {
+      view.unmount()
     }
   })
 

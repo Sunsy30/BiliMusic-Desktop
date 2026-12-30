@@ -1047,6 +1047,16 @@ const EXTENSION_THEME_TOKENS = [
   '--extension-theme-app-color'
 ] as const
 
+function clearAppearanceThemeDom(): void {
+  if (typeof document === 'undefined' || !document.documentElement) return
+  const root = document.documentElement
+  for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
+  for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  for (const node of Array.from(document.querySelectorAll('style[data-extension-theme-styles]'))) {
+    node.remove()
+  }
+}
+
 async function resetAppearanceOverrides(): Promise<void> {
   try {
     if (typeof localStorage !== 'undefined') {
@@ -1064,11 +1074,7 @@ async function resetAppearanceOverrides(): Promise<void> {
   } catch {
     // Restricted WebViews can throw when reading global localStorage.
   }
-  if (typeof document !== 'undefined' && document.documentElement) {
-    const root = document.documentElement
-    for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
-    for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
-  }
+  clearAppearanceThemeDom()
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(EXTENSION_THEME_SELECTION_EVENT, {detail: {plugin: 'default', themeId: ''}}))
   }

@@ -1442,6 +1442,8 @@
   display: flex;
 }
 
+.player-dock[data-wide-tablet-dock] > .builtin-bar-layout [data-visual-slot='bar.track-group'],
+.player-dock[data-wide-tablet-dock] > .builtin-bar-layout [data-visual-slot='bar.track-lyrics'],
 .player-dock[data-wide-tablet-dock] > .builtin-bar-layout [data-visual-slot='dock.track-group'] {
   grid-area: 1 / 1;
 }
@@ -1508,6 +1510,8 @@
     height: 38px;
   }
 
+  :root[data-platform='desktop'] .builtin-bar-layout [data-visual-slot='bar.tools'] [data-visual-slot='player.volume'] > .dock-mute-toggle,
+  :root[data-platform='desktop'] .builtin-bar-layout [data-visual-slot='bar.tools'] [data-visual-slot='player.volume'] > input,
   :root[data-platform='desktop'] .builtin-bar-layout [data-visual-slot='dock.tools'] [data-visual-slot='player.volume'] > .dock-mute-toggle,
   :root[data-platform='desktop'] .builtin-bar-layout [data-visual-slot='dock.tools'] [data-visual-slot='player.volume'] > input {
     display: none;
