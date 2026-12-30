@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {ApiError} from './protocol.mjs'
 export class PgStore {
   constructor(pool) {
     this.pool = pool
@@ -41,8 +42,7 @@ export class PgStore {
       await c.query('BEGIN')
       await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [uid])
       if (tokenHash && !(await c.query('SELECT 1 FROM sync_sessions WHERE hash=$1 AND uid=$2 AND expires_at>now()', [tokenHash, uid])).rowCount) {
-        await c.query('ROLLBACK')
-        return null
+        throw new ApiError(401, '同步授权已失效')
       }
       if (create) {
         await c.query('SELECT pg_advisory_xact_lock(895203001)')
@@ -79,9 +79,7 @@ export class PgStore {
       await c.query('BEGIN')
       await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [uid])
       if (tokenHash && !(await c.query('SELECT 1 FROM sync_sessions WHERE hash=$1 AND uid=$2 AND expires_at>now()', [tokenHash, uid])).rowCount) {
-        const e = new Error('统计授权已失效')
-        e.status = 401
-        throw e
+        throw new ApiError(401, '统计授权已失效')
       }
       const old = (await c.query('SELECT etag,revision FROM sync_statistics WHERE uid=$1 AND name=$2', [uid, name])).rows[0]
       if (!months && old && (Number(old.revision) > revision || (Number(old.revision) === revision && old.etag !== etag))) {

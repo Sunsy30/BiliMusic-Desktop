@@ -1040,6 +1040,8 @@
       "lists"
     ],
     "files": {
+      "src/shared/ActionableErrorBanner.tsx": "component",
+      "src/shared/actionable-error-banner.css": "styles",
       "src/shared/ActionMenu.tsx": "overlay",
       "src/shared/Artwork.tsx": "component",
       "src/shared/CollectionDialog.tsx": "overlay",

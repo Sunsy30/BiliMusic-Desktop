@@ -1,10 +1,9 @@
 import {useState} from 'react'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
-import {invoke} from '@tauri-apps/api/core'
 import {Disc, LoaderCircle, Trash2} from '../../shared/icons'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
-import type {CacheStatus} from '../../services/bindings.gen'
+import {commands} from '../../services/bindings.gen'
 import {clearPlaybackCache, playbackCacheChanged} from './playbackCache'
 import {cacheOptions} from './storageCleanup'
 const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`)
@@ -21,9 +20,9 @@ const limits = [
 export function PlaybackCacheSettings({embedded = false}: {embedded?: boolean} = {}) {
   const client = useQueryClient()
   const [confirmClear, setConfirmClear] = useState(false)
-  const status = useQuery({queryKey: ['playback-cache'], queryFn: () => invoke<CacheStatus>('playback_cache_status'), enabled: inDesktopShell, networkMode: 'always', refetchInterval: 10000, staleTime: 0})
+  const status = useQuery({queryKey: ['playback-cache'], queryFn: () => commands.playbackCacheStatus(), enabled: inDesktopShell, networkMode: 'always', refetchInterval: 10000, staleTime: 0})
   const refreshStorage = () => void client.invalidateQueries({queryKey: ['storage-overview']})
-  const update = useMutation({mutationFn: (megabytes: number) => invoke<CacheStatus>('playback_cache_limit', {megabytes}), onSuccess: data => playbackCacheChanged(client, data), onSettled: refreshStorage, networkMode: 'always'})
+  const update = useMutation({mutationFn: (megabytes: number) => commands.playbackCacheLimit(megabytes), onSuccess: data => playbackCacheChanged(client, data), onSettled: refreshStorage, networkMode: 'always'})
   const clear = useMutation({mutationFn: () => clearPlaybackCache(client), onSettled: refreshStorage, networkMode: 'always'})
   const busy = update.isPending || clear.isPending
   const data = status.data,

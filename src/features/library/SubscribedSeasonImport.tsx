@@ -3,9 +3,10 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowRight, BookmarkPlus, Check, Layers, LoaderCircle} from '../../shared/icons'
 import {accountEpoch} from '../../services/accountScope'
 import {importSubscribedSeasons, listCollections} from '../../services/collections'
-import {commandErrorMessage, getAccountProfile} from '../../services/desktopApi'
+import {getAccountProfile} from '../../services/desktopApi'
 import {subscriptionPageAdvanced, useSubscribedFolders} from './useSubscribedFolders'
 import {accountKeyAt} from '../../services/queryKeys'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {Artwork} from '../../shared/Artwork'
 import {LoadMore} from '../../shared/LoadMore'
 
@@ -16,7 +17,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
   const [selection, setSelection] = useState<Set<string>>(() => new Set())
   const [completed, setCompleted] = useState<Set<string>>(() => new Set())
   const [result, setResult] = useState<number>()
-  const [error, setError] = useState('')
+  const [error, setError] = useState<unknown>(null)
   const saving = useRef(false)
   const account = useQuery({queryKey: accountKeyAt(epoch, 'account'), queryFn: getAccountProfile})
   const collections = useQuery({queryKey: collectionsKey, queryFn: listCollections, enabled: Boolean(account.data?.loggedIn)})
@@ -34,7 +35,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
     if (!session || !selectable || selected.length === 0 || saving.current || accountEpoch() !== epoch) return
     saving.current = true
     onBusyChange(true)
-    setError('')
+    setError(null)
     try {
       const count = await importSubscribedSeasons(selected, session)
       if (accountEpoch() !== epoch) return
@@ -43,7 +44,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
       setResult(count)
       void client.invalidateQueries({queryKey: collectionsKey})
     } catch (cause) {
-      if (accountEpoch() === epoch) setError(commandErrorMessage(cause))
+      if (accountEpoch() === epoch) setError(cause)
     } finally {
       saving.current = false
       if (accountEpoch() === epoch) onBusyChange(false)
@@ -90,16 +91,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
                 正在读取订阅合集…
               </p>
             )}
-            {seasons.isError && !seasons.isFetchNextPageError && (
-              <div>
-                <p className="import-error" role="alert">
-                  {commandErrorMessage(seasons.error)}
-                </p>
-                <button type="button" className="import-secondary" onClick={() => void seasons.refetch()}>
-                  重试
-                </button>
-              </div>
-            )}
+            {seasons.isError && !seasons.isFetchNextPageError && <ActionableErrorBanner error={seasons.error} context={{feature: '读取订阅合集', domain: 'catalog'}} onLogin={onLogin} onRetry={() => void seasons.refetch()} />}
             {collections.isError && (
               <button type="button" className="import-secondary" onClick={() => void collections.refetch()}>
                 本地收藏读取失败，重试
@@ -164,11 +156,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
             {seasons.isSuccess && !seasons.hasNextPage && !rows.length && <p className="import-hint">还没有可导入的订阅合集。</p>}
           </>
         )}
-        {error && (
-          <p className="import-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error != null && <ActionableErrorBanner error={error} context={{feature: '导入订阅合集', domain: 'catalog'}} onLogin={onLogin} onRetry={!busy && selected.length ? () => void save() : undefined} />}
       </div>
       <footer className="import-footer">
         <small role="status">{selected.length ? `已选 ${selected.length} 个合集` : result === undefined ? '导入到收藏' : result > 0 ? `已导入 ${result} 个合集` : '所选合集已在收藏中'}</small>

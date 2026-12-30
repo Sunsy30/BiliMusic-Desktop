@@ -20,6 +20,28 @@ struct Session {
     bytes: Option<Vec<u8>>,
     path: Option<PathBuf>,
 }
+
+impl Session {
+    fn clear_prepared(&mut self) {
+        self.bytes = None;
+        self.path = None;
+    }
+
+    fn prune_missing_path(&mut self) {
+        let present = self
+            .path
+            .as_deref()
+            .is_some_and(|path| cache_file_exists(path).unwrap_or(false));
+        if !present {
+            self.path = None;
+        }
+    }
+
+    fn has_prepared(&mut self) -> bool {
+        self.prune_missing_path();
+        self.bytes.is_some() || self.path.is_some()
+    }
+}
 // A plan is built once per update check and never stored in collections; the
 // updater payload is naturally larger than the Android one, and boxing it would
 // only move the allocation.
@@ -51,10 +73,11 @@ impl Progress {
 }
 impl UpdateState {
     pub(crate) async fn clear_cache(&self, cache_dir: &Path) -> Result<(), String> {
-        let session = self
+        let mut session = self
             .0
             .try_lock()
             .map_err(|_| "正在检查或下载更新，请稍后再清理")?;
+        session.prune_missing_path();
         if session.path.is_some() {
             return Err("已下载的安装包正在等待安装，暂时无法清理".into());
         }
@@ -63,8 +86,11 @@ impl UpdateState {
 
     pub async fn check(&self, app: &tauri::AppHandle) -> Result<UpdateRelease, String> {
         let mut session = self.0.try_lock().map_err(|_| "更新操作正在进行，请稍候")?;
-        if session.bytes.is_some() || session.path.is_some() {
-            return session.release.clone().ok_or("更新信息已失效".into());
+        if session.has_prepared() {
+            if let Some(release) = session.release.clone() {
+                return Ok(release);
+            }
+            session.clear_prepared();
         }
         let large = app.config().identifier == "app.bilimusic.large";
         let platform = updates::installed_platform(large);
@@ -341,6 +367,48 @@ async fn download_apk(
     }
     Err(last)
 }
+async fn prepared_update_ready(session: &mut Session) -> bool {
+    if session.bytes.is_some() {
+        return true;
+    }
+    session.prune_missing_path();
+    let Some(path) = session.path.clone() else {
+        return false;
+    };
+    let Some(Plan::Android(package)) = session.plan.as_ref() else {
+        session.clear_prepared();
+        return false;
+    };
+    if verify_file(&path, package).await.is_ok() {
+        return true;
+    }
+    if cache_file_exists(&path).unwrap_or(false) {
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+    session.clear_prepared();
+    false
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+async fn prepare_android_installer_for_install(
+    session: &mut Session,
+    package: &DownloadPackage,
+) -> Result<PathBuf, String> {
+    session.prune_missing_path();
+    let Some(path) = session.path.clone() else {
+        session.clear_prepared();
+        return Err("安装包已失效或被清理，请重新下载".into());
+    };
+    if let Err(error) = verify_file(&path, package).await {
+        if cache_file_exists(&path).unwrap_or(false) {
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+        session.clear_prepared();
+        return Err(error);
+    }
+    Ok(path)
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn app_download_update(
@@ -356,7 +424,7 @@ pub async fn app_download_update(
     }
     let mut session = state.0.try_lock().map_err(|_| "更新操作正在进行，请稍候")?;
     valid_request(&session, &request_id)?;
-    if session.bytes.is_some() || session.path.is_some() {
+    if prepared_update_ready(&mut session).await {
         Progress::send(&on_progress, "ready", 0, None);
         return Ok(());
     }
@@ -453,29 +521,40 @@ pub async fn app_install_update(
         let _ = (&app, &state, &request_id);
         return Err("集成测试配置不提供更新功能".into());
     }
-    let session = state.0.try_lock().map_err(|_| "更新操作正在进行，请稍候")?;
+    let mut session = state.0.try_lock().map_err(|_| "更新操作正在进行，请稍候")?;
     valid_request(&session, &request_id)?;
-    match session.plan.as_ref().ok_or("更新信息已失效")? {
+    let plan = session.plan.as_ref().ok_or("更新信息已失效")?;
+    match plan {
         #[cfg(all(desktop, not(target_env = "ohos")))]
         Plan::Desktop(update) => {
-            update
-                .install(session.bytes.as_ref().ok_or("请先完成下载")?)
-                .map_err(|e| format!("安装更新失败：{e}"))?;
+            let update = update.clone();
+            let Some(bytes) = session.bytes.as_ref() else {
+                session.clear_prepared();
+                return Err("安装包已失效，请重新下载".into());
+            };
+            if let Err(error) = update.install(bytes) {
+                session.clear_prepared();
+                return Err(format!("安装更新失败：{error}"));
+            }
             app.restart();
         }
         Plan::Android(package) => {
+            let package = package.clone();
             #[cfg(target_os = "android")]
             {
-                let path = session.path.as_ref().ok_or("请先完成下载")?;
-                verify_file(path, package).await?;
+                let path = prepare_android_installer_for_install(&mut session, &package).await?;
                 let code = updates::android_version_code(&package.version, package.build);
-                return tauri_plugin_android_player::install_update(
+                let result = tauri_plugin_android_player::install_update(
                     &app,
-                    path,
+                    &path,
                     &package.version,
                     code,
                 )
                 .await;
+                if result.is_err() {
+                    session.clear_prepared();
+                }
+                result
             }
             #[cfg(not(target_os = "android"))]
             {
@@ -629,5 +708,113 @@ mod tests {
     fn stale_check_cannot_install_another_plan() {
         let session = Session::default();
         assert!(valid_request(&session, "old").is_err());
+    }
+
+    fn test_android_package(bytes: &[u8]) -> DownloadPackage {
+        let hash = ring::digest::digest(&ring::digest::SHA256, bytes)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        DownloadPackage {
+            version: "2.0.0".into(),
+            build: 2,
+            platform: "android".into(),
+            file: "app.apk".into(),
+            size: bytes.len() as u64,
+            sha256: hash,
+            channels: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn clear_cache_and_session_unlock_when_cached_installer_is_missing_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let updates = root.path().join("updates");
+        fs::create_dir(&updates).unwrap();
+        let active = updates.join(format!("{}.apk", uuid::Uuid::new_v4()));
+        let stale = updates.join(format!("{}.apk", uuid::Uuid::new_v4()));
+        fs::write(&active, b"apk-active").unwrap();
+        fs::write(&stale, b"apk-stale").unwrap();
+
+        let state = UpdateState::default();
+        state.0.lock().await.path = Some(active.clone());
+        assert!(state.clear_cache(root.path()).await.is_err());
+
+        // Simulate OS cache eviction deleting the previously downloaded installer.
+        fs::remove_file(&active).unwrap();
+        state.clear_cache(root.path()).await.unwrap();
+        assert!(state.0.lock().await.path.is_none());
+        assert!(!stale.exists());
+    }
+
+    #[tokio::test]
+    async fn prepared_update_ready_clears_missing_and_corrupt_cached_installers() {
+        let bytes = b"valid-apk-payload";
+        let package = test_android_package(bytes);
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("upgrade.apk");
+        fs::write(&apk, bytes).unwrap();
+
+        let mut session = Session {
+            release: None,
+            plan: Some(Plan::Android(package.clone())),
+            bytes: None,
+            path: Some(apk.clone()),
+        };
+        assert!(prepared_update_ready(&mut session).await);
+        assert!(session.has_prepared());
+
+        // Corrupt the cached installer on disk: readiness must return false and clear session.path.
+        fs::write(&apk, b"corrupt-payload!!").unwrap();
+        assert!(!prepared_update_ready(&mut session).await);
+        assert!(session.path.is_none());
+        assert!(!apk.exists());
+        assert!(!session.has_prepared());
+
+        // Missing file on disk also clears session.path instead of short-circuiting check/download.
+        session.path = Some(dir.path().join("evicted.apk"));
+        assert!(!session.has_prepared());
+        assert!(session.path.is_none());
+    }
+
+    #[tokio::test]
+    async fn install_preparation_clears_session_when_apk_is_missing_or_corrupt() {
+        let bytes = b"valid-apk-payload";
+        let package = test_android_package(bytes);
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("upgrade.apk");
+        fs::write(&apk, bytes).unwrap();
+
+        let mut session = Session {
+            release: None,
+            plan: Some(Plan::Android(package.clone())),
+            bytes: None,
+            path: Some(apk.clone()),
+        };
+        assert_eq!(
+            prepare_android_installer_for_install(&mut session, &package)
+                .await
+                .unwrap(),
+            apk
+        );
+
+        // Corrupt cached APK -> verification fails AND clears session so user can re-download/re-check.
+        fs::write(&apk, b"tampered-payload!").unwrap();
+        let err = prepare_android_installer_for_install(&mut session, &package)
+            .await
+            .unwrap_err();
+        assert!(err.contains("校验失败"));
+        assert!(session.path.is_none());
+        assert!(session.bytes.is_none());
+        assert!(!apk.exists());
+
+        // Evicted/missing APK -> fails cleanly and clears session.path.
+        session.path = Some(dir.path().join("deleted.apk"));
+        let err = prepare_android_installer_for_install(&mut session, &package)
+            .await
+            .unwrap_err();
+        assert!(err.contains("重新下载"));
+        assert!(session.path.is_none());
     }
 }

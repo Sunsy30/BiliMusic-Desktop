@@ -25,12 +25,14 @@ const output = await build({
         builder.onResolve({filter: /player\/playerStore$/}, () => ({path: 'player', namespace: 'test'}))
         builder.onResolve({filter: /shared\/ActionMenu$/}, () => ({path: 'menu', namespace: 'test'}))
         builder.onResolve({filter: /shared\/CollectionDialog$/}, () => ({path: 'dialog', namespace: 'test'}))
+        builder.onResolve({filter: /shared\/ActionableErrorBanner$/}, () => ({path: 'error-banner', namespace: 'test'}))
         builder.onLoad({filter: /.*/, namespace: 'test'}, ({path}) => ({
           contents: {
             icons: `export const Monitor=()=>null; export const Smartphone=()=>null; export const Cloud=()=>null; export const LoaderCircle=()=>null; export const RefreshCw=()=>null; export const Check=()=>null; export const ChevronDown=()=>null;`,
             attention: `export const useSyncAttention=select=>select(globalThis.syncSettingsTest.attention);export const clearSyncAttention=()=>{};export const reportSyncError=()=>{};`,
             menu: `export const ActionMenu=()=>null;`,
             dialog: `export const CollectionDialog=()=>null;`,
+            'error-banner': `export const ActionableErrorBanner=()=>null;`,
             'react-hooks': `export const useState = initial => globalThis.syncSettingsTest.useState(initial); export const useEffect = () => {};`,
             queries: `export const useQuery = () => globalThis.syncSettingsTest.query; export const useQueryClient = () => ({invalidateQueries:async()=>{}});`,
             invoke: `export const invoke = (...args) => globalThis.syncSettingsTest.invoke(...args);`,
@@ -174,7 +176,7 @@ test('the recovery window shows partial failure and can retry statistics separat
   )
   dialog.props.onRetry(true)
   await new Promise(setImmediate)
-  assert.deepEqual(calls, [['listening_sync', undefined]])
+  assert.deepEqual(calls, [['listening_sync', {automatic: null}]])
 })
 
 test('failed connection retains editable settings and shows the error without a merge', async () => {
@@ -185,8 +187,10 @@ test('failed connection retains editable settings and shows the error without a 
     ['sync_connect_v2']
   )
   assert.ok(elements(render(), node => node.type === 'form').length)
-  const message = elements(render(), node => node.props?.role === 'status')[0]
-  assert.equal(message.props.children, '连接失败，请重试')
+  assert.equal(elements(render(), node => node.props?.className === 'sync-message').length, 0)
+  const banner = elements(render(), node => node.props?.context?.domain === 'sync' && node.props?.error != null)[0]
+  assert.ok(banner)
+  assert.equal(banner.props.error.message, '连接失败，请重试')
 })
 
 test('connection form shows Jianguoyun WebDAV directly without BiliMusic Cloud picker or delete action', async () => {

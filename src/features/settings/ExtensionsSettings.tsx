@@ -1,7 +1,7 @@
 import {Select} from '../../shared/Select'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
 import {useEffect, useRef, useState, type ReactNode} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {ask} from '@tauri-apps/plugin-dialog'
 import {accountEpoch} from '../../services/accountScope'
 import {commandErrorMessage} from '../../services/userErrors'
@@ -332,7 +332,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
     const account = accountEpoch()
     setCheckingRollback(true)
     try {
-      const preview = await invoke<{revision: string; version: string; settingsKeys: string[]; otherAccounts: number}>('plugin_executable_rollback_preview', {id: entry.id})
+      const preview = await commands.pluginExecutableRollbackPreview(entry.id)
       if (account !== accountEpoch()) return
       const settings = preview.settingsKeys.length ? `恢复后会变更这些设置：${preview.settingsKeys.join('、')}。` : ''
       const others = preview.otherAccounts ? `另外 ${preview.otherAccounts} 个本机账号的设置也会恢复。` : ''
@@ -577,7 +577,7 @@ function PluginRuntimeDetails({plugin, version}: Readonly<{plugin: string; versi
     setRefreshing(true)
     const update = async () => {
       try {
-        const [runtime, timeline] = await Promise.all([invoke<PluginRuntimeStatus>('extension_runtime_status', {pluginId: plugin}), diagnosticsRecent(undefined, 'plugin')])
+        const [runtime, timeline] = await Promise.all([commands.extensionRuntimeStatus(plugin) as unknown as Promise<PluginRuntimeStatus>, diagnosticsRecent(undefined, 'plugin')])
         if (!current) return
         setStatus(runtime)
         setRecords(timeline.filter(record => record.event.pluginId === plugin).slice(0, 20))
@@ -597,7 +597,7 @@ function PluginRuntimeDetails({plugin, version}: Readonly<{plugin: string; versi
   const retry = async () => {
     setSaving(true)
     try {
-      await invoke('extension_retry_runtime', {pluginId: plugin})
+      await commands.extensionRetryRuntime(plugin)
       setRevision(value => value + 1)
     } catch {
       setError('暂时无法重试。')

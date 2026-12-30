@@ -53,7 +53,7 @@ test('single icon set renders real vectors without installation or a pager, even
   await waitFor(() => expect(container.querySelectorAll('.style-icon-grid svg').length).toBeGreaterThan(5))
   expect(Boolean(container.querySelector('.style-gallery-pager'))).toBe(false)
   expect(invoke).toHaveBeenCalledTimes(1)
-  expect(invoke).toHaveBeenCalledWith('extension_style_preview', {pluginId: icons.manifest.id, version: icons.manifest.version})
+  expect(invoke).toHaveBeenCalledWith('extension_style_preview', {pluginId: icons.manifest.id, version: icons.manifest.version}, undefined)
 })
 
 test('theme pages use an isolated root, follow appearance order and never persist a boot theme', async () => {
@@ -150,13 +150,13 @@ test('asset requests are per theme, shared across modes, and keep a usable palet
   const root = () => container.querySelector('iframe')?.contentDocument?.documentElement
   await waitFor(() => expect(root()?.dataset.extensionThemeIcons).toBe('play'))
   expect(invoke).toHaveBeenCalledTimes(2)
-  expect(invoke).toHaveBeenLastCalledWith('extension_style_preview_theme', {pluginId: manifest.id, version: manifest.version, themeId: first.id})
+  expect(invoke).toHaveBeenLastCalledWith('extension_style_preview_theme', {pluginId: manifest.id, version: manifest.version, themeId: first.id}, undefined)
   fireEvent.click(next)
   await waitFor(() => expect(root()?.dataset.extensionThemeIcons).toBe('play'))
   expect(invoke).toHaveBeenCalledTimes(2)
   fireEvent.click(next)
   await waitFor(() => expect(root()?.dataset.extensionTheme).toBe(manifest.id))
-  expect(invoke).toHaveBeenLastCalledWith('extension_style_preview_theme', {pluginId: manifest.id, version: manifest.version, themeId: 'extra'})
+  expect(invoke).toHaveBeenLastCalledWith('extension_style_preview_theme', {pluginId: manifest.id, version: manifest.version, themeId: 'extra'}, undefined)
   expect(root()?.dataset.extensionThemeIcons).toBeUndefined()
   fireEvent.click(next)
   fireEvent.click(next)

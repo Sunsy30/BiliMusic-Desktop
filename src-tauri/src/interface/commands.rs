@@ -1,6 +1,8 @@
 use super::account::check_account_session;
+use super::diagnostics::active_profile_id;
 use crate::domain::track::SourceIdentity;
 use crate::infrastructure::database::Database;
+use crate::infrastructure::diagnostics::{Area, Diagnostics, Source, Step};
 use crate::infrastructure::media_proxy::MediaProxy;
 use crate::infrastructure::music_lexicon::{CheckResult, LoadedLexicon, MusicLexiconState};
 #[cfg(any(not(feature = "external-desktop-plugins"), test))]
@@ -91,6 +93,24 @@ pub fn library_record_play(
     LibraryRepository::record_play(&mut connection, &track).map_err(CommandError::database)
 }
 
+fn query_library_tracks(
+    connection: &rusqlite::Connection,
+    favorites_only: Option<bool>,
+    saved_only: Option<bool>,
+) -> Result<Vec<TrackRecord>, CommandError> {
+    if saved_only.unwrap_or(false) {
+        LibraryRepository::saved(connection, LibraryRepository::MAX_LIST_LIMIT)
+            .map_err(CommandError::database)
+    } else {
+        LibraryRepository::list(
+            connection,
+            favorites_only.unwrap_or(false),
+            LibraryRepository::MAX_LIST_LIMIT,
+        )
+        .map_err(CommandError::database)
+    }
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn library_tracks(
@@ -102,12 +122,7 @@ pub fn library_tracks(
         .0
         .lock()
         .map_err(|_| CommandError::database("数据库正忙"))?;
-    if saved_only.unwrap_or(false) {
-        LibraryRepository::saved(&connection, 500).map_err(CommandError::database)
-    } else {
-        LibraryRepository::list(&connection, favorites_only.unwrap_or(false), 500)
-            .map_err(CommandError::database)
-    }
+    query_library_tracks(&connection, favorites_only, saved_only)
 }
 
 #[tauri::command]
@@ -208,6 +223,7 @@ pub async fn bili_search_suggestions(
 pub async fn bili_search(
     provider: State<'_, BilibiliProvider>,
     database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     keyword: String,
     page: Option<u32>,
     page_size: Option<u32>,
@@ -216,6 +232,7 @@ pub async fn bili_search(
     if keyword.is_empty() {
         return Err(CommandError::validation("请输入搜索关键词"));
     }
+    let profile = active_profile_id(&database);
     let session =
         database.0.lock().ok().and_then(|connection| {
             crate::infrastructure::database::account_session(&connection).ok()
@@ -231,7 +248,16 @@ pub async fn bili_search(
             let _ = SearchHistoryRepository::record(&connection, keyword);
         }
     }
-    result.map_err(CommandError::bilibili)
+    result.map_err(|err| {
+        CommandError::bilibili(err).attach_diagnostic(
+            &diagnostics,
+            profile,
+            Area::Catalog,
+            Step::CatalogSearch,
+            Some(Source::Online),
+            None,
+        )
+    })
 }
 
 #[cfg(any(not(feature = "external-desktop-plugins"), test))]
@@ -550,6 +576,7 @@ pub async fn bili_video_description(
 pub async fn bili_video_parts(
     provider: State<'_, BilibiliProvider>,
     database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     bvid: String,
     background: Option<bool>,
     resume: Option<bool>,
@@ -558,6 +585,7 @@ pub async fn bili_video_parts(
     if !valid_bvid(&bvid) {
         return Err(CommandError::validation("无效的 BV 号"));
     }
+    let profile = active_profile_id(&database);
     let session = database
         .0
         .lock()
@@ -570,7 +598,16 @@ pub async fn bili_video_parts(
             refresh.unwrap_or(false),
         )
         .await
-        .map_err(CommandError::audio_source)?;
+        .map_err(|err| {
+            CommandError::audio_source(err).attach_diagnostic(
+                &diagnostics,
+                profile,
+                Area::Catalog,
+                Step::CatalogDetail,
+                Some(Source::Online),
+                Some(&bvid),
+            )
+        })?;
     if let Ok(connection) = database.0.lock()
         && session.is_some()
         && crate::infrastructure::database::account_session(&connection).ok() == session
@@ -858,16 +895,28 @@ pub async fn bili_comment_emotes(
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn bili_comments(
     provider: State<'_, BilibiliProvider>,
+    database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     aid: i64,
     next: Option<i64>,
 ) -> Result<CommentPage, CommandError> {
     if aid <= 0 {
         return Err(CommandError::validation("无效的视频 AV 标识"));
     }
+    let profile = active_profile_id(&database);
     provider
         .comments(aid, next.unwrap_or(0))
         .await
-        .map_err(CommandError::bilibili)
+        .map_err(|err| {
+            CommandError::bilibili(err).attach_diagnostic(
+                &diagnostics,
+                profile,
+                Area::Catalog,
+                Step::CatalogComments,
+                Some(Source::Online),
+                None,
+            )
+        })
 }
 
 #[tauri::command]
@@ -1449,6 +1498,61 @@ fn feedback_link_url(destination: &str) -> Result<&'static str, CommandError> {
         "group" => Ok("https://qm.qq.com/q/zZSxVQpwf6"),
         _ => Err(CommandError::validation("未知的联系入口")),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn library_tracks_returns_more_than_500_saved_and_favorite_tracks() {
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    crate::infrastructure::migrations::migrate(&connection).unwrap();
+    PlaylistRepository::create(&connection, "extra", "Extra").unwrap();
+    let tx = connection.transaction().unwrap();
+    let mut playlist_ids = Vec::new();
+    for cid in 1..=540 {
+        let track = TrackInput {
+            id: format!("bilibili:BV1xx411c7mD:{cid}"),
+            bvid: "BV1xx411c7mD".into(),
+            aid: Some(1),
+            cid,
+            page: 1,
+            title: format!("Song {cid}"),
+            source_title: String::new(),
+            source_title_context: None,
+            artist: Some("Artist".into()),
+            album: None,
+            cover_url: None,
+            duration_seconds: 180,
+            uploader_id: None,
+            uploader_name: None,
+        };
+        LibraryRepository::upsert_source(&tx, &track).unwrap();
+        if cid <= 520 {
+            LibraryRepository::set_favorite(&tx, &track.id, true).unwrap();
+        } else {
+            playlist_ids.push(track.id);
+        }
+    }
+    tx.commit().unwrap();
+    PlaylistRepository::add_tracks(&connection, "extra", &playlist_ids, false).unwrap();
+
+    assert_eq!(
+        query_library_tracks(&connection, Some(true), Some(false))
+            .unwrap()
+            .len(),
+        520
+    );
+    assert_eq!(
+        query_library_tracks(&connection, Some(false), Some(true))
+            .unwrap()
+            .len(),
+        540
+    );
+    assert_eq!(
+        query_library_tracks(&connection, Some(false), Some(false))
+            .unwrap()
+            .len(),
+        540
+    );
 }
 
 #[cfg(test)]

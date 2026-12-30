@@ -1,6 +1,6 @@
 import {Select} from '../../shared/Select'
 import {useEffect, useEffectEvent, useId, useState} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import type {SettingField, SettingsSnapshot, SettingValue} from '../../../packages/plugin-sdk/sdk.mjs'
 import {accountEpoch} from '../../services/accountScope'
 import {commandErrorMessage} from '../../services/userErrors'
@@ -42,7 +42,7 @@ function ConfigurationEditor({plugin, fields, showHeading}: Readonly<{plugin: st
     let active = true
     const editAccount = accountEpoch()
     const read = () => {
-      void invoke<SettingsSnapshot>('plugin_settings', {plugin}).then(
+      void (commands.pluginSettings(plugin, null, null) as unknown as Promise<SettingsSnapshot>).then(
         value => {
           if (active && editAccount === accountEpoch()) setSnapshot(value)
         },
@@ -68,7 +68,7 @@ function ConfigurationEditor({plugin, fields, showHeading}: Readonly<{plugin: st
     setError('')
     try {
       const patch = Object.fromEntries(fields.filter(field => Object.hasOwn(draft, field.key)).map(field => [field.key, field.type === 'integer' ? Number(draft[field.key]) : draft[field.key]]))
-      const saved = await invoke<SettingsSnapshot>('plugin_settings', {plugin, update: {expectedRevision: snapshot.revision, patch}})
+      const saved = (await commands.pluginSettings(plugin, null, {expectedRevision: snapshot.revision, patch})) as unknown as SettingsSnapshot
       if (editAccount === accountEpoch()) {
         setSnapshot(saved)
         setDraft({})

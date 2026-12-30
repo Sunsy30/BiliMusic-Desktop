@@ -5,6 +5,8 @@ import {once} from 'node:events'
 import {randomUUID} from 'node:crypto'
 import {createHandler} from '../app.mjs'
 import {syncPolicy} from '../privacy.mjs'
+import {PgStore} from '../store.mjs'
+import {ApiError} from '../protocol.mjs'
 const trackId = 'bilibili:BV1:1'
 function sample(uid = '42', extra = {}) {
   return {
@@ -171,4 +173,64 @@ test('legacy vault writes restore collection progress and played-at millis the c
   assert.deepEqual(restored.records[`collectionProgress:${reference}`].fields, progress)
   assert.deepEqual(restored.records[historyKey].fields, history)
   assert.equal(restored.records[`track:${trackId}`].fields.overrideArtist, 'Singer')
+})
+test('PgStore.write and PgStore.statisticsWrite reject expired sessions with HTTP 401 and rollback', async t => {
+  const executed = []
+  let released = 0
+  const pool = {
+    async query(sql) {
+      executed.push(sql)
+      if (sql.includes('SELECT uid FROM sync_sessions')) return {rows: [{uid: '42'}]}
+      return {rows: [], rowCount: 0}
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          executed.push(sql)
+          if (sql.includes('SELECT 1 FROM sync_sessions')) return {rows: [], rowCount: 0}
+          return {rows: [], rowCount: 0}
+        },
+        release() {
+          released += 1
+        }
+      }
+    }
+  }
+  const pgStore = new PgStore(pool)
+  await assert.rejects(
+    () => pgStore.write('42', undefined, true, sample(), 'expired-token-hash'),
+    error => error instanceof ApiError && error.status === 401 && error.message === '同步授权已失效'
+  )
+  assert.equal(executed.at(-1), 'ROLLBACK')
+  assert.equal(released, 1)
+
+  const server = http.createServer(createHandler(pgStore))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(
+    () =>
+      new Promise(resolve => {
+        server.closeAllConnections()
+        server.close(resolve)
+      })
+  )
+  const root = `http://127.0.0.1:${server.address().port}/api/sync/v1`
+  const token = 'a'.repeat(43)
+  const vaultResp = await fetch(`${root}/vault`, {
+    method: 'PUT',
+    headers: {Authorization: `Bearer ${token}`, 'If-None-Match': '*'},
+    body: JSON.stringify(sample())
+  })
+  assert.equal(vaultResp.status, 401)
+  assert.equal((await vaultResp.json()).message, '同步授权已失效')
+
+  const source = randomUUID()
+  const statsResp = await fetch(`${root}/statistics/index-${source}.json`, {
+    method: 'PUT',
+    headers: {Authorization: `Bearer ${token}`},
+    body: JSON.stringify({months: {}})
+  })
+  assert.equal(statsResp.status, 401)
+  assert.equal((await statsResp.json()).message, '统计授权已失效')
+  assert.equal(released, 3)
 })

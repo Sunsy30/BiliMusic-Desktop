@@ -27,6 +27,7 @@ import type {BiliSearchItem, BiliVideoAccess, BiliVideoParts} from '../../domain
 import {retryOnceUnlessBiliPaused} from '../../services/biliRequestStatus'
 import {useVisibleVideoPages} from '../../shared/useVisibleVideoPages'
 import {LoadMore} from '../../shared/LoadMore'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {Artwork} from '../../shared/Artwork'
 import {stageVisit, type StageRestore} from '../../shared/stageRestore'
 import {VideoPartsList} from '../library/VideoPartsList'
@@ -260,22 +261,13 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
         <ListSkeleton wide label="正在搜索视频" />
       </section>
     )
-  const errorMessage = commandErrorMessage(result.error)
   const retryResults = () => void (result.isFetchNextPageError ? result.fetchNextPage() : result.refetch())
   const loadMore = result.hasNextPage && <LoadMore busy={result.isFetchingNextPage} automatic={active && searchData === result.data && !result.isFetchNextPageError} onLoad={() => void result.fetchNextPage({cancelRefetch: false})} label={result.isFetchNextPageError ? '重试加载' : '加载更多结果'} />
   if (result.isError && !items.length)
     return (
-      <EmptyState
-        icon={CircleAlert}
-        title="搜索暂时不可用"
-        detail={errorMessage}
-        action={
-          <button onClick={retryResults}>
-            <RefreshCw size={15} />
-            重新尝试
-          </button>
-        }
-      />
+      <section className="search-results">
+        <ActionableErrorBanner error={result.error} context={{feature: '搜索视频', domain: 'catalog'}} onRetry={retryResults} retryLabel="重新尝试" />
+      </section>
     )
   if (!items.length) return <EmptyState icon={SearchX} title="没有找到结果" detail="可以尝试歌曲名、歌手名或 BV 号" />
 
@@ -492,7 +484,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
         </CollectionDialog>
       )}
       {loadMore}
-      {result.isFetchNextPageError && <p className="inline-error">{errorMessage}</p>}
+      {result.isFetchNextPageError && <ActionableErrorBanner compact error={result.error} context={{feature: '加载更多搜索结果', domain: 'catalog'}} onRetry={retryResults} retryLabel="重试加载" />}
     </section>
   )
 }

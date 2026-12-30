@@ -1,6 +1,7 @@
 import {WindowedRows} from '../../shared/WindowedRows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {MediaRow, RowGroup} from '../../shared/Rows'
 import {accountQueryKey} from '../../services/queryKeys'
 import {DiagnosticsViewer} from '../settings/DiagnosticsSettings'
@@ -19,6 +20,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowLeft, Check, CheckCircle2, ChevronRight, Download, Folder, FolderOutput, ListChecks, LoaderCircle, Minus, Pause, Play, RotateCcw, Search, Share, Trash2, TriangleAlert, X} from '../../shared/icons'
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent} from 'react'
 import {commandErrorMessage, exportDownloads, listDownloads} from '../../services/desktopApi'
+import {chooseDownloadDirectory} from '../../services/settings'
 import {ohosDownloadLocation, readOHOSBundleName} from '../../services/ohosBundleName'
 import type {DownloadRecord} from '../../domain/downloads'
 import type {Track} from '../../domain/track'
@@ -60,7 +62,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
   const {batch, busy, queued, active: activeItem, pausedId, controlling} = useDownloadBatch()
   const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
   const downloadVisualActive = visualTaskEffectActive(visualSelection, 'task.download')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<unknown>(null)
   const [exporting, setExporting] = useState(false)
   const [notice, setNotice] = useState('')
   const [diagnostics, setDiagnostics] = useState(false)
@@ -184,12 +186,12 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
   )
   const playLocal = (track: Track) => usePlayerStore.getState().playFromList(playableTracks, track.id, downloadQueueSource(group))
   const control = async (item: DownloadRecord, operation: 'pause' | 'cancel') => {
-    setError('')
+    setError(null)
     try {
       if (operation === 'pause') await pauseActiveDownload(item, client)
       else await cancelDownload(item, client)
     } catch (cause) {
-      if (epoch === accountEpoch()) setError(commandErrorMessage(cause))
+      if (epoch === accountEpoch()) setError(cause)
     }
   }
   const act = async (item: DownloadRecord) => {
@@ -200,19 +202,19 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
     }
     const current = () => epoch === accountEpoch()
     setRetrying(item.id)
-    setError('')
+    setError(null)
     try {
       if (item.status === 'completed') await playLocal(track)
       else chooseDownload([track], item.status === 'missing' ? undefined : retryDirectory(item))
     } catch (cause) {
-      if (current()) setError(commandErrorMessage(cause))
+      if (current()) setError(cause)
     } finally {
       if (current()) setRetrying(null)
     }
   }
   const exportFiles = async (items: DownloadRecord[]) => {
     const current = () => epoch === accountEpoch()
-    setError('')
+    setError(null)
     setNotice('')
     setExporting(true)
     try {
@@ -223,16 +225,32 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
       }
       if (current() && isAndroid) setNotice('已保存到下载目录，可在系统文件管理器中查看')
     } catch (cause) {
-      if (current()) setError(commandErrorMessage(cause))
+      if (current()) setError(cause)
     } finally {
       if (current()) setExporting(false)
     }
   }
+  const changeDownloadDir =
+    !isIOS && !isOHOS
+      ? () => {
+          const session = accountEpoch()
+          void (async () => {
+            try {
+              const selected = await chooseDownloadDirectory()
+              if (!selected || session !== accountEpoch()) return
+              setError(null)
+              setNotice(`下载目录已更新：${selected}`)
+            } catch (cause) {
+              if (session === accountEpoch()) setError(cause)
+            }
+          })()
+        }
+      : undefined
   useEffect(() => {
     const reset = () => {
       setExporting(false)
       setRetrying(null)
-      setError('')
+      setError(null)
       setNotice('')
       setSearch('')
       setSearchOpen(false)
@@ -361,24 +379,11 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
           {notice}
         </p>
       )}
-      {error && <p className="inline-error">{error}</p>}
-      {directories.error && <p className="inline-error">{commandErrorMessage(directories.error, '部分下载目录暂时无法读取')}</p>}
-      {downloads.isError && records.length > 0 && (
-        <p className="inline-error" role="alert">
-          {commandErrorMessage(downloads.error)}{' '}
-          <button type="button" className="collection-flat-button" disabled={downloads.isFetching} onClick={retryDownloadList}>
-            {downloads.isFetching ? '正在重试…' : '重试'}
-          </button>
-        </p>
-      )}
+      {error != null && <ActionableErrorBanner compact error={error} context={{feature: '离线下载', domain: 'download'}} onChooseDownloadDir={changeDownloadDir} onDismiss={() => setError(null)} />}
+      {directories.error && <ActionableErrorBanner compact error={directories.error} context={{feature: '读取下载目录', domain: 'download', fallback: '部分下载目录暂时无法读取'}} onChooseDownloadDir={changeDownloadDir} />}
+      {downloads.isError && records.length > 0 && <ActionableErrorBanner compact error={downloads.error} context={{feature: '读取下载列表', domain: 'download'}} onRetry={retryDownloadList} retryDisabled={downloads.isFetching} retryLabel={downloads.isFetching ? '正在重试…' : '重试'} />}
       {downloads.isError && !records.length ? (
-        <div className="download-empty" role="alert">
-          <TriangleAlert aria-hidden="true" />
-          <h3>{commandErrorMessage(downloads.error, '下载列表读取失败，请稍后重试')}</h3>
-          <button type="button" className="ui-btn ui-btn-ghost" disabled={downloads.isFetching} onClick={retryDownloadList}>
-            {downloads.isFetching ? '正在重试…' : '重试'}
-          </button>
-        </div>
+        <ActionableErrorBanner error={downloads.error} context={{feature: '读取下载列表', domain: 'download', fallback: '下载列表读取失败，请稍后重试'}} onRetry={retryDownloadList} retryDisabled={downloads.isFetching} retryLabel={downloads.isFetching ? '正在重试…' : '重试'} />
       ) : loading ? (
         <ListSkeleton label="正在读取下载" />
       ) : visibleList.length ? (

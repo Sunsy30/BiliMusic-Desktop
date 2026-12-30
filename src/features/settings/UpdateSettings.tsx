@@ -4,6 +4,7 @@ import {useEffect, useRef, useState} from 'react'
 import {checkUpdates, confirmUpdate, installUpdate, openUpdateReleaseNotes, useUpdateStore, type UpdateCheck} from '../../services/updates'
 import {prepareForApplicationUpdate} from '../player/playerStore'
 import {SharedDialog} from '../../shared/SharedDialog'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {currentDisplayVersion, formatReleaseVersion} from '../../shared/version'
 import './update-settings.css'
 
@@ -103,9 +104,24 @@ export function UpdateSettings() {
           {phase === 'checking' ? <LoaderCircle className="spin" /> : <RefreshCw />}
           {phase === 'checking' ? '正在检查…' : '检查更新'}
         </button>
-        {(message || error) && (
+        {error && (
+          <div className="update-status">
+            <ActionableErrorBanner
+              compact
+              error={{code: ready ? 'update_install_failed' : 'update_check_failed', message: error}}
+              context={{feature: '应用更新', domain: 'update'}}
+              onRetry={() => {
+                if (ready) void installUpdate(prepareForApplicationUpdate)
+                else void checkUpdates()
+              }}
+              retryDisabled={busy}
+              retryLabel={ready ? '重试安装' : '重新检查'}
+            />
+          </div>
+        )}
+        {((!error && message) || result?.status === 'available') && (
           <div className="update-status" role="status" aria-live="polite">
-            <span className={error ? 'update-error' : ''}>{error || notice || message}</span>
+            {!error && <span>{notice || message}</span>}
             {result?.status === 'available' && (
               <button className="ui-btn ui-btn-primary" type="button" disabled={busy} onClick={requestUpdate}>
                 {busy ? <LoaderCircle className="spin" /> : result.installable ? <Download /> : <ExternalLink />}

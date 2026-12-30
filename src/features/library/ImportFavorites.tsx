@@ -6,14 +6,15 @@ import {useQueryClient} from '@tanstack/react-query'
 import {emitTo} from '@tauri-apps/api/event'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {requireRandomUuid} from '../../shared/randomUuid'
-import {invoke} from '@tauri-apps/api/core'
 import {ArrowLeft, ArrowRight, Check, ChevronRight, FileText, FolderHeart, FolderOpen, Layers, Link2, ListPlus, LoaderCircle, Minus, Music2, Pause, Play, RefreshCw, Search, Square, X, type LucideIcon} from '../../shared/icons'
 import {accountEpoch} from '../../services/accountScope'
-import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
+import {commands} from '../../services/bindings.gen'
+import {inDesktopShell} from '../../services/desktopApi'
 import {isMobile} from '../../services/platform'
 import type {Playlist} from '../../domain/library'
 import {isSpotifyPlaylistLink, parseSongList, playlistLinkPlatform, type ImportPlaylist} from '../../services/playlistImportModel'
 import {applyImportedReplacementSnapshot, bootPlaylistImport, clearPlaylistImport, newPlaylistImport, pausePlaylistImport, runPlaylistImport, usePlaylistImport} from '../../services/playlistImport'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {Artwork} from '../../shared/Artwork'
 import {Select} from '../../shared/Select'
 import {formatDuration} from '../../shared/time'
@@ -33,6 +34,13 @@ const sources: {id: Source; title: string; description: string; Icon: LucideIcon
   ...(inDesktopShell && !isMobile ? [{id: 'local' as const, title: '本地音乐文件夹', description: '读取歌曲信息，匹配 B 站音源', Icon: FolderOpen}] : [])
 ]
 
+function pausedJobError(job: {biliPause?: {reason: string; retryAt?: number}; message: string}) {
+  if (job.biliPause?.reason === 'verificationRequired') return {code: 'bili_verification_required', message: job.message}
+  if (job.biliPause?.reason === 'authRequired') return {code: 'bili_auth_required', message: job.message}
+  if (job.biliPause?.reason === 'rateLimited') return {code: 'bili_rate_limited', retryAt: job.biliPause.retryAt, message: job.message}
+  return {code: 'bili_unexpected_response', message: job.message}
+}
+
 export function ImportPlaylistButton({onClick, sidebar = false, disabled}: {readonly onClick: () => void; readonly sidebar?: boolean; readonly disabled?: boolean}) {
   const state = usePlaylistImport(value => value.job?.state)
   const running = state === 'matching' || state === 'waiting' || state === 'saving'
@@ -44,12 +52,12 @@ export function ImportPlaylistButton({onClick, sidebar = false, disabled}: {read
   )
 }
 
-type ImportFavoritesProps = {readonly onClose: () => void; readonly onImported: (id: string, mode: 'copy' | 'link') => void; readonly onViewCollections: () => void; readonly onLargeFavorites?: () => void; readonly reviewPlaylist?: Playlist}
+type ImportFavoritesProps = {readonly onClose: () => void; readonly onImported: (id: string, mode: 'copy' | 'link') => void; readonly onViewCollections: () => void; readonly onLogin?: () => void; readonly onLargeFavorites?: () => void; readonly reviewPlaylist?: Playlist}
 export function ImportFavorites(props: ImportFavoritesProps) {
   return props.reviewPlaylist ? <ImportedPlaylistCompletion playlist={props.reviewPlaylist} onClose={props.onClose} /> : <ImportFavoritesFlow {...props} />
 }
 
-function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFavorites}: Omit<ImportFavoritesProps, 'reviewPlaylist'>) {
+function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLogin, onLargeFavorites}: Omit<ImportFavoritesProps, 'reviewPlaylist'>) {
   const large = !!onLargeFavorites
   const available = large ? sources.filter(s => s.id !== 'seasons' && s.id !== 'local') : sources
   const client = useQueryClient(),
@@ -60,7 +68,8 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
   const [input, setInput] = useState(''),
     [name, setName] = useState(''),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    [error, setError] = useState<unknown>(null),
+    [notice, setNotice] = useState('')
   const [filter, setFilter] = useState<'all' | 'missing'>('all'),
     [visible, setVisible] = useState(40),
     [replacement, setReplacement] = useState<ImportedEntry>()
@@ -85,7 +94,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
     cancelled.current = false
     if (!scope)
       void bootPlaylistImport().catch(cause => {
-        if (!cancelled.current) setError(commandErrorMessage(cause))
+        if (!cancelled.current) setError(cause)
       })
     return () => {
       cancelled.current = true
@@ -117,7 +126,8 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
     if (page === 'sources' || page === 'progress') dismiss()
     else if (!busy) {
       setPage('sources')
-      setError('')
+      setError(null)
+      setNotice('')
     }
   }
   useOverlayDismiss(layer, true, back)
@@ -130,15 +140,16 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
     if (busy) return
     const epoch = accountEpoch()
     const current = () => !cancelled.current && epoch === accountEpoch()
-    setError('')
+    setError(null)
+    setNotice('')
     setBusy(true)
     try {
-      const playlist = await invoke<ImportPlaylist | null>('local_playlist_pick')
+      const playlist = (await commands.localPlaylistPick()) as ImportPlaylist | null
       if (!current() || !playlist) return
       setLocalPlaylist(playlist)
       setName('')
     } catch (cause) {
-      if (current()) setError(commandErrorMessage(cause))
+      if (current()) setError(cause)
     } finally {
       if (current()) setBusy(false)
     }
@@ -146,14 +157,16 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
   const openFile = () => {
     setPage('file')
     setName('')
-    setError('')
+    setError(null)
+    setNotice('')
   }
   const selectFile = async (file?: File) => {
     if (!file) return
     const epoch = accountEpoch()
     const current = () => !cancelled.current && epoch === accountEpoch()
     setBusy(true)
-    setError('')
+    setError(null)
+    setNotice('')
     setFilePlaylists([])
     setFileIndex(-1)
     try {
@@ -171,7 +184,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
       setFileIndex(playlists.length === 1 ? 0 : -1)
       setName('')
     } catch (cause) {
-      if (current()) setError(commandErrorMessage(cause, '读取歌单文件失败'))
+      if (current()) setError(cause)
     } finally {
       if (current()) setBusy(false)
     }
@@ -185,7 +198,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
     }
     task.signal.addEventListener('abort', stop, {once: true})
     try {
-      return await invoke<ImportPlaylist>('external_playlist_read', {input, requestId})
+      return (await commands.externalPlaylistRead(input, requestId)) as ImportPlaylist
     } finally {
       task.signal.removeEventListener('abort', stop)
     }
@@ -201,7 +214,8 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
       openFile()
       return
     }
-    setError('')
+    setError(null)
+    setNotice('')
     setBusy(true)
     const epoch = accountEpoch()
     try {
@@ -217,10 +231,10 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
       setLocalPlaylist(undefined)
       setInput('')
       setPage('progress')
-      if (playlist.unavailableCount) setError(playlist.source === 'spotify' ? `已跳过 ${playlist.unavailableCount} 个无法导入的条目` : `${playlist.unavailableCount} 首来源歌曲暂不可读取，已继续处理其他歌曲`)
+      if (playlist.unavailableCount) setNotice(playlist.source === 'spotify' ? `已跳过 ${playlist.unavailableCount} 个无法导入的条目` : `${playlist.unavailableCount} 首来源歌曲暂不可读取，已继续处理其他歌曲`)
       void runPlaylistImport().then(() => refresh())
     } catch (cause) {
-      if (!cancelled.current) setError(commandErrorMessage(cause))
+      if (!cancelled.current) setError(cause)
     } finally {
       if (!cancelled.current) setBusy(false)
     }
@@ -273,10 +287,10 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
           </button>
         </header>
         <div className="favorite-import-slot" hidden={page !== 'bili'}>
-          <FavoriteFolderImport active={page === 'bili'} busy={busy} onBusyChange={setBusy} onStop={dismiss} onImported={onImported} />
+          <FavoriteFolderImport active={page === 'bili'} busy={busy} onBusyChange={setBusy} onStop={dismiss} onLogin={onLogin} onImported={onImported} />
         </div>
         {page === 'seasons' ? (
-          <SubscribedSeasonImport busy={busy} onBusyChange={setBusy} onViewCollections={onViewCollections} />
+          <SubscribedSeasonImport busy={busy} onBusyChange={setBusy} onLogin={onLogin} onViewCollections={onViewCollections} />
         ) : (
           page !== 'bili' && (
             <>
@@ -297,7 +311,8 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
                           setPage(source.id)
                           setInput('')
                           setName('')
-                          setError('')
+                          setError(null)
+                          setNotice('')
                         }}
                       >
                         <span className={`import-source-mark source-${source.id}`} aria-hidden="true">
@@ -471,6 +486,9 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
                       </div>
                       <progress max={job.rows.length} value={processed} />
                       <p role="status">{job.message}</p>
+                      {job.state === 'paused' && (job.biliPause || (job.message && job.message !== '已暂停导入')) && (
+                        <ActionableErrorBanner compact error={pausedJobError(job)} context={{feature: '歌单导入匹配', domain: 'import'}} onLogin={onLogin} onRetry={() => void runPlaylistImport().then(() => refresh())} retryLabel="继续导入" />
+                      )}
                       {job.state !== 'done' && <small>收起后可继续导入；结束导入会保留已经保存的歌曲。</small>}
                     </div>
                     <div className="import-result-tools">
@@ -554,11 +572,12 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
                     </div>
                   </>
                 )}
-                {error && (
-                  <p className="import-error" role="alert">
-                    {error}
+                {notice && (
+                  <p className="import-inline-status" role="status">
+                    {notice}
                   </p>
                 )}
+                {error != null && <ActionableErrorBanner error={error} context={{feature: '导入歌单', domain: 'import'}} onLogin={onLogin} onRetry={page !== 'sources' && page !== 'progress' && !busy ? () => void startExternal() : undefined} />}
               </div>
               {page !== 'sources' && (
                 <footer className="import-footer">
@@ -575,7 +594,8 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFav
                           onClick={() => {
                             clearPlaylistImport()
                             setPage('sources')
-                            setError('')
+                            setError(null)
+                            setNotice('')
                           }}
                         >
                           导入其他歌单

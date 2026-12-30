@@ -4,7 +4,8 @@ import {syncErrorMessage} from '../../services/userErrors'
 import {useSyncAttention, clearSyncAttention, reportSyncError} from '../../services/syncAttention'
 import {useState, useEffect} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {Cloud, LoaderCircle, RefreshCw} from '../../shared/icons'
 import {SyncDevices} from './SyncDevices'
 import {SyncTrackRepair} from './SyncTrackRepair'
@@ -33,7 +34,8 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
     [password, setPassword] = useState('')
   const [consent, setConsent] = useState(false),
     [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState(''),
+  const [message, setMessage] = useState('')
+  const [lastError, setLastError] = useState<unknown>(null),
     [outcome, setOutcome] = useState<SyncOutcome | null>(pending)
   const [editing, setEditing] = useState(false)
   const [repair, setRepair] = useState<TrackRepairPreview | null>(null)
@@ -48,6 +50,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
       setRequestIssue(null)
       setOutcome(null)
       setMessage('')
+      setLastError(null)
       setEditing(false)
       setPassword('')
       setConsent(false)
@@ -70,12 +73,14 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
     const session = accountEpoch()
     setBusy(true)
     setMessage('')
+    setLastError(null)
     if (syncAction) setRequestIssue(null)
     try {
       await fn(session)
     } catch (e) {
       if (session === accountEpoch()) {
         setMessage(syncErrorMessage(e))
+        setLastError(e)
         if (syncAction) {
           if (syncAction === 'connect') setRequestIssue(describeSyncIssue(e))
           setRecovery(true)
@@ -88,7 +93,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
   }
   const syncStatistics = async (session: number) => {
     try {
-      const synced = await invoke<boolean>('listening_sync')
+      const synced = await commands.listeningSync(null)
       if (!synced || session !== accountEpoch()) return
       reportSyncError('statistics', false)
       await client.invalidateQueries({queryKey: accountQueryKey('listening-statistics')})
@@ -128,7 +133,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
   const connect = () =>
     action(async session => {
       setOutcome(null)
-      await invoke('sync_connect_v2', {request: {settings: {...config, provider: 'webdav'}, username, password, consent}})
+      await commands.syncConnectV2({settings: {...config, provider: 'webdav'}, username, password, consent})
       if (session !== accountEpoch()) return
       clearSyncAttention()
       setPassword('')
@@ -154,7 +159,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
     const session = accountEpoch()
     setRepair(null)
     void action(async () => {
-      const path = await invoke<string>('sync_archive_invalid_track_references', {revision})
+      const path = await commands.syncArchiveInvalidTrackReferences(revision)
       if (session !== accountEpoch()) return
       setRepairBackup(path)
       setRequestIssue(null)
@@ -217,7 +222,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
                     disabled={busy || !saved?.initialized}
                     onClick={() =>
                       void action(async () => {
-                        await invoke('sync_pause', {paused: saved.enabled})
+                        await commands.syncPause(saved.enabled)
                         notify()
                       })
                     }
@@ -369,10 +374,22 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
               onBackup={saved?.uid && !status.data?.localError && !status.data?.trackRepair ? () => void exportBackup() : undefined}
             />
           )}
-          {message && (
+          {message && lastError == null && (
             <p className="sync-message" role="status">
               {message}
             </p>
+          )}
+          {lastError != null && (
+            <ActionableErrorBanner
+              compact
+              error={lastError}
+              context={{feature: '云同步', domain: 'sync'}}
+              onOpenSyncSettings={() => {
+                setEditing(true)
+                setConsent(false)
+              }}
+              onRetry={!busy && connected ? () => void merge() : undefined}
+            />
           )}
           {connected && saved?.provider === 'webdav' && saved.initialized && <SyncDevices />}
           <details className="sync-more">
@@ -390,7 +407,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
                         disabled={busy}
                         onClick={() =>
                           void action(async () => {
-                            await invoke('sync_import_guest')
+                            await commands.syncImportGuest()
                             await refreshSyncedLibrary(client)
                             setMessage('已导入本机原有资料')
                             setOutcome(null)
@@ -418,7 +435,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
                           disabled={busy}
                           onClick={() =>
                             void action(async () => {
-                              await invoke('sync_disconnect')
+                              await commands.syncDisconnect()
                               clearSyncAttention()
                               setOutcome(null)
                               setEditing(false)

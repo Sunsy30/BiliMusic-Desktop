@@ -1,3 +1,4 @@
+use crate::infrastructure::diagnostics::{Area, Diagnostics, Source, Step};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -15,6 +16,8 @@ pub struct CommandError {
     pub upstream_code: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
 }
 
 impl CommandError {
@@ -27,11 +30,131 @@ impl CommandError {
             http_status: None,
             upstream_code: None,
             stage: None,
+            operation: None,
         }
+    }
+
+    pub fn with_operation(mut self, operation: impl Into<String>) -> Self {
+        self.operation = Some(operation.into());
+        self
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_retry_at(mut self, retry_at: u64) -> Self {
+        self.retry_at = Some(retry_at);
+        self
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_http_status(mut self, http_status: u16) -> Self {
+        self.http_status = Some(http_status);
+        self
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_upstream_code(mut self, upstream_code: i64) -> Self {
+        self.upstream_code = Some(upstream_code);
+        self
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_stage(mut self, stage: &'static str) -> Self {
+        self.stage = Some(stage);
+        self
+    }
+
+    /// Returns true when the failure represents an unexpected protocol, upstream,
+    /// storage, or internal condition that should carry a sanitized diagnostic
+    /// operation snapshot for one-click feedback.
+    pub fn is_unexpected(&self) -> bool {
+        matches!(
+            self.code,
+            "bili_unexpected_response"
+                | "bili_api_error"
+                | "folder_incomplete"
+                | "netease_protocol_error"
+                | "database_error"
+                | "storage_error"
+                | "provider_error"
+                | "upstream_unexpected"
+                | "internal_error"
+                | "update_verify_failed"
+                | "update_install_failed"
+                | "update_download_failed"
+                | "update_check_failed"
+        )
+    }
+
+    /// Records a sanitized diagnostic snapshot and attaches its `operation` ID
+    /// when the error is unexpected (L3). Expected user-actionable or guided
+    /// errors are returned unchanged without polluting diagnostic storage.
+    pub fn attach_diagnostic(
+        self,
+        diagnostics: &Diagnostics,
+        profile: Option<String>,
+        area: Area,
+        step: Step,
+        source: Option<Source>,
+        bvid: Option<&str>,
+    ) -> Self {
+        if self.is_unexpected() {
+            let operation = diagnostics.record_unexpected_operation(
+                profile,
+                area,
+                step,
+                source,
+                self.code,
+                self.http_status,
+                self.upstream_code,
+                bvid,
+                self.operation.as_deref(),
+            );
+            return self.with_operation(operation);
+        }
+        self
     }
 
     pub fn provider(error: impl std::fmt::Display) -> Self {
         Self::new("provider_error", error.to_string(), true)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn upstream_unexpected(message: impl Into<String>) -> Self {
+        Self::new("upstream_unexpected", message, true)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn network_unavailable(message: impl Into<String>) -> Self {
+        Self::new("network_unavailable", message, true)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn storage_error(error: impl std::fmt::Display) -> Self {
+        Self::new("storage_error", error.to_string(), true)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::new("unsupported", message, false)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn folder_incomplete(message: impl Into<String>) -> Self {
+        Self::new("folder_incomplete", message, true)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn offline_only_blocked() -> Self {
+        Self::new(
+            "offline_only_blocked",
+            "当前已开启「仅播放离线内容」，关闭后可恢复在线请求",
+            false,
+        )
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn download_dir_unavailable(message: impl Into<String>) -> Self {
+        Self::new("download_dir_unavailable", message, false)
     }
 
     pub fn bilibili(error: crate::infrastructure::providers::bilibili::ProviderError) -> Self {
@@ -61,14 +184,35 @@ impl CommandError {
             ProviderError::Api { code: -101, .. } | ProviderError::NotAuthenticated => {
                 Self::new("bili_auth_required", "请先登录 B 站账号", false)
             }
+            ProviderError::Api { code, .. } => {
+                let mut result = Self::new("bili_api_error", message, true);
+                result.upstream_code = Some(code);
+                result
+            }
+            ProviderError::UnexpectedResponse | ProviderError::DanmakuDecode(_) => {
+                Self::new("bili_unexpected_response", message, true)
+            }
+            ProviderError::AccessRestricted(_) => {
+                Self::new("bili_access_restricted", message, false)
+            }
+            ProviderError::PreviewOnly => Self::new("bili_preview_only", message, false),
+            ProviderError::InvalidVideoLink => Self::new("invalid_input", message, false),
+            ProviderError::NoAudio | ProviderError::NoVideo => {
+                Self::new("source_unavailable", message, false)
+            }
             ProviderError::WriteUnconfirmed => Self::new("bili_write_unconfirmed", message, false),
             ProviderError::AccountChanged => Self::new("account_changed", message, false),
-            ProviderError::Network(error) => Self::new(
-                "provider_error",
-                format!("网络请求失败: {}", error.without_url()),
-                true,
-            ),
-            error => Self::provider(error),
+            ProviderError::Network(error) => {
+                let status = error.status().map(|s| s.as_u16());
+                let code = match status {
+                    Some(502..=504) => "upstream_unavailable",
+                    _ => "network_unavailable",
+                };
+                let mut result =
+                    Self::new(code, format!("网络请求失败: {}", error.without_url()), true);
+                result.http_status = status;
+                result
+            }
         }
     }
 
@@ -87,6 +231,16 @@ impl CommandError {
                 result.http_status = Some(status.as_u16());
                 return result;
             }
+        }
+        // Preserve `provider_error` for ambiguous playurl/pagelist API failures
+        // so callers and playback recovery distinguish confirmed expiration from
+        // ambiguous upstream lookups while still preserving `upstream_code`.
+        if let ProviderError::Api { code, .. } = &error
+            && !matches!(code, -101 | 62002 | 62004 | 62012)
+        {
+            let mut result = Self::new("provider_error", error.to_string(), true);
+            result.upstream_code = Some(*code);
+            return result;
         }
         Self::bilibili(error)
     }
@@ -164,7 +318,7 @@ impl CommandError {
         use crate::infrastructure::providers::netease::NeteaseError;
         match error {
             NeteaseError::Network(error) => Self::new(
-                "provider_error",
+                "network_unavailable",
                 format!("网易云连接失败: {}", error.without_url()),
                 true,
             ),
@@ -293,5 +447,134 @@ mod tests {
         let timeout = CommandError::netease_login_timeout();
         assert_eq!(timeout.code, "netease_login_timeout");
         assert!(timeout.retryable);
+    }
+
+    #[test]
+    fn command_error_serializes_stable_codes_retry_at_and_operation_id() {
+        let unexpected = CommandError::bilibili(ProviderError::UnexpectedResponse)
+            .with_http_status(200)
+            .with_operation("550e8400-e29b-41d4-a716-446655440000");
+        assert_eq!(unexpected.code, "bili_unexpected_response");
+        assert!(unexpected.retryable);
+        assert!(unexpected.is_unexpected());
+        let json = serde_json::to_value(&unexpected).unwrap();
+        assert_eq!(json["code"], "bili_unexpected_response");
+        assert_eq!(json["retryable"], true);
+        assert_eq!(json["httpStatus"], 200);
+        assert_eq!(json["operation"], "550e8400-e29b-41d4-a716-446655440000");
+        assert!(json.get("retryAt").is_none());
+
+        let api = CommandError::bilibili(ProviderError::Api {
+            code: -352,
+            message: "risk".into(),
+        });
+        assert_eq!(api.code, "bili_api_error");
+        assert_eq!(api.upstream_code, Some(-352));
+        assert!(api.is_unexpected());
+
+        let limited = CommandError::new("bili_rate_limited", "请求过于频繁", true)
+            .with_retry_at(1_760_000_000_000)
+            .with_stage("search");
+        assert!(!limited.is_unexpected());
+        let limited_json = serde_json::to_value(&limited).unwrap();
+        assert_eq!(limited_json["retryAt"], 1_760_000_000_000u64);
+        assert_eq!(limited_json["stage"], "search");
+        assert!(limited_json.get("operation").is_none());
+
+        assert_eq!(
+            CommandError::bilibili(ProviderError::NotAuthenticated).code,
+            "bili_auth_required"
+        );
+        assert_eq!(
+            CommandError::bilibili(ProviderError::PreviewOnly).code,
+            "bili_preview_only"
+        );
+        assert_eq!(
+            CommandError::storage_error("disk full").code,
+            "storage_error"
+        );
+        assert_eq!(
+            CommandError::unsupported("not supported").code,
+            "unsupported"
+        );
+        assert_eq!(
+            CommandError::upstream_unexpected("bad json").code,
+            "upstream_unexpected"
+        );
+        assert_eq!(
+            CommandError::network_unavailable("offline").code,
+            "network_unavailable"
+        );
+        assert_eq!(
+            CommandError::folder_incomplete("truncated").code,
+            "folder_incomplete"
+        );
+        assert_eq!(
+            CommandError::offline_only_blocked().code,
+            "offline_only_blocked"
+        );
+        assert_eq!(
+            CommandError::download_dir_unavailable("unwritable").code,
+            "download_dir_unavailable"
+        );
+        assert_eq!(
+            CommandError::upstream_unexpected("bad")
+                .with_upstream_code(-500)
+                .upstream_code,
+            Some(-500)
+        );
+    }
+
+    #[tokio::test]
+    async fn attach_diagnostic_records_only_unexpected_errors_and_correlates_operation_id() {
+        let dir =
+            std::env::temp_dir().join(format!("bilimusic-error-diag-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let diagnostics = Diagnostics::open(dir.clone());
+
+        let expected_err = CommandError::validation("请输入搜索关键词").attach_diagnostic(
+            &diagnostics,
+            None,
+            Area::Catalog,
+            Step::CatalogSearch,
+            Some(Source::Online),
+            None,
+        );
+        assert!(expected_err.operation.is_none());
+
+        let unexpected_err = CommandError::bilibili(ProviderError::Api {
+            code: 99999,
+            message: "SESSDATA=secret_cookie; email=user@example.com; password=hunter2".into(),
+        })
+        .attach_diagnostic(
+            &diagnostics,
+            None,
+            Area::Import,
+            Step::ImportRead,
+            Some(Source::Imported),
+            Some("BV1GJ411x7h7"),
+        );
+        let op = unexpected_err
+            .operation
+            .clone()
+            .expect("unexpected error must receive diagnostic operation ID");
+        let records = diagnostics
+            .snapshot_filtered(String::new(), Some(op.clone()), Some(Area::Import))
+            .await
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].event.code.as_deref(), Some("bili_api_error"));
+        assert_eq!(
+            records[0].event.initial_code.as_deref(),
+            Some("bili_api:99999")
+        );
+        let serialized = serde_json::to_string(&records).unwrap();
+        assert!(!serialized.contains("SESSDATA"));
+        assert!(!serialized.contains("secret_cookie"));
+        assert!(!serialized.contains("user@example.com"));
+        assert!(!serialized.contains("hunter2"));
+
+        diagnostics.flush_on_exit();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

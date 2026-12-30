@@ -1,5 +1,6 @@
 import {lazy, Suspense, useState, type ReactNode} from 'react'
-import {invoke, isTauri} from '@tauri-apps/api/core'
+import {isTauri} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {pluginDisplayLink, type PluginDisplay} from '../../services/pluginMarketDisplay'
 import {ArrowDownToLine, Flame, Music2, Palette, Puzzle, Star} from '../../shared/icons'
 import {formatPlayCount} from '../../shared/count'
@@ -171,7 +172,7 @@ export function PluginExternalLink({href, onFailure, onOpen, children, ...props}
         if (!isTauri()) return
         event.preventDefault()
         onOpen?.()
-        void invoke('extension_open_external', {url: href}).catch(onFailure)
+        void commands.extensionOpenExternal(href).catch(onFailure)
       }}
     >
       {children}

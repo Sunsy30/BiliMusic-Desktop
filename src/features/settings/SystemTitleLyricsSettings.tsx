@@ -2,11 +2,14 @@ import {useState} from 'react'
 import {Captions} from '../../shared/icons'
 import {setSystemTitleLyrics} from '../../services/floatingLyrics'
 import {commandErrorMessage} from '../../services/desktopApi'
+import {useHostCapabilities} from '../../services/hostCapabilities'
 import {isAndroid} from '../../services/platform'
 export function SystemTitleLyricsSettings() {
+  const capabilities = useHostCapabilities()
   const [enabled, setEnabled] = useState(() => localStorage.getItem('system-title-lyrics') === 'true')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  if (!capabilities.supportsSystemTitleLyrics) return null
   const toggle = async () => {
     setBusy(true)
     setError('')

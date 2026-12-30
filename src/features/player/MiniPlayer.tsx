@@ -38,7 +38,7 @@ const BUILTIN_WINDOW_NODE_CLASSES: Readonly<Record<string, string>> = Object.fre
 
 function MiniHideButton({onHide}: {readonly onHide: () => void}) {
   return (
-    <button type="button" data-visual-control="collapse" data-visual-binding="collapse" title="隐藏播放器" aria-label="隐藏播放器" onClick={onHide}>
+    <button type="button" data-visual-control="collapse" data-visual-binding="collapse" title="关闭窗口" aria-label="关闭窗口" onClick={onHide}>
       <X size={13} />
     </button>
   )
@@ -244,7 +244,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
   const builtinWindow = useMemo(() => windowSurface ?? resolveVisualSurfaceLayout(undefined, undefined, 'mini-player-window'), [windowSurface])
   const windowBuiltin = isBuiltinLayoutSurface(builtinWindow)
   const hideWindow = () => {
-    if (inDesktopShell) void getCurrentWindow().hide().catch(onError)
+    if (inDesktopShell) void getCurrentWindow().close().catch(onError)
     else onRestore()
   }
   useEffect(() => {

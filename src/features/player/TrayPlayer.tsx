@@ -1,4 +1,4 @@
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {listen} from '../../shared/documentEvents'
 import {ArrowUpRight, Pause, Play, Power, SkipBack, SkipForward} from '../../shared/icons'
 import {useEffect, useState} from 'react'
@@ -25,7 +25,7 @@ type Action = 'dismiss' | 'show' | 'quit' | 'previous' | 'toggle' | 'next'
 
 const send = (action: Action) => {
   void documentSession()
-    .then(document => invoke('tray_player_action', {action: {action}, document}))
+    .then(document => (document ? commands.trayPlayerAction({action}, document) : undefined))
     .catch(() => undefined)
 }
 
@@ -65,7 +65,8 @@ export function TrayPlayer() {
         if (!active) return
         void (async () => {
           try {
-            receive(await invoke<Snapshot>('tray_player_snapshot', {document: await documentSession()}))
+            const doc = await documentSession()
+            if (doc) receive((await commands.trayPlayerSnapshot(doc)) as Snapshot)
           } catch {
             // The tray snapshot is best-effort.
           }

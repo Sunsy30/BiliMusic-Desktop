@@ -40,7 +40,7 @@ test('global plugin switches stay accessible without active plugins and leave ma
   assert.match(page, /if \(!hasExtensionHost && !plugins.length\) return null/)
   assert.match(page, /hasExtensionHost && \([\s\S]*<PluginRuntimeSetting setting="acceleration" \/>[\s\S]*<PluginRuntimeSetting setting="safe-mode" \/>[\s\S]*plugins.length > 0 &&/)
   assert.match(control, /className="auto-resume-switch"[\s\S]*role="switch"[\s\S]*aria-describedby=[\s\S]*aria-checked=[\s\S]*aria-busy=/)
-  assert.match(control, /await invoke\('extension_set_safe_mode', \{enabled\}\)[\s\S]*bilimusic-plugin-safe-mode-changed/)
+  assert.match(control, /await commands\.extensionSetSafeMode\(enabled\)[\s\S]*bilimusic-plugin-safe-mode-changed/)
   assert.match(control, /role="alert"/)
   assert.match(source('styles/media-features.css'), /\.plugin-config-row > \.auto-resume-switch/)
   const settings = source('features/settings/ExtensionsSettings.tsx')

@@ -20,6 +20,7 @@ import {isMobile} from '../../services/platform'
 import {getVideoPages} from '../../services/videoPages'
 import {Artwork} from '../../shared/Artwork'
 import {CollectionDialog} from '../../shared/CollectionDialog'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {ListSort, useListSort} from '../../shared/ListSort'
 import {MobilePage} from '../../shared/MobilePage'
 import {PublishedDate} from '../../shared/PublishedDate'
@@ -446,9 +447,7 @@ function StandardCollectionDetail({
                 </button>
               )}
               {nested.isError ? (
-                <button className="load-more" onClick={() => void nested.refetch()}>
-                  {commandErrorMessage(nested.error)} · 重试
-                </button>
+                <ActionableErrorBanner compact error={nested.error} context={{feature: '读取视频选集', domain: 'catalog', bvid: openedBvid ?? undefined}} onRetry={() => void nested.refetch()} />
               ) : !video ? (
                 <p className="batch-message">正在读取选集…</p>
               ) : parts.length > 1 ? (

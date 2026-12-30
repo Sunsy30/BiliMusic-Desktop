@@ -7,6 +7,7 @@ import {WindowedRows} from '../../shared/WindowedRows'
 import {afterListMotion} from '../../shared/navigationListMotion'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {offlineUnavailable, useOfflinePlayback} from '../player/offlinePlayback'
 import {trackSubtitle} from '../../domain/sourceTitle'
 import {accountQueryKey} from '../../services/queryKeys'
@@ -416,7 +417,7 @@ export function LibraryView({
       )}
       <div data-virtual-scroll={fill || undefined}>
         {loadingTracks && <ListSkeleton label="正在读取歌曲" />}
-        {tracks.isError && <LibraryEmpty title="资料库读取失败" detail={commandErrorMessage(tracks.error)} />}
+        {tracks.isError && <ActionableErrorBanner error={tracks.error} context={{feature: '读取资料库', domain: 'library'}} onRetry={() => void tracks.refetch()} />}
         {trackRows?.length === 0 && (
           <LibraryEmpty
             title={isFavorites ? '还没有喜欢的歌曲' : playlist ? '歌单还是空的' : recent ? '还没有播放记录' : '还没有收藏的歌曲'}

@@ -4,19 +4,26 @@ import {PanelBottomClose} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {commands, type WindowCloseBehavior} from '../../services/bindings.gen'
 import {inDesktopShell, commandErrorMessage} from '../../services/desktopApi'
-import {isMobile} from '../../services/platform'
+import {useHostCapabilities} from '../../services/hostCapabilities'
 
-const options = [
+const allOptions = [
   {value: 'ask', label: '每次询问'},
   {value: 'tray', label: '最小化到托盘'},
   {value: 'exit', label: '退出应用'}
 ] as const
 
+const trayExitOptions = [
+  {value: 'tray', label: '最小化到托盘'},
+  {value: 'exit', label: '退出应用'}
+] as const
+
 export function WindowCloseSettings() {
+  const capabilities = useHostCapabilities()
   const [behavior, setBehavior] = useState<WindowCloseBehavior>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const available = inDesktopShell && !isMobile && /Windows/i.test(navigator.userAgent)
+  const available = inDesktopShell && capabilities.supportsCloseToTray
+  const options = capabilities.supportsCloseAsk ? allOptions : trayExitOptions
   useEffect(() => {
     if (!available) return
     let current = true

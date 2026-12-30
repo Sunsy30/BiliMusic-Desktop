@@ -1,6 +1,6 @@
 import {CollectionDialog} from '../../shared/CollectionDialog'
 import {useEffect, useState} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {accountEpoch} from '../../services/accountScope'
 import {describePluginPermissionScope} from '../plugins/pluginPermissionScope'
 import {commandErrorMessage} from '../../services/userErrors'
@@ -24,7 +24,7 @@ export function PluginInstallPlan({target, version, install, onClose, downgradeF
       setError('账号已切换，请重新检查安装计划。')
     }
     window.addEventListener('bilimusic-account-changing', clear)
-    void invoke<InstallPlan>('plugin_install_plan', {target, version, omitted}).then(
+    void commands.pluginInstallPlan(target, version, omitted).then(
       result => {
         if (current && account === accountEpoch()) setPlan(result)
       },

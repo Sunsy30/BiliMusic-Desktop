@@ -1,8 +1,10 @@
 use crate::infrastructure::database::Database;
+use crate::infrastructure::diagnostics::{Area, Diagnostics, Source, Step};
 use crate::infrastructure::repositories::imported_entries::Song;
 use crate::infrastructure::repositories::library::{LibraryRepository, MetadataPatch, TrackInput};
 use crate::infrastructure::repositories::playlists::{PlaylistRecord, PlaylistRepository};
 use crate::infrastructure::repositories::track_cleanup::collect_unreferenced;
+use crate::interface::diagnostics::active_profile_id;
 use crate::interface::error::CommandError;
 use reqwest::{Client, Url};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -594,6 +596,8 @@ async fn read_playlist(input: &str) -> Result<ExternalPlaylist, CommandError> {
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn external_playlist_read(
     window: tauri::Window,
+    database: State<'_, Database>,
+    diagnostics: State<'_, Diagnostics>,
     input: String,
     request_id: String,
 ) -> Result<ExternalPlaylist, CommandError> {
@@ -609,7 +613,17 @@ pub async fn external_playlist_read(
         result=read_playlist(&input)=>result,
     };
     window.unlisten(listener);
-    result
+    let profile = active_profile_id(&database);
+    result.map_err(|err| {
+        err.attach_diagnostic(
+            &diagnostics,
+            profile,
+            Area::Import,
+            Step::ImportRead,
+            Some(Source::Imported),
+            None,
+        )
+    })
 }
 
 #[derive(Deserialize)]

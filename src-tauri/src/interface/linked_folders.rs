@@ -381,38 +381,102 @@ async fn pull_videos(
     .await
 }
 
+const MAX_CONSECUTIVE_DUPLICATE_PAGES: usize = 3;
+
+#[derive(Debug, Default)]
+struct PulledVideoPages {
+    videos: Vec<FavoriteVideo>,
+    unavailable: usize,
+    duplicates: usize,
+}
+
 async fn pull_video_pages<Fut>(
+    expected: i64,
+    request: impl FnMut(u32) -> Fut,
+    progress: impl FnMut(usize),
+) -> Result<Vec<FavoriteVideo>, CommandError>
+where
+    Fut: std::future::Future<Output = Result<FavoritePage, CommandError>>,
+{
+    let pulled = pull_video_pages_detailed(expected, request, progress).await?;
+    let expected_count = expected.max(0) as usize;
+    let accounted = pulled.videos.len() + pulled.unavailable + pulled.duplicates;
+    if expected_count > 0 && accounted < expected_count {
+        eprintln!(
+            "[bilibili] favorite media_count drift: expected={expected_count} videos={} unavailable={} duplicates={}",
+            pulled.videos.len(),
+            pulled.unavailable,
+            pulled.duplicates
+        );
+    }
+    Ok(pulled.videos)
+}
+
+async fn pull_video_pages_detailed<Fut>(
     expected: i64,
     mut request: impl FnMut(u32) -> Fut,
     mut progress: impl FnMut(usize),
-) -> Result<Vec<FavoriteVideo>, CommandError>
+) -> Result<PulledVideoPages, CommandError>
 where
     Fut: std::future::Future<Output = Result<FavoritePage, CommandError>>,
 {
     let mut videos = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut seen_pages = std::collections::HashSet::new();
     let mut unavailable = 0usize;
+    let mut duplicates = 0usize;
+    let mut consecutive_duplicate_pages = 0usize;
     for page in 1..=500 {
         let result = request(page).await?;
         let items = result.medias.unwrap_or_default();
-        let before = videos.len();
+        if items.is_empty() {
+            if page == 1 && !result.has_more && expected <= 0 {
+                progress(0);
+                return Ok(PulledVideoPages::default());
+            }
+            return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
+        }
+        let signature: Vec<(i64, String, u64)> = items
+            .iter()
+            .map(|video| (video.aid, video.bvid.clone(), video.attr))
+            .collect();
+        let identifiable = signature
+            .iter()
+            .any(|(aid, bvid, _)| *aid != 0 || !bvid.is_empty());
+        // A stale provider cursor can keep returning the exact same page. Never commit a partial list.
+        if identifiable && !seen_pages.insert(signature) {
+            return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
+        }
+        let mut page_added = 0usize;
+        let mut page_unavailable = 0usize;
         for video in items {
-            // Removed/private entries can still count towards the reported total.
-            if !super::commands::valid_bvid(&video.bvid) {
+            // Invalid/deleted entries (missing/invalid BV or non-zero attr such as "已失效视频")
+            // are filtered out and counted as unavailable instead of imported as normal tracks.
+            if !super::commands::valid_bvid(&video.bvid) || video.attr != 0 {
                 unavailable += 1;
+                page_unavailable += 1;
             } else if seen.insert(video.bvid.clone()) {
                 videos.push(video);
+                page_added += 1;
+            } else {
+                duplicates += 1;
             }
         }
-        // A stale provider cursor can keep returning the same page. Never commit a partial list.
-        let stalled = videos.len() == before && (page > 1 || result.has_more || expected > 0);
-        let truncated = !result.has_more && videos.len() + unavailable < expected.max(0) as usize;
-        if stalled || truncated {
-            return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
+        if page_added == 0 && page_unavailable == 0 {
+            consecutive_duplicate_pages += 1;
+            if result.has_more && consecutive_duplicate_pages >= MAX_CONSECUTIVE_DUPLICATE_PAGES {
+                return Err(CommandError::validation("收藏夹返回不完整，请稍后刷新"));
+            }
+        } else {
+            consecutive_duplicate_pages = 0;
         }
         progress(videos.len());
         if !result.has_more {
-            return Ok(videos);
+            return Ok(PulledVideoPages {
+                videos,
+                unavailable,
+                duplicates,
+            });
         }
     }
     Err(CommandError::validation("收藏夹超过可读取的页数"))
@@ -1016,8 +1080,6 @@ mod tests {
             },
             page(20, 0, false),
             page(0, 20, false),
-            page(19, 15, false),
-            page(20, 1, false),
         ] {
             let result = pull_video_pages(
                 35,
@@ -1031,6 +1093,19 @@ mod tests {
                 |_| {},
             )
             .await;
+            assert!(result.is_err());
+        }
+        // Empty first page when folder expects videos or claims has_more is real truncation.
+        for first in [
+            FavoritePage {
+                medias: None,
+                has_more: false,
+            },
+            page(0, 0, false),
+            page(0, 0, true),
+        ] {
+            let result =
+                pull_video_pages(10, |_| std::future::ready(Ok(first.clone())), |_| {}).await;
             assert!(result.is_err());
         }
         let complete = pull_video_pages(
@@ -1062,6 +1137,158 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn pull_video_pages_handles_duplicates_invalid_pages_attr_filter_and_media_count_drift() {
+        let make_video = |n: usize, attr: u64, title: &str| FavoriteVideo {
+            pubtime: None,
+            aid: (n + 1) as i64,
+            bvid: format!("BV{n:010}"),
+            title: title.into(),
+            cover: String::new(),
+            duration: 120,
+            cnt_info: serde_json::Value::Null,
+            attr,
+        };
+        let make_page = |videos: Vec<FavoriteVideo>, has_more: bool| FavoritePage {
+            medias: Some(videos),
+            has_more,
+        };
+
+        // 1. Duplicate bvid across pages does not cause false truncation.
+        let dup = pull_video_pages_detailed(
+            35,
+            |page| {
+                let items = if page == 1 {
+                    (0..20).map(|n| make_video(n, 0, "ok")).collect()
+                } else {
+                    (19..34).map(|n| make_video(n, 0, "ok")).collect()
+                };
+                std::future::ready(Ok(make_page(items, page == 1)))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(dup.videos.len(), 34);
+        assert_eq!(dup.duplicates, 1);
+        assert_eq!(dup.unavailable, 0);
+
+        // 2. All-invalid 20-item page (attr != 0) followed by valid page advances without stalling
+        //    and filters out invalid videos while counting them as unavailable.
+        let invalid_then_valid = pull_video_pages_detailed(
+            25,
+            |page| {
+                let items = if page == 1 {
+                    (0..20).map(|n| make_video(n, 9, "已失效视频")).collect()
+                } else {
+                    let mut list: Vec<_> = (20..24).map(|n| make_video(n, 0, "有效视频")).collect();
+                    list.push(make_video(24, 1, "已失效视频"));
+                    list
+                };
+                std::future::ready(Ok(make_page(items, page == 1)))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(invalid_then_valid.videos.len(), 4);
+        assert!(invalid_then_valid.videos.iter().all(|v| v.attr == 0));
+        assert_eq!(invalid_then_valid.unavailable, 21);
+
+        // 2b. Single-page all-deleted folder (expected > 0, all 20 items attr != 0, !has_more)
+        //     succeeds with zero playable tracks and records all 20 as unavailable.
+        let single_page_all_deleted = pull_video_pages_detailed(
+            20,
+            |page| {
+                assert_eq!(page, 1);
+                let items = (0..20).map(|n| make_video(n, 9, "已失效视频")).collect();
+                std::future::ready(Ok(make_page(items, false)))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert!(single_page_all_deleted.videos.is_empty());
+        assert_eq!(single_page_all_deleted.unavailable, 20);
+        assert_eq!(single_page_all_deleted.duplicates, 0);
+
+        // 3. Bilibili media_count drift (expected=92, cleanly finishes at !has_more with 90 items).
+        let drifted = pull_video_pages_detailed(
+            92,
+            |page| {
+                let start = ((page - 1) * 20) as usize;
+                let count = if page < 5 { 20 } else { 10 };
+                let items = (start..start + count)
+                    .map(|n| make_video(n, 0, "ok"))
+                    .collect();
+                std::future::ready(Ok(make_page(items, page < 5)))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(drifted.videos.len(), 90);
+        assert_eq!(drifted.unavailable, 0);
+        assert_eq!(drifted.duplicates, 0);
+
+        // 4. Intermediate duplicate-only non-replay page followed by valid page succeeds,
+        //    while repeated non-advancing duplicate pages hit the upper bound.
+        let shifted = pull_video_pages_detailed(
+            4,
+            |page| {
+                let items = match page {
+                    1 => vec![
+                        make_video(0, 0, "a"),
+                        make_video(1, 0, "b"),
+                        make_video(2, 0, "c"),
+                    ],
+                    2 => vec![make_video(1, 0, "b"), make_video(2, 0, "c")],
+                    _ => vec![make_video(3, 0, "d")],
+                };
+                std::future::ready(Ok(make_page(items, page < 3)))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(shifted.videos.len(), 4);
+        assert_eq!(shifted.duplicates, 2);
+
+        let loop_err = pull_video_pages_detailed(
+            10,
+            |page| {
+                let items = match page {
+                    1 => (0..5).map(|n| make_video(n, 0, "ok")).collect(),
+                    2 => vec![make_video(0, 0, "ok")],
+                    3 => vec![make_video(1, 0, "ok")],
+                    _ => vec![make_video(2, 0, "ok")],
+                };
+                std::future::ready(Ok(make_page(items, true)))
+            },
+            |_| {},
+        )
+        .await;
+        assert!(loop_err.is_err());
+
+        // 5. Genuine transport error mid-pagination is preserved.
+        let transport_err = pull_video_pages_detailed(
+            40,
+            |page| {
+                std::future::ready(if page == 1 {
+                    Ok(make_page(
+                        (0..20).map(|n| make_video(n, 0, "ok")).collect(),
+                        true,
+                    ))
+                } else {
+                    Err(CommandError::provider("网络请求失败"))
+                })
+            },
+            |_| {},
+        )
+        .await;
+        assert_eq!(transport_err.unwrap_err().code, "provider_error");
     }
 
     #[tokio::test]

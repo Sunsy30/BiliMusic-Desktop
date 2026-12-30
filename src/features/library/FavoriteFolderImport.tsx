@@ -2,10 +2,11 @@ import {useEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowRight, Check, FolderHeart, Link2, ListPlus, LoaderCircle, Square} from '../../shared/icons'
 import {subscriptionPageAdvanced, useSubscribedFolders} from './useSubscribedFolders'
+import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
 import {LoadMore} from '../../shared/LoadMore'
 import {accountEpoch} from '../../services/accountScope'
 import {importFavoriteFolders, type FolderImportResult} from '../../services/biliFavoriteImport'
-import {commandErrorMessage, getAccountProfile, getFavoriteFolders, getFavoriteVideos, getLinkedFolder, getVideoParts} from '../../services/desktopApi'
+import {getAccountProfile, getFavoriteFolders, getFavoriteVideos, getLinkedFolder, getVideoParts} from '../../services/desktopApi'
 import {reloadLinkedFolder} from '../../services/linkedFolders'
 import {favoriteVideoTrack} from '../../services/mediaSources'
 import {bootPlaylistImport, commitImportTracks, usePlaylistImport} from '../../services/playlistImport'
@@ -49,7 +50,7 @@ export function FavoriteFolderImport({
   const [selected, setSelected] = useState(new Set<number>())
   const [results, setResults] = useState<FolderImportResult[]>([])
   const [status, setStatus] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<unknown>(null)
   const [partialId, setPartialId] = useState('')
   const autoMatch = useLinkedAutoMatch(state => state.notice)
   const copyIds = useRef(new Map<number, string>())
@@ -100,7 +101,7 @@ export function FavoriteFolderImport({
     const stopped = () => !alive.current || epoch !== accountEpoch()
     saving.current = true
     onBusyChange(true)
-    setError('')
+    setError(null)
     setStatus('正在准备导入…')
     setResults([])
     clearLinkedAutoMatchNotice()
@@ -144,7 +145,7 @@ export function FavoriteFolderImport({
         onImported(outcome[0].id, 'link')
       }
     } catch (cause) {
-      if (!stopped()) setError(commandErrorMessage(cause))
+      if (!stopped()) setError(cause)
     } finally {
       saving.current = false
       if (!stopped()) onBusyChange(false)
@@ -193,7 +194,7 @@ export function FavoriteFolderImport({
                   setMode(mode === 'copy' ? 'link' : 'copy')
                   setResults([])
                   setStatus('')
-                  setError('')
+                  setError(null)
                   setPartialId('')
                 }}
               >
@@ -216,7 +217,7 @@ export function FavoriteFolderImport({
                       setSelected(new Set())
                       setResults([])
                       setStatus('')
-                      setError('')
+                      setError(null)
                       setPartialId('')
                     }}
                   >
@@ -235,14 +236,7 @@ export function FavoriteFolderImport({
                 正在读取收藏夹…
               </p>
             ) : folders.isError && !folders.data ? (
-              <div>
-                <p className="import-error" role="alert">
-                  {commandErrorMessage(folders.error)}
-                </p>
-                <button type="button" className="import-secondary" onClick={() => void folders.refetch()}>
-                  重试
-                </button>
-              </div>
+              <ActionableErrorBanner error={folders.error} context={{feature: '读取 B 站收藏夹', domain: 'catalog'}} onLogin={onLogin} onRetry={() => void folders.refetch()} />
             ) : (
               <div className="import-folders">
                 {rows.map(folder => {
@@ -297,11 +291,38 @@ export function FavoriteFolderImport({
             {status}
           </p>
         )}
-        {error && (
-          <p className="import-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error != null && <ActionableErrorBanner error={error} context={{feature: '导入 B 站收藏夹', domain: 'catalog'}} onLogin={onLogin} onRetry={!busy && chosen.length ? () => void run() : undefined} />}
+        {error == null &&
+          !busy &&
+          (() => {
+            const failedResult = results.find(result => result.error)
+            if (!failedResult) return null
+            return (
+              <ActionableErrorBanner
+                compact
+                error={failedResult.cause ?? failedResult.error}
+                context={{feature: '导入 B 站收藏夹', domain: 'catalog'}}
+                onLogin={onLogin}
+                onRetry={chosen.length ? () => void run() : undefined}
+                retryLabel="重试所选"
+                extraActions={
+                  mode === 'link' ? (
+                    <button
+                      type="button"
+                      className="ui-btn actionable-error-btn"
+                      onClick={() => {
+                        setMode('copy')
+                        setResults([])
+                        setStatus('')
+                      }}
+                    >
+                      改为复制为本地歌单
+                    </button>
+                  ) : undefined
+                }
+              />
+            )
+          })()}
         {autoMatch && (
           <p className={autoMatch.failed ? 'import-error' : 'import-inline-status'} role={autoMatch.failed ? 'alert' : 'status'}>
             {autoMatch.text}

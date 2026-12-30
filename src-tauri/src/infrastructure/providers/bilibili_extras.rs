@@ -865,7 +865,13 @@ impl BilibiliProvider {
             });
         }
         // Do not attach the Bilibili account cookie to the subtitle CDN.
-        let response = self.client.get(url).send().await?.error_for_status()?;
+        let response = self
+            .http_session()
+            .client
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?;
         let mut body = response.bytes_stream();
         let mut bytes = Vec::new();
         while let Some(chunk) = body.next().await {

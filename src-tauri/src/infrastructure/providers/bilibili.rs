@@ -308,19 +308,25 @@ pub struct FavoriteFolder {
 pub struct FavoriteVideo {
     #[serde(default)]
     pub pubtime: Option<u64>,
-    #[serde(default, rename = "id")]
+    #[serde(default, rename = "id", deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = i64))]
     pub aid: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = String))]
     pub bvid: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = String))]
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = String))]
     pub cover: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = u64))]
     pub duration: u64,
     #[serde(default)]
     pub cnt_info: serde_json::Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[cfg_attr(all(test, desktop), specta(type = u64))]
     pub attr: u64,
 }
 
@@ -422,33 +428,41 @@ struct Envelope<T> {
 
 #[derive(Deserialize)]
 struct SearchData {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_search_videos")]
     result: Vec<SearchVideo>,
-    #[serde(default, rename = "numResults")]
+    #[serde(
+        default,
+        rename = "numResults",
+        deserialize_with = "deserialize_lossy_u64"
+    )]
     num_results: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_lossy_u32")]
     page: u32,
-    #[serde(default, rename = "pagesize")]
+    #[serde(
+        default,
+        rename = "pagesize",
+        deserialize_with = "deserialize_lossy_u32"
+    )]
     page_size: u32,
 }
 
 #[derive(Deserialize)]
 struct SearchVideo {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_optional_count")]
     pubdate: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     bvid: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     author: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_lossy_i64")]
     mid: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     pic: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_lossy_duration_string")]
     duration: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_lossy_u64")]
     play: u64,
     #[serde(
         default,
@@ -456,8 +470,35 @@ struct SearchVideo {
         deserialize_with = "deserialize_optional_count"
     )]
     comment_count: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     description: String,
+}
+
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn deserialize_nullable_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+fn deserialize_search_videos<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SearchVideo>, D::Error> {
+    let serde_json::Value::Array(items) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .into_iter()
+        .filter(serde_json::Value::is_object)
+        .filter_map(|item| serde_json::from_value::<SearchVideo>(item).ok())
+        .collect())
 }
 
 fn deserialize_optional_count<'de, D: serde::Deserializer<'de>>(
@@ -467,6 +508,44 @@ fn deserialize_optional_count<'de, D: serde::Deserializer<'de>>(
     Ok(value
         .as_u64()
         .or_else(|| value.as_str()?.trim().parse().ok()))
+}
+
+fn deserialize_lossy_u64<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u64, D::Error> {
+    Ok(deserialize_optional_count(deserializer)?.unwrap_or(0))
+}
+
+fn deserialize_lossy_u32<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    Ok(deserialize_optional_count(deserializer)?
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(0))
+}
+
+fn deserialize_lossy_i64<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<i64, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_i64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+        .unwrap_or(0))
+}
+
+fn deserialize_lossy_duration_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Number(number) => number
+            .as_u64()
+            .map(|seconds| seconds.to_string())
+            .unwrap_or_default(),
+        _ => String::new(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -851,13 +930,28 @@ type SeasonEntry = (Instant, Season);
 const DETAIL_TTL: Duration = Duration::from_secs(120);
 const DETAIL_CACHE_LIMIT: usize = 100;
 
+#[derive(Clone)]
+struct HttpSession {
+    client: Client,
+    cookies: Arc<Jar>,
+}
+
+impl HttpSession {
+    fn new() -> Result<Self, reqwest::Error> {
+        let cookies = Arc::new(Jar::default());
+        let client = BilibiliProvider::build_client(cookies.clone())?;
+        Ok(Self { client, cookies })
+    }
+}
+
 pub struct BilibiliProvider {
     #[cfg(test)]
     api_origin: String,
-    client: Client,
-    cookies: Arc<Jar>,
+    http: std::sync::RwLock<HttpSession>,
     requests: Arc<requests::Policy>,
-    search_session: Mutex<bool>,
+    search_session: Mutex<Option<u64>>,
+    wbi_salt: RwLock<Option<wbi::CachedWbiSalt>>,
+    wbi_fetch: Mutex<()>,
     session_cookie: RwLock<Option<String>>,
     dash_cache: RwLock<HashMap<DashKey, DashEntry>>,
     catalog_epoch: AtomicU64,
@@ -870,15 +964,15 @@ pub struct BilibiliProvider {
 
 impl BilibiliProvider {
     pub fn new() -> Result<Self, reqwest::Error> {
-        let cookies = Arc::new(Jar::default());
-        let client = Self::build_client(cookies.clone())?;
+        let http = HttpSession::new()?;
         Ok(Self {
             #[cfg(test)]
             api_origin: API_ORIGIN.into(),
-            client,
-            cookies,
+            http: std::sync::RwLock::new(http),
             requests: requests::shared(),
-            search_session: Mutex::new(false),
+            search_session: Mutex::new(None),
+            wbi_salt: RwLock::new(None),
+            wbi_fetch: Mutex::new(()),
             session_cookie: RwLock::new(None),
             dash_cache: RwLock::new(HashMap::new()),
             catalog_epoch: AtomicU64::new(0),
@@ -888,6 +982,10 @@ impl BilibiliProvider {
             player_metadata: RwLock::new(HashMap::new()),
             page_slots: Semaphore::new(3),
         })
+    }
+
+    fn http_session(&self) -> HttpSession {
+        self.http.read().expect("Bilibili HTTP session").clone()
     }
 
     fn build_client(cookies: Arc<Jar>) -> Result<Client, reqwest::Error> {
@@ -922,12 +1020,18 @@ impl BilibiliProvider {
         cookie: Option<String>,
         commit: impl FnOnce() -> Result<(), E>,
     ) -> Result<(), E> {
+        let next_http = HttpSession::new().expect("Bilibili HTTP client configuration");
         let mut cache = self.dash_cache.write().await;
         {
             let mut session = self.session_cookie.write().await;
             commit()?;
             *session = cookie;
-            self.catalog_epoch.fetch_add(1, Ordering::Relaxed);
+            *self.http.write().expect("Bilibili HTTP session") = next_http;
+            self.catalog_epoch.fetch_add(1, Ordering::Release);
+        }
+        *self.wbi_salt.write().await = None;
+        if let Ok(mut ready) = self.search_session.try_lock() {
+            *ready = None;
         }
         cache.clear();
         self.seasons.write().await.clear();
@@ -1095,7 +1199,7 @@ impl BilibiliProvider {
         {
             return Ok(vec![]);
         }
-        let (epoch, session) = self.request_session().await;
+        let (epoch, session, http) = self.request_session_http().await;
         let lease = self
             .requests
             .acquire(
@@ -1106,7 +1210,7 @@ impl BilibiliProvider {
             )
             .await?;
         self.check_request_epoch(epoch)?;
-        let response = self
+        let response = http
             .client
             .get("https://s.search.bilibili.com/main/suggest")
             .query(&[
@@ -1177,18 +1281,83 @@ impl BilibiliProvider {
                 total: 1,
             });
         }
-        let mut url = self.api_url("/x/web-interface/search/type");
-        url.query_pairs_mut()
-            .append_pair("search_type", "video")
-            .append_pair("keyword", keyword)
-            .append_pair("page", &page.max(1).to_string())
-            .append_pair("pagesize", &page_size.clamp(1, 50).to_string());
-        let data = self
-            .search_response(url, Url::parse(WEB_ORIGIN).expect("web origin"))
-            .await?;
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 50);
+        let web_origin = Url::parse(WEB_ORIGIN).expect("web origin");
+        let epoch = self.catalog_epoch.load(Ordering::Acquire);
+        let build_wbi_url = |salt: &str| {
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let query = wbi::signed_query(
+                std::collections::BTreeMap::from([
+                    ("search_type", "video".into()),
+                    ("keyword", keyword.to_owned()),
+                    ("page", page.to_string()),
+                    ("page_size", page_size.to_string()),
+                ]),
+                timestamp,
+                salt,
+            );
+            let mut url = self.api_url("/x/web-interface/wbi/search/type");
+            url.set_query(Some(&query));
+            url
+        };
+        let data = match self.wbi_salt_cached(false).await {
+            Ok((salt, from_cache)) => {
+                self.check_request_epoch(epoch)?;
+                let url = build_wbi_url(&salt);
+                match self.search_response(url, web_origin.clone()).await {
+                    Ok(data) => data,
+                    Err(error) if from_cache && wbi::is_retryable_failure(&error) => {
+                        self.invalidate_wbi_salt(epoch).await;
+                        let fresh = self.wbi_salt_fresh(false).await?;
+                        self.check_request_epoch(epoch)?;
+                        let retry_url = build_wbi_url(&fresh);
+                        match self.search_response(retry_url, web_origin).await {
+                            Ok(data) => data,
+                            Err(retry_error) => {
+                                if retry_error.is_request_restricted()
+                                    || wbi::is_retryable_failure(&retry_error)
+                                {
+                                    self.invalidate_wbi_salt(epoch).await;
+                                }
+                                return Err(retry_error);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if error.is_request_restricted() || wbi::is_retryable_failure(&error) {
+                            self.invalidate_wbi_salt(epoch).await;
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            Err(error)
+                if error.is_request_restricted()
+                    || matches!(error, ProviderError::AccountChanged) =>
+            {
+                return Err(error);
+            }
+            Err(_) => {
+                let mut url = self.api_url("/x/web-interface/search/type");
+                url.query_pairs_mut()
+                    .append_pair("search_type", "video")
+                    .append_pair("keyword", keyword)
+                    .append_pair("page", &page.to_string())
+                    .append_pair("pagesize", &page_size.to_string());
+                self.search_response(url, web_origin).await?
+            }
+        };
         Ok(SearchPage {
-            page: data.page.max(1),
-            page_size: data.page_size.max(1),
+            page: if data.page > 0 { data.page } else { page },
+            page_size: if data.page_size > 0 {
+                data.page_size
+            } else {
+                page_size
+            },
             total: data.num_results,
             items: data
                 .result
@@ -1238,18 +1407,20 @@ impl BilibiliProvider {
 
     async fn ensure_search_session(
         &self,
+        epoch: u64,
+        http: &HttpSession,
         web_url: Url,
         session: Option<&str>,
         lease: &requests::Lease<'_>,
     ) -> Result<(), ProviderError> {
         let mut ready = self.search_session.lock().await;
-        if *ready {
+        if *ready == Some(epoch) {
             return Ok(());
         }
+        self.check_request_epoch(epoch)?;
         lease.validate()?;
         // Complete the ordinary website cookie handshake before the search API call.
-        let response = self
-            .authenticated_get_with(&self.client, web_url, session)
+        let response = Self::authenticated_get_with(http, web_url, session)
             .header(ACCEPT, "text/html")
             .send()
             .await
@@ -1258,7 +1429,8 @@ impl BilibiliProvider {
             return Err(error);
         }
         response.error_for_status().map_err(safe_network_error)?;
-        *ready = true;
+        self.check_request_epoch(epoch)?;
+        *ready = Some(epoch);
         Ok(())
     }
 
@@ -1983,31 +2155,64 @@ impl BilibiliProvider {
         if authenticated && session.is_none() {
             return Err(ProviderError::NotAuthenticated);
         }
-        let mut url = self.api_url(path);
-        if signed_query {
-            let salt = self.wbi_salt(authenticated).await?;
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let signed = wbi::signed_query(
-                query
-                    .iter()
-                    .map(|(key, value)| (key.as_str(), value.clone()))
-                    .collect(),
-                now,
-                &salt,
-            );
-            url.set_query(Some(&signed));
-        } else {
-            url.query_pairs_mut().extend_pairs(query);
-        }
-        self.check_request_epoch(epoch)?;
         let priority = if authenticated {
             RequestPriority::Foreground
         } else {
             RequestPriority::Background
         };
+        if signed_query {
+            let build_url = |salt: &str| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let signed = wbi::signed_query(
+                    query
+                        .iter()
+                        .map(|(key, value)| (key.as_str(), value.clone()))
+                        .collect(),
+                    now,
+                    salt,
+                );
+                let mut url = self.api_url(path);
+                url.set_query(Some(&signed));
+                url
+            };
+            let (salt, from_cache) = self.wbi_salt_cached(authenticated).await?;
+            self.check_request_epoch(epoch)?;
+            let url = build_url(&salt);
+            let data = match self.get_data_with_priority(url, priority).await {
+                Ok(data) => data,
+                Err(error) if from_cache && wbi::is_retryable_failure(&error) => {
+                    self.invalidate_wbi_salt(epoch).await;
+                    let fresh = self.wbi_salt_fresh(authenticated).await?;
+                    self.check_request_epoch(epoch)?;
+                    let retry_url = build_url(&fresh);
+                    match self.get_data_with_priority(retry_url, priority).await {
+                        Ok(data) => data,
+                        Err(retry_error) => {
+                            if retry_error.is_request_restricted()
+                                || wbi::is_retryable_failure(&retry_error)
+                            {
+                                self.invalidate_wbi_salt(epoch).await;
+                            }
+                            return Err(retry_error);
+                        }
+                    }
+                }
+                Err(error) => {
+                    if error.is_request_restricted() || wbi::is_retryable_failure(&error) {
+                        self.invalidate_wbi_salt(epoch).await;
+                    }
+                    return Err(error);
+                }
+            };
+            self.check_request_epoch(epoch)?;
+            return Ok(data);
+        }
+        let mut url = self.api_url(path);
+        url.query_pairs_mut().extend_pairs(query);
+        self.check_request_epoch(epoch)?;
         let data = self.get_data_with_priority(url, priority).await?;
         self.check_request_epoch(epoch)?;
         Ok(data)
@@ -2057,7 +2262,7 @@ impl BilibiliProvider {
             serde_json::Value,
         ) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
-        let (epoch, session) = self.request_session().await;
+        let (epoch, session, http) = self.request_session_http().await;
         let lease = self
             .requests
             .acquire(stage, session_uid(session.as_deref()), priority, true)
@@ -2065,7 +2270,7 @@ impl BilibiliProvider {
         let result = async {
             self.check_request_epoch(epoch)?;
             if let Some(web_url) = web_url {
-                self.ensure_search_session(web_url, session.as_deref(), &lease)
+                self.ensure_search_session(epoch, &http, web_url, session.as_deref(), &lease)
                     .await?;
             }
             self.check_request_epoch(epoch)?;
@@ -2074,8 +2279,8 @@ impl BilibiliProvider {
             // attempts inside it, including body reads, under one policy lease.
             let playback =
                 priority == RequestPriority::Foreground && url.path() == "/x/player/playurl";
-            let send = |client: &Client| {
-                let request = self.authenticated_get_with(client, url.clone(), session.as_deref());
+            let send = |http: &HttpSession| {
+                let request = Self::authenticated_get_with(http, url.clone(), session.as_deref());
                 let request = if playback {
                     request.timeout(Duration::from_secs(8))
                 } else {
@@ -2086,7 +2291,7 @@ impl BilibiliProvider {
                     response_json(response, &lease, false).await
                 }
             };
-            let (status, headers, json) = match send(&self.client).await {
+            let (status, headers, json) = match send(&http).await {
                 Err(error @ ProviderError::Network(_))
                     if !lease.is_probe()
                         && ((playback && error.retryable_read())
@@ -2096,8 +2301,11 @@ impl BilibiliProvider {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     self.check_request_epoch(epoch)?;
                     lease.validate()?;
-                    let fresh =
-                        Self::build_client(self.cookies.clone()).map_err(safe_network_error)?;
+                    let fresh = HttpSession {
+                        client: Self::build_client(http.cookies.clone())
+                            .map_err(safe_network_error)?,
+                        cookies: http.cookies.clone(),
+                    };
                     send(&fresh).await?
                 }
                 response => response?,
@@ -2130,27 +2338,33 @@ impl BilibiliProvider {
 
     async fn request_session(&self) -> (u64, Option<String>) {
         let session = self.session_cookie.read().await;
-        (self.catalog_epoch.load(Ordering::Relaxed), session.clone())
+        (self.catalog_epoch.load(Ordering::Acquire), session.clone())
+    }
+
+    async fn request_session_http(&self) -> (u64, Option<String>, HttpSession) {
+        let session = self.session_cookie.read().await;
+        let epoch = self.catalog_epoch.load(Ordering::Acquire);
+        let http = self.http_session();
+        (epoch, session.clone(), http)
     }
 
     fn check_request_epoch(&self, expected: u64) -> Result<(), ProviderError> {
-        if self.catalog_epoch.load(Ordering::Relaxed) != expected {
+        if self.catalog_epoch.load(Ordering::Acquire) != expected {
             return Err(ProviderError::AccountChanged);
         }
         Ok(())
     }
 
     fn authenticated_get_with(
-        &self,
-        client: &Client,
+        http: &HttpSession,
         url: Url,
         session: Option<&str>,
     ) -> reqwest::RequestBuilder {
-        let request = client.get(url.clone());
+        let request = http.client.get(url.clone());
         match session {
             Some(session) => {
                 // Explicit login headers otherwise replace the jar's visitor cookies.
-                let visitor = self.cookies.cookies(&url);
+                let visitor = http.cookies.cookies(&url);
                 let visitor = visitor
                     .as_ref()
                     .and_then(|value| value.to_str().ok())
@@ -2196,7 +2410,7 @@ impl BilibiliProvider {
         url: Url,
         form: &[(&str, String)],
     ) -> Result<T, ProviderError> {
-        let (epoch, session) = self.request_session().await;
+        let (epoch, session, http) = self.request_session_http().await;
         let cookie = session.ok_or(ProviderError::NotAuthenticated)?;
         let stage = requests::Stage::for_url(&url);
         let lease = self
@@ -2210,7 +2424,7 @@ impl BilibiliProvider {
             .await?;
         self.check_request_epoch(epoch)?;
         lease.validate()?;
-        let response = self
+        let response = http
             .client
             .post(url)
             .header(COOKIE, cookie)
@@ -2266,6 +2480,39 @@ fn inspect_code(
     Ok(())
 }
 
+fn is_html_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            let media = value.split(';').next().unwrap_or("").trim();
+            media.eq_ignore_ascii_case("text/html")
+                || media.eq_ignore_ascii_case("application/xhtml+xml")
+        })
+}
+
+fn looks_like_html_or_challenge(body: &[u8]) -> bool {
+    let sample = &body[..body.len().min(4096)];
+    let text = String::from_utf8_lossy(sample);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("<!doctype html")
+        || lower.starts_with("<html")
+        || lower.starts_with("<!--")
+        || lower.contains("<head")
+        || lower.contains("<body")
+        || lower.contains("<script")
+        || lower.contains("v_voucher")
+        || lower.contains("geetest")
+        || lower.contains("bili-waf")
+        || lower.contains("安全验证")
+        || lower.contains("访问被拦截")
+        || lower.contains("验证码")
+}
+
 async fn response_json(
     response: reqwest::Response,
     lease: &requests::Lease<'_>,
@@ -2273,16 +2520,39 @@ async fn response_json(
 ) -> Result<(reqwest::StatusCode, HeaderMap, serde_json::Value), ProviderError> {
     let status = response.status();
     let headers = response.headers().clone();
+    let html_header = is_html_content_type(&headers);
+    if status == reqwest::StatusCode::PRECONDITION_FAILED {
+        if html_header {
+            eprintln!(
+                "[bilibili] stage={} status=412 html_challenge=true",
+                lease.stage().as_str()
+            );
+            return Err(lease.restrict(true, Some(status.as_u16()), None, None));
+        }
+        if let Ok(bytes) = response.bytes().await
+            && looks_like_html_or_challenge(&bytes)
+        {
+            eprintln!(
+                "[bilibili] stage={} status=412 html_challenge=true",
+                lease.stage().as_str()
+            );
+            return Err(lease.restrict(true, Some(status.as_u16()), None, None));
+        }
+        if let Some(error) = lease.http_restriction(status, &headers) {
+            return Err(error);
+        }
+        return Err(lease.restrict(false, Some(status.as_u16()), None, None));
+    }
     if let Some(error) = lease.http_restriction(status, &headers) {
         return Err(error);
     }
     if write && (status.is_server_error() || status == reqwest::StatusCode::REQUEST_TIMEOUT) {
         return Err(ProviderError::WriteUnconfirmed);
     }
-    let json = response
+    let bytes = response
         .error_for_status()
         .map_err(safe_network_error)?
-        .json()
+        .bytes()
         .await
         .map_err(|error| {
             if write {
@@ -2293,6 +2563,25 @@ async fn response_json(
                 ProviderError::UnexpectedResponse
             }
         })?;
+    let json = serde_json::from_slice(&bytes).map_err(|_| {
+        if !write && (html_header || looks_like_html_or_challenge(&bytes)) {
+            eprintln!(
+                "[bilibili] stage={} status={} html_challenge=true",
+                lease.stage().as_str(),
+                status.as_u16()
+            );
+            lease.restrict(true, Some(status.as_u16()), None, None)
+        } else if write {
+            ProviderError::WriteUnconfirmed
+        } else {
+            eprintln!(
+                "[bilibili] stage={} status={} decode=unexpected_response",
+                lease.stage().as_str(),
+                status.as_u16()
+            );
+            ProviderError::UnexpectedResponse
+        }
+    })?;
     Ok((status, headers, json))
 }
 
@@ -2303,27 +2592,42 @@ fn envelope_data<T: DeserializeOwned>(
     value: serde_json::Value,
     write: bool,
 ) -> Result<T, ProviderError> {
-    let invalid = || {
+    let invalid = |code: Option<i64>| {
         if write {
             ProviderError::WriteUnconfirmed
         } else {
+            match code {
+                Some(code) => eprintln!(
+                    "[bilibili] stage={} status={} code={code} decode=schema_mismatch",
+                    lease.stage().as_str(),
+                    status.as_u16()
+                ),
+                None => eprintln!(
+                    "[bilibili] stage={} status={} decode=envelope_mismatch",
+                    lease.stage().as_str(),
+                    status.as_u16()
+                ),
+            }
             ProviderError::UnexpectedResponse
         }
     };
     let envelope: Envelope<serde_json::Value> =
-        serde_json::from_value(value).map_err(|_| invalid())?;
+        serde_json::from_value(value).map_err(|_| invalid(None))?;
+    let code = envelope.code;
     inspect_code(
         lease,
         status,
         headers,
-        envelope.code,
+        code,
         envelope.data.as_ref(),
         envelope.message,
     )?;
     match envelope.data {
-        Some(data) => serde_json::from_value(data).map_err(|_| invalid()),
-        None if write => serde_json::from_value(serde_json::Value::Null).map_err(|_| invalid()),
-        None => Err(ProviderError::UnexpectedResponse),
+        Some(data) => serde_json::from_value(data).map_err(|_| invalid(Some(code))),
+        None if write => {
+            serde_json::from_value(serde_json::Value::Null).map_err(|_| invalid(Some(code)))
+        }
+        None => Err(invalid(Some(code))),
     }
 }
 
@@ -2551,7 +2855,8 @@ mod tests {
         let mut provider = super::BilibiliProvider::new().unwrap();
         provider.api_origin = format!("http://{}", listener.local_addr().unwrap());
         provider.requests = super::Arc::new(super::requests::Policy::new(None));
-        *provider.search_session.lock().await = true;
+        *provider.search_session.lock().await =
+            Some(provider.catalog_epoch.load(super::Ordering::Acquire));
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let page = provider.search("music", 1, 20).await.unwrap();
@@ -3424,6 +3729,473 @@ mod tests {
                 .await
                 .is_ok()
         );
+        server.abort();
+    }
+
+    #[test]
+    fn search_data_deserializes_null_object_and_malformed_items_tolerantly() {
+        use super::{FavoriteVideo, SearchData};
+        use serde_json::{from_value, json};
+
+        for raw_result in [json!(null), json!({}), json!("empty"), json!(42)] {
+            let parsed: SearchData = from_value(json!({
+                "result": raw_result,
+                "numResults": null,
+                "page": "2",
+                "pagesize": null
+            }))
+            .unwrap();
+            assert!(parsed.result.is_empty());
+            assert_eq!(parsed.num_results, 0);
+            assert_eq!(parsed.page, 2);
+            assert_eq!(parsed.page_size, 0);
+        }
+
+        let mixed: SearchData = from_value(json!({
+            "numResults": "12",
+            "page": 1,
+            "pagesize": "20",
+            "result": [
+                {
+                    "bvid": "BV1GJ411x7h7",
+                    "title": "Valid <em>One</em>",
+                    "author": "UP",
+                    "mid": "42",
+                    "pic": "//i0.hdslb.com/a.jpg",
+                    "duration": "03:45",
+                    "play": "9876",
+                    "review": "12",
+                    "pubdate": "1700000000",
+                    "description": null
+                },
+                null,
+                "unexpected-string",
+                123,
+                {"bvid": 99999, "title": "Broken bvid type"},
+                {"bvid": "BV1broken0001", "title": ["Broken title type"]},
+                {
+                    "bvid": "BV1v5wyzBESJ",
+                    "title": "Valid Two",
+                    "author": null,
+                    "mid": null,
+                    "pic": null,
+                    "duration": 215,
+                    "play": "--",
+                    "review": null,
+                    "pubdate": "invalid",
+                    "description": "ok"
+                }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(mixed.num_results, 12);
+        assert_eq!(mixed.page, 1);
+        assert_eq!(mixed.page_size, 20);
+        assert_eq!(mixed.result.len(), 2);
+        assert_eq!(mixed.result[0].bvid, "BV1GJ411x7h7");
+        assert_eq!(mixed.result[0].mid, 42);
+        assert_eq!(mixed.result[0].play, 9876);
+        assert_eq!(mixed.result[0].comment_count, Some(12));
+        assert_eq!(mixed.result[0].pubdate, Some(1700000000));
+        assert_eq!(mixed.result[1].bvid, "BV1v5wyzBESJ");
+        assert_eq!(mixed.result[1].mid, 0);
+        assert_eq!(mixed.result[1].play, 0);
+        assert_eq!(mixed.result[1].duration, "215");
+        assert_eq!(super::parse_duration(&mixed.result[1].duration), 215);
+        assert_eq!(mixed.result[1].pubdate, None);
+
+        // FavoriteVideo also tolerates explicit JSON nulls on deleted entries.
+        let fav: FavoriteVideo = from_value(json!({
+            "id": null,
+            "bvid": null,
+            "title": null,
+            "cover": null,
+            "duration": null,
+            "attr": null
+        }))
+        .unwrap();
+        assert_eq!(fav.aid, 0);
+        assert!(fav.bvid.is_empty());
+        assert_eq!(fav.attr, 0);
+    }
+
+    #[tokio::test]
+    async fn response_json_classifies_html_challenges_as_verification_required() {
+        use axum::{
+            Router,
+            body::Body,
+            http::{Response, StatusCode},
+            routing::get,
+        };
+
+        let router = Router::new()
+            .route(
+                "/html-200",
+                get(|| async {
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "text/html; charset=utf-8")
+                        .body(Body::from(
+                            "<!DOCTYPE html><html><body>安全验证</body></html>",
+                        ))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/html-200-no-ct",
+                get(|| async {
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "text/plain")
+                        .body(Body::from("<html><script>geetest</script></html>"))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/html-412",
+                get(|| async {
+                    Response::builder()
+                        .status(StatusCode::PRECONDITION_FAILED)
+                        .header("content-type", "text/html")
+                        .body(Body::from("<html><body>访问被拦截</body></html>"))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/corrupt-json",
+                get(|| async {
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "application/json")
+                        .body(Body::from("{not-json"))
+                        .unwrap()
+                }),
+            );
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+
+        for (path, expected_status) in [
+            ("/html-200", 200),
+            ("/html-200-no-ct", 200),
+            ("/html-412", 412),
+        ] {
+            let mut provider = super::BilibiliProvider::new().unwrap();
+            provider.requests = super::Arc::new(super::requests::Policy::new(None));
+            let url: super::Url = format!("http://{addr}{path}").parse().unwrap();
+            let err = provider
+                .get_data_with_priority::<serde_json::Value>(
+                    url,
+                    super::RequestPriority::Foreground,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    super::ProviderError::VerificationRequired(restriction)
+                        if restriction.http_status == Some(expected_status)
+                ),
+                "unexpected error for {path}: {err:?}"
+            );
+            let cmd = crate::interface::error::CommandError::bilibili(err);
+            assert_eq!(cmd.code, "bili_verification_required");
+            assert_eq!(cmd.http_status, Some(expected_status));
+        }
+
+        let mut provider = super::BilibiliProvider::new().unwrap();
+        provider.requests = super::Arc::new(super::requests::Policy::new(None));
+        let corrupt: super::Url = format!("http://{addr}/corrupt-json").parse().unwrap();
+        let err = provider
+            .get_data_with_priority::<serde_json::Value>(
+                corrupt,
+                super::RequestPriority::Foreground,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, super::ProviderError::UnexpectedResponse));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn logout_and_account_switch_replace_cookie_jar_and_reset_search_session() {
+        use super::{Arc, BilibiliProvider, COOKIE, HeaderMap, Url};
+        use axum::{Router, body::Body, http::Response, routing::get};
+        use reqwest::header::SET_COOKIE;
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let homes = Arc::new(AtomicUsize::new(0));
+        let observed_cookies = Arc::new(Mutex::new(Vec::<String>::new()));
+        let home_counter = homes.clone();
+        let seen_cookies = observed_cookies.clone();
+
+        let router = Router::new()
+            .route(
+                "/",
+                get(move || {
+                    let count = home_counter.clone();
+                    async move {
+                        let visit = count.fetch_add(1, Ordering::SeqCst) + 1;
+                        Response::builder()
+                            .header(SET_COOKIE, format!("buvid3=visit-{visit}; Path=/"))
+                            .header(SET_COOKIE, format!("b_nut=nut-{visit}; Path=/"))
+                            .body(Body::from("ok"))
+                            .unwrap()
+                    }
+                }),
+            )
+            .route(
+                "/api",
+                get(move |headers: HeaderMap| {
+                    let log = seen_cookies.clone();
+                    async move {
+                        let cookie = headers
+                            .get(COOKIE)
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        log.lock().unwrap().push(cookie);
+                        Response::builder()
+                            .header("content-type", "application/json")
+                            .body(Body::from(
+                                r#"{"code":0,"data":{"page":1,"pagesize":20,"numResults":0,"result":[]}}"#,
+                            ))
+                            .unwrap()
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let mut provider = BilibiliProvider::new().unwrap();
+        provider.requests = Arc::new(super::requests::Policy::new(None));
+        let web: Url = format!("http://{addr}/").parse().unwrap();
+        let api: Url = format!("http://{addr}/api").parse().unwrap();
+
+        // Account A establishes visitor cookies and session cookie.
+        provider
+            .set_session_cookie(Some("SESSDATA=acct-a; DedeUserID=101".into()))
+            .await;
+        provider
+            .search_response(api.clone(), web.clone())
+            .await
+            .unwrap();
+        assert_eq!(homes.load(Ordering::SeqCst), 1);
+
+        // Failed commit must NOT disturb the existing jar or search_session.
+        let failed = provider
+            .commit_session_cookie(Some("SESSDATA=acct-bad".into()), || Err("db error"))
+            .await;
+        assert_eq!(failed, Err("db error"));
+        provider
+            .search_response(api.clone(), web.clone())
+            .await
+            .unwrap();
+        assert_eq!(homes.load(Ordering::SeqCst), 1);
+
+        // Switch to Account B: new Jar + Client, search_session reset, zero Account A cookies.
+        provider
+            .set_session_cookie(Some("SESSDATA=acct-b; DedeUserID=202".into()))
+            .await;
+        provider
+            .search_response(api.clone(), web.clone())
+            .await
+            .unwrap();
+        assert_eq!(homes.load(Ordering::SeqCst), 2);
+
+        // Logout to guest: new Jar + Client, plain API read without handshake has zero leftover cookies.
+        provider.set_session_cookie(None).await;
+        let _: serde_json::Value = provider
+            .get_data_with_priority(api.clone(), super::RequestPriority::Foreground)
+            .await
+            .unwrap();
+        // Guest search re-initializes visitor session freshly.
+        provider.search_response(api, web).await.unwrap();
+        assert_eq!(homes.load(Ordering::SeqCst), 3);
+
+        let cookies = observed_cookies.lock().unwrap().clone();
+        assert_eq!(cookies.len(), 5);
+        assert!(cookies[0].contains("SESSDATA=acct-a"));
+        assert!(cookies[0].contains("buvid3=visit-1"));
+        assert!(cookies[1].contains("SESSDATA=acct-a"));
+        assert!(cookies[1].contains("buvid3=visit-1"));
+        // Account B has ONLY visit-2 and acct-b.
+        assert!(cookies[2].contains("SESSDATA=acct-b"));
+        assert!(cookies[2].contains("buvid3=visit-2"));
+        assert!(!cookies[2].contains("acct-a"));
+        assert!(!cookies[2].contains("visit-1"));
+        assert!(!cookies[2].contains("nut-1"));
+        // Plain guest read after logout carries zero cookies from previous accounts.
+        assert!(
+            cookies[3].is_empty(),
+            "leaked cookies after logout: {}",
+            cookies[3]
+        );
+        // Guest search gets fresh visit-3 only.
+        assert!(cookies[4].contains("buvid3=visit-3"));
+        assert!(!cookies[4].contains("SESSDATA"));
+        assert!(!cookies[4].contains("visit-1"));
+        assert!(!cookies[4].contains("visit-2"));
+
+        server.abort();
+    }
+
+    #[test]
+    fn wbi_signed_query_strips_all_five_filter_characters_from_every_value() {
+        let query = super::wbi::signed_query(
+            std::collections::BTreeMap::from([
+                ("keyword", "hello!world'test(1)*2)".into()),
+                ("other", "a!'()*b c".into()),
+            ]),
+            1_700_000_000,
+            "my-salt",
+        );
+        let expected_base = "keyword=helloworldtest12&other=ab%20c&wts=1700000000";
+        let expected_hash = format!("{:x}", md5::compute(format!("{expected_base}my-salt")));
+        assert_eq!(query, format!("{expected_base}&w_rid={expected_hash}"));
+        assert!(!query.contains(['!', '\'', '(', ')', '*']));
+    }
+
+    #[tokio::test]
+    async fn wbi_salt_caches_per_session_uses_account_stage_and_retries_on_failure() {
+        use axum::{Json, Router, extract::Query, routing::get};
+        use serde_json::json;
+        use std::{
+            collections::HashMap,
+            sync::{
+                Arc,
+                atomic::{AtomicUsize, Ordering},
+            },
+        };
+
+        let nav_calls = Arc::new(AtomicUsize::new(0));
+        let wbi_search_calls = Arc::new(AtomicUsize::new(0));
+        let nav_counter = nav_calls.clone();
+        let search_counter = wbi_search_calls.clone();
+
+        let img_a = "0123456789abcdef0123456789abcdef";
+        let sub_a = "fedcba9876543210fedcba9876543210";
+        let img_b = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let sub_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        let app = Router::new()
+            .route(
+                "/x/web-interface/nav",
+                get(move || {
+                    let count = nav_counter.clone();
+                    async move {
+                        let call = count.fetch_add(1, Ordering::SeqCst);
+                        let (img, sub) = if call == 0 {
+                            (img_a, sub_a)
+                        } else {
+                            (img_b, sub_b)
+                        };
+                        Json(json!({
+                            "code": -101,
+                            "data": {
+                                "isLogin": false,
+                                "wbi_img": {
+                                    "img_url": format!("https://i0.hdslb.com/bfs/wbi/{img}.png"),
+                                    "sub_url": format!("https://i0.hdslb.com/bfs/wbi/{sub}.png")
+                                }
+                            }
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/x/web-interface/wbi/search/type",
+                get(move |Query(query): Query<HashMap<String, String>>| {
+                    let count = search_counter.clone();
+                    async move {
+                        assert!(query.contains_key("w_rid"));
+                        assert!(query.contains_key("wts"));
+                        assert_eq!(query.get("search_type").map(String::as_str), Some("video"));
+                        let call = count.fetch_add(1, Ordering::SeqCst);
+                        if call == 1 {
+                            // Simulate rotated WBI key rejecting the cached signature once.
+                            return Json(json!({"code": -403, "message": "wbi signature expired"}));
+                        }
+                        Json(json!({
+                            "code": 0,
+                            "data": {
+                                "page": 1,
+                                "pagesize": 20,
+                                "numResults": 1,
+                                "result": [{
+                                    "bvid": "BV1GJ411x7h7",
+                                    "title": "WBI Song",
+                                    "author": "UP",
+                                    "mid": 1,
+                                    "pic": "//i0.hdslb.com/x.jpg",
+                                    "duration": "02:30",
+                                    "play": 100
+                                }]
+                            }
+                        }))
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut provider = super::BilibiliProvider::new().unwrap();
+        provider.api_origin = format!("http://{}", listener.local_addr().unwrap());
+        provider.requests = Arc::new(super::requests::Policy::new(None));
+        *provider.search_session.lock().await =
+            Some(provider.catalog_epoch.load(Ordering::Acquire));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // 1. First search fetches /nav once and hits /x/web-interface/wbi/search/type.
+        let page1 = provider.search("music!'()*", 1, 20).await.unwrap();
+        assert_eq!(page1.items.len(), 1);
+        assert_eq!(page1.items[0].bvid, "BV1GJ411x7h7");
+        assert_eq!(nav_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(wbi_search_calls.load(Ordering::SeqCst), 1);
+
+        // 2. Second search reuses cached salt, gets -403, invalidates + refetches /nav, and retries once.
+        let page2 = provider.search("again", 1, 20).await.unwrap();
+        assert_eq!(page2.items.len(), 1);
+        assert_eq!(nav_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(wbi_search_calls.load(Ordering::SeqCst), 3);
+
+        // 3. Third search reuses the refreshed cached salt without calling /nav again.
+        let page3 = provider.search("cached", 1, 20).await.unwrap();
+        assert_eq!(page3.items.len(), 1);
+        assert_eq!(nav_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(wbi_search_calls.load(Ordering::SeqCst), 4);
+
+        // 4. Account switch invalidates the WBI cache, and Stage::Search rate limit does NOT block wbi_salt (Stage::Account).
+        provider
+            .set_session_cookie(Some("SESSDATA=next; DedeUserID=99".into()))
+            .await;
+        let lease = provider
+            .requests
+            .acquire(
+                super::requests::Stage::Search,
+                99,
+                super::RequestPriority::Foreground,
+                true,
+            )
+            .await
+            .unwrap();
+        let _ = lease.restrict(
+            false,
+            Some(429),
+            None,
+            Some(std::time::Duration::from_secs(60)),
+        );
+        drop(lease);
+
+        let (salt, from_cache) = provider.wbi_salt_cached(false).await.unwrap();
+        assert!(!from_cache);
+        assert_eq!(salt.len(), 32);
+        assert_eq!(nav_calls.load(Ordering::SeqCst), 3);
+
         server.abort();
     }
 

@@ -83,7 +83,7 @@ impl BilibiliProvider {
         let mut url = Url::parse("https://passport.bilibili.com/x/passport-login/web/qrcode/poll")
             .expect("static login URL");
         url.query_pairs_mut().append_pair("qrcode_key", key);
-        let (epoch, session) = self.request_session().await;
+        let (epoch, session, http) = self.request_session_http().await;
         let lease = self
             .requests
             .acquire(
@@ -94,7 +94,7 @@ impl BilibiliProvider {
             )
             .await?;
         self.check_request_epoch(epoch)?;
-        let response = self
+        let response = http
             .client
             .get(url)
             .send()

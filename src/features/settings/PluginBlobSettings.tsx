@@ -1,11 +1,11 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {type ReactNode, useState} from 'react'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {Copy, Folder, FolderInput, FolderOpen, LoaderCircle, Trash2} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {copyText} from '../../shared/copyText'
-import type {BlobDiagnostics_Serialize as BlobDiagnostics, BlobLocation_Serialize as BlobLocation, BlobMigrationReport, BlobMigrationTarget, BlobOverview as PluginBlobUsage, BlobSettingsOverview, BlobUsage} from '../../services/bindings.gen'
+import type {BlobLocation_Serialize as BlobLocation, BlobMigrationTarget, BlobOverview as PluginBlobUsage} from '../../services/bindings.gen'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
 import {notifyPluginBlobChanged} from '../plugins/host'
 import {usePluginStore} from '../../services/pluginRegistry'
@@ -50,7 +50,7 @@ export function PluginBlobSettings() {
   const [message, setMessage] = useState('')
   const overview = useQuery({
     queryKey: ['plugin-blob-overview'],
-    queryFn: () => invoke<BlobSettingsOverview>('plugin_blob_overview'),
+    queryFn: () => commands.pluginBlobOverview(),
     enabled: inDesktopShell,
     networkMode: 'always',
     refetchInterval: 15000,
@@ -58,7 +58,7 @@ export function PluginBlobSettings() {
   })
   const grant = useMutation({
     networkMode: 'always',
-    mutationFn: (input: {id: string; limitBytes: number}) => invoke<BlobUsage>('plugin_blob_grant', input),
+    mutationFn: (input: {id: string; limitBytes: number}) => commands.pluginBlobGrant(input.id, input.limitBytes),
     onSuccess: (_, input) => {
       void notifyPluginBlobChanged(input.id, 'quota')
       return client.invalidateQueries({queryKey: ['plugin-blob-overview']})
@@ -66,7 +66,7 @@ export function PluginBlobSettings() {
   })
   const location = useQuery({
     queryKey: ['plugin-blob-location'],
-    queryFn: () => invoke<BlobLocation>('plugin_blob_location'),
+    queryFn: () => commands.pluginBlobLocation(),
     enabled: inDesktopShell,
     networkMode: 'always',
     refetchInterval: 15000,
@@ -74,7 +74,7 @@ export function PluginBlobSettings() {
   })
   const pick = useMutation({
     networkMode: 'always',
-    mutationFn: () => invoke<BlobMigrationTarget | null>('plugin_blob_pick_target'),
+    mutationFn: () => commands.pluginBlobPickTarget(),
     onSuccess: value => {
       setMessage('')
       if (value) setTarget(value)
@@ -82,7 +82,7 @@ export function PluginBlobSettings() {
   })
   const migrate = useMutation({
     networkMode: 'always',
-    mutationFn: (token: string) => invoke<BlobMigrationReport>('plugin_blob_migrate', {token}),
+    mutationFn: (token: string) => commands.pluginBlobMigrate(token),
     onError: () => setTarget(null),
     onSuccess: report => {
       setTarget(null)
@@ -92,7 +92,7 @@ export function PluginBlobSettings() {
   })
   const removePrevious = useMutation({
     networkMode: 'always',
-    mutationFn: () => invoke<BlobLocation>('plugin_blob_delete_previous_root'),
+    mutationFn: () => commands.pluginBlobDeletePreviousRoot(),
     onSuccess: value => {
       client.setQueryData(['plugin-blob-location'], value)
       setMessage('已删除旧存储位置的数据。')
@@ -100,7 +100,7 @@ export function PluginBlobSettings() {
   })
   const resetLocation = useMutation({
     networkMode: 'always',
-    mutationFn: () => invoke<BlobLocation>('plugin_blob_reset_root'),
+    mutationFn: () => commands.pluginBlobResetRoot(),
     onSuccess: value => {
       client.setQueryData(['plugin-blob-location'], value)
       setMessage('已恢复到默认存储位置。')
@@ -110,7 +110,7 @@ export function PluginBlobSettings() {
   const exportDiagnostics = useMutation({
     networkMode: 'always',
     onMutate: () => setMessage(''),
-    mutationFn: () => invoke<BlobDiagnostics>('plugin_blob_diagnostics'),
+    mutationFn: () => commands.pluginBlobDiagnostics(),
     onSuccess: async report => {
       try {
         await copyText(JSON.stringify(report, null, 2))
@@ -122,7 +122,7 @@ export function PluginBlobSettings() {
   })
   const clear = useMutation({
     networkMode: 'always',
-    mutationFn: (id: string) => invoke<BlobUsage>('plugin_blob_clear', {id}),
+    mutationFn: (id: string) => commands.pluginBlobClear(id),
     onSuccess: (_, id) => {
       void notifyPluginBlobChanged(id, 'cleanup')
       return client.invalidateQueries({queryKey: ['plugin-blob-overview']})

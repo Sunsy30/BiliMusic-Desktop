@@ -1,7 +1,7 @@
 import {floatingReceiver, type LyricPacket} from './floatingTransport'
 import {useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode} from 'react'
-import {invoke} from '@tauri-apps/api/core'
 import {emitTo} from '@tauri-apps/api/event'
+import {commands} from '../../services/bindings.gen'
 import {listen} from '../../shared/documentEvents'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {LockKeyhole, LockKeyholeOpen, Move, Languages, Palette, Pause, Play, SkipBack, SkipForward, X, Minus, Plus} from '../../shared/icons'
@@ -49,7 +49,7 @@ function useFloatingWindowVisualState(refreshToken?: unknown): VisualState {
   return state
 }
 
-function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWindow: boolean, onReceive: (value: FloatingFrame) => void) {
+function useLyricWindowStream(channel: string, pluginWindow: boolean, onReceive: (value: FloatingFrame) => void) {
   const [frame, setFrame] = useState<FloatingFrame | null>(null),
     [, setLineTick] = useState(0)
   const [timeMs, setTimeMs] = useState(0)
@@ -85,7 +85,7 @@ function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWi
     })
     let snapshot: Promise<LyricPacket> | undefined
     const recover = () =>
-      (snapshot ??= invoke<LyricPacket>(snapshotCommand).finally(() => {
+      (snapshot ??= (commands.floatingLyricsSnapshot() as Promise<LyricPacket>).finally(() => {
         snapshot = undefined
       }))
     const listener = listen<LyricPacket>(channel, event => {
@@ -111,7 +111,7 @@ function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWi
       cancelAnimationFrame(tick)
       void listener.then(stop => stop())
     }
-  }, [channel, lyricClock, onReceive, pluginWindow, snapshotCommand])
+  }, [channel, lyricClock, onReceive, pluginWindow])
   return {frame, timeMs, lyricClock}
 }
 
@@ -132,7 +132,7 @@ export function FloatingLyricsWindow() {
         ...(value.backgroundOpacity !== undefined ? {backgroundOpacity: value.backgroundOpacity} : {})
       })
   }, [])
-  const {frame, timeMs, lyricClock} = useLyricWindowStream('floating-lyrics-frame', 'floating_lyrics_snapshot', false, receiveFrame)
+  const {frame, timeMs, lyricClock} = useLyricWindowStream('floating-lyrics-frame', false, receiveFrame)
   return (
     <FloatingLyricsSurface
       externalUnlock
@@ -153,9 +153,9 @@ export function FloatingLyricsWindow() {
         const {fontSize, locked, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity} = useFloatingPreferences.getState()
         void emitTo('main', 'floating-lyrics-preferences', {fontSize, locked, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity})
       }}
-      control={action => void invoke('floating_lyrics_control', {action})}
+      control={action => void commands.floatingLyricsControl(action)}
       onDrag={() => void getCurrentWindow().startDragging()}
-      onClose={() => void invoke('floating_lyrics_enable', {enabled: false})}
+      onClose={() => void commands.floatingLyricsEnable(false)}
     />
   )
 }
@@ -265,7 +265,7 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
     }
     let snapshot: Promise<PluginWindowSnapshot> | undefined
     const recover = () =>
-      (snapshot ??= invoke<PluginWindowSnapshot>('plugin_window_snapshot').finally(() => {
+      (snapshot ??= (commands.pluginWindowSnapshot() as Promise<PluginWindowSnapshot>).finally(() => {
         snapshot = undefined
       }))
     const listeners = [
@@ -370,7 +370,7 @@ export function PluginLyricsWindow() {
       update={() => undefined}
       control={() => undefined}
       onDrag={() => void getCurrentWindow().startDragging()}
-      onClose={() => void invoke('plugin_window_close').catch(() => undefined)}
+      onClose={() => void commands.pluginWindowClose().catch(() => undefined)}
     />
   )
 }

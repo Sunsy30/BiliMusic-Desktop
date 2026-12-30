@@ -13,6 +13,7 @@ mod domain;
 #[cfg(desktop)]
 mod floating_lyrics;
 mod global_shortcuts;
+mod host_capabilities;
 mod infrastructure;
 mod interface;
 #[cfg(target_os = "ios")]
@@ -25,6 +26,7 @@ mod mini_player;
 mod native_playback;
 #[cfg(target_env = "ohos")]
 mod ohos_playback;
+pub mod playback_core;
 #[cfg(any(
     target_os = "ios",
     bm_output,
@@ -263,7 +265,14 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_service::PluginServices::default());
             #[cfg(desktop)]
-            app.manage(mini_player::MiniPlayerState::default());
+            {
+                app.manage(mini_player::MiniPlayerState::default());
+                if !testbed_minimal()
+                    && let Some(main) = app.get_webview_window("main")
+                {
+                    mini_player::restore_persisted_on_startup(&main);
+                }
+            }
             #[cfg(desktop)]
             app.manage(floating_lyrics::FloatingLyrics::default());
             #[cfg(desktop)]
@@ -778,6 +787,7 @@ pub fn run() {
             #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
             interface::downloads::mobile_export_download,
             window_lifecycle::window_close_behavior,
+            host_capabilities::host_capabilities,
             interface::downloads::downloads_list,
             interface::downloads::download_remove_many,
             interface::downloads::download_track_v2,

@@ -1,4 +1,4 @@
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {Component, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject} from 'react'
 import {createPortal} from 'react-dom'
 import {type IconThemeDocument} from '../../../packages/plugin-sdk/theme.mjs'
@@ -21,7 +21,7 @@ function requestPreview(pluginId: string, version: string) {
   const key = pluginId + ':' + version
   const current = pending.get(key)
   if (current) return current
-  const request = invoke<StylePackage>('extension_style_preview', {pluginId, version}).finally(() => pending.delete(key))
+  const request = (commands.extensionStylePreview(pluginId, version) as unknown as Promise<StylePackage>).finally(() => pending.delete(key))
   pending.set(key, request)
   return request
 }
@@ -220,7 +220,7 @@ function ThemeFrame({plugin, version, theme, mode, library, requests}: Readonly<
     let alive = true
     let request = requests.get(theme.id)
     if (!request) {
-      request = invoke<InstalledTheme>('extension_style_preview_theme', {pluginId: plugin, version, themeId: theme.id})
+      request = commands.extensionStylePreviewTheme(plugin, version, theme.id)
       // Keep only the current and previous variants, even in a large pack.
       const oldest = requests.keys().next().value
       if (oldest && requests.size >= 2) requests.delete(oldest)

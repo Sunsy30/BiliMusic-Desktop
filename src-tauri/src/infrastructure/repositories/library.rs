@@ -98,6 +98,9 @@ pub struct PlaybackCheckpoint {
 pub struct LibraryRepository;
 
 impl LibraryRepository {
+    /// Aligns library listing capacity with playlist and cloud-sync upper bounds.
+    pub const MAX_LIST_LIMIT: i64 = 10_000;
+
     pub fn upsert(
         connection: &mut Connection,
         track: &TrackInput,
@@ -248,7 +251,7 @@ impl LibraryRepository {
             "ORDER BY COALESCE(f.created_at, t.updated_at) DESC LIMIT ?1"
         ))?;
         statement
-            .query_map(params![limit.clamp(1, 500)], Self::map_row)?
+            .query_map(params![limit.clamp(1, Self::MAX_LIST_LIMIT)], Self::map_row)?
             .collect()
     }
 
@@ -279,7 +282,7 @@ impl LibraryRepository {
             Self::select_sql()
         ))?;
         statement
-            .query_map(params![limit.clamp(1, 500)], Self::map_row)?
+            .query_map(params![limit.clamp(1, Self::MAX_LIST_LIMIT)], Self::map_row)?
             .collect()
     }
 
@@ -794,5 +797,50 @@ mod tests {
                 .unwrap(),
             "/untouched/original.mp3"
         );
+    }
+
+    #[test]
+    fn list_and_saved_support_more_than_500_tracks_without_truncation() {
+        use crate::infrastructure::repositories::playlists::PlaylistRepository;
+        let mut connection = database();
+        PlaylistRepository::create(&connection, "large", "Large").unwrap();
+        let tx = connection.transaction().unwrap();
+        let mut playlist_ids = Vec::new();
+        for cid in 1..=620 {
+            let input = track(cid);
+            LibraryRepository::upsert_source(&tx, &input).unwrap();
+            if cid <= 560 {
+                LibraryRepository::set_favorite(&tx, &input.id, true).unwrap();
+            } else {
+                playlist_ids.push(input.id);
+            }
+        }
+        tx.commit().unwrap();
+        PlaylistRepository::add_tracks(&connection, "large", &playlist_ids, false).unwrap();
+
+        let all =
+            LibraryRepository::list(&connection, false, LibraryRepository::MAX_LIST_LIMIT).unwrap();
+        assert_eq!(all.len(), 620);
+
+        let favorites =
+            LibraryRepository::list(&connection, true, LibraryRepository::MAX_LIST_LIMIT).unwrap();
+        assert_eq!(favorites.len(), 560);
+        assert!(favorites.iter().any(|item| item.id == track(1).id));
+        assert!(favorites.iter().any(|item| item.id == track(560).id));
+
+        let saved =
+            LibraryRepository::saved(&connection, LibraryRepository::MAX_LIST_LIMIT).unwrap();
+        assert_eq!(saved.len(), 620);
+        assert!(saved.iter().any(|item| item.id == track(1).id));
+        assert!(saved.iter().any(|item| item.id == track(620).id));
+
+        // Callers requesting smaller limits still receive only the requested count.
+        assert_eq!(
+            LibraryRepository::list(&connection, true, 50)
+                .unwrap()
+                .len(),
+            50
+        );
+        assert_eq!(LibraryRepository::saved(&connection, 50).unwrap().len(), 50);
     }
 }

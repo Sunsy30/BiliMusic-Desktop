@@ -8,7 +8,7 @@ import {hydrateSourceTitles} from '../player/sourceTitles'
 import {listeningDuration, listeningTimeParts} from '../../shared/listeningDuration'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {useEffect, useRef, useState, type ReactNode} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {commands} from '../../services/bindings.gen'
 import {CalendarDays, ChartNoAxesColumn, Cloud, Headphones, Info, Music2, RefreshCw} from '../../shared/icons'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
@@ -226,7 +226,8 @@ function StatisticsBody() {
     let active = true
     const epoch = accountEpoch()
     const hydrate = () =>
-      void invoke<number>('listening_hydrate_tags')
+      void commands
+        .listeningHydrateTags()
         .then(changed => {
           if (active && changed && epoch === accountEpoch()) void client.invalidateQueries({queryKey: accountQueryKey('listening-statistics')})
         })
@@ -249,7 +250,7 @@ function StatisticsBody() {
     setBusy(true)
     setError('')
     try {
-      const synced = await invoke<boolean>('listening_sync')
+      const synced = await commands.listeningSync(null)
       if (session !== accountEpoch()) return
       if (synced) reportSyncError('statistics', false)
       await client.invalidateQueries({queryKey: accountQueryKey('listening-statistics')})
@@ -266,7 +267,7 @@ function StatisticsBody() {
     setBusy(true)
     setError('')
     try {
-      await invoke('listening_sync_configure', {uid, enabled: !enabled})
+      await commands.listeningSyncConfigure(uid, !enabled)
       await client.invalidateQueries({queryKey: accountQueryKey('listening-statistics')})
       window.dispatchEvent(new Event('bilimusic-statistics-sync-requested'))
     } catch (e) {
