@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "提取共享 testbed profile 规则模块：profile 标记/锁记录解析、锁属主存活判定、所有权校验与词法路径规则。",
+  "detail": "新增 testbed/profile_rules.rs（共享层）：ProfileMarker 与锁记录解析/生成、DirectoryIdentity 与所有权/目录身份校验、lock_owner_blocks 存活规则、词法绝对路径归一化与包含判断及单测；profile.rs 保留文件系统与 OS 原语并委托这些规则，行为保持不变。"
+}

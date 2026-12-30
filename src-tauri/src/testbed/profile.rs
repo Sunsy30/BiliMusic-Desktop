@@ -1,18 +1,21 @@
 use super::paths::ProfilePaths;
-use serde_json::{Value, json};
+use super::profile_rules::{
+    DirectoryIdentity, check_directory_identity, check_ownership_marker, is_same_or_inside,
+    lexical_absolute, lock_content_ready, lock_owner_blocks, marker_json, parse_lock_content,
+    parse_lock_owner, parse_marker, strip_verbatim_prefix,
+};
+#[cfg(test)]
+use serde_json::Value;
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 pub(crate) use super::records::TestbedError;
 use super::records::{now_iso8601, random_hex};
 
-pub(crate) use super::contract::{
-    EXIT_INIT, EXIT_INTERNAL, PROFILE_KIND, PROFILE_OWNER, PROFILE_SCHEMA, PROFILE_VERSION,
-    ProfileMarker,
-};
+pub(crate) use super::contract::{EXIT_INIT, EXIT_INTERNAL, ProfileMarker};
 
 pub(crate) const PROFILE_MARKER: &str = ".bilimusic-profile.json";
 pub(super) const CONTROL_TOKEN_FILE: &str = "control.token";
@@ -167,16 +170,6 @@ fn read_lock_content(file: &File) -> Result<Vec<u8>, TestbedError> {
     })
 }
 
-fn lock_content_ready(content: &[u8]) -> bool {
-    if content.is_empty() {
-        return false;
-    }
-    std::str::from_utf8(content)
-        .ok()
-        .and_then(parse_lock_owner)
-        .is_some()
-}
-
 #[cfg(unix)]
 fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError> {
     let Some(meta) = symlink_meta(path)? else {
@@ -229,12 +222,6 @@ fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError>
     Ok(symlink_meta(path)?.is_some_and(|meta| meta.is_file() && !is_link_or_reparse(&meta)))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DirectoryIdentity {
-    first: u64,
-    second: u64,
-}
-
 #[cfg(target_os = "windows")]
 fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -256,10 +243,7 @@ fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedErro
     }
     let (volume, index) = handle_identity(&file)
         .map_err(|_| TestbedError::init("unable to inspect the profile directory"))?;
-    Ok(DirectoryIdentity {
-        first: volume as u64,
-        second: index,
-    })
+    Ok(DirectoryIdentity::new(volume as u64, index))
 }
 
 #[cfg(unix)]
@@ -270,10 +254,7 @@ fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedErro
     if is_link_or_reparse(&meta) || !meta.is_dir() {
         return Err(TestbedError::init("profile directory is invalid"));
     }
-    Ok(DirectoryIdentity {
-        first: meta.dev(),
-        second: meta.ino(),
-    })
+    Ok(DirectoryIdentity::new(meta.dev(), meta.ino()))
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
@@ -282,17 +263,6 @@ fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedErro
     Err(TestbedError::init(
         "profile directory inspection is not supported",
     ))
-}
-
-fn parse_lock_content(content: &[u8]) -> Result<Option<LockOwner>, TestbedError> {
-    if content.is_empty() {
-        return Ok(None);
-    }
-    let text =
-        std::str::from_utf8(content).map_err(|_| TestbedError::init("profile lock is invalid"))?;
-    parse_lock_owner(text)
-        .map(Some)
-        .ok_or_else(|| TestbedError::init("profile lock is invalid"))
 }
 
 impl ProfileLock {
@@ -377,7 +347,7 @@ impl ProfileLock {
                 }
             };
             if let Some(owner) = &existing_owner {
-                if owner.pid == std::process::id() || process_is_alive(owner.pid) {
+                if lock_owner_blocks(owner, std::process::id(), process_is_alive) {
                     release_os_lock(&file);
                     return Err(TestbedError::lock_busy());
                 }
@@ -598,42 +568,6 @@ fn production_roots(home: &Option<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-fn lexical_absolute(path: &Path) -> PathBuf {
-    let joined = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(path)
-    };
-    let mut normalized = PathBuf::new();
-    for component in joined.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
-fn comparable(path: &Path) -> PathBuf {
-    let normalized = lexical_absolute(path);
-    let text = normalized.to_string_lossy();
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let text = text.to_lowercase();
-    PathBuf::from(text)
-}
-
-fn is_same_or_inside(parent: &Path, child: &Path) -> bool {
-    let parent = comparable(parent);
-    let child = comparable(child);
-    child.starts_with(&parent)
-}
-
 fn symlink_meta(path: &Path) -> Result<Option<Metadata>, TestbedError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(meta)),
@@ -721,17 +655,6 @@ fn canonical_profile_path(input: &Path, cwd: &Path) -> Result<(PathBuf, bool), T
             }
         }
     }
-}
-
-fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{}", rest));
-    }
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        return PathBuf::from(rest);
-    }
-    path
 }
 
 fn is_inside_git(directory: &Path) -> bool {
@@ -907,47 +830,12 @@ fn read_marker_if_present(directory: &Path) -> Result<Option<ProfileMarker>, Tes
         .ok_or_else(|| TestbedError::init("profile marker is invalid or belongs to another mode"))
 }
 
-fn parse_marker(text: &str) -> Option<ProfileMarker> {
-    let value: Value = serde_json::from_str(text).ok()?;
-    let object = value.as_object()?;
-    if object.get("schema")?.as_str()? != PROFILE_SCHEMA
-        || object.get("version")?.as_u64()? != PROFILE_VERSION
-        || object.get("kind")?.as_str()? != PROFILE_KIND
-        || object.get("owner")?.as_str()? != PROFILE_OWNER
-    {
-        return None;
-    }
-    if object.contains_key("devSession") || object.contains_key("testbed.profileId") {
-        return None;
-    }
-    let created_at = object.get("createdAt")?.as_str()?;
-    if created_at.is_empty() {
-        return None;
-    }
-    let testbed = object.get("testbed")?.as_object()?;
-    let profile_id = testbed.get("profileId")?.as_str()?;
-    if !is_hex(profile_id.as_bytes(), 48) {
-        return None;
-    }
-    Some(ProfileMarker {
-        profile_id: profile_id.to_owned(),
-        created_at: created_at.to_owned(),
-    })
-}
-
 fn initialize_marker(directory: &Path) -> Result<(ProfileMarker, bool), TestbedError> {
     let marker = ProfileMarker {
         profile_id: random_hex(24)?,
         created_at: now_iso8601(),
     };
-    let value = json!({
-        "schema": PROFILE_SCHEMA,
-        "version": PROFILE_VERSION,
-        "kind": PROFILE_KIND,
-        "owner": PROFILE_OWNER,
-        "createdAt": marker.created_at,
-        "testbed": {"profileId": marker.profile_id},
-    });
+    let value = marker_json(&marker.profile_id, &marker.created_at);
     let mut text = serde_json::to_string_pretty(&value)
         .map_err(|_| TestbedError::init("unable to write profile marker"))?;
     text.push('\n');
@@ -1201,14 +1089,10 @@ impl ProfileOwnership {
     }
 
     fn verify(&self, directory: &Path) -> Result<(), TestbedError> {
-        let marker = read_marker_if_present(directory)?
-            .ok_or_else(|| TestbedError::init("profile ownership was lost"))?;
-        if marker.profile_id != self.profile_id {
-            return Err(TestbedError::init("profile ownership changed"));
-        }
-        if directory_identity(directory)? != self.identity {
-            return Err(TestbedError::init("profile directory changed"));
-        }
+        let marker = read_marker_if_present(directory)?;
+        check_ownership_marker(&self.profile_id, marker.as_ref()).map_err(TestbedError::init)?;
+        let identity = directory_identity(directory)?;
+        check_directory_identity(self.identity, identity).map_err(TestbedError::init)?;
         Ok(())
     }
 }
@@ -1357,42 +1241,6 @@ pub(crate) fn reset_testbed_profile(
     // A failed preflight must leave the owned profile intact.
     lock.release();
     result
-}
-
-fn parse_lock_owner(text: &str) -> Option<LockOwner> {
-    let value: Value = serde_json::from_str(text).ok()?;
-    let object = value.as_object()?;
-    let pid = object.get("pid")?.as_u64()?;
-    if pid == 0 || pid > u32::MAX as u64 {
-        return None;
-    }
-    let token = object.get("token")?.as_str()?;
-    if !is_hex(token.as_bytes(), 32) {
-        return None;
-    }
-    let created_at = object.get("createdAt")?.as_str()?;
-    if created_at.is_empty() {
-        return None;
-    }
-    Some(LockOwner {
-        pid: pid as u32,
-        token: token.to_owned(),
-        created_at: created_at.to_owned(),
-    })
-}
-
-struct LockOwner {
-    pid: u32,
-    token: String,
-    #[allow(dead_code)]
-    created_at: String,
-}
-
-fn is_hex(bytes: &[u8], expected_len: usize) -> bool {
-    bytes.len() == expected_len
-        && bytes
-            .iter()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[cfg(target_os = "windows")]
@@ -1673,7 +1521,10 @@ pub(crate) fn set_windows_private_acl(path: &Path) -> Result<(), TestbedError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testbed::contract::EXIT_LOCK_BUSY;
+    use crate::testbed::contract::{
+        EXIT_LOCK_BUSY, PROFILE_KIND, PROFILE_OWNER, PROFILE_SCHEMA, PROFILE_VERSION,
+    };
+    use serde_json::json;
 
     fn temp_root(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

@@ -14,6 +14,8 @@ pub(crate) mod paths;
 mod process;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod profile;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod profile_rules;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod records;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
