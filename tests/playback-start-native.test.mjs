@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile, mkdtemp, writeFile, rm} from 'node:fs/promises'
-import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
-import {join, resolve} from 'node:path'
+import {join} from 'node:path'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
+import {runSwiftFixture} from './helpers/swift.mjs'
 
 const rows = JSON.parse(await readFile('tests/fixtures/playback-start.json', 'utf8'))
 const policy = row => ({enabled: row.threshold !== null, thresholdSeconds: row.threshold ?? 0, collection: !!row.collection, durationSeconds: row.listed ?? 0, introSeconds: row.intro ?? 0})
@@ -39,10 +39,8 @@ test('iOS native start policy compiles and executes the same shared cases', {ski
         cases +
         '\nprecondition(try! playbackStartPosition(.nan,duration:120,policy:nil)==0)\ndo { _ = try playbackStartPosition(85,duration:0,policy:AutomaticResumePolicy(enabled:true,thresholdSeconds:600,collection:false,durationSeconds:0)); preconditionFailure("missing duration must preserve checkpoint") } catch ResumePositionError.missingDuration {}\nprint("native resume cases passed")\n'
     )
-    const dev = '/Applications/Xcode.app/Contents/Developer'
-    const sdk = execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', '--show-sdk-path'], {encoding: 'utf8', env: {...process.env, DEVELOPER_DIR: dev}}).trim()
-    execFileSync(`${dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc`, ['-sdk', sdk, '-module-cache-path', join(folder, 'cache'), 'native/ios-player/ios/Sources/ResumePolicy.swift', join(folder, 'main.swift'), '-o', join(folder, 'cases')], {cwd: resolve('.'), timeout: 60000})
-    assert.match(execFileSync(join(folder, 'cases'), {encoding: 'utf8'}), /native resume cases passed/)
+    const output = runSwiftFixture(folder, ['native/ios-player/ios/Sources/ResumePolicy.swift'])
+    assert.match(output, /native resume cases passed/)
   } finally {
     await rm(folder, {recursive: true, force: true})
   }
