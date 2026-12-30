@@ -77,18 +77,9 @@ export async function nativeQueueEnvelope(
   }
 }
 
-export async function writeNativeQueue(plugin: 'desktop-output' | 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>) {
-  const epoch = accountEpoch()
-  const envelope = await nativeQueueEnvelope(...args)
-  if (plugin === 'desktop-output') {
-    envelope.owner = (await documentSession()) ?? envelope.owner
-    Object.assign(envelope, {playlistKey: (args[4] as {playlistKey?: string} | undefined)?.playlistKey})
-    const extra = new Map(args[0].map(t => [t.id, t as Track & {bounds?: unknown; checkpointBinding?: unknown}]))
-    for (const t of envelope.tracks) {
-      const item = extra.get(t.id)
-      Object.assign(t, {bounds: item?.bounds, checkpointBinding: item?.checkpointBinding})
-    }
-  }
+let latestWrite: {version: number; done: Promise<string>} | undefined
+
+async function sendQueuePages(plugin: 'desktop-output' | 'android-player' | 'ios-player' | 'ohos-player', envelope: Awaited<ReturnType<typeof nativeQueueEnvelope>>, epoch: number) {
   // Keep the complete native queue for background playback. Send track payloads
   // in order, and publish order, visibility and play-next metadata only at commit.
   const pageSize = 512
@@ -102,6 +93,36 @@ export async function writeNativeQueue(plugin: 'desktop-output' | 'android-playe
     if (plugin === 'desktop-output') await invoke('desktop_audio', {request: {action: 'queue', page}})
     else await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(page)} : page)
   }
-  if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
-  return envelope.accountSession
+}
+
+export function writeNativeQueue(plugin: 'desktop-output' | 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>): Promise<string> {
+  const epoch = accountEpoch()
+  const envelopeTask = nativeQueueEnvelope(...args)
+  const assignedVersion = version
+  const task: Promise<string> = (async () => {
+    try {
+      const envelope = await envelopeTask
+      if (plugin === 'desktop-output') {
+        envelope.owner = (await documentSession()) ?? envelope.owner
+        Object.assign(envelope, {playlistKey: (args[4] as {playlistKey?: string} | undefined)?.playlistKey})
+        const extra = new Map(args[0].map(t => [t.id, t as Track & {bounds?: unknown; checkpointBinding?: unknown}]))
+        for (const t of envelope.tracks) {
+          const item = extra.get(t.id)
+          Object.assign(t, {bounds: item?.bounds, checkpointBinding: item?.checkpointBinding})
+        }
+      }
+      await sendQueuePages(plugin, envelope, epoch)
+      if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
+      if (envelope.version !== version && latestWrite && latestWrite.version > envelope.version) {
+        const result = await latestWrite.done
+        if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
+        return result
+      }
+      return envelope.accountSession
+    } finally {
+      if (latestWrite?.version === assignedVersion) latestWrite = undefined
+    }
+  })()
+  latestWrite = {version: assignedVersion, done: task}
+  return task
 }

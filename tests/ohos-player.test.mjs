@@ -2238,3 +2238,20 @@ test('a stalled AVSession receives one latest successor and survives a backgroun
     await h.plugin.destroy()
   }
 })
+
+test('Harmony pausing during preparation clears awaitingHandoff', async () => {
+  const h = setup()
+  try {
+    await h.command('queue', mirror())
+    await h.command('play', {...nativeTracks[0], url: 'http://127.0.0.1:1234/A'})
+    h.player.emit('completed')
+    await drain()
+    assert.equal(h.events.at(-1).awaitingHandoff, true)
+    await h.command('control', {action: 'pause'})
+    await drain()
+    assert.equal(h.events.at(-1).status, 'paused')
+    assert.equal(h.events.at(-1).awaitingHandoff, undefined)
+  } finally {
+    await h.plugin.destroy()
+  }
+})
