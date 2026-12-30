@@ -1785,6 +1785,23 @@ mod tests {
     }
 
     #[test]
+    fn profile_marker_matches_contract_fixture() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/plugin-testbed/v1/contract.json"
+        ))
+        .expect("contract fixture");
+        let root = temp_root("marker-fixture");
+        let context = safe_context(&root);
+        let profile = root.join("profile");
+        let _session = open_testbed_profile(&profile, &context).expect("open profile");
+        let marker = fs::read_to_string(profile.join(PROFILE_MARKER)).expect("marker");
+        let mut marker: Value = serde_json::from_str(&marker).expect("marker json");
+        marker["createdAt"] = json!("2026-01-01T00:00:00Z");
+        marker["testbed"]["profileId"] = json!("0123456789abcdef0123456789abcdef0123456789abcdef");
+        assert_eq!(marker, fixture["profileMarker"]);
+    }
+
+    #[test]
     fn creates_layout_and_preserves_existing_marker() {
         let root = temp_root("create");
         let context = safe_context(&root);
