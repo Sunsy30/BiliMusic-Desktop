@@ -26,6 +26,8 @@ impl WindowsPlatform {
     }
 }
 
+pub(crate) static PLATFORM: WindowsPlatform = WindowsPlatform::new();
+
 impl Platform for WindowsPlatform {
     fn platform_id(&self) -> &'static str {
         std::env::consts::OS
@@ -66,20 +68,27 @@ impl ProfileStore for WindowsPlatform {
         match fs::symlink_metadata(path) {
             Ok(_) => profile::assert_private_file(path),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(path)
-                    .map_err(|_| TestbedError::init("unable to create private file"))?;
-                drop(file);
-                if let Err(error) = profile::set_windows_private_acl(path) {
-                    let _ = fs::remove_file(path);
-                    return Err(error);
-                }
-                profile::assert_private_file(path)
+                drop(self.create_private_file(path)?);
+                Ok(())
             }
             Err(_) => Err(TestbedError::init("private file is inaccessible")),
         }
+    }
+
+    fn create_private_file(&self, path: &Path) -> Result<File, TestbedError> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|_| TestbedError::init("unable to create private file"))?;
+        let result = profile::set_windows_private_acl(path)
+            .and_then(|()| profile::assert_private_file(path));
+        if let Err(error) = result {
+            drop(file);
+            let _ = fs::remove_file(path);
+            return Err(error);
+        }
+        Ok(file)
     }
 
     fn assert_private_dir(&self, path: &Path) -> Result<(), TestbedError> {
@@ -321,6 +330,38 @@ mod tests {
 
         platform.reset_profile(&directory).expect("reset owned");
         assert!(!directory.exists());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn secrets_use_windows_private_store_primitives() {
+        let root = temp_root("secrets");
+        let secrets_dir = root.join("secrets");
+        let platform = ActivePlatform::new();
+        platform
+            .ensure_private_dir(&secrets_dir, None)
+            .expect("create secrets dir");
+        crate::testbed::secrets::secret_set(&platform, &secrets_dir, "svc", "key", "value")
+            .expect("set secret");
+        assert_eq!(
+            crate::testbed::secrets::secret_read(&platform, &secrets_dir, "svc", "key")
+                .expect("read secret")
+                .as_deref(),
+            Some("value")
+        );
+        platform
+            .assert_private_dir(&secrets_dir)
+            .expect("private secrets directory");
+        platform
+            .assert_private_file(&secrets_dir.join("secrets.json"))
+            .expect("private secrets file");
+        crate::testbed::secrets::secret_delete(&platform, &secrets_dir, "svc", "key")
+            .expect("delete secret");
+        assert_eq!(
+            crate::testbed::secrets::secret_read(&platform, &secrets_dir, "svc", "key")
+                .expect("read deleted secret"),
+            None
+        );
         fs::remove_dir_all(&root).ok();
     }
 

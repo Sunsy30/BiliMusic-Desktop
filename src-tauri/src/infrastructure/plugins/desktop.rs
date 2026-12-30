@@ -767,7 +767,7 @@ impl PluginRegistry {
         id: &str,
         release: &DesktopRelease,
     ) -> Result<(Vec<u8>, ExecutablePlugin), PluginError> {
-        #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+        #[cfg(any(test, feature = "plugin-testbed"))]
         if let super::LocalSource::Testbed(overlay) = &self.local_source {
             let bytes = overlay
                 .lock()

@@ -1,4 +1,5 @@
 use super::paths::ProfilePaths;
+use super::platform::{ActivePlatform, ProfileStore};
 use super::profile_rules::{
     DirectoryIdentity, check_directory_identity, check_ownership_marker, is_same_or_inside,
     lexical_absolute, lock_content_ready, lock_owner_blocks, marker_json, parse_lock_content,
@@ -918,14 +919,15 @@ fn prepare_layout(paths: &ProfilePaths) -> Result<(), TestbedError> {
             return Err(TestbedError::init("unable to prepare profile layout"));
         }
     }
-    ensure_private_directory(&paths.data, None)?;
-    ensure_private_directory(&paths.config, Some(&paths.data))?;
-    ensure_private_directory(&paths.cache, None)?;
-    ensure_private_directory(&paths.logs, None)?;
-    ensure_private_directory(&paths.temp, None)?;
-    ensure_private_directory(&paths.webview, None)?;
-    ensure_private_directory(&paths.secrets, None)?;
-    ensure_private_directory(&paths.run, None)?;
+    let store = ActivePlatform::new();
+    store.ensure_private_dir(&paths.data, None)?;
+    store.ensure_private_dir(&paths.config, Some(&paths.data))?;
+    store.ensure_private_dir(&paths.cache, None)?;
+    store.ensure_private_dir(&paths.logs, None)?;
+    store.ensure_private_dir(&paths.temp, None)?;
+    store.ensure_private_dir(&paths.webview, None)?;
+    store.ensure_private_dir(&paths.secrets, None)?;
+    store.ensure_private_dir(&paths.run, None)?;
 
     // run/ is recreated on every start and never reuses previous credentials.
     let run_entries = fs::read_dir(&paths.run)
@@ -961,7 +963,7 @@ fn prepare_layout(paths: &ProfilePaths) -> Result<(), TestbedError> {
             remove_tree(&path)?;
         }
     }
-    assert_private_directory(&paths.run)
+    ActivePlatform::new().assert_private_dir(&paths.run)
 }
 
 pub(crate) fn prepare_webview_data_directory(paths: &ProfilePaths) -> Result<(), TestbedError> {
@@ -970,16 +972,17 @@ pub(crate) fn prepare_webview_data_directory(paths: &ProfilePaths) -> Result<(),
     // any UI is created so an invalid or unwritable WebView2 data directory
     // fails deterministically instead of letting WebView2 fall back or linger
     // with a broken window.
+    let store = ActivePlatform::new();
     let webview_data = paths.webview.join("EBWebView");
     match symlink_meta(&webview_data)? {
         Some(meta) => {
             if is_link_or_reparse(&meta) || !meta.is_dir() {
                 return Err(TestbedError::init("webview data directory is invalid"));
             }
-            assert_private_directory(&webview_data)?;
+            store.assert_private_dir(&webview_data)?;
         }
         None => {
-            ensure_private_directory(&webview_data, Some(&paths.webview))?;
+            store.ensure_private_dir(&webview_data, Some(&paths.webview))?;
         }
     }
     let probe_name = format!(".bilimusic-testbed-probe-{}", random_hex(8)?);
@@ -1112,9 +1115,10 @@ pub(crate) fn open_testbed_profile(
     let mut marker_created = false;
     let mut lock: Option<ProfileLock> = None;
     let result = (|| -> Result<ProfileSession, TestbedError> {
+        let store = ActivePlatform::new();
         if existed {
             let _ = read_marker_if_present(&directory)?;
-            assert_private_directory(&directory)?;
+            store.assert_private_dir(&directory)?;
         } else {
             let parent = directory
                 .parent()
@@ -1134,10 +1138,10 @@ pub(crate) fn open_testbed_profile(
                         ));
                     }
                     let _ = read_marker_if_present(&directory)?;
-                    assert_private_directory(&directory)?;
+                    store.assert_private_dir(&directory)?;
                 }
             }
-            assert_private_directory(&directory)?;
+            store.assert_private_dir(&directory)?;
         }
 
         let acquired = ProfileLock::acquire(&directory)?;
@@ -1147,7 +1151,7 @@ pub(crate) fn open_testbed_profile(
             None => initialize_marker(&directory)?,
         };
         marker_created = created_marker;
-        assert_private_directory(&directory)?;
+        store.assert_private_dir(&directory)?;
         let paths = ProfilePaths::new(directory.clone());
         prepare_layout(&paths)?;
         Ok(ProfileSession {
@@ -1193,7 +1197,8 @@ pub(crate) fn reset_testbed_profile(
     assert_profile_location(&directory, context)?;
     let marker = read_marker_if_present(&directory)?
         .ok_or_else(|| TestbedError::init("profile directory is not a testbed profile"))?;
-    assert_private_directory(&directory)?;
+    let store = ActivePlatform::new();
+    store.assert_private_dir(&directory)?;
     let ownership = ProfileOwnership::capture(&directory, &marker)?;
     #[cfg(test)]
     run_test_before_reset_lock();
@@ -1204,7 +1209,7 @@ pub(crate) fn reset_testbed_profile(
         // before deleting anything. If another session took over in between,
         // stop without touching its profile.
         ownership.verify(&directory)?;
-        assert_private_directory(&directory)?;
+        store.assert_private_dir(&directory)?;
         assert_safe_removal_tree(&directory)?;
         remove_children_except_lock(&directory)?;
         ownership.verify(&directory)?;

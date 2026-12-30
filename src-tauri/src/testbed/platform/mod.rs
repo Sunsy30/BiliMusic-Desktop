@@ -45,6 +45,8 @@ pub(crate) trait Platform: Send + Sync {
 pub(crate) trait ProfileStore: Send + Sync {
     fn ensure_private_dir(&self, path: &Path, parent: Option<&Path>) -> Result<(), TestbedError>;
     fn ensure_private_file(&self, path: &Path) -> Result<(), TestbedError>;
+    /// Create a new private file and return its writable handle.
+    fn create_private_file(&self, path: &Path) -> Result<File, TestbedError>;
     fn assert_private_dir(&self, path: &Path) -> Result<(), TestbedError>;
     fn assert_private_file(&self, path: &Path) -> Result<(), TestbedError>;
     fn harden_private_dir(&self, path: &Path) -> Result<(), TestbedError>;
@@ -118,6 +120,12 @@ pub(crate) use windows::WindowsPlatform;
 /// its own adapter module here later.
 #[cfg(target_os = "windows")]
 pub(crate) type ActivePlatform = WindowsPlatform;
+
+/// Shared handle to the active profile store primitive implementation.
+#[cfg(target_os = "windows")]
+pub(crate) fn active_platform() -> &'static dyn ProfileStore {
+    &windows::PLATFORM
+}
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {

@@ -26,7 +26,7 @@ impl PluginRegistry {
     fn device_flag(&self) -> Option<&std::sync::OnceLock<AtomicBool>> {
         match &self.local_source {
             LocalSource::Device(active) => Some(active),
-            #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+            #[cfg(any(test, feature = "plugin-testbed"))]
             LocalSource::Testbed(_) => None,
         }
     }

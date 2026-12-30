@@ -1,8 +1,10 @@
-use super::profile::{TestbedError, assert_private_directory, assert_private_file};
+use super::contract::{EXIT_INIT, EXIT_INTERNAL};
+use super::platform::ProfileStore;
+use super::records::TestbedError;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
+    fs,
     io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -14,26 +16,27 @@ static SECRETS_IO: Mutex<()> = Mutex::new(());
 
 type SecretMap = BTreeMap<String, BTreeMap<String, String>>;
 
+fn init_error(message: &'static str) -> TestbedError {
+    TestbedError::new(EXIT_INIT, message)
+}
+
+fn invalid_store() -> TestbedError {
+    init_error("secret store is invalid")
+}
+
 fn secrets_path(secrets_dir: &Path) -> PathBuf {
     secrets_dir.join(SECRETS_FILE)
 }
 
 fn parse_store(text: &str) -> Result<SecretMap, TestbedError> {
-    let value: Value = serde_json::from_str(text)
-        .map_err(|_| TestbedError::new(super::profile::EXIT_INIT, "secret store is invalid"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| TestbedError::new(super::profile::EXIT_INIT, "secret store is invalid"))?;
+    let value: Value = serde_json::from_str(text).map_err(|_| invalid_store())?;
+    let object = value.as_object().ok_or_else(invalid_store)?;
     let mut store = SecretMap::new();
     for (service, entries) in object {
-        let entries = entries.as_object().ok_or_else(|| {
-            TestbedError::new(super::profile::EXIT_INIT, "secret store is invalid")
-        })?;
+        let entries = entries.as_object().ok_or_else(invalid_store)?;
         let mut values = BTreeMap::new();
         for (key, value) in entries {
-            let value = value.as_str().ok_or_else(|| {
-                TestbedError::new(super::profile::EXIT_INIT, "secret store is invalid")
-            })?;
+            let value = value.as_str().ok_or_else(invalid_store)?;
             values.insert(key.clone(), value.to_owned());
         }
         store.insert(service.clone(), values);
@@ -41,238 +44,223 @@ fn parse_store(text: &str) -> Result<SecretMap, TestbedError> {
     Ok(store)
 }
 
-fn load(secrets_dir: &Path) -> Result<SecretMap, TestbedError> {
-    assert_private_directory(secrets_dir)?;
+fn load(store: &dyn ProfileStore, secrets_dir: &Path) -> Result<SecretMap, TestbedError> {
+    store.assert_private_dir(secrets_dir)?;
     let path = secrets_path(secrets_dir);
-    let Some(meta) = fs::symlink_metadata(&path).map(Some).or_else(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            Ok(None)
-        } else {
-            Err(TestbedError::new(
-                super::profile::EXIT_INIT,
-                "secret store is inaccessible",
-            ))
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SecretMap::new());
         }
-    })?
-    else {
-        return Ok(SecretMap::new());
+        Err(_) => return Err(init_error("secret store is inaccessible")),
     };
     if meta.len() > MAX_SECRETS_BYTES {
-        return Err(TestbedError::new(
-            super::profile::EXIT_INIT,
-            "secret store is invalid",
-        ));
+        return Err(invalid_store());
     }
-    assert_private_file(&path)?;
-    let text = fs::read_to_string(&path).map_err(|_| {
-        TestbedError::new(super::profile::EXIT_INIT, "secret store is inaccessible")
-    })?;
+    store.assert_private_file(&path)?;
+    let text = fs::read_to_string(&path).map_err(|_| init_error("secret store is inaccessible"))?;
     parse_store(&text)
 }
 
-fn save(secrets_dir: &Path, store: &SecretMap) -> Result<(), TestbedError> {
-    assert_private_directory(secrets_dir)?;
-    let text = serde_json::to_string(store).map_err(|_| {
-        TestbedError::new(
-            super::profile::EXIT_INIT,
-            "secret store could not be encoded",
-        )
-    })?;
+fn save(
+    platform: &dyn ProfileStore,
+    secrets_dir: &Path,
+    store: &SecretMap,
+) -> Result<(), TestbedError> {
+    platform.assert_private_dir(secrets_dir)?;
+    let text = serde_json::to_string(store)
+        .map_err(|_| init_error("secret store could not be encoded"))?;
     if text.len() as u64 > MAX_SECRETS_BYTES {
-        return Err(TestbedError::new(
-            super::profile::EXIT_INIT,
-            "secret store is too large",
-        ));
+        return Err(init_error("secret store is too large"));
     }
     let temp_path = secrets_dir.join(format!("secrets-{}.tmp", uuid::Uuid::new_v4()));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temp_path).map_err(|_| {
-        TestbedError::new(
-            super::profile::EXIT_INIT,
-            "secret store could not be written",
-        )
-    })?;
-    let write_result = (|| -> std::io::Result<()> {
-        file.write_all(text.as_bytes())?;
-        file.sync_all()
-    })();
-    if write_result.is_err() {
-        drop(file);
-        let _ = fs::remove_file(&temp_path);
-        return Err(TestbedError::new(
-            super::profile::EXIT_INIT,
-            "secret store could not be written",
-        ));
-    }
+    let mut file = platform
+        .create_private_file(&temp_path)
+        .map_err(|_| init_error("secret store could not be written"))?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
     drop(file);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o600)).is_err() {
-            let _ = fs::remove_file(&temp_path);
-            return Err(TestbedError::new(
-                super::profile::EXIT_INIT,
-                "secret store permissions could not be restricted",
-            ));
-        }
+    if written.is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return Err(init_error("secret store could not be written"));
+    }
+    if let Err(error) = platform.assert_private_file(&temp_path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
     }
     let target = secrets_path(secrets_dir);
     if fs::rename(&temp_path, &target).is_err() {
         let _ = fs::remove_file(&temp_path);
-        return Err(TestbedError::new(
-            super::profile::EXIT_INIT,
-            "secret store could not be replaced",
-        ));
+        return Err(init_error("secret store could not be replaced"));
     }
-    assert_private_file(&target)?;
+    platform.assert_private_file(&target)?;
     Ok(())
 }
 
 pub(crate) fn secret_read(
+    store: &dyn ProfileStore,
     secrets_dir: &Path,
     service: &str,
     key: &str,
 ) -> Result<Option<String>, TestbedError> {
-    let _guard = SECRETS_IO.lock().map_err(|_| {
-        TestbedError::new(super::profile::EXIT_INTERNAL, "secret store lock failed")
-    })?;
-    let store = load(secrets_dir)?;
-    Ok(store
+    let _guard = SECRETS_IO
+        .lock()
+        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "secret store lock failed"))?;
+    let secrets = load(store, secrets_dir)?;
+    Ok(secrets
         .get(service)
         .and_then(|entries| entries.get(key))
         .cloned())
 }
 
 pub(crate) fn secret_set(
+    store: &dyn ProfileStore,
     secrets_dir: &Path,
     service: &str,
     key: &str,
     value: &str,
 ) -> Result<(), TestbedError> {
-    let _guard = SECRETS_IO.lock().map_err(|_| {
-        TestbedError::new(super::profile::EXIT_INTERNAL, "secret store lock failed")
-    })?;
-    let mut store = load(secrets_dir)?;
-    store
+    let _guard = SECRETS_IO
+        .lock()
+        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "secret store lock failed"))?;
+    let mut secrets = load(store, secrets_dir)?;
+    secrets
         .entry(service.to_owned())
         .or_default()
         .insert(key.to_owned(), value.to_owned());
-    save(secrets_dir, &store)
+    save(store, secrets_dir, &secrets)
 }
 
 pub(crate) fn secret_delete(
+    store: &dyn ProfileStore,
     secrets_dir: &Path,
     service: &str,
     key: &str,
 ) -> Result<(), TestbedError> {
-    let _guard = SECRETS_IO.lock().map_err(|_| {
-        TestbedError::new(super::profile::EXIT_INTERNAL, "secret store lock failed")
-    })?;
-    let mut store = load(secrets_dir)?;
+    let _guard = SECRETS_IO
+        .lock()
+        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "secret store lock failed"))?;
+    let mut secrets = load(store, secrets_dir)?;
     let mut changed = false;
-    if let Some(entries) = store.get_mut(service) {
+    if let Some(entries) = secrets.get_mut(service) {
         changed = entries.remove(key).is_some();
         if entries.is_empty() {
-            store.remove(service);
+            secrets.remove(service);
         }
     }
     if changed {
-        save(secrets_dir, &store)?;
+        save(store, secrets_dir, &secrets)?;
     }
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
-    use crate::testbed::profile::harden_private_directory;
+    use crate::testbed::platform::ActivePlatform;
 
-    fn temp_secrets() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "bilimusic-testbed-secrets-{}",
-            uuid::Uuid::new_v4()
-        ));
+    fn temp_root() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bm-secrets-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).expect("create root");
-        harden_private_directory(&dir).expect("harden root");
-        let secrets = dir.join("secrets");
-        fs::create_dir(&secrets).expect("create secrets");
-        harden_private_directory(&secrets).expect("harden secrets");
-        secrets
+        dir
+    }
+
+    fn setup(create: bool) -> (PathBuf, PathBuf, ActivePlatform) {
+        let root = temp_root();
+        let dir = root.join("secrets");
+        let platform = ActivePlatform::new();
+        if create {
+            platform
+                .ensure_private_dir(&dir, None)
+                .expect("secrets dir");
+        }
+        (root, dir, platform)
+    }
+
+    fn write_store(platform: &ActivePlatform, dir: &Path, text: &str) {
+        let path = secrets_path(dir);
+        if !path.exists() {
+            platform.create_private_file(&path).expect("create store");
+        }
+        fs::write(&path, text).expect("write store");
     }
 
     #[test]
     fn persists_namespaced_secrets_without_exposing_keys_as_paths() {
-        let dir = temp_secrets();
-        let private = dir.parent().expect("root").join("secrets");
-        assert_eq!(
-            secret_read(&private, "app.bilimusic.plugins", "../escape").expect("read"),
-            None
-        );
-        secret_set(
-            &private,
-            "app.bilimusic.plugins",
-            "../escape",
-            "{\"value\":\"for-test\"}",
-        )
-        .expect("set");
-        secret_set(&private, "app.bilimusic.sync", "sync-1-webdav", "another").expect("set sync");
-        assert_eq!(
-            secret_read(&private, "app.bilimusic.plugins", "../escape").expect("read"),
-            Some("{\"value\":\"for-test\"}".to_owned())
-        );
-        assert_eq!(
-            secret_read(&private, "app.bilimusic.sync", "sync-1-webdav").expect("read"),
-            Some("another".to_owned())
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::symlink_metadata(private.join(SECRETS_FILE))
-                .expect("meta")
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o600);
-        }
-        secret_delete(&private, "app.bilimusic.plugins", "../escape").expect("delete");
-        assert_eq!(
-            secret_read(&private, "app.bilimusic.plugins", "../escape").expect("read"),
-            None
-        );
-        assert_eq!(
-            secret_read(&private, "app.bilimusic.sync", "sync-1-webdav").expect("read"),
-            Some("another".to_owned())
-        );
-        let root = private.parent().expect("root").to_path_buf();
-        let _ = root;
-        if let Some(parent) = private.parent() {
-            let _ = fs::remove_dir_all(parent);
-        }
+        let (root, dir, platform) = setup(true);
+        let (svc, key, sync) = ("app.bilimusic.plugins", "../escape", "app.bilimusic.sync");
+        let read = |s, k| secret_read(&platform, &dir, s, k).expect("read");
+        assert_eq!(read(svc, key), None);
+        secret_set(&platform, &dir, svc, key, "{\"value\":\"for-test\"}").expect("set");
+        secret_set(&platform, &dir, sync, "sync-1-webdav", "another").expect("set sync");
+        assert_eq!(read(svc, key).as_deref(), Some("{\"value\":\"for-test\"}"));
+        assert_eq!(read(sync, "sync-1-webdav").as_deref(), Some("another"));
+        assert_eq!(fs::read_dir(&dir).expect("entries").count(), 1);
+        secret_delete(&platform, &dir, svc, key).expect("delete");
+        assert_eq!(read(svc, key), None);
+        assert_eq!(read(sync, "sync-1-webdav").as_deref(), Some("another"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn rejects_corrupt_store() {
-        let dir = temp_secrets();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let path = dir.join(SECRETS_FILE);
-            fs::write(&path, "not json").expect("write");
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("mode");
+        let (root, dir, platform) = setup(true);
+        for text in [
+            "not json",
+            "[]",
+            "{\"service\":\"scalar\"}",
+            "{\"service\":{\"key\":1}}",
+        ] {
+            write_store(&platform, &dir, text);
+            assert!(secret_read(&platform, &dir, "service", "key").is_err());
+            assert!(secret_set(&platform, &dir, "service", "key", "value").is_err());
+            assert!(secret_delete(&platform, &dir, "service", "key").is_err());
+            assert_eq!(fs::read_to_string(secrets_path(&dir)).expect("read"), text);
         }
-        #[cfg(not(unix))]
-        {
-            fs::write(dir.join(SECRETS_FILE), "not json").expect("write");
-        }
-        assert!(secret_read(&dir, "service", "key").is_err());
-        if let Some(parent) = dir.parent() {
-            let _ = fs::remove_dir_all(parent);
-        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_secrets_directory_is_rejected_without_creating_it() {
+        let (root, dir, platform) = setup(false);
+        assert!(secret_read(&platform, &dir, "service", "key").is_err());
+        assert!(secret_delete(&platform, &dir, "service", "key").is_err());
+        assert!(secret_set(&platform, &dir, "service", "key", "value").is_err());
+        assert!(!dir.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enforces_secret_store_size_limit() {
+        let (root, dir, platform) = setup(true);
+        let huge = "x".repeat(MAX_SECRETS_BYTES as usize + 1);
+        assert!(secret_set(&platform, &dir, "service", "key", &huge).is_err());
+        assert!(!secrets_path(&dir).exists());
+        write_store(&platform, &dir, &huge);
+        assert!(secret_read(&platform, &dir, "service", "key").is_err());
+        assert!(secret_delete(&platform, &dir, "service", "key").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_atomic_write_keeps_previous_store() {
+        let (root, dir, platform) = setup(true);
+        secret_set(&platform, &dir, "svc", "key", "old").expect("initial");
+        let path = secrets_path(&dir);
+        let original = fs::metadata(&path).expect("meta").permissions();
+        let mut permissions = original.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).expect("readonly");
+        assert!(secret_set(&platform, &dir, "svc", "key", "new").is_err());
+        assert_eq!(
+            secret_read(&platform, &dir, "svc", "key")
+                .expect("read")
+                .as_deref(),
+            Some("old")
+        );
+        assert_eq!(fs::read_dir(&dir).expect("entries").count(), 1);
+        fs::set_permissions(&path, original).expect("writable");
+        let _ = fs::remove_dir_all(&root);
     }
 }
