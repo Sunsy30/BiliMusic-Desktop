@@ -119,12 +119,18 @@ function connectDesktopMedia() {
     }
   })
   const unsubscribeTheme = useThemeStore.subscribe(synchronize)
+  const onOwnerChange = () => {
+    lastMetadata = ''
+    synchronize()
+  }
+  window.addEventListener('bilimusic-desktop-owner', onOwnerChange)
   synchronize()
   return () => {
     stopped = true
     clearTimeout(timer)
     unsubscribe()
     unsubscribeTheme()
+    window.removeEventListener('bilimusic-desktop-owner', onOwnerChange)
     void subscription.then(stop => stop?.())
   }
 }

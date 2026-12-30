@@ -40,6 +40,19 @@ pub fn start(app: AppHandle) {
     let _ = app;
 }
 
+/// Dispatch a non-`show` global shortcut action, preferring direct native
+/// `desktop_output` transport when active (`D-11`) while letting volume and
+/// UI-only shortcuts flow through the main frontend window closed loop (`L-07`).
+#[cfg(any(windows, target_os = "macos"))]
+fn dispatch_hotkey_action(app: &AppHandle, action: &str) {
+    use tauri::Emitter;
+    #[cfg(bm_output)]
+    if crate::desktop_output::command(app, action, 0.) {
+        return;
+    }
+    let _ = app.emit_to("main", "global-shortcut", action);
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn global_shortcuts_apply(
@@ -85,7 +98,6 @@ mod windows {
             atomic::{AtomicBool, AtomicU32, Ordering},
         },
     };
-    use tauri::Emitter;
 
     struct Request {
         bindings: Vec<GlobalBinding>,
@@ -215,7 +227,7 @@ mod windows {
                         if binding.action == "show" {
                             crate::show_main_window(app);
                         } else {
-                            let _ = app.emit_to("main", "global-shortcut", &binding.action);
+                            dispatch_hotkey_action(app, &binding.action);
                         }
                     }
                 }

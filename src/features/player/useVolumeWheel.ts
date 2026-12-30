@@ -7,11 +7,12 @@ export function useVolumeWheel() {
     if (!element) return
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey) return
-      const {volume, setVolume} = usePlayerStore.getState()
-      const next = stepVolumeFromWheel(volume, event.deltaY)
+      const {volume, muted, setVolume} = usePlayerStore.getState()
+      const effective = muted ? 0 : volume
+      const next = stepVolumeFromWheel(effective, event.deltaY)
       if (next === null) return
       event.preventDefault()
-      if (next !== volume) setVolume(next)
+      if (next !== effective) setVolume(next)
     }
     // A native, non-passive listener can cancel Chromium's default scrolling.
     element.addEventListener('wheel', onWheel, {passive: false})

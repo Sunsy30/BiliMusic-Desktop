@@ -10,6 +10,10 @@ mod owner;
 mod projection;
 mod queue;
 use crate::infrastructure::media_proxy::MediaProxy;
+use crate::playback_core::{
+    DEFAULT_PREFETCH_LEAD_MS, PlaybackBounds, ResumePolicy, calculate_resume_position,
+    effective_start_ms, prefetch_trigger_ms,
+};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -24,6 +28,11 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
     let plugin = tauri::plugin::Builder::<_, ()>::new("desktop-output");
     #[cfg(bm_portable)]
     let plugin = plugin.setup(|app, _| endpoints::init(app));
+    #[cfg(not(bm_portable))]
+    let plugin = plugin.setup(|app, _| {
+        device::ensure_observer(app);
+        Ok(())
+    });
     let init = if cfg!(bm_portable) {
         "Object.defineProperty(window,'__BM_ENDPOINTS__',{value:true});Object.defineProperty(window,'__BM_DESKTOP_OUTPUT__',{value:true})"
     } else {
@@ -53,6 +62,7 @@ struct Service {
     volume: Value,
     collection: Value,
     proposal: Value,
+    bounds: Option<PlaybackBounds>,
     end: Option<f64>,
     confirmed: bool,
     renew: bool,
@@ -88,6 +98,71 @@ struct Exchange {
     url: String,
     done: tokio::sync::oneshot::Sender<bool>,
 }
+fn seconds_to_ms(seconds: f64) -> u64 {
+    if seconds.is_finite() && seconds > 0. {
+        (seconds * 1000.0).round() as u64
+    } else {
+        0
+    }
+}
+
+fn resolve_start_position(request: &Value) -> f64 {
+    let raw_pos = request["position"].as_f64().unwrap_or(0.);
+    let position = if raw_pos.is_finite() && raw_pos >= 0. {
+        raw_pos
+    } else {
+        0.
+    };
+    let Some(policy_obj) = request["automaticResume"].as_object() else {
+        return position;
+    };
+    let enabled = policy_obj
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let threshold_secs = policy_obj
+        .get("thresholdSeconds")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.);
+    let collection = policy_obj
+        .get("collection")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let duration_secs = policy_obj
+        .get("durationSeconds")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.);
+    let intro_secs = policy_obj
+        .get("introSeconds")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0. && (duration_secs <= 0. || *v < duration_secs - 1.))
+        .unwrap_or(0.);
+    let bounds = (intro_secs > 0.).then(|| PlaybackBounds::new(seconds_to_ms(intro_secs), None));
+    let decision = calculate_resume_position(
+        seconds_to_ms(position),
+        seconds_to_ms(duration_secs),
+        bounds,
+        ResumePolicy {
+            enabled,
+            threshold_ms: seconds_to_ms(threshold_secs),
+            collection,
+        },
+    );
+    decision.position_ms as f64 / 1000.0
+}
+
+fn should_prefetch_next(pos_secs: f64, duration_secs: f64, bounds: Option<PlaybackBounds>) -> bool {
+    if !pos_secs.is_finite() || pos_secs < 0. {
+        return false;
+    }
+    let duration_ms = seconds_to_ms(duration_secs);
+    let Some(trigger_ms) = prefetch_trigger_ms(duration_ms, bounds, DEFAULT_PREFETCH_LEAD_MS)
+    else {
+        return false;
+    };
+    seconds_to_ms(pos_secs) >= trigger_ms
+}
+
 fn live(app: &AppHandle, scope: &str) -> bool {
     crate::interface::account::account_session(app.state()).is_ok_and(|s| s == scope)
 }
@@ -186,10 +261,30 @@ impl Service {
         self.warmed = false;
         self.last_end = None;
         if self.end.is_some_and(|end| position >= end) {
-            self.end = None
+            self.end = None;
+            if let Some(bounds) = self.bounds.as_mut() {
+                bounds.end_ms = None;
+            }
         }
         self.seek += 1;
         self.upgrade = None;
+    }
+    fn active_bounds(&self) -> Option<PlaybackBounds> {
+        let mut bounds = self.bounds.or_else(|| {
+            self.queue
+                .row(&self.track)
+                .and_then(queue::bounds_from_value)
+        });
+        if let Some(end) = self.end {
+            let end_ms = seconds_to_ms(end);
+            if end_ms > 0 {
+                bounds = Some(PlaybackBounds::new(
+                    bounds.map_or(0, |b| b.start_ms),
+                    Some(end_ms),
+                ));
+            }
+        }
+        bounds
     }
     // Replaying a completed occurrence is an explicit seek in its existing
     // session. A wake or an implicit resume must never manufacture this edge.
@@ -204,21 +299,9 @@ impl Service {
             return None;
         }
         if ended {
-            let intro = self
-                .queue
-                .row(&self.track)
-                .and_then(|r| r["bounds"]["introSeconds"].as_f64())
-                .unwrap_or(0.);
-            let start = if intro > 0.
-                && self.end.is_none_or(|e| intro < e)
-                && self.state["duration"]
-                    .as_f64()
-                    .is_none_or(|d| d <= 0. || intro < d)
-            {
-                intro
-            } else {
-                0.
-            };
+            let duration_ms = seconds_to_ms(self.state["duration"].as_f64().unwrap_or(0.));
+            let start_ms = effective_start_ms(duration_ms, self.active_bounds());
+            let start = start_ms as f64 / 1000.0;
             self.seek_to(start);
             return Some(json!({"action":"seek","value":start}));
         }
@@ -257,7 +340,7 @@ impl Service {
         let mut request = request;
         if request["action"] == "play" {
             plan = request.clone();
-            plan["position"] = device::call(app, &plan).await?["position"].take();
+            plan["position"] = json!(resolve_start_position(&plan));
             request = &plan;
         }
         let eligible = if let Some(e) = &self.swap {
@@ -359,6 +442,9 @@ impl Service {
         Ok(value)
     }
     async fn stop(&mut self, app: &AppHandle) -> Result<(), String> {
+        self.stop_with_clear(app, true).await
+    }
+    async fn stop_with_clear(&mut self, app: &AppHandle, clear_media: bool) -> Result<(), String> {
         self.flush(app);
         controls::set_active(false);
         self.release_lyrics();
@@ -375,12 +461,17 @@ impl Service {
         self.upgrade = None;
         self.request_id = Value::Null;
         self.last_end = None;
+        self.bounds = None;
+        self.end = None;
         self.track = Value::Null;
         self.state = json!({"stopped":true});
         self.playlist = Value::Null;
         self.account.clear();
         self.url.clear();
         self.session.clear();
+        if clear_media {
+            crate::desktop_media::clear_driver(app);
+        }
         Ok(())
     }
 }
@@ -469,8 +560,7 @@ async fn watch(app: AppHandle, mut session: String) {
         }
         if service.confirmed
             && !service.warmed
-            && duration > 0.
-            && duration - pos < 4.
+            && should_prefetch_next(pos, duration, service.active_bounds())
             && !service.timer.after
             && service.state["advancing"] == true
             && service.swap.is_none()
@@ -647,10 +737,32 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
                 s.structure += 1;
                 s.expansions.clear();
                 let current = s.track.clone();
-                s.end = s
-                    .queue
-                    .row(&current)
-                    .and_then(|r| r["bounds"]["endSeconds"].as_f64());
+                if let Some(row) = s.queue.row(&current).cloned() {
+                    s.bounds = queue::bounds_from_value(&row);
+                    s.end = s.bounds.and_then(|b| b.end_ms).map(|ms| ms as f64 / 1000.0);
+                    if queue::sync_track_presentation(&mut s.track, &row) && s.confirmed {
+                        s.state["track"] = s.track.clone();
+                        s.publish_metadata(&app);
+                    }
+                } else {
+                    s.bounds = None;
+                    s.end = None;
+                }
+            }
+            return Ok(Value::Null);
+        }
+        "metadata" => {
+            if !s.track.is_null() && request["id"] == s.track["id"] {
+                let mut changed = queue::sync_track_presentation(&mut s.track, &request);
+                for row in &mut s.queue.rows {
+                    if row["id"] == request["id"] {
+                        changed |= queue::sync_track_presentation(row, &request);
+                    }
+                }
+                if changed && s.confirmed {
+                    s.state["track"] = s.track.clone();
+                    s.publish_metadata(&app);
+                }
             }
             return Ok(Value::Null);
         }
@@ -682,9 +794,7 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         }
         "volume" => s.volume = request["value"].clone(),
         "collection" => s.collection = request["collectionRef"].clone(),
-        a if a.starts_with("sleep") => s
-            .timer
-            .set(a, request["value"].as_f64().unwrap_or_default()),
+        a if a.starts_with("sleep") => s.timer.set_request(a, &request),
         "expansions" => {
             return Ok(
                 s.expansion_page(request["expansionOffset"].as_u64().unwrap_or_default() as usize)
@@ -731,7 +841,7 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
             let timer = std::mem::take(&mut s.timer);
             let old = s.track["id"].clone();
             let confirmed = s.confirmed;
-            s.stop(&app).await?;
+            s.stop_with_clear(&app, false).await?;
             #[cfg(bm_portable)]
             {
                 s.web_owner = None;
@@ -743,12 +853,13 @@ pub(crate) async fn dispatch(app: AppHandle, request: Value) -> Result<Value, St
         }
         "stop" => {
             // Serialize the actual owner change with settings, not just the earlier probe.
+            let handoff = request["handoffToWeb"] == true;
             #[cfg(bm_portable)]
-            if request["handoffToWeb"] == true {
+            if handoff {
                 allow_web(pinned)?;
                 s.web_owner = Some(request["sender"].as_str().ok_or("缺少播放窗口")?.into());
             }
-            s.stop(&app).await?;
+            s.stop_with_clear(&app, !handoff).await?;
             return Ok(Value::Null);
         }
         "play" if request["seamless"] == true => {
@@ -851,6 +962,70 @@ async fn park_requires_current_owner_complete_mirror_and_consumable_audio() {
     s.timer.expired = false;
     s.revision += 1;
     assert!(!s.can_park(&r, "w"));
+}
+
+#[test]
+fn trimmed_outro_prefetch_and_resume_position_delegate_to_playback_core() {
+    // Track duration 180s with outro trimmed to 150s (30s >= 4s):
+    // prefetch must trigger at 146s (4s before effective end), not 176s (`L-10`).
+    let bounds = Some(PlaybackBounds::new(10_000, Some(150_000)));
+    assert!(!should_prefetch_next(145.9, 180.0, bounds));
+    assert!(should_prefetch_next(146.0, 180.0, bounds));
+    assert!(should_prefetch_next(149.5, 180.0, bounds));
+
+    // Seeking past the trimmed end clears the end boundary so prefetch shifts back to raw duration.
+    let mut s = Service {
+        bounds,
+        end: Some(150.0),
+        ..Default::default()
+    };
+    s.seek_to(155.0);
+    assert!(s.end.is_none());
+    assert_eq!(s.active_bounds(), Some(PlaybackBounds::new(10_000, None)));
+    assert!(!should_prefetch_next(155.0, 180.0, s.active_bounds()));
+    assert!(should_prefetch_next(176.0, 180.0, s.active_bounds()));
+
+    // Start position calculation via playback_core::calculate_resume_position:
+    // - Explicit seek (no automaticResume) preserves exact position.
+    assert_eq!(resolve_start_position(&json!({"position": 42.5})), 42.5);
+    // - Unknown duration with positive threshold falls back to intro floor (never fails).
+    assert_eq!(
+        resolve_start_position(&json!({
+            "position": 85.0,
+            "automaticResume": {
+                "enabled": true,
+                "thresholdSeconds": 600.0,
+                "collection": false,
+                "durationSeconds": 0.0,
+                "introSeconds": 5.0
+            }
+        })),
+        5.0
+    );
+    // - Qualifying checkpoint above intro resumes at checkpoint.
+    assert_eq!(
+        resolve_start_position(&json!({
+            "position": 85.0,
+            "automaticResume": {
+                "enabled": true,
+                "thresholdSeconds": 60.0,
+                "collection": false,
+                "durationSeconds": 180.0,
+                "introSeconds": 10.0
+            }
+        })),
+        85.0
+    );
+
+    // Sleep timer preserves explicit migrated wall-clock deadline and original duration (`L-09`).
+    let mut timer = owner::Timer::default();
+    timer.set_request(
+        "sleepStart",
+        &json!({"value": 1800, "deadline": 1_900_000_000_000_i64}),
+    );
+    assert_eq!(timer.duration, 1800);
+    assert_eq!(timer.deadline, 1_900_000_000_000_i64);
+    assert!(!timer.after);
 }
 
 #[cfg(target_os = "macos")]

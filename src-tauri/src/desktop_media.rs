@@ -110,20 +110,28 @@ pub fn desktop_media_update(app: tauri::AppHandle, snapshot: MediaSnapshot) -> R
     }
     publish(app, snapshot)
 }
+fn normalized_artist(artist: &str) -> &str {
+    let trimmed = artist.trim();
+    if trimmed.is_empty() {
+        "歌手未知"
+    } else {
+        trimmed
+    }
+}
+
 #[cfg(bm_output)]
 static THEME: Mutex<String> = Mutex::new(String::new());
 #[cfg(bm_output)]
-pub(crate) fn publish_driver(
-    app: &tauri::AppHandle,
+fn driver_snapshot(
     t: &serde_json::Value,
     v: &serde_json::Value,
-    metadata_changed: bool,
-) {
+) -> (crate::tray_player::Snapshot, String) {
     let text = |k: &str| t[k].as_str().unwrap_or_default().to_owned();
+    let artist = normalized_artist(&text("artist")).to_owned();
     let track = crate::tray_player::Snapshot {
         id: t["id"].as_str().map(str::to_owned),
         title: text("title"),
-        artist: text("artist"),
+        artist,
         cover_url: t["coverUrl"].as_str().map(str::to_owned),
         duration: v["duration"].as_f64().unwrap_or_default(),
         position: v["position"].as_f64().unwrap_or_default(),
@@ -136,14 +144,44 @@ pub(crate) fn publish_driver(
             .as_millis() as u64,
         theme: THEME.lock().map(|t| t.clone()).unwrap_or_default(),
     };
+    (track, text("album"))
+}
+#[cfg(bm_output)]
+pub(crate) fn publish_driver(
+    app: &tauri::AppHandle,
+    t: &serde_json::Value,
+    v: &serde_json::Value,
+    metadata_changed: bool,
+) {
+    let (track, album) = driver_snapshot(t, v);
     let _ = publish(
         app.clone(),
         MediaSnapshot {
             track,
-            album: text("album"),
+            album,
             metadata_changed,
         },
     );
+}
+#[cfg(bm_output)]
+fn cleared_snapshot() -> MediaSnapshot {
+    let track = crate::tray_player::Snapshot {
+        captured_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        theme: THEME.lock().map(|t| t.clone()).unwrap_or_default(),
+        ..Default::default()
+    };
+    MediaSnapshot {
+        track,
+        album: String::new(),
+        metadata_changed: true,
+    }
+}
+#[cfg(bm_output)]
+pub(crate) fn clear_driver(app: &tauri::AppHandle) {
+    let _ = publish(app.clone(), cleared_snapshot());
 }
 fn publish(app: tauri::AppHandle, snapshot: MediaSnapshot) -> Result<(), String> {
     let handle = app.clone();
@@ -159,10 +197,21 @@ fn publish(app: tauri::AppHandle, snapshot: MediaSnapshot) -> Result<(), String>
             return;
         };
         let track = snapshot.track;
+        if track.id.is_none() {
+            let _ = controls.set_metadata(MediaMetadata {
+                title: None,
+                artist: None,
+                album: None,
+                cover_url: None,
+                duration: None,
+            });
+            let _ = controls.set_playback(MediaPlayback::Stopped);
+            return;
+        }
         if snapshot.metadata_changed {
             let _ = controls.set_metadata(MediaMetadata {
                 title: Some(&track.title),
-                artist: Some(&track.artist),
+                artist: Some(normalized_artist(&track.artist)),
                 album: Some(&snapshot.album),
                 cover_url: track.cover_url.as_deref(),
                 duration: (track.duration.is_finite() && track.duration > 0.)
@@ -176,9 +225,7 @@ fn publish(app: tauri::AppHandle, snapshot: MediaSnapshot) -> Result<(), String>
                 0.
             },
         )));
-        let _ = controls.set_playback(if track.id.is_none() {
-            MediaPlayback::Stopped
-        } else if track.playing {
+        let _ = controls.set_playback(if track.playing {
             MediaPlayback::Playing { progress }
         } else {
             MediaPlayback::Paused { progress }
@@ -222,5 +269,36 @@ pub async fn desktop_audio(
     {
         let _ = request;
         Err("当前设备使用网页音频".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_artist_falls_back_to_unknown_and_clear_snapshot_resets_media_state() {
+        assert_eq!(normalized_artist(""), "歌手未知");
+        assert_eq!(normalized_artist("   "), "歌手未知");
+        assert_eq!(normalized_artist("  米津玄師 "), "米津玄師");
+
+        #[cfg(bm_output)]
+        {
+            let (snap, album) = driver_snapshot(
+                &serde_json::json!({"id": "t1", "title": "Song", "artist": "", "album": "Alb"}),
+                &serde_json::json!({"status": "playing", "advancing": true, "duration": 180.0, "position": 12.0}),
+            );
+            assert_eq!(snap.id.as_deref(), Some("t1"));
+            assert_eq!(snap.artist, "歌手未知");
+            assert_eq!(album, "Alb");
+
+            let cleared = cleared_snapshot();
+            assert!(cleared.track.id.is_none());
+            assert!(cleared.track.title.is_empty());
+            assert!(cleared.track.artist.is_empty());
+            assert!(!cleared.track.playing);
+            assert!(cleared.metadata_changed);
+            assert!(cleared.track.captured_at > 0);
+        }
     }
 }

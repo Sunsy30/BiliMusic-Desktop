@@ -75,7 +75,7 @@ type BlockStream =
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager};
 use tokio::{
@@ -86,6 +86,8 @@ use tokio::{
 use uuid::Uuid;
 
 const ENTRY_LIFETIME: Duration = Duration::from_secs(6 * 3600);
+const LOCAL_ENTRY_LIFETIME: Duration = Duration::from_secs(24 * 3600);
+const UPSTREAM_DEADLINE_MARGIN: Duration = Duration::from_secs(120);
 const MAX_ENTRIES: usize = 24;
 const LOCAL_READ_CAPACITY: usize = 64 * 1024;
 const PREFIX_LIMIT: usize = 256 * 1024;
@@ -107,13 +109,52 @@ enum FragmentManifest {
 // streaming tasks.
 type LegacyAvcCell = Arc<tokio::sync::OnceCell<Option<(u64, Arc<AvcPatch>)>>>;
 
+fn parse_upstream_deadline(url: &str) -> Option<SystemTime> {
+    let query = url.split_once('?')?.1.split('#').next()?;
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key == "deadline" {
+            let secs = value.trim().parse::<u64>().ok()?;
+            if secs > 0 {
+                return UNIX_EPOCH.checked_add(Duration::from_secs(secs));
+            }
+        }
+    }
+    None
+}
+
+fn earliest_safe_deadline(urls: &[String]) -> Option<SystemTime> {
+    urls.iter()
+        .filter_map(|url| parse_upstream_deadline(url))
+        .min()
+        .map(|deadline| {
+            deadline
+                .checked_sub(UPSTREAM_DEADLINE_MARGIN)
+                .unwrap_or(UNIX_EPOCH)
+        })
+}
+
+fn compute_stream_expiry(
+    urls: &[String],
+    now: SystemTime,
+    default_lifetime: Duration,
+) -> (SystemTime, Option<SystemTime>) {
+    let default_expiry = now + default_lifetime;
+    let upstream_deadline = earliest_safe_deadline(urls);
+    let expires_at = upstream_deadline.map_or(default_expiry, |safe| default_expiry.min(safe));
+    (expires_at, upstream_deadline)
+}
+
 #[derive(Clone)]
 struct MediaEntry {
     manifest: Option<FragmentManifest>,
     upgrade_gate: Option<(u64, Arc<tokio::sync::OnceCell<bool>>)>,
     upstream_urls: Vec<String>,
     content_type: String,
-    expires_at: Instant,
+    expires_at: SystemTime,
+    upstream_deadline: Option<SystemTime>,
     local_path: Option<std::path::PathBuf>,
     prefix: Arc<RwLock<(Vec<u8>, u64)>>,
     legacy_edit: Arc<tokio::sync::OnceCell<Option<usize>>>,
@@ -371,6 +412,10 @@ impl MediaProxy {
     }
     #[cfg(bm_output)]
     pub(crate) async fn owns_audio_route(&self, url: &str) -> bool {
+        self.owns_audio_route_at(url, SystemTime::now()).await
+    }
+    #[cfg(any(bm_output, test))]
+    async fn owns_audio_route_at(&self, url: &str, now: SystemTime) -> bool {
         let Some(id) = url.strip_prefix(&self.local_url("").await) else {
             return false;
         };
@@ -381,7 +426,7 @@ impl MediaProxy {
             .read()
             .await
             .get(id)
-            .is_some_and(|entry| entry.expires_at > Instant::now())
+            .is_some_and(|entry| entry.expires_at > now)
     }
     // A successful native exchange may follow another preparation. Promote
     // its actual live route, never a different plan's pending reservation.
@@ -455,14 +500,15 @@ impl MediaProxy {
             return;
         };
         let upgrade_id = upgrade.and_then(|u| self.state.route_id(u));
-        let now = Instant::now();
+        let mono_now = Instant::now();
+        let wall_now = SystemTime::now();
         let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
         let matched = leases
             .pending
             .iter()
             .position(|plan| plan.routes.iter().any(|key| key == &id))
             .and_then(|index| leases.pending.remove(index));
-        leases.pending.retain(|plan| plan.until > now);
+        leases.pending.retain(|plan| plan.until > mono_now);
         if !accepted {
             return;
         }
@@ -472,7 +518,9 @@ impl MediaProxy {
                 // Promote registered routes even if startup exceeded the pending
                 // reservation TTL or concurrent prefetches rotated pending slots.
                 if let Ok(entries) = self.state.entries.try_read()
-                    && !entries.get(&id).is_some_and(|entry| entry.expires_at > now)
+                    && !entries
+                        .get(&id)
+                        .is_some_and(|entry| entry.expires_at > wall_now)
                 {
                     return;
                 }
@@ -483,7 +531,7 @@ impl MediaProxy {
             && !promoted.contains(&uid)
         {
             let keep = match self.state.entries.try_read() {
-                Ok(entries) => entries.get(&uid).is_some_and(|e| e.expires_at > now),
+                Ok(entries) => entries.get(&uid).is_some_and(|e| e.expires_at > wall_now),
                 Err(_) => true,
             };
             if keep {
@@ -506,8 +554,9 @@ impl MediaProxy {
                 upstream_urls.push(backup);
             }
         }
+        let now = SystemTime::now();
         let mut entries = self.state.entries.write().await;
-        entries.retain(|_, entry| entry.expires_at > Instant::now());
+        entries.retain(|_, entry| entry.expires_at > now);
         if let Some((id, entry)) = entries.iter_mut().find(|(_, entry)| {
             entry.upgrade_gate.is_none()
                 && entry.local_path.is_none()
@@ -524,10 +573,15 @@ impl MediaProxy {
             {
                 upstream_urls.swap(0, index);
             }
+            let (expires_at, upstream_deadline) =
+                compute_stream_expiry(&upstream_urls, now, ENTRY_LIFETIME);
             entry.upstream_urls = upstream_urls;
-            entry.expires_at = Instant::now() + ENTRY_LIFETIME;
+            entry.expires_at = expires_at;
+            entry.upstream_deadline = upstream_deadline;
             return self.local_url(id).await;
         }
+        let (expires_at, upstream_deadline) =
+            compute_stream_expiry(&upstream_urls, now, ENTRY_LIFETIME);
         self.state.make_room(&mut entries);
         entries.insert(
             media_id.clone(),
@@ -536,7 +590,8 @@ impl MediaProxy {
                 upgrade_gate: None,
                 upstream_urls,
                 content_type,
-                expires_at: Instant::now() + ENTRY_LIFETIME,
+                expires_at,
+                upstream_deadline,
                 local_path: None,
                 prefix: Arc::new(RwLock::new((Vec::new(), 0))),
                 legacy_edit: Default::default(),
@@ -549,8 +604,9 @@ impl MediaProxy {
 
     pub async fn register_local(&self, path: std::path::PathBuf) -> String {
         let id = Uuid::new_v4().simple().to_string();
+        let now = SystemTime::now();
         let mut entries = self.state.entries.write().await;
-        entries.retain(|_, entry| entry.expires_at > Instant::now());
+        entries.retain(|_, entry| entry.expires_at > now);
         self.state.make_room(&mut entries);
         entries.insert(
             id.clone(),
@@ -559,7 +615,8 @@ impl MediaProxy {
                 upgrade_gate: None,
                 upstream_urls: vec![],
                 content_type: audio_mime(&path).unwrap_or("audio/mp4").into(),
-                expires_at: Instant::now() + Duration::from_secs(24 * 3600),
+                expires_at: now + LOCAL_ENTRY_LIFETIME,
+                upstream_deadline: None,
                 local_path: Some(path),
                 prefix: Arc::new(RwLock::new((Vec::new(), 0))),
                 legacy_edit: Default::default(),
@@ -596,8 +653,9 @@ impl MediaProxy {
         let id = Uuid::new_v4().simple().to_string();
         let raw = url.strip_suffix("/index.m3u8").unwrap_or(url);
         let local = self.local_url(&id).await;
+        let now = SystemTime::now();
         let mut entries = self.state.entries.write().await;
-        entries.retain(|_, entry| entry.expires_at > Instant::now());
+        entries.retain(|_, entry| entry.expires_at > now);
         let Some(mut entry) = raw
             .rsplit('/')
             .next()
@@ -617,7 +675,7 @@ impl MediaProxy {
             }
             FragmentManifest::Pending(_) => FragmentManifest::Pending(local.clone()),
         });
-        entries.retain(|_, value| value.expires_at > Instant::now());
+        entries.retain(|_, value| value.expires_at > now);
         self.state.make_room(&mut entries);
         entries.insert(id.clone(), entry);
         drop(entries);
@@ -808,6 +866,21 @@ impl MediaProxy {
                 .flatten()
                 .unwrap_or_default();
         }
+        let complete = if urls.is_empty() {
+            true
+        } else {
+            let cache = cache.clone();
+            let check_variant = variant.clone();
+            tokio::task::spawn_blocking(move || cache.complete(&check_variant))
+                .await
+                .unwrap_or(false)
+        };
+        let now = SystemTime::now();
+        let (expires_at, upstream_deadline) = if complete {
+            (now + LOCAL_ENTRY_LIFETIME, None)
+        } else {
+            compute_stream_expiry(&urls, now, LOCAL_ENTRY_LIFETIME)
+        };
         let audio = CachedAudio {
             preferred: std::sync::atomic::AtomicUsize::new(usize::MAX),
             total: std::sync::atomic::AtomicU64::new(variant.total),
@@ -822,7 +895,7 @@ impl MediaProxy {
         };
         let id = Uuid::new_v4().simple().to_string();
         let mut entries = self.state.entries.write().await;
-        entries.retain(|_, v| v.expires_at > Instant::now());
+        entries.retain(|_, v| v.expires_at > now);
         self.state.make_room(&mut entries);
         entries.insert(
             id.clone(),
@@ -831,7 +904,8 @@ impl MediaProxy {
                 upgrade_gate: None,
                 upstream_urls: vec![],
                 content_type: audio.variant.mime.clone(),
-                expires_at: Instant::now() + Duration::from_secs(24 * 3600),
+                expires_at,
+                upstream_deadline,
                 local_path: None,
                 prefix: Arc::new(RwLock::new((vec![], 0))),
                 legacy_edit: Default::default(),
@@ -902,12 +976,16 @@ async fn proxy_manifest(
         return status_response(StatusCode::NOT_FOUND);
     }
     let entry = {
+        let now = SystemTime::now();
         let mut entries = state.entries.write().await;
         entries
             .get_mut(&id)
-            .filter(|entry| entry.expires_at > Instant::now())
+            .filter(|entry| entry.expires_at > now)
             .map(|entry| {
-                entry.expires_at = Instant::now() + ENTRY_LIFETIME;
+                let extended = now + ENTRY_LIFETIME;
+                entry.expires_at = entry
+                    .upstream_deadline
+                    .map_or(extended, |deadline| extended.min(deadline));
                 entry.clone()
             })
     };
@@ -1134,12 +1212,15 @@ impl CachedAudio {
         }
         self.total
             .store(span.2, std::sync::atomic::Ordering::Release);
+        let (expires_at, upstream_deadline) =
+            compute_stream_expiry(&urls, SystemTime::now(), ENTRY_LIFETIME);
         let entry = MediaEntry {
             manifest: None,
             upgrade_gate: None,
             upstream_urls: urls,
             content_type: self.variant.mime.clone(),
-            expires_at: Instant::now() + ENTRY_LIFETIME,
+            expires_at,
+            upstream_deadline,
             local_path: None,
             prefix: Arc::new(RwLock::new((vec![], 0))),
             legacy_edit: Default::default(),
@@ -1359,21 +1440,26 @@ async fn proxy_media(
     if token != state.access_token {
         return status_response(StatusCode::NOT_FOUND);
     }
+    let now = SystemTime::now();
     let entry = {
         let mut entries = state.entries.write().await;
-        // An active long audiobook must not lose its local route after 24 hours.
+        // An active long audiobook must not lose its local route after 24 hours,
+        // while partially cached online streams must still respect upstream CDN expiry.
         if let Some(entry) = entries
             .get_mut(&media_id)
-            .filter(|v| v.cached.is_some() && v.expires_at > Instant::now())
+            .filter(|v| v.cached.is_some() && v.expires_at > now)
         {
-            entry.expires_at = Instant::now() + Duration::from_secs(24 * 3600);
+            let extended = now + LOCAL_ENTRY_LIFETIME;
+            entry.expires_at = entry
+                .upstream_deadline
+                .map_or(extended, |deadline| extended.min(deadline));
         }
         entries.get(&media_id).cloned()
     };
     let Some(entry) = entry else {
         return status_response(StatusCode::GONE);
     };
-    if entry.expires_at <= Instant::now() {
+    if entry.expires_at <= now {
         return status_response(StatusCode::GONE);
     }
     if method == Method::HEAD
@@ -3460,7 +3546,8 @@ mod tests {
             upgrade_gate: None,
             upstream_urls: vec![format!("{base}/truncated"), format!("{base}/backup")],
             content_type: "audio/mp4".into(),
-            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(60),
+            expires_at: std::time::SystemTime::now() + std::time::Duration::from_secs(60),
+            upstream_deadline: None,
             local_path: None,
             prefix: cache.clone(),
             legacy_edit: Default::default(),
@@ -3871,7 +3958,7 @@ mod tests {
             .await
             .get_mut(&id)
             .unwrap()
-            .expires_at = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            .expires_at = std::time::SystemTime::now() + std::time::Duration::from_secs(1);
         let next = proxy
             .register_stream(
                 "https://cdn.test/main".into(),
@@ -3886,7 +3973,116 @@ mod tests {
             entry.upstream_urls,
             ["https://cdn.test/main", "https://cdn.test/new"]
         );
-        assert!(entry.expires_at > std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(
+            entry.expires_at > std::time::SystemTime::now() + std::time::Duration::from_secs(60)
+        );
+    }
+
+    #[tokio::test]
+    async fn wall_clock_deadline_and_simulated_sleep_expire_proxy_route() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        // Parse `?deadline=` cleanly across query positions and reject invalid values.
+        assert_eq!(
+            super::parse_upstream_deadline(
+                "https://upos.bilivideo.com/track.m4s?e=abc&deadline=1800000000&os=cosbv#frag"
+            ),
+            Some(UNIX_EPOCH + Duration::from_secs(1_800_000_000))
+        );
+        assert_eq!(
+            super::parse_upstream_deadline(
+                "https://upos.bilivideo.com/track.m4s?deadline=1700000000"
+            ),
+            Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        );
+        assert_eq!(
+            super::parse_upstream_deadline(
+                "https://upos.bilivideo.com/track.m4s?deadline=notanumber"
+            ),
+            None
+        );
+        assert_eq!(
+            super::parse_upstream_deadline("https://upos.bilivideo.com/track.m4s?deadline=0"),
+            None
+        );
+
+        let now = SystemTime::now();
+        let now_secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let proxy = super::MediaProxy::start().await.unwrap();
+
+        // 1) Upstream Bilibili CDN URL with 2-hour wall-clock deadline gets 120s safety margin.
+        let two_hour_deadline = now_secs + 7_200;
+        let url_2h = proxy
+            .register_stream(
+                format!("https://cdn.test/a.m4s?uipk=5&deadline={two_hour_deadline}&gen=playurlv2"),
+                vec![format!(
+                    "https://cdn.test/b.m4s?deadline={}",
+                    two_hour_deadline + 600
+                )],
+                "audio/mp4".into(),
+            )
+            .await;
+        // Valid 1h after registration.
+        assert!(
+            proxy
+                .owns_audio_route_at(&url_2h, now + Duration::from_secs(3_600))
+                .await
+        );
+        // Valid just before (deadline - 120s).
+        assert!(
+            proxy
+                .owns_audio_route_at(&url_2h, now + Duration::from_secs(7_000))
+                .await
+        );
+        // Simulated laptop lid-close sleep: wall-clock jumps past (deadline - 120s),
+        // even though monotonic Instant barely moved -> route must report expired.
+        assert!(
+            !proxy
+                .owns_audio_route_at(&url_2h, now + Duration::from_secs(7_100))
+                .await
+        );
+
+        // 2) Upstream deadline > 6h is still capped at ENTRY_LIFETIME (6h).
+        let far_deadline = now_secs + 12 * 3_600;
+        let url_far = proxy
+            .register_stream(
+                format!("https://cdn.test/far.m4s?deadline={far_deadline}"),
+                vec![],
+                "audio/mp4".into(),
+            )
+            .await;
+        assert!(
+            proxy
+                .owns_audio_route_at(&url_far, now + Duration::from_secs(5 * 3_600))
+                .await
+        );
+        assert!(
+            !proxy
+                .owns_audio_route_at(&url_far, now + Duration::from_secs(6 * 3_600 + 60))
+                .await
+        );
+
+        // 3) Manifest renewal cannot extend an upstream route past its CDN deadline.
+        let id_2h = url_2h.rsplit('/').next().unwrap().to_owned();
+        {
+            let mut entries = proxy.state.entries.write().await;
+            let entry = entries.get_mut(&id_2h).unwrap();
+            entry.manifest = Some(super::FragmentManifest::Ready(std::sync::Arc::new(
+                "#EXTM3U\n".into(),
+            )));
+        }
+        let manifest_resp = reqwest::Client::new()
+            .get(format!("{url_2h}/index.m3u8"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(manifest_resp.status(), axum::http::StatusCode::OK);
+        assert!(
+            !proxy
+                .owns_audio_route_at(&url_2h, now + Duration::from_secs(7_100))
+                .await,
+            "proxy_manifest must not extend expires_at past upstream CDN deadline"
+        );
     }
 
     #[tokio::test]

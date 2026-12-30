@@ -15,7 +15,7 @@ fn invalid() -> CommandError {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Strategy {
     OnDemand,
-    #[cfg(any(bm_portable, all(test, desktop)))]
+    #[cfg(all(test, desktop))]
     Transport,
     Full,
 }
@@ -80,7 +80,7 @@ fn worker_loop(queue: std::sync::mpsc::Receiver<Job>, strategy: Strategy) {
                 runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > end)));
                 let result = context
                     .with(|ctx| -> rquickjs::Result<String> {
-                        #[cfg(any(bm_portable, all(test, desktop)))]
+                        #[cfg(all(test, desktop))]
                         if strategy == Strategy::Transport {
                             if !loaded.full {
                                 ctx.eval::<(), _>(include_str!(concat!(
@@ -179,7 +179,7 @@ pub(super) async fn rank(input: Value) -> Result<Value, CommandError> {
     production_worker()?.rank(input).await
 }
 
-#[cfg(any(bm_portable, all(test, desktop)))]
+#[cfg(all(test, desktop))]
 pub(crate) async fn transport(input: Value) -> Result<Value, String> {
     static POLICY: std::sync::OnceLock<Option<Worker>> = std::sync::OnceLock::new();
     POLICY
