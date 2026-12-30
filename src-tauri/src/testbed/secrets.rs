@@ -155,10 +155,25 @@ pub(crate) fn secret_delete(
     Ok(())
 }
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testbed::platform::ActivePlatform;
+    #[cfg(target_os = "windows")]
+    type TestPlatform = crate::testbed::platform::WindowsPlatform;
+    #[cfg(not(target_os = "windows"))]
+    type TestPlatform = crate::testbed::platform::testing::TestingPlatform;
+
+    fn new_test_platform(root: &Path) -> TestPlatform {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = root;
+            TestPlatform::new()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            TestPlatform::new(root)
+        }
+    }
 
     fn temp_root() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bm-secrets-{}", uuid::Uuid::new_v4()));
@@ -166,10 +181,10 @@ mod tests {
         dir
     }
 
-    fn setup(create: bool) -> (PathBuf, PathBuf, ActivePlatform) {
+    fn setup(create: bool) -> (PathBuf, PathBuf, TestPlatform) {
         let root = temp_root();
         let dir = root.join("secrets");
-        let platform = ActivePlatform::new();
+        let platform = new_test_platform(&root);
         if create {
             platform
                 .ensure_private_dir(&dir, None)
@@ -178,7 +193,7 @@ mod tests {
         (root, dir, platform)
     }
 
-    fn write_store(platform: &ActivePlatform, dir: &Path, text: &str) {
+    fn write_store(platform: &dyn ProfileStore, dir: &Path, text: &str) {
         let path = secrets_path(dir);
         if !path.exists() {
             platform.create_private_file(&path).expect("create store");
@@ -243,6 +258,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn failed_atomic_write_keeps_previous_store() {
         let (root, dir, platform) = setup(true);

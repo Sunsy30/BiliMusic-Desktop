@@ -11,17 +11,19 @@
 //! record on top of the authenticated `/session` WebSocket handshake,
 //! single-session admission and token rotation.
 
+#[cfg(target_os = "windows")]
+use super::resolve::{PackageResolver, RESOLVE_TIMEOUT};
 use super::{
     CONTRACT,
     contract::{
-        CONTROL_VERSION, Capabilities, EnvironmentDescriptor, FrontendDescriptor, HOST_API_VERSION,
-        HelloRecord, ReadyRecord, error_envelope, result_envelope,
+        CONTROL_TOKEN_FILE, CONTROL_VERSION, Capabilities, EXIT_INIT, EXIT_INTERNAL,
+        EnvironmentDescriptor, FrontendDescriptor, HOST_API_VERSION, HelloRecord, ReadyRecord,
+        error_envelope, result_envelope,
     },
     host::TestbedHost,
     paths::ProfilePaths,
-    profile::{self, CONTROL_TOKEN_FILE, EXIT_INIT, EXIT_INTERNAL, TestbedError},
-    records::{AtomicWriteError, consume_file, random_hex, write_atomic},
-    resolve::{PackageResolver, RESOLVE_TIMEOUT},
+    platform::ProfileStore,
+    records::{AtomicWriteError, TestbedError, consume_file, random_hex, write_atomic},
 };
 use crate::plugin_runtime::protocol::FRAME_LIMIT;
 use axum::{
@@ -39,7 +41,7 @@ use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::Write,
     net::Ipv4Addr,
     path::{Path, PathBuf},
@@ -97,6 +99,7 @@ struct Auth {
 struct Inner {
     auth: Mutex<Auth>,
     token_file: PathBuf,
+    store: Arc<dyn ProfileStore>,
     hello: Value,
     host: Option<TestbedHost>,
     cancel: CancellationToken,
@@ -107,6 +110,7 @@ struct Inner {
 pub(crate) struct ControlHost {
     pub(crate) ready_file: Option<PathBuf>,
     pub(crate) host: Option<TestbedHost>,
+    pub(crate) store: Arc<dyn ProfileStore>,
 }
 
 pub(crate) fn start(
@@ -137,7 +141,11 @@ fn start_with_registration(
     on_fatal: impl Fn() + Send + Sync + 'static,
     on_shutdown: impl Fn(i32) + Send + Sync + 'static,
 ) -> Result<ControlHandle, TestbedError> {
-    let ControlHost { ready_file, host } = control_host;
+    let ControlHost {
+        ready_file,
+        host,
+        store,
+    } = control_host;
     // Do not publish a credential or spawn a task until registration has succeeded.
     let listener = {
         let runtime = tauri::async_runtime::handle();
@@ -160,7 +168,7 @@ fn start_with_registration(
     let token_file = paths.run.join(CONTROL_TOKEN_FILE);
     let instance_id = random_hex(16)?;
     let token = random_hex(16)?;
-    write_private_token(&token_file, &token)?;
+    write_private_token(store.as_ref(), &token_file, &token)?;
     let frontend = FrontendDescriptor {
         kind: "none".into(),
         url: None,
@@ -221,6 +229,7 @@ fn start_with_registration(
             shutting_down: false,
         }),
         token_file,
+        store,
         hello,
         host,
         cancel: cancel.clone(),
@@ -282,26 +291,14 @@ fn write_ready_file(path: &Path, ready: &str) -> Result<(), TestbedError> {
     })
 }
 
-fn write_private_token(path: &Path, token: &str) -> Result<(), TestbedError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
+fn write_private_token(
+    store: &dyn ProfileStore,
+    path: &Path,
+    token: &str,
+) -> Result<(), TestbedError> {
+    let mut file = store
+        .create_private_file(path)
         .map_err(|_| TestbedError::new(EXIT_INIT, "unable to write testbed control token"))?;
-    #[cfg(target_os = "windows")]
-    if profile::set_windows_private_acl(path).is_err() {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(TestbedError::new(
-            EXIT_INIT,
-            "unable to restrict testbed control token",
-        ));
-    }
     if file
         .write_all(token.as_bytes())
         .and_then(|()| file.sync_all())
@@ -314,16 +311,13 @@ fn write_private_token(path: &Path, token: &str) -> Result<(), TestbedError> {
             "unable to write testbed control token",
         ));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if fs::set_permissions(path, fs::Permissions::from_mode(0o600)).is_err() {
-            let _ = fs::remove_file(path);
-            return Err(TestbedError::new(
-                EXIT_INIT,
-                "unable to restrict testbed control token",
-            ));
-        }
+    drop(file);
+    if store.assert_private_file(path).is_err() {
+        let _ = fs::remove_file(path);
+        return Err(TestbedError::new(
+            EXIT_INIT,
+            "unable to restrict testbed control token",
+        ));
     }
     Ok(())
 }
@@ -627,6 +621,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
 
     let host = state.host.clone();
     let mut shutdown_code = None;
+    #[cfg(target_os = "windows")]
     let mut resolve_next = 0u64;
     loop {
         tokio::select! {
@@ -638,13 +633,21 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         let outcome = {
-                            let mut resolver = PackageResolver::socket(
-                                &mut socket,
-                                &mut resolve_next,
-                                RESOLVE_TIMEOUT,
-                                std::env::consts::OS,
-                            );
-                            handle_request(text.as_str(), host.as_ref(), Some(&mut resolver)).await
+                            #[cfg(target_os = "windows")]
+                            {
+                                let mut resolver = PackageResolver::socket(
+                                    &mut socket,
+                                    &mut resolve_next,
+                                    RESOLVE_TIMEOUT,
+                                    std::env::consts::OS,
+                                );
+                                handle_request(text.as_str(), host.as_ref(), Some(&mut resolver))
+                                    .await
+                            }
+                            #[cfg(not(target_os = "windows"))]
+                            {
+                                handle_request(text.as_str(), host.as_ref(), None).await
+                            }
                         };
                         let (reply, shutdown) = bounded_outcome(outcome);
                         let sent = socket.send(Message::Text(reply.into())).await.is_ok();
@@ -775,10 +778,16 @@ fn parse_params<T: serde::de::DeserializeOwned>(
     })
 }
 
+#[cfg(target_os = "windows")]
+type RequestResolver<'a> = super::resolve::PackageResolver<'a>;
+#[cfg(not(target_os = "windows"))]
+type RequestResolver<'a> = std::convert::Infallible;
+
+#[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
 async fn handle_request(
     text: &str,
     host: Option<&TestbedHost>,
-    resolver: Option<&mut PackageResolver<'_>>,
+    resolver: Option<&mut RequestResolver<'_>>,
 ) -> Outcome {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
         return reply_error(Value::Null, "invalid_request", "request must be valid JSON");
@@ -822,6 +831,7 @@ async fn handle_request(
             };
             reply_result(id, host.state().await)
         }
+        #[cfg(target_os = "windows")]
         "install" => {
             let Some(host) = host else {
                 return reply_error(id, "internal_error", "testbed registry is unavailable");
@@ -921,7 +931,9 @@ fn finish_session(state: &Inner) {
             return;
         }
         match random_hex(16) {
-            Ok(token) if write_private_token(&state.token_file, &token).is_ok() => {
+            Ok(token)
+                if write_private_token(state.store.as_ref(), &state.token_file, &token).is_ok() =>
+            {
                 auth.token = Some(token);
                 false
             }
@@ -942,12 +954,56 @@ fn finish_session(state: &Inner) {
 mod tests {
     use super::*;
     use crate::infrastructure::plugins::PluginRegistry;
+    #[cfg(target_os = "windows")]
+    use crate::testbed::profile;
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+    #[cfg(target_os = "windows")]
+    fn test_store() -> Arc<dyn ProfileStore> {
+        Arc::new(crate::testbed::platform::WindowsPlatform::new())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn test_store() -> Arc<dyn ProfileStore> {
+        Arc::new(crate::testbed::platform::testing::TestingPlatform::new(
+            std::env::temp_dir(),
+        ))
+    }
+
+    #[cfg(target_os = "windows")]
+    fn test_profile(root: &std::path::Path) -> ProfilePaths {
+        let context = profile::SecurityContext::for_tests(root.to_owned(), vec![]);
+        profile::open_testbed_profile(&root.join("profile"), &context)
+            .expect("open profile")
+            .paths
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn test_profile(root: &std::path::Path) -> ProfilePaths {
+        use crate::testbed::platform::ProfileStore as _;
+        use crate::testbed::platform::testing::TestingPlatform;
+        let store = TestingPlatform::new(root);
+        let paths = ProfilePaths::new(root.join("profile"));
+        store
+            .ensure_private_dir(&paths.root, Some(root))
+            .expect("profile dir");
+        for directory in paths.private_directories() {
+            store
+                .ensure_private_dir(directory, None)
+                .expect("profile layout");
+        }
+        paths
+    }
+
+    fn write_token(path: &Path, token: &str) -> Result<(), TestbedError> {
+        write_private_token(test_store().as_ref(), path, token)
+    }
 
     fn control_host(ready_file: Option<PathBuf>) -> ControlHost {
         ControlHost {
             ready_file,
             host: None,
+            store: test_store(),
         }
     }
 
@@ -974,6 +1030,7 @@ mod tests {
                 shutting_down: false,
             }),
             token_file,
+            store: test_store(),
             hello: Value::Null,
             host: None,
             cancel: CancellationToken::new(),
@@ -1027,6 +1084,7 @@ mod tests {
         assert!(!constant_time_eq("", "a"));
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn reopening_rejects_token_directory_before_cleanup_and_rotates_stale_file() {
         let root = tempfile::tempdir().expect("temp dir");
@@ -1070,12 +1128,12 @@ mod tests {
     fn stopped_plane_rejects_delayed_handshake_without_touching_new_token() {
         let root = tempfile::tempdir().expect("temp dir");
         let token_file = root.path().join(CONTROL_TOKEN_FILE);
-        write_private_token(&token_file, "old-token").expect("old token");
+        write_token(&token_file, "old-token").expect("old token");
         let fatal = Arc::new(AtomicBool::new(false));
         let old = state_with_token(token_file.clone(), Some("old-token"), fatal.clone());
 
         stop_plane(&old);
-        write_private_token(&token_file, "new-token").expect("new token");
+        write_token(&token_file, "new-token").expect("new token");
         let next = state_with_token(token_file.clone(), Some("new-token"), fatal.clone());
         assert_eq!(admit(&old, "old-token"), Admission::Stopped);
         finish_session(&old);
@@ -1093,7 +1151,7 @@ mod tests {
     fn disconnect_rotation_invalidates_old_token_and_accepts_new_token() {
         let root = tempfile::tempdir().expect("temp dir");
         let token_file = root.path().join(CONTROL_TOKEN_FILE);
-        write_private_token(&token_file, "old-token").expect("old token");
+        write_token(&token_file, "old-token").expect("old token");
         let fatal = Arc::new(AtomicBool::new(false));
         let state = state_with_token(token_file.clone(), Some("old-token"), fatal.clone());
 
@@ -1132,12 +1190,10 @@ mod tests {
     #[test]
     fn registration_failure_returns_init_error_without_publishing_a_token() {
         let root = tempfile::tempdir().expect("temp dir");
-        let context = profile::SecurityContext::for_tests(root.path().to_owned(), vec![]);
-        let path = root.path().join("profile");
-        let session = profile::open_testbed_profile(&path, &context).expect("open");
-        let token = session.paths.run.join(CONTROL_TOKEN_FILE);
+        let paths = test_profile(root.path());
+        let token = paths.run.join(CONTROL_TOKEN_FILE);
         let failed = start_with_registration(
-            &session.paths,
+            &paths,
             |_| Err(std::io::Error::other("registration failed")),
             "test-version",
             "test.identifier",
@@ -1147,10 +1203,9 @@ mod tests {
         );
         assert!(matches!(failed, Err(error) if error.exit_code == EXIT_INIT));
         assert!(!token.exists());
-        drop(session);
-        let retry = profile::open_testbed_profile(&path, &context).expect("retry");
+        let retry = test_profile(root.path());
         start(
-            &retry.paths,
+            &retry,
             "test-version",
             "test.identifier",
             control_host(None),
@@ -1165,14 +1220,12 @@ mod tests {
     #[test]
     fn ready_file_is_published_atomically_without_token_value() {
         let root = tempfile::tempdir().expect("temp dir");
-        let context = profile::SecurityContext::for_tests(root.path().to_owned(), vec![]);
-        let session =
-            profile::open_testbed_profile(&root.path().join("profile"), &context).expect("open");
+        let paths = test_profile(root.path());
         let ready_dir = root.path().join("ready");
         fs::create_dir(&ready_dir).expect("ready dir");
         let ready_file = ready_dir.join("ready.json");
         let handle = start(
-            &session.paths,
+            &paths,
             "test-version",
             "test.identifier",
             control_host(Some(ready_file.clone())),
@@ -1180,7 +1233,7 @@ mod tests {
             |_| {},
         )
         .expect("start");
-        let token_file = session.paths.run.join(CONTROL_TOKEN_FILE);
+        let token_file = paths.run.join(CONTROL_TOKEN_FILE);
         let token = fs::read_to_string(&token_file).expect("token");
 
         handle.mark_ready().expect("ready");
@@ -1202,10 +1255,7 @@ mod tests {
         assert_eq!(record["ws"], format!("ws://127.0.0.1:{port}/session"));
         assert_eq!(record["tokenFile"], token_file.to_string_lossy().as_ref());
         assert_eq!(record["identifier"], "test.identifier");
-        assert_eq!(
-            record["dataDir"],
-            session.paths.root.to_string_lossy().as_ref()
-        );
+        assert_eq!(record["dataDir"], paths.root.to_string_lossy().as_ref());
         assert_eq!(record["hostVersion"], "test-version");
         assert_eq!(record["hostApiVersion"], HOST_API_VERSION);
         assert_eq!(record["platform"], std::env::consts::OS);
@@ -1215,7 +1265,7 @@ mod tests {
         assert_eq!(record["environment"]["offline"], true);
         assert_eq!(
             record["environment"]["cacheDir"],
-            session.paths.cache.to_string_lossy().as_ref()
+            paths.cache.to_string_lossy().as_ref()
         );
         assert_eq!(record["environment"]["cacheMaxBytes"], CACHE_MAX_BYTES);
         assert_eq!(fs::read_dir(&ready_dir).expect("entries").count(), 1);
@@ -1319,7 +1369,7 @@ mod tests {
     fn shutdown_stops_rotation_and_notifies_host_once() {
         let root = tempfile::tempdir().expect("temp dir");
         let token_file = root.path().join(CONTROL_TOKEN_FILE);
-        write_private_token(&token_file, "old-token").expect("token");
+        write_token(&token_file, "old-token").expect("token");
         let fatal = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicI32::new(-1));
         let state = state_with_shutdown(
@@ -1581,12 +1631,10 @@ mod tests {
     fn ready_and_hello_match_contract_fixtures() {
         let fixture = contract_fixture();
         let root = tempfile::tempdir().expect("temp dir");
-        let context = profile::SecurityContext::for_tests(root.path().to_owned(), vec![]);
-        let session = profile::open_testbed_profile(&root.path().join("profile"), &context)
-            .expect("open profile");
+        let paths = test_profile(root.path());
         let ready_file = root.path().join("ready.json");
         let handle = start(
-            &session.paths,
+            &paths,
             "0.0.0-fixture",
             "fixture.identifier",
             control_host(Some(ready_file)),
@@ -1604,6 +1652,8 @@ mod tests {
         ready["tokenFile"] = json!("<tokenFile>");
         ready["dataDir"] = json!("<dataDir>");
         ready["environment"]["cacheDir"] = json!("<cacheDir>");
+        assert_eq!(ready["platform"], std::env::consts::OS);
+        ready["platform"] = fixture["ready"]["platform"].clone();
         assert_eq!(ready, fixture["ready"]);
 
         let mut hello = handle.state.hello.clone();

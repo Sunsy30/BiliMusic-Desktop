@@ -6,7 +6,6 @@ use std::path::PathBuf;
 /// under the profile root so resetting the profile removes the complete state.
 #[derive(Clone, Debug)]
 pub struct ProfilePaths {
-    #[allow(dead_code)]
     pub root: PathBuf,
     pub data: PathBuf,
     pub config: PathBuf,

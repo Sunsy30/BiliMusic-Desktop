@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "共享 testbed 控制面与宿主模块以 feature 门控跨桌面目标编译，并在 Linux CI 验证。",
+  "detail": "control.rs 改为仅 feature 门控，token 私有文件通过注入的 ProfileStore 创建与校验，不再直接依赖 Windows profile 模块；host.rs 及测试辅助代码跨目标编译；共享合同与 secrets 测试在非 Windows 使用 platform/testing 内存适配器，Windows 仍走 Windows 适配器；contract.rs 导出共享 CONTROL_TOKEN_FILE；清理过时的平台期望说明；build.yml 原生 Ubuntu job 以 plugin-testbed 运行共享 testbed 单测。Windows 外部协议与退出码不变，非 Windows 桌面保持普通生产启动且 CLI 拒绝退出 2。"
+}

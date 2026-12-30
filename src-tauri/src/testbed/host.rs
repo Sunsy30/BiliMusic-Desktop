@@ -190,7 +190,7 @@ impl TestbedHost {
         Self { registry, surface }
     }
 
-    #[cfg(all(test, feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(test, feature = "plugin-testbed"))]
     pub(crate) fn registry(registry: Arc<PluginRegistry>) -> Self {
         Self::new(registry, Arc::new(NoopHostSurface))
     }
@@ -319,10 +319,10 @@ impl TestbedHost {
     }
 }
 
-#[cfg(all(test, feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(test, feature = "plugin-testbed"))]
 struct NoopHostSurface;
 
-#[cfg(all(test, feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(test, feature = "plugin-testbed"))]
 impl HostSurface for NoopHostSurface {
     fn stop_plugin<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})

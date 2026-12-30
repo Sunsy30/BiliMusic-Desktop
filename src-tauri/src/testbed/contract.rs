@@ -20,6 +20,8 @@ pub(crate) const EXIT_INTERNAL: i32 = 4;
 pub(crate) const EXIT_LOCK_BUSY: i32 = 5;
 pub(crate) const EXIT_PARENT_GONE: i32 = 6;
 
+#[cfg(feature = "plugin-testbed")]
+pub(crate) const CONTROL_TOKEN_FILE: &str = "control.token";
 pub(crate) const PROFILE_SCHEMA: &str = "bilimusic.debug-profile";
 pub(crate) const PROFILE_VERSION: u64 = 1;
 pub(crate) const PROFILE_KIND: &str = "testbed";

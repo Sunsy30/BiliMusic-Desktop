@@ -16,10 +16,9 @@ use std::{
 pub(crate) use super::records::TestbedError;
 use super::records::{now_iso8601, random_hex};
 
-pub(crate) use super::contract::{EXIT_INIT, EXIT_INTERNAL, ProfileMarker};
+pub(crate) use super::contract::{CONTROL_TOKEN_FILE, EXIT_INIT, EXIT_INTERNAL, ProfileMarker};
 
 pub(crate) const PROFILE_MARKER: &str = ".bilimusic-profile.json";
-pub(super) const CONTROL_TOKEN_FILE: &str = "control.token";
 pub(crate) const PROFILE_LOCK: &str = ".bilimusic-profile.lock";
 const MAX_MARKER_BYTES: u64 = 64 * 1024;
 const MAX_LOCK_BYTES: u64 = 64 * 1024;

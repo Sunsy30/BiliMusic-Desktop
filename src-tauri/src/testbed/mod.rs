@@ -6,9 +6,23 @@
 )]
 #[cfg(any(test, feature = "plugin-testbed"))]
 mod contract;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg_attr(
+    all(not(test), not(target_os = "windows")),
+    expect(
+        dead_code,
+        reason = "shared control plane is exercised by contract tests and Windows assembly"
+    )
+)]
+#[cfg(feature = "plugin-testbed")]
 mod control;
-#[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+#[cfg_attr(
+    all(not(test), not(target_os = "windows")),
+    expect(
+        dead_code,
+        reason = "shared host surface is exercised by contract tests and Windows assembly"
+    )
+)]
+#[cfg(any(test, feature = "plugin-testbed"))]
 mod host;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod install;
@@ -23,7 +37,7 @@ pub(crate) mod paths;
     not(test),
     expect(
         dead_code,
-        reason = "platform boundary is wired into callers in SC3b/SC3c"
+        reason = "platform traits and launch hooks are implemented by target adapters and tested"
     )
 )]
 mod platform;
@@ -50,7 +64,7 @@ mod secrets;
 
 use std::ffi::OsString;
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(feature = "plugin-testbed")]
 pub(crate) use contract::CONTRACT;
 const CLI_USAGE: &str =
     "usage: --prepare --profile <dir> | --reset-profile --profile <dir> | --profile <dir>";
@@ -368,7 +382,10 @@ pub fn is_active() -> bool {
     }
 }
 
-#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "plugin-testbed"),
+    expect(dead_code, reason = "only called by the feature-gated testbed wiring")
+)]
 pub fn is_minimal() -> bool {
     #[cfg(feature = "plugin-testbed")]
     {
@@ -392,7 +409,10 @@ pub(crate) fn request_exit(code: i32) {
     }
 }
 
-#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+#[cfg_attr(
+    any(not(feature = "plugin-testbed"), not(target_os = "windows")),
+    expect(dead_code, reason = "called by Windows testbed runtime exit wiring")
+)]
 pub fn final_exit_code(reported: i32) -> i32 {
     #[cfg(feature = "plugin-testbed")]
     if let Some(session) = SESSION.get() {
@@ -409,7 +429,10 @@ pub fn final_exit_code(reported: i32) -> i32 {
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) use platform::windows::{apply_tauri_directories, start_minimal};
 
-#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+#[cfg_attr(
+    any(not(feature = "plugin-testbed"), not(target_os = "windows")),
+    expect(dead_code, reason = "called by Windows testbed runtime ready wiring")
+)]
 pub fn mark_ready() -> Result<(), &'static str> {
     #[cfg(feature = "plugin-testbed")]
     if let Some(session) = SESSION.get() {
@@ -442,6 +465,13 @@ pub(crate) fn check_file_picker(active: bool) -> Result<(), crate::interface::er
 }
 
 #[cfg(feature = "plugin-testbed")]
+#[cfg_attr(
+    not(target_os = "windows"),
+    expect(
+        dead_code,
+        reason = "called by Windows testbed runtime lifecycle wiring"
+    )
+)]
 pub fn release_session() {
     if let Some(session) = SESSION.get() {
         #[cfg(target_os = "windows")]
