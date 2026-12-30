@@ -317,10 +317,8 @@ mod tests {
     async fn stalled_hydration_does_not_lock_sync_or_account_and_can_be_interrupted() {
         use tokio::sync::oneshot;
         let sync = super::super::SyncState::default();
-        let database = Database(
-            Mutex::new(Connection::open_in_memory().unwrap()),
-            Default::default(),
-        );
+        let database =
+            Database::from_connection(Connection::open_in_memory().unwrap(), Default::default());
         let expected_session = account_session(&database.0.lock().unwrap()).unwrap();
         let (started, request_started) = oneshot::channel();
         let blocked = sync
@@ -390,7 +388,7 @@ mod tests {
             }],
         };
         let expected_session = account_session(&connection).unwrap();
-        let database = Database(Mutex::new(connection), Default::default());
+        let database = Database::from_connection(connection, Default::default());
         let hydration = Hydration::default();
         let (started, request_started) = oneshot::channel();
         let (finish, response) = oneshot::channel();

@@ -1458,13 +1458,13 @@ mod tests {
     #[tokio::test]
     async fn control_download_signals_the_active_job_and_reports_the_paused_state() {
         use super::super::{Database, control_download};
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
 
         let dir = temp_dir("control");
         let connection = database();
         let session = account_session(&connection).unwrap();
         start_download(&connection, "job", &dir);
-        let database = Arc::new(Database(Mutex::new(connection), dir.clone()));
+        let database = Arc::new(Database::from_connection(connection, dir.clone()));
         let active = Arc::new(ActiveDownloads::default());
         let (mut job, _sender) = active_job(&active, &session, "job");
         let paused = async {

@@ -4,7 +4,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub struct LoudnessRepository;
 impl LoudnessRepository {
-    pub fn get(
+    /// Strictly read-only lookup safe on `PRAGMA query_only = ON` pooled WAL connections.
+    /// Does not execute `UPDATE loudness_cache SET accessed_at = ...`.
+    pub fn peek(
         c: &Connection,
         bvid: &str,
         cid: i64,
@@ -16,9 +18,18 @@ impl LoudnessRepository {
                 |r| r.get(0),
             )
             .optional()?;
-        let descriptor = raw
+        Ok(raw
             .and_then(|v| serde_json::from_str::<LoudnessDescriptor>(&v).ok())
-            .filter(|d| d.valid_for(bvid, cid));
+            .filter(|d| d.valid_for(bvid, cid)))
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn get(
+        c: &Connection,
+        bvid: &str,
+        cid: i64,
+    ) -> rusqlite::Result<Option<LoudnessDescriptor>> {
+        let descriptor = Self::peek(c, bvid, cid)?;
         if descriptor.is_some() {
             c.execute(
                 "UPDATE loudness_cache SET accessed_at=unixepoch() WHERE bvid=?1 AND cid=?2",

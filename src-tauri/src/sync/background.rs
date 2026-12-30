@@ -42,20 +42,23 @@ pub(super) fn scope_key(c: &rusqlite::Connection, cfg: &super::Config) -> Result
 }
 
 fn context(db: &Database, state: &SyncState) -> Result<(String, String, String), String> {
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
-    let scope = context_key(db, &c)?;
-    let session =
-        crate::infrastructure::database::account_session(&c).map_err(|e| e.to_string())?;
-    let saved: Option<String> = c
-        .query_row(
-            "SELECT json FROM sync_scheduler WHERE target=?1",
-            [&scope],
-            |r| r.get(0),
+    let (scope, session, saved, profile) = db
+        .read_with_session(
+            |c, session| -> Result<(String, String, Option<String>, String), String> {
+                let scope = context_key(db, c)?;
+                let saved: Option<String> = c
+                    .query_row(
+                        "SELECT json FROM sync_scheduler WHERE target=?1",
+                        [&scope],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                let profile = crate::interface::media::profile(db);
+                Ok((scope, session.to_owned(), saved, profile))
+            },
         )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let profile = crate::interface::media::profile(db);
-    drop(c);
+        .map_err(|_| "数据库正忙".to_owned())??;
     let mut runtime = state.scheduler.lock().map_err(|_| "同步调度正忙")?;
     runtime.restore(
         &scope,
@@ -117,7 +120,7 @@ pub async fn run<T>(
         .unwrap_or((false, false, false));
     let failed = result.is_err() || partial_failure;
     // Account/connection replacement invalidates the completion. Never write the new profile.
-    let c = db.0.lock().map_err(|_| "数据库正忙")?;
+    let c = db.lock_background().map_err(|_| "数据库正忙")?;
     let same_scope = context_key(db, &c).ok().as_deref() == Some(&scope)
         && crate::infrastructure::database::account_session(&c)
             .ok()
@@ -202,22 +205,27 @@ pub struct Diagnostic {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn sync_diagnostics(database: State<'_, Database>) -> Result<Vec<Diagnostic>, String> {
-    let c = database.0.lock().map_err(|_| "数据库正忙")?;
-    let scope = context_key(&database, &c)?;
-    let mut q=c.prepare("SELECT domain,SUM(requests),SUM(uploaded),SUM(downloaded),SUM(cache_hits),SUM(failed) FROM sync_traffic WHERE target=?1 AND day>=date('now','-29 days') GROUP BY domain").map_err(|e|e.to_string())?;
-    q.query_map([scope], |r| {
-        Ok(Diagnostic {
-            domain: r.get(0)?,
-            requests: r.get(1)?,
-            uploaded_bytes: r.get(2)?,
-            downloaded_bytes: r.get(3)?,
-            cache_hits: r.get(4)?,
-            failed_requests: r.get(5)?,
+    database
+        .read(|c| {
+            let scope = context_key(&database, c)?;
+            let mut q = c
+                .prepare("SELECT domain,SUM(requests),SUM(uploaded),SUM(downloaded),SUM(cache_hits),SUM(failed) FROM sync_traffic WHERE target=?1 AND day>=date('now','-29 days') GROUP BY domain")
+                .map_err(|e| e.to_string())?;
+            q.query_map([scope], |r| {
+                Ok(Diagnostic {
+                    domain: r.get(0)?,
+                    requests: r.get(1)?,
+                    uploaded_bytes: r.get(2)?,
+                    downloaded_bytes: r.get(3)?,
+                    cache_hits: r.get(4)?,
+                    failed_requests: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
         })
-    })
-    .map_err(|e| e.to_string())?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(|e| e.to_string())
+        .map_err(|_| "数据库正忙".to_owned())?
 }
 
 #[tauri::command]
@@ -344,10 +352,7 @@ mod tests {
             [serde_json::to_string(&cfg).unwrap()],
         )
         .unwrap();
-        (
-            Database(std::sync::Mutex::new(c), dir),
-            SyncState::default(),
-        )
+        (Database::from_connection(c, dir), SyncState::default())
     }
     #[tokio::test]
     async fn conflicts_block_only_library_and_failed_attempts_are_persisted() {

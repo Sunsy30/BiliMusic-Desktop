@@ -562,7 +562,7 @@ mod tests {
             [serde_json::to_string(cfg).unwrap()],
         )
         .unwrap();
-        Database(std::sync::Mutex::new(c), root)
+        Database::from_connection(c, root)
     }
     fn edit(db: &Database, value: bool) {
         let session = {
