@@ -2,8 +2,9 @@ use super::executable_package::{
     DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog, verify_local_package,
 };
 use super::schema::Revocation;
-use super::{LocalSource, PluginRegistry};
+use super::{LocalSource, PluginError, PluginRegistry};
 use semver::Version;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const MAX_PACKAGES: usize = 32;
@@ -109,14 +110,12 @@ impl TestbedOverlay {
         Ok(info)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn expire(&mut self) -> Result<(), TestbedOverlayError> {
         self.expires_at = 1;
         self.rebuild();
         Ok(())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn revoke(
         &mut self,
         id: &str,
@@ -192,17 +191,92 @@ impl PluginRegistry {
         self.testbed_overlay_mut(|overlay| overlay.add(bytes, expected_id))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn testbed_expire_catalog(&self) -> Result<(), TestbedOverlayError> {
         self.testbed_overlay_mut(TestbedOverlay::expire)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn testbed_revoke_local_package(
         &self,
         id: &str,
         version: &Version,
     ) -> Result<(), TestbedOverlayError> {
         self.testbed_overlay_mut(|overlay| overlay.revoke(id, version))
+    }
+
+    pub(crate) async fn testbed_set_active(
+        &self,
+        id: &str,
+        active: bool,
+    ) -> Result<(), PluginError> {
+        if !super::schema::valid_id(id) {
+            return Err(PluginError::NotInstalled);
+        }
+        let _lock = self.operations.lock().await;
+        if self.set_desktop_enabled(id, active)? {
+            Ok(())
+        } else {
+            Err(PluginError::NotInstalled)
+        }
+    }
+
+    pub(crate) async fn testbed_uninstall(
+        &self,
+        id: &str,
+        retain_private: bool,
+    ) -> Result<(), PluginError> {
+        if !super::schema::valid_id(id) {
+            return Err(PluginError::NotInstalled);
+        }
+        self.uninstall_with_data(id, retain_private)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn testbed_state_json(&self) -> Value {
+        let snapshot = self.snapshot().await;
+        let catalog = snapshot
+            .desktop_catalog
+            .as_ref()
+            .map(|catalog| (catalog.revision, catalog.expires_at));
+        let views = serde_json::to_value(snapshot.desktop_installed)
+            .ok()
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default();
+        let installed = views
+            .into_iter()
+            .map(|view| {
+                let permissions = view
+                    .pointer("/manifest/permissions")
+                    .cloned()
+                    .unwrap_or_else(|| json!([]));
+                json!({
+                    "id": view.get("id").cloned().unwrap_or(Value::Null),
+                    "version": view.get("version").cloned().unwrap_or(Value::Null),
+                    "enabled": view.get("enabled").cloned().unwrap_or(json!(false)),
+                    "trusted": view.get("trusted").cloned().unwrap_or(json!(false)),
+                    "compatible": view.get("compatible").cloned().unwrap_or(json!(false)),
+                    "revoked": view.get("revoked").cloned().unwrap_or(json!(false)),
+                    "grants": view.get("grants").cloned().unwrap_or_else(|| json!([])),
+                    "permissions": permissions,
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut active = self.active_executables().await;
+        active.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+        let active: Vec<_> = active.into_iter().map(|p| p.manifest.id).collect();
+        let now = super::time_now();
+        let catalog = catalog.map(|(revision, expires_at)| {
+            json!({
+                "revision": revision,
+                "expiresAt": expires_at,
+                "expired": expires_at <= now,
+            })
+        });
+        json!({
+            "catalog": catalog,
+            "installed": installed,
+            "active": active,
+            "mcp": null,
+        })
     }
 }

@@ -3,6 +3,8 @@
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod control;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod host;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod process;
@@ -422,7 +424,10 @@ pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
         &session.paths,
         &host_version,
         &identifier,
-        ready_file.clone(),
+        control::ControlHost {
+            ready_file: ready_file.clone(),
+            host: Some(host::TestbedHost::app(app.clone())),
+        },
         move || {
             request_exit(profile::EXIT_INTERNAL);
             fatal_app.exit(profile::EXIT_INTERNAL);
