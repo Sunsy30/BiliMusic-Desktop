@@ -129,17 +129,61 @@ def bundle_name():
     return value
 
 
-def overlay():
-    APP.mkdir(parents=True, exist_ok=True)
-    # Changes to shared Rust modules are immediately visible, without copying.
-    for name in ('src', 'build.rs', 'icons'):
-        link(ROOT / 'src-tauri' / name, APP / name)
-    link(ROOT / 'src', APP.parent / 'src')
-    link(ROOT / 'packages/plugin-platform', APP.parent / 'packages/plugin-platform')
-    link(ROOT / 'packages/plugin-sdk', APP.parent / 'packages/plugin-sdk')
-    link(ROOT / 'crates/plugin-platform-codec', APP.parent / 'crates/plugin-platform-codec')
-    link(BASE / 'frontend', APP.parent / 'dist')
-    manifest = (ROOT / 'src-tauri/Cargo.toml').read_text(encoding='utf-8')
+def sanitize_features(manifest_text):
+    data = tomllib.loads(manifest_text)
+    features = data.get('features')
+    if not features:
+        return manifest_text
+    available_deps = set()
+    optional_deps = set()
+    dep_tables = [data.get('dependencies', {}), data.get('build-dependencies', {})]
+    for target in data.get('target', {}).values():
+        dep_tables.append(target.get('dependencies', {}))
+        dep_tables.append(target.get('build-dependencies', {}))
+    for table in dep_tables:
+        for name, spec in table.items():
+            available_deps.add(name)
+            if isinstance(spec, dict) and spec.get('optional'):
+                optional_deps.add(name)
+    available_features = set(features)
+
+    def keep(entry):
+        if entry.startswith('dep:'):
+            return entry[4:] in optional_deps
+        if '/' in entry:
+            prefix = entry.split('/', 1)[0]
+            if prefix.endswith('?'):
+                base = prefix[:-1]
+                return base in optional_deps or base in available_features
+            return prefix in available_deps or prefix in available_features
+        return entry in available_features or entry in optional_deps
+
+    rewrites = {}
+    for name, entries in features.items():
+        filtered = [entry for entry in entries if keep(entry)]
+        if filtered != entries:
+            rewrites[name] = filtered
+    if not rewrites:
+        return manifest_text
+
+    def replace_table(match):
+        section = match.group(0)
+        for name, filtered in rewrites.items():
+            key = re.escape(name)
+            value = json.dumps(filtered)
+            section = re.sub(
+                rf'^({key}|"{key}"|\'{key}\')\s*=\s*\[[^\]]*\]',
+                lambda m: f'{m.group(1)} = {value}',
+                section,
+                count=1,
+                flags=re.M | re.S,
+            )
+        return section
+
+    return re.sub(r'^\[features\][^\n]*\n.*?(?=^\[|\Z)', replace_table, manifest_text, count=1, flags=re.M | re.S)
+
+
+def render_overlay_manifest(manifest, root=ROOT, sources=SOURCES):
     # Preserve all common dependencies from the authoritative manifest. Platform
     # dependency tables are irrelevant to this OHOS-only overlay.
     common, rest = manifest.split('[target.', 1)
@@ -154,15 +198,29 @@ def overlay():
     # Always select the target table before adding native runtime dependencies.
     common += "\n[target.'cfg(target_env = \"ohos\")'.dependencies]\n"
     common += 'napi-ohos = { version = "1.2", features = ["tokio_rt"] }\nnapi-derive-ohos = "1.2"\n'
-    common += f'tauri-plugin-ohos-player = {{ path = {json.dumps(str(ROOT / "native/ohos-player"))} }}\n'
+    common += f'tauri-plugin-ohos-player = {{ path = {json.dumps(str(root / "native/ohos-player"))} }}\n'
     common += '\n'.join(dep.group() for dep in plugins) + '\n'
-    common += f'wry = {{ path = {json.dumps(str(SOURCES / "wry"))} }}\n'
+    common += f'wry = {{ path = {json.dumps(str(sources / "wry"))} }}\n'
     patches = '\n[patch.crates-io]\n'
     for name in ('tauri', 'tauri-build', 'tauri-codegen', 'tauri-macros', 'tauri-utils', 'tauri-runtime', 'tauri-runtime-wry'):
-        patches += f'{name} = {{ path = {json.dumps(str(SOURCES / "tauri/crates" / name))} }}\n'
+        patches += f'{name} = {{ path = {json.dumps(str(sources / "tauri/crates" / name))} }}\n'
     for name, path in [('wry', 'wry'), ('tao', 'tao'), ('openharmony-ability', 'ability/crates/ability'), ('openharmony-ability-derive', 'ability/crates/derive')]:
-        patches += f'{name} = {{ path = {json.dumps(str(SOURCES / path))} }}\n'
-    write_text(APP / 'Cargo.toml', common + '\n' + profiles + patches)
+        patches += f'{name} = {{ path = {json.dumps(str(sources / path))} }}\n'
+    return sanitize_features(common + '\n' + profiles + patches)
+
+
+def overlay():
+    APP.mkdir(parents=True, exist_ok=True)
+    # Changes to shared Rust modules are immediately visible, without copying.
+    for name in ('src', 'build.rs', 'icons'):
+        link(ROOT / 'src-tauri' / name, APP / name)
+    link(ROOT / 'src', APP.parent / 'src')
+    link(ROOT / 'packages/plugin-platform', APP.parent / 'packages/plugin-platform')
+    link(ROOT / 'packages/plugin-sdk', APP.parent / 'packages/plugin-sdk')
+    link(ROOT / 'crates/plugin-platform-codec', APP.parent / 'crates/plugin-platform-codec')
+    link(BASE / 'frontend', APP.parent / 'dist')
+    manifest = (ROOT / 'src-tauri/Cargo.toml').read_text(encoding='utf-8')
+    write_text(APP / 'Cargo.toml', render_overlay_manifest(manifest, root=ROOT, sources=SOURCES))
     lock = ROOT / 'platforms/ohos/Cargo.lock'
     if lock.exists():
         write_text(APP / 'Cargo.lock', lock.read_text(encoding='utf-8'))
