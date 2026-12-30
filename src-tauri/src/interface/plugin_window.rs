@@ -415,6 +415,259 @@ impl PluginWindows {
         notify_activity(app, self.has_records());
     }
 
+    fn register_pending_record(
+        &self,
+        record: WindowRecord,
+        owner_active: impl FnOnce() -> bool,
+        is_cancelled: bool,
+    ) -> Result<bool, crate::plugin_runtime::PluginFailure> {
+        let mut inner = self.state.lock().map_err(|_| internal())?;
+        if is_cancelled {
+            return Err(cancelled());
+        }
+        if !owner_active() {
+            return Err(stale_window());
+        }
+        if inner
+            .records
+            .values()
+            .filter(|existing| existing.instance == record.instance)
+            .count()
+            >= MAX_WINDOWS_PER_INSTANCE
+        {
+            return Err(crate::plugin_runtime::PluginFailure::new(
+                "conflict",
+                "此插件已有打开的歌词窗口",
+            ));
+        }
+        if inner.records.len() >= MAX_WINDOWS {
+            return Err(crate::plugin_runtime::PluginFailure::new(
+                "limit_exceeded",
+                "同时打开的插件歌词窗口过多",
+            ));
+        }
+        let became_active = inner.records.is_empty();
+        inner.insert(record);
+        Ok(became_active)
+    }
+
+    fn confirm_pending_record(
+        &self,
+        handle: &str,
+        owner_active: impl FnOnce() -> bool,
+        is_cancelled: bool,
+    ) -> Result<(), crate::plugin_runtime::PluginFailure> {
+        let inner = self.state.lock().map_err(|_| internal())?;
+        if is_cancelled {
+            return Err(cancelled());
+        }
+        if !owner_active() || !inner.records.contains_key(handle) {
+            return Err(stale_window());
+        }
+        Ok(())
+    }
+
+    fn abort_pending_with(
+        &self,
+        handle: &str,
+        label: &str,
+        mut release_budget: impl FnMut(&str),
+        mut close_window: impl FnMut(&str),
+        mut on_activity: impl FnMut(bool),
+    ) {
+        let (removed, remaining) = match self.state.lock() {
+            Ok(mut inner) => {
+                let removed = inner.remove_handle_with(handle, &mut release_budget);
+                if removed.is_none() {
+                    release_budget(label);
+                }
+                (removed.is_some(), !inner.records.is_empty())
+            }
+            Err(_) => {
+                release_budget(label);
+                (false, false)
+            }
+        };
+        close_window(label);
+        if removed {
+            self.wake.notify_one();
+            self.clear_host_if_empty();
+            on_activity(remaining);
+        }
+    }
+
+    fn abort_pending(&self, app: &AppHandle, handle: &str, label: &str) {
+        self.abort_pending_with(
+            handle,
+            label,
+            super::drawing_budget::release_window,
+            |label| close_label(app, label),
+            |active| notify_activity(app, active),
+        );
+    }
+
+    fn release_all_with(
+        &self,
+        mut release_budget: impl FnMut(&str),
+        mut close_window: impl FnMut(&str),
+        mut on_activity: impl FnMut(bool),
+    ) {
+        let removed: Vec<WindowRecord> = self
+            .state
+            .lock()
+            .map(|mut state| state.remove_matching_with(|_| true, &mut release_budget))
+            .unwrap_or_default();
+        for record in &removed {
+            close_window(&record.label);
+        }
+        self.clear_host();
+        if !removed.is_empty() {
+            self.wake.notify_one();
+            on_activity(false);
+        }
+    }
+
+    fn release_all(&self, app: &AppHandle) {
+        self.release_all_with(
+            super::drawing_budget::release_window,
+            |label| close_label(app, label),
+            |active| notify_activity(app, active),
+        );
+    }
+
+    async fn recheck_authorized_with<F, Fut>(
+        &self,
+        is_active: F,
+        mut release_budget: impl FnMut(&str),
+        mut close_window: impl FnMut(&str),
+        mut on_stage_cleared: impl FnMut(&[String]),
+        mut on_activity: impl FnMut(bool),
+    ) where
+        F: Fn(String, String, Vec<Grant>) -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        let candidates: Vec<(String, String, String, Vec<Grant>)> = self
+            .state
+            .lock()
+            .map(|inner| {
+                inner
+                    .records
+                    .values()
+                    .map(|record| {
+                        (
+                            record.handle.clone(),
+                            record.plugin_id.clone(),
+                            record.digest.clone(),
+                            record.grants.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut stale_records = Vec::new();
+        for (handle, plugin_id, digest, grants) in candidates {
+            if !is_active(plugin_id.clone(), digest.clone(), grants.clone()).await {
+                stale_records.push((handle, plugin_id, digest, grants));
+            }
+        }
+        if !stale_records.is_empty() {
+            let (removed_labels, remaining) = match self.state.lock() {
+                Ok(mut inner) => {
+                    let mut labels = Vec::new();
+                    for (handle, plugin_id, digest, grants) in stale_records {
+                        let matches = inner.records.get(&handle).is_some_and(|record| {
+                            record.plugin_id == plugin_id
+                                && record.digest == digest
+                                && record.grants == grants
+                        });
+                        if matches
+                            && let Some(record) =
+                                inner.remove_handle_with(&handle, &mut release_budget)
+                        {
+                            labels.push(record.label);
+                        }
+                    }
+                    (labels, !inner.records.is_empty())
+                }
+                Err(_) => (Vec::new(), false),
+            };
+            if !removed_labels.is_empty() {
+                for label in removed_labels {
+                    close_window(&label);
+                }
+                self.wake.notify_one();
+                self.clear_host_if_empty();
+                on_activity(remaining);
+            }
+        }
+        let stage_snapshot = self.host.lock().ok().and_then(|mut host| {
+            // Invalidate any in-flight stage resolution started before this recheck
+            // so a pre-revocation stage cannot land afterwards.
+            let generation = host.next_stage_generation();
+            host.stage.clone().map(|stage| (generation, stage))
+        });
+        if let Some((generation, stored)) = stage_snapshot {
+            let mut authorized = true;
+            for (id, digest, grants) in stored.plugins {
+                if !is_active(id, digest, grants).await {
+                    authorized = false;
+                    break;
+                }
+            }
+            if !authorized {
+                let cleared = self
+                    .host
+                    .lock()
+                    .map(|mut host| {
+                        if host.stage_generation == generation {
+                            host.clear_stage();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if cleared {
+                    let labels: Vec<String> = self
+                        .state
+                        .lock()
+                        .map(|inner| {
+                            inner
+                                .records
+                                .values()
+                                .map(|record| record.label.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !labels.is_empty() {
+                        on_stage_cleared(&labels);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn recheck_authorized(&self, app: &AppHandle) {
+        let Some(registry) = app.try_state::<PluginRegistry>() else {
+            return;
+        };
+        let registry = registry.inner();
+        self.recheck_authorized_with(
+            |id, digest, grants| async move {
+                registry.is_active_executable(&id, &digest, &grants).await
+            },
+            super::drawing_budget::release_window,
+            |label| close_label(app, label),
+            |labels| {
+                for label in labels {
+                    let _ = app.emit_to(label, STAGE_EVENT, Value::Null);
+                }
+            },
+            |active| notify_activity(app, active),
+        )
+        .await;
+    }
+
     fn with_registered_window<R>(&self, label: &str, action: impl FnOnce() -> R) -> Option<R> {
         let inner = self.state.lock().ok()?;
         let handle = inner.labels.get(label)?;
@@ -504,9 +757,39 @@ pub(crate) fn release_plugin_effect(app: &AppHandle, plugin_id: &str) {
     }
 }
 
-pub(crate) fn clear_host_presentation(app: &AppHandle) {
+pub(crate) fn release_all(app: &AppHandle) {
     if let Some(state) = app.try_state::<PluginWindows>() {
-        state.clear_host();
+        state.release_all(app);
+    }
+}
+
+pub(crate) async fn recheck_authorized(app: &AppHandle) {
+    if let Some(state) = app.try_state::<PluginWindows>() {
+        state.recheck_authorized(app).await;
+    }
+}
+
+struct PendingWindowGuard<F: FnOnce()> {
+    cleanup: Option<F>,
+}
+
+impl<F: FnOnce()> PendingWindowGuard<F> {
+    fn new(cleanup: F) -> Self {
+        Self {
+            cleanup: Some(cleanup),
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.cleanup = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for PendingWindowGuard<F> {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.cleanup.take() {
+            cleanup();
+        }
     }
 }
 
@@ -2261,6 +2544,17 @@ async fn create_window(
             return Err(internal());
         }
     };
+    let guard_app = app.clone();
+    let guard_handle = handle.clone();
+    let guard_label = label.clone();
+    let mut pending_guard = PendingWindowGuard::new(move || {
+        if let Some(windows) = guard_app.try_state::<PluginWindows>() {
+            windows.abort_pending(&guard_app, &guard_handle, &guard_label);
+        } else {
+            super::drawing_budget::release_window(&guard_label);
+            close_label(&guard_app, &guard_label);
+        }
+    });
     let light = false;
     let frame = json!({
         "id": "",
@@ -2296,32 +2590,9 @@ async fn create_window(
         geometry: applied_geometry,
         last_update_ms: None,
     };
-    let became_active = {
-        let mut inner = state.state.lock().map_err(|_| internal())?;
-        if inner
-            .records
-            .values()
-            .filter(|record| record.instance == owner.instance)
-            .count()
-            >= MAX_WINDOWS_PER_INSTANCE
-            || inner.records.len() >= MAX_WINDOWS
-        {
-            drop(inner);
-            super::drawing_budget::release_window(&label);
-            close_label(app, &label);
-            return Err(crate::plugin_runtime::PluginFailure::new(
-                "conflict",
-                "此插件已有打开的歌词窗口",
-            ));
-        }
-        let became_active = inner.records.is_empty();
-        inner.insert(record);
-        became_active
-    };
+    let became_active =
+        state.register_pending_record(record, || owner.is_active(), *call.cancelled.borrow())?;
     ensure_expiry_watcher(app, &state);
-    if became_active {
-        notify_activity(app, true);
-    }
     let event_app = app.clone();
     let event_label = label.clone();
     window.on_window_event(move |event| {
@@ -2336,18 +2607,19 @@ async fn create_window(
             }
         }
     });
-    if window.show().is_err() {
-        state.remove_label(&label);
-        state.wake.notify_one();
-        state.clear_host_if_empty();
-        notify_activity(app, state.has_records());
-        close_label(app, &label);
-        return Err(internal());
-    }
     if !owner.is_current(app).await? {
         state.release_instance(app, &owner.instance);
         return Err(stale_window());
     }
+    state.confirm_pending_record(&handle, || owner.is_active(), *call.cancelled.borrow())?;
+    if window.show().is_err() {
+        return Err(internal());
+    }
+    state.confirm_pending_record(&handle, || owner.is_active(), *call.cancelled.borrow())?;
+    if became_active {
+        notify_activity(app, true);
+    }
+    pending_guard.disarm();
     Ok(Value::String(handle))
 }
 
@@ -2579,6 +2851,7 @@ async fn handle(
 ) -> Result<Value, crate::plugin_runtime::PluginFailure> {
     let _lease = lease;
     verify_owner(&app, &owner, &call).await?;
+    let is_create = call.method == "window.create";
     let result = match call.method.as_str() {
         "window.create" => create_window(&app, &owner, &call).await,
         "window.update" => update_window(&app, &owner, &call).await,
@@ -2589,7 +2862,10 @@ async fn handle(
         "window.close" => close_window(&app, &owner, &call).await,
         _ => Err(unsupported()),
     }?;
-    if !owner.is_current(&app).await? {
+    // `window.create` already confirms `owner.is_current` under its RAII drop
+    // guard before showing the window and disarming, so no post-disarm `.await`
+    // can cancel and leak the window.
+    if !is_create && !owner.is_current(&app).await? {
         app.state::<PluginWindows>()
             .release_instance(&app, &owner.instance);
         return Err(stale_window());
@@ -4270,5 +4546,338 @@ mod tests {
         state.clear_host_if_empty();
         assert!(state.host.lock().unwrap().stage.is_none());
         assert!(state.host.lock().unwrap().clock.is_none());
+    }
+
+    fn sample_window_record(
+        handle: &str,
+        label: &str,
+        instance: &str,
+        plugin_id: &str,
+        digest: &str,
+    ) -> WindowRecord {
+        WindowRecord {
+            handle: handle.into(),
+            label: label.into(),
+            instance: instance.into(),
+            plugin_id: plugin_id.into(),
+            version: "1.0.0".into(),
+            digest: digest.into(),
+            account: "account-a".into(),
+            grants: vec![Grant {
+                name: PERMISSION.into(),
+                scope: None,
+            }],
+            expires_at_ms: 10_000,
+            frame: Value::Null,
+            light: false,
+            always_on_top: true,
+            click_through: false,
+            transparent: true,
+            geometry: PluginWindowGeometry {
+                x: 0,
+                y: 0,
+                width: 720,
+                height: 176,
+            },
+            last_update_ms: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_window_guard_releases_record_budget_and_quota_on_cancel_drop() {
+        use super::super::drawing_budget::{DRAWING_BUDGET_DESKTOP, DrawingBudget};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        const MIB: u64 = 1024 * 1024;
+        let state = Arc::new(PluginWindows::default());
+        let budget = Arc::new(Mutex::new(DrawingBudget::new(DRAWING_BUDGET_DESKTOP)));
+        let closed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let activities = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let owner_active = Arc::new(AtomicBool::new(true));
+
+        let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+        let (entered_await_tx, entered_await_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let create_future = {
+            let state = state.clone();
+            let budget = budget.clone();
+            let closed = closed.clone();
+            let activities = activities.clone();
+            let owner_active = owner_active.clone();
+            async move {
+                let handle = "pending-handle-1".to_string();
+                let label = format!("{PLUGIN_WINDOW_LABEL_PREFIX}pending1");
+                let guard_state = state.clone();
+                let guard_budget = budget.clone();
+                let guard_closed = closed.clone();
+                let guard_activities = activities.clone();
+                let guard_handle = handle.clone();
+                let guard_label = label.clone();
+                let mut guard = PendingWindowGuard::new(move || {
+                    guard_state.abort_pending_with(
+                        &guard_handle,
+                        &guard_label,
+                        |label| {
+                            guard_budget.lock().unwrap().release_window(label);
+                        },
+                        |label| {
+                            guard_closed.lock().unwrap().push(label.to_owned());
+                        },
+                        |active| {
+                            guard_activities.lock().unwrap().push(active);
+                        },
+                    );
+                });
+                let record = sample_window_record(
+                    &handle,
+                    &label,
+                    "instance-a",
+                    "author.lyrics",
+                    "digest-a",
+                );
+                assert!(
+                    state
+                        .register_pending_record(
+                            record,
+                            || owner_active.load(Ordering::Acquire),
+                            false,
+                        )
+                        .unwrap()
+                );
+                assert!(
+                    state
+                        .with_registered_window(&label, || {
+                            budget
+                                .lock()
+                                .unwrap()
+                                .lease(&label, "session-1", 1, 24 * MIB)
+                        })
+                        .is_some_and(|reply| reply.applied)
+                );
+                let _ = entered_await_tx.send(());
+                // Simulate suspension at `owner.is_current(app).await`.
+                std::future::pending::<()>().await;
+                guard.disarm();
+            }
+        };
+
+        let cancelled = tokio::select! {
+            biased;
+            _ = async {
+                let _ = entered_await_rx.await;
+                let _ = cancel_tx.send(());
+                let _ = (&mut cancel_rx).await;
+            } => true,
+            _ = create_future => false,
+        };
+        assert!(cancelled);
+
+        assert!(state.state.lock().unwrap().records.is_empty());
+        assert!(state.state.lock().unwrap().labels.is_empty());
+        assert_eq!(budget.lock().unwrap().total_bytes(), 0);
+        assert_eq!(
+            closed.lock().unwrap().as_slice(),
+            &[format!("{PLUGIN_WINDOW_LABEL_PREFIX}pending1")]
+        );
+        assert_eq!(activities.lock().unwrap().as_slice(), &[false]);
+
+        // Quota slot must be reclaimed immediately (no 10-minute conflict lock).
+        let retry = sample_window_record(
+            "pending-handle-2",
+            &format!("{PLUGIN_WINDOW_LABEL_PREFIX}pending2"),
+            "instance-a",
+            "author.lyrics",
+            "digest-a",
+        );
+        assert!(
+            state
+                .register_pending_record(retry, || owner_active.load(Ordering::Acquire), false)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn pending_window_registration_and_confirmation_reject_deactivation_and_concurrent_release() {
+        use super::super::drawing_budget::{DRAWING_BUDGET_DESKTOP, DrawingBudget};
+
+        let state = PluginWindows::default();
+        let mut budget = DrawingBudget::new(DRAWING_BUDGET_DESKTOP);
+        let mut closed = Vec::new();
+        let mut activities = Vec::new();
+
+        // 1) Owner deactivated before acquiring records lock: rejected inside lock,
+        // and guard cleans up budget + window without inserting any record.
+        let handle = "h-deactivated";
+        let label = format!("{PLUGIN_WINDOW_LABEL_PREFIX}deactivated");
+        let err = {
+            let mut guard = PendingWindowGuard::new(|| {
+                state.abort_pending_with(
+                    handle,
+                    &label,
+                    |label| {
+                        budget.release_window(label);
+                    },
+                    |label| closed.push(label.to_owned()),
+                    |active| activities.push(active),
+                );
+            });
+            let record = sample_window_record(
+                handle,
+                &label,
+                "instance-dead",
+                "author.dead",
+                "digest-dead",
+            );
+            let result = state.register_pending_record(record, || false, false);
+            if result.is_ok() {
+                guard.disarm();
+            }
+            result.unwrap_err()
+        };
+        assert_eq!(err.code, "stale_context");
+        assert!(state.state.lock().unwrap().records.is_empty());
+        assert_eq!(closed, vec![label]);
+        assert!(activities.is_empty());
+
+        // 2) Record removed concurrently by `release_instance` during `is_current().await`:
+        // `confirm_pending_record` rejects and guard closes the window idempotently.
+        closed.clear();
+        let handle2 = "h-raced";
+        let label2 = format!("{PLUGIN_WINDOW_LABEL_PREFIX}raced");
+        let err = {
+            let mut guard = PendingWindowGuard::new(|| {
+                state.abort_pending_with(
+                    handle2,
+                    &label2,
+                    |label| {
+                        budget.release_window(label);
+                    },
+                    |label| closed.push(label.to_owned()),
+                    |active| activities.push(active),
+                );
+            });
+            let record =
+                sample_window_record(handle2, &label2, "instance-race", "author.race", "digest-r");
+            assert!(
+                state
+                    .register_pending_record(record, || true, false)
+                    .unwrap()
+            );
+            // Concurrent release_instance removes the record while awaiting.
+            state
+                .state
+                .lock()
+                .unwrap()
+                .remove_matching_with(|r| r.instance == "instance-race", |_| {});
+            let result = state.confirm_pending_record(handle2, || true, false);
+            if result.is_ok() {
+                guard.disarm();
+            }
+            result.unwrap_err()
+        };
+        assert_eq!(err.code, "stale_context");
+        assert!(state.state.lock().unwrap().records.is_empty());
+        assert_eq!(closed, vec![label2]);
+    }
+
+    #[tokio::test]
+    async fn recheck_authorized_clears_revoked_entry_null_visual_stage_and_closes_stale_windows() {
+        use super::super::drawing_budget::{DRAWING_BUDGET_DESKTOP, DrawingBudget};
+
+        const MIB: u64 = 1024 * 1024;
+        let state = PluginWindows::default();
+        let mut budget = DrawingBudget::new(DRAWING_BUDGET_DESKTOP);
+        let lyrics_label = format!("{PLUGIN_WINDOW_LABEL_PREFIX}lyrics");
+        let dep_label = format!("{PLUGIN_WINDOW_LABEL_PREFIX}dep");
+        {
+            let mut inner = state.state.lock().unwrap();
+            inner.insert(sample_window_record(
+                "h-lyrics",
+                &lyrics_label,
+                "inst-lyrics",
+                "author.lyrics",
+                "digest-lyrics",
+            ));
+            inner.insert(sample_window_record(
+                "h-dep",
+                &dep_label,
+                "inst-dep",
+                "author.dep",
+                "digest-dep-v1",
+            ));
+        }
+        assert!(
+            state
+                .with_registered_window(&dep_label, || {
+                    budget.lease(&dep_label, "sess-dep", 1, 16 * MIB)
+                })
+                .is_some_and(|reply| reply.applied)
+        );
+        // Set a stage backed by an `entry: null` pure declarative visual package
+        // that has no worker instance or window of its own.
+        let pre_revocation_generation = {
+            let mut host = state.host.lock().unwrap();
+            let generation = host.next_stage_generation();
+            assert!(host.commit_stage(
+                generation,
+                Some(StoredStage {
+                    payload: json!({"revision": 1}),
+                    plugins: vec![("author.visual".into(), "digest-visual".into(), vec![])],
+                }),
+            ));
+            host.next_stage_generation()
+        };
+
+        // Step 1: Revoke the `entry: null` visual package only.
+        let mut closed = Vec::new();
+        let mut stage_cleared_for = Vec::new();
+        let mut activities = Vec::new();
+        state
+            .recheck_authorized_with(
+                |id, digest, _| async move {
+                    !(id == "author.visual" && digest == "digest-visual")
+                },
+                |label| {
+                    budget.release_window(label);
+                },
+                |label| closed.push(label.to_owned()),
+                |labels| stage_cleared_for.extend(labels.iter().cloned()),
+                |active| activities.push(active),
+            )
+            .await;
+
+        assert!(state.host.lock().unwrap().stage.is_none());
+        assert!(closed.is_empty());
+        assert_eq!(stage_cleared_for.len(), 2);
+        assert!(stage_cleared_for.contains(&lyrics_label));
+        assert!(stage_cleared_for.contains(&dep_label));
+        // An in-flight stage resolution started before revocation cannot commit afterwards.
+        assert!(!state.host.lock().unwrap().commit_stage(
+            pre_revocation_generation,
+            Some(StoredStage {
+                payload: json!({"revision": 2}),
+                plugins: vec![("author.visual".into(), "digest-visual".into(), vec![])],
+            }),
+        ));
+
+        // Step 2: Upgrade/revoke `author.dep` (old digest `digest-dep-v1` is no longer active).
+        stage_cleared_for.clear();
+        state
+            .recheck_authorized_with(
+                |id, digest, _| async move { id == "author.lyrics" && digest == "digest-lyrics" },
+                |label| {
+                    budget.release_window(label);
+                },
+                |label| closed.push(label.to_owned()),
+                |labels| stage_cleared_for.extend(labels.iter().cloned()),
+                |active| activities.push(active),
+            )
+            .await;
+
+        assert_eq!(closed, vec![dep_label]);
+        assert_eq!(budget.total_bytes(), 0);
+        assert_eq!(activities, vec![true]);
+        assert!(state.snapshot_label(&lyrics_label).is_some());
+        assert_eq!(state.state.lock().unwrap().records.len(), 1);
     }
 }

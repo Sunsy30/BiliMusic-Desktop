@@ -8,6 +8,10 @@ use std::sync::Arc;
 use tauri::Manager;
 
 #[derive(Debug)]
+#[cfg_attr(
+    all(test, not(all(feature = "plugin-testbed", target_os = "windows"))),
+    allow(dead_code)
+)]
 pub(crate) struct CommandError {
     pub(crate) code: &'static str,
     pub(crate) message: String,
@@ -67,13 +71,43 @@ fn overlay_error(error: TestbedOverlayError) -> CommandError {
     }
 }
 
+#[cfg(test)]
+type CleanupHook = Arc<dyn Fn(CleanupEvent) + Send + Sync>;
+
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CleanupEvent {
+    Plugin(String),
+    Revoke(String),
+    All,
+}
+
+enum CleanupAction<'a> {
+    Plugin(&'a str),
+    Revoke(&'a str),
+    All,
+}
+
 #[derive(Clone)]
+#[cfg_attr(
+    all(test, not(all(feature = "plugin-testbed", target_os = "windows"))),
+    allow(dead_code)
+)]
 pub(crate) enum TestbedHost {
     App(tauri::AppHandle),
     #[cfg(test)]
     Registry(Arc<PluginRegistry>),
+    #[cfg(test)]
+    WithHook {
+        registry: Arc<PluginRegistry>,
+        on_cleanup: CleanupHook,
+    },
 }
 
+#[cfg_attr(
+    all(test, not(all(feature = "plugin-testbed", target_os = "windows"))),
+    allow(dead_code)
+)]
 impl TestbedHost {
     pub(crate) fn app(app: tauri::AppHandle) -> Self {
         Self::App(app)
@@ -84,11 +118,68 @@ impl TestbedHost {
         Self::Registry(registry)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_cleanup_hook(
+        registry: Arc<PluginRegistry>,
+        on_cleanup: impl Fn(CleanupEvent) + Send + Sync + 'static,
+    ) -> Self {
+        Self::WithHook {
+            registry,
+            on_cleanup: Arc::new(on_cleanup),
+        }
+    }
+
+    async fn apply_cleanup(&self, action: CleanupAction<'_>) {
+        match self {
+            Self::App(app) => match action {
+                CleanupAction::Plugin(id) => {
+                    if let Some(host) =
+                        app.try_state::<crate::interface::plugin_platform::PluginHost>()
+                    {
+                        host.stop_plugin_for_testbed(app, id, false).await;
+                    }
+                    crate::interface::plugins::release_plugin_windows(app, id);
+                    crate::interface::plugins::recheck_plugin_windows(app).await;
+                }
+                CleanupAction::Revoke(id) => {
+                    if let Some(host) =
+                        app.try_state::<crate::interface::plugin_platform::PluginHost>()
+                    {
+                        host.reconcile_authority_for_testbed(app).await;
+                    }
+                    crate::interface::plugins::release_plugin_windows(app, id);
+                    crate::interface::plugins::recheck_plugin_windows(app).await;
+                }
+                CleanupAction::All => {
+                    if let Some(host) =
+                        app.try_state::<crate::interface::plugin_platform::PluginHost>()
+                    {
+                        host.stop_all_for_testbed(app).await;
+                    }
+                    crate::interface::plugins::release_all_plugin_windows(app);
+                }
+            },
+            #[cfg(test)]
+            Self::Registry(_) => {}
+            #[cfg(test)]
+            Self::WithHook { on_cleanup, .. } => {
+                let event = match action {
+                    CleanupAction::Plugin(id) => CleanupEvent::Plugin(id.to_owned()),
+                    CleanupAction::Revoke(id) => CleanupEvent::Revoke(id.to_owned()),
+                    CleanupAction::All => CleanupEvent::All,
+                };
+                on_cleanup(event);
+            }
+        }
+    }
+
     pub(crate) async fn state(&self) -> Value {
         match self {
             Self::App(app) => app.state::<PluginRegistry>().testbed_state_json().await,
             #[cfg(test)]
-            Self::Registry(registry) => registry.testbed_state_json().await,
+            Self::Registry(registry) | Self::WithHook { registry, .. } => {
+                registry.testbed_state_json().await
+            }
         }
     }
 
@@ -100,9 +191,15 @@ impl TestbedHost {
                     .await
             }
             #[cfg(test)]
-            Self::Registry(registry) => registry.testbed_set_active(id, active).await,
+            Self::Registry(registry) | Self::WithHook { registry, .. } => {
+                registry.testbed_set_active(id, active).await
+            }
         };
-        result.map_err(CommandError::from)
+        result.map_err(CommandError::from)?;
+        if !active {
+            self.apply_cleanup(CleanupAction::Plugin(id)).await;
+        }
+        Ok(())
     }
 
     pub(crate) async fn uninstall(
@@ -117,18 +214,26 @@ impl TestbedHost {
                     .await
             }
             #[cfg(test)]
-            Self::Registry(registry) => registry.testbed_uninstall(id, retain_private).await,
+            Self::Registry(registry) | Self::WithHook { registry, .. } => {
+                registry.testbed_uninstall(id, retain_private).await
+            }
         };
-        result.map_err(CommandError::from)
+        result.map_err(CommandError::from)?;
+        self.apply_cleanup(CleanupAction::Plugin(id)).await;
+        Ok(())
     }
 
     pub(crate) async fn expire_catalog(&self) -> Result<(), CommandError> {
         let result = match self {
             Self::App(app) => app.state::<PluginRegistry>().testbed_expire_catalog(),
             #[cfg(test)]
-            Self::Registry(registry) => registry.testbed_expire_catalog(),
+            Self::Registry(registry) | Self::WithHook { registry, .. } => {
+                registry.testbed_expire_catalog()
+            }
         };
-        result.map_err(overlay_error)
+        result.map_err(overlay_error)?;
+        self.apply_cleanup(CleanupAction::All).await;
+        Ok(())
     }
 
     pub(crate) async fn revoke_package(
@@ -141,15 +246,47 @@ impl TestbedHost {
                 .state::<PluginRegistry>()
                 .testbed_revoke_local_package(id, version),
             #[cfg(test)]
-            Self::Registry(registry) => registry.testbed_revoke_local_package(id, version),
+            Self::Registry(registry) | Self::WithHook { registry, .. } => {
+                registry.testbed_revoke_local_package(id, version)
+            }
         };
-        result.map_err(overlay_error)
+        result.map_err(overlay_error)?;
+        self.apply_cleanup(CleanupAction::Revoke(id)).await;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infrastructure::plugins::PlanConsent;
+    use serde_json::json;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::io::{Cursor, Write};
+    use std::sync::Mutex;
+
+    fn test_package(id: &str, version: &str) -> Vec<u8> {
+        let manifest = json!({
+            "format": "bmplugin/1",
+            "id": id,
+            "version": version,
+            "hostApiVersion": 1,
+            "minAppVersion": "0.4.7",
+            "platforms": ["windows", "macos", "linux"],
+            "permissions": [],
+            "entry": "code/main.js",
+        });
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("manifest.json", options).unwrap();
+        zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        zip.start_file("code/main.js", options).unwrap();
+        zip.write_all(b"export function activate() {}").unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
     #[test]
     fn maps_stable_error_codes() {
         use PluginError::*;
@@ -158,5 +295,122 @@ mod tests {
         assert_eq!(code(Revoked), "package_revoked");
         assert_eq!(code(conflict), "dependency_range_unsatisfied");
         assert_eq!(code(DependencyPlanRequired), "dependency_plan_required");
+    }
+
+    #[tokio::test]
+    async fn control_plane_operations_broadcast_authority_and_release_workers_and_windows() {
+        let temp = tempfile::tempdir().unwrap();
+        let registry = Arc::new(
+            PluginRegistry::new(
+                temp.path().to_path_buf(),
+                Version::new(0, 6, 5),
+                "app.bilimusic",
+            )
+            .with_testbed_overlay(),
+        );
+        let id = "demo.testbed";
+        let version = Version::new(1, 0, 0);
+        registry
+            .testbed_add_local_package(&test_package(id, "1.0.0"), Some(id))
+            .unwrap();
+        let plan = registry
+            .preview_install_plan(id, &version, &BTreeSet::new(), "first", || Ok(()))
+            .await
+            .unwrap();
+        registry
+            .apply_install_plan(
+                PlanConsent {
+                    id: plan.id,
+                    target: id.into(),
+                    version: version.clone(),
+                    omitted: BTreeSet::new(),
+                    grants: BTreeMap::new(),
+                },
+                "first",
+                |_, _, storage| async move { Ok(storage) },
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::<CleanupEvent>::new()));
+        let active_workers = Arc::new(Mutex::new(BTreeSet::from([id.to_owned()])));
+        let open_windows = Arc::new(Mutex::new(BTreeSet::from([id.to_owned()])));
+        let hook_events = events.clone();
+        let hook_workers = active_workers.clone();
+        let hook_windows = open_windows.clone();
+        let host = TestbedHost::with_cleanup_hook(registry.clone(), move |event| {
+            match &event {
+                CleanupEvent::Plugin(target) | CleanupEvent::Revoke(target) => {
+                    hook_workers.lock().unwrap().remove(target);
+                    hook_windows.lock().unwrap().remove(target);
+                }
+                CleanupEvent::All => {
+                    hook_workers.lock().unwrap().clear();
+                    hook_windows.lock().unwrap().clear();
+                }
+            }
+            hook_events.lock().unwrap().push(event);
+        });
+
+        let mut authority = registry.desktop_authority_changes();
+        assert!(!authority.has_changed().unwrap());
+
+        // 1) deactivate broadcasts authority and drives workers + windows to 0.
+        host.set_active(id, false).await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+        assert!(active_workers.lock().unwrap().is_empty());
+        assert!(open_windows.lock().unwrap().is_empty());
+        assert_eq!(
+            events.lock().unwrap().as_slice(),
+            &[CleanupEvent::Plugin(id.to_owned())]
+        );
+
+        // Reactivating broadcasts authority without tearing down windows.
+        events.lock().unwrap().clear();
+        active_workers.lock().unwrap().insert(id.to_owned());
+        open_windows.lock().unwrap().insert(id.to_owned());
+        host.set_active(id, true).await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+        assert!(events.lock().unwrap().is_empty());
+        assert_eq!(active_workers.lock().unwrap().len(), 1);
+        assert_eq!(open_windows.lock().unwrap().len(), 1);
+
+        // 2) catalog.revoke broadcasts authority and clears workers + windows.
+        host.revoke_package(id, &version).await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+        assert!(active_workers.lock().unwrap().is_empty());
+        assert!(open_windows.lock().unwrap().is_empty());
+        assert_eq!(
+            events.lock().unwrap().as_slice(),
+            &[CleanupEvent::Revoke(id.to_owned())]
+        );
+
+        // 3) uninstall broadcasts authority and clears workers + windows.
+        events.lock().unwrap().clear();
+        active_workers.lock().unwrap().insert(id.to_owned());
+        open_windows.lock().unwrap().insert(id.to_owned());
+        host.uninstall(id, true).await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+        assert!(active_workers.lock().unwrap().is_empty());
+        assert!(open_windows.lock().unwrap().is_empty());
+        assert_eq!(
+            events.lock().unwrap().as_slice(),
+            &[CleanupEvent::Plugin(id.to_owned())]
+        );
+
+        // 4) catalog.expire broadcasts authority and clears all workers + windows.
+        events.lock().unwrap().clear();
+        active_workers.lock().unwrap().insert(id.to_owned());
+        open_windows.lock().unwrap().insert(id.to_owned());
+        host.expire_catalog().await.unwrap();
+        assert!(authority.has_changed().unwrap());
+        assert!(active_workers.lock().unwrap().is_empty());
+        assert!(open_windows.lock().unwrap().is_empty());
+        assert_eq!(events.lock().unwrap().as_slice(), &[CleanupEvent::All]);
     }
 }
