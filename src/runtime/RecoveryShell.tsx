@@ -12,9 +12,11 @@ import {
   isRecoveredPendingRestart,
   readRecoveryWindowMaximized,
   resetExtensionThemeStorage,
+  resetPlaybackAppearanceStorage,
   resolveDatabaseStatus,
   retryStartupDatabaseOpen,
   type BootFault,
+  type PlaybackAppearanceResetResult,
   type StartupBootStatus
 } from './recovery'
 import './recovery.css'
@@ -48,6 +50,20 @@ function recoveryDescription(state: ReturnType<typeof resolveDatabaseStatus>, st
   }
   if (state === 'failed') return '本机数据库未能正常打开，已进入最小恢复入口。原有数据库文件已原样保留，绝不会自动清理。'
   return '未能读取客户端启动状态，无法确认本机数据库是否正常，已进入最小恢复入口。'
+}
+
+function appearanceResetNotice(result: PlaybackAppearanceResetResult): string {
+  const {compositionCleared, preferenceSaved, cacheCleared, iconThemeStatus} = result
+  const themeOk = preferenceSaved && cacheCleared
+  const iconOk = iconThemeStatus !== 'failed'
+  if (compositionCleared && themeOk && iconOk) {
+    return iconThemeStatus === 'reset' ? '已重置播放搭配、扩展主题与图标主题，未修改任何曲库与同步数据。' : '已重置播放搭配与扩展主题，未修改任何曲库与同步数据。'
+  }
+  const issues: string[] = []
+  if (!compositionCleared) issues.push('播放搭配')
+  if (!themeOk) issues.push('扩展主题缓存')
+  if (!iconOk) issues.push('图标主题')
+  return `已清理可恢复的外观项，但未能重置${issues.join('、')}。请重试。`
 }
 
 export function RecoveryShell({status, faults = [], onRetry}: {readonly status: StartupBootStatus; readonly faults?: readonly BootFault[]; readonly onRetry?: () => void}) {
@@ -113,7 +129,7 @@ export function RecoveryShell({status, faults = [], onRetry}: {readonly status: 
     try {
       const applied = await enablePluginSafeMode()
       if (applied) setCurrentStatus(previous => ({...previous, safeMode: true}))
-      setNotice(applied ? '已开启插件安全模式，重启后不会自动加载外部插件。' : '请在客户端中开启插件安全模式。')
+      setNotice(applied ? '已开启插件安全模式并清除主题启动缓存，重启后不会自动加载外部插件。' : '请在客户端中开启插件安全模式。')
     } catch (cause) {
       setNotice(`开启插件安全模式失败：${cause instanceof Error ? cause.message : String(cause)}`)
     } finally {
@@ -131,6 +147,20 @@ export function RecoveryShell({status, faults = [], onRetry}: {readonly status: 
       setNotice('已清除启动缓存，但未能保存默认主题。请重试。')
     } else {
       setNotice('当前页面已恢复默认外观，但未能重置本地主题数据。请重试。')
+    }
+  }
+
+  const handleResetAppearance = async () => {
+    if (busy) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const result = await resetPlaybackAppearanceStorage()
+      setNotice(appearanceResetNotice(result))
+    } catch (cause) {
+      setNotice(`重置播放搭配与外观失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -266,6 +296,9 @@ export function RecoveryShell({status, faults = [], onRetry}: {readonly status: 
             </button>
             <button type="button" className="ui-btn" disabled={busy} onClick={handleResetTheme}>
               重置扩展主题
+            </button>
+            <button type="button" className="ui-btn" disabled={busy} onClick={() => void handleResetAppearance()}>
+              重置播放搭配与外观
             </button>
             <button type="button" className="ui-btn" disabled={busy} onClick={() => void handleCopySummary()}>
               复制恢复摘要

@@ -133,6 +133,7 @@
       "src/features/visual/VisualLayoutView.tsx": "component",
       "src/features/visual/buttonControlRender.tsx": "component",
       "src/features/visual/VisualLayoutViewReadOnly.tsx": "component",
+      "src/features/visual/host.ts": "dynamic",
       "src/features/visual/layoutViewHelpers.ts": "dynamic",
       "src/features/visual/layoutViewTree.tsx": "component",
       "src/features/visual/VisualPlaybackProvider.tsx": "component",

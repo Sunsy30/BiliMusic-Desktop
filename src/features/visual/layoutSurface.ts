@@ -1,8 +1,27 @@
-import {getVisualLayoutFullOverride, type VisualComposition} from './composition'
+import {getVisualLayoutFullOverride, resolveVisualParamsWithSources, type VisualComposition} from './composition'
 import {getVisualBuiltinLayout, resolveVisualBuiltinLayout, resolveVisualLayout, type ResolvedVisualLayout, type VisualBuiltinLayoutReference, type VisualLayoutDocument, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
 import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, unhideOptionRegionsInLayout, type VisualEffectiveAppearance} from './optionBindings'
 import {resolveVisualLayoutRuntime, type VisualLayoutRuntimeAdjustment} from './layoutAdjustments'
 import {visualLayoutTarget, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
+import {VISUAL_LAYOUT_TOKEN_PARAM_KEYS} from './slotContract'
+
+const LEGACY_LAYOUT_TOKEN_KEYS: ReadonlySet<string> = new Set(VISUAL_LAYOUT_TOKEN_PARAM_KEYS)
+
+function appearanceForExplicitBuiltinSurface(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition, appearance: VisualEffectiveAppearance, entry: VisualEffectiveEntry): VisualEffectiveAppearance {
+  if (entry.kind !== 'builtin' || entry.source !== 'device') return appearance
+  const {sources} = resolveVisualParamsWithSources(snapshot, composition)
+  let changed = false
+  const nextParams: Record<string, VisualLayoutValue> = {}
+  for (const [key, value] of Object.entries(appearance.params)) {
+    if (LEGACY_LAYOUT_TOKEN_KEYS.has(key) && sources[key] === 'legacy') {
+      changed = true
+      continue
+    }
+    nextParams[key] = value
+  }
+  if (!changed) return appearance
+  return Object.freeze({...appearance, params: Object.freeze(nextParams)})
+}
 
 export type ResolvedVisualSurface = {
   readonly snapshot: VisualSelectionSnapshot
@@ -177,9 +196,10 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
         reference: resolvedBuiltin.reference
       })
       const resolvedEntry = entry.builtin ? entry : Object.freeze({...entry, builtin: reference})
+      const surfaceAppearance = appearanceForExplicitBuiltinSurface(snapshot, effectiveComposition, appearance, resolvedEntry)
       const resolved: ResolvedVisualLayout = {entry: resolvedEntry, layout: resolvedBuiltin.layout}
       const applied = applyCompositionLayout(resolvedBuiltin.layout, reference.reference, target, effectiveComposition, snapshot)
-      const layout = applyVisualOptionRegionsToLayout(applied.layout, target, reference.reference, appearance)
+      const layout = applyVisualOptionRegionsToLayout(applied.layout, target, reference.reference, surfaceAppearance)
       return {
         ...(snapshot ? {snapshot} : {}),
         target,
@@ -189,8 +209,8 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
         resolved: {...resolved, layout},
         layout,
         ...(applied.override ? {override: applied.override} : {}),
-        params,
-        appearance,
+        params: surfaceAppearance.params,
+        appearance: surfaceAppearance,
         builtin: reference,
         explicit: true,
         origin: entry.reason ? 'builtin-fallback' : 'selection',

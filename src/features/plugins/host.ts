@@ -31,6 +31,7 @@ import {isPureTheme, themeDeclarations} from './theme'
 import {holdSelection, type ExtensionSelection} from './selection'
 import {installDownloadEvents} from './downloadEvents'
 import {dismissEmbeddedView, forgetEmbeddedView} from './embeddedView'
+import {discardAllStandard} from './standardPages'
 import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, pluginTimelineCode, pluginTimelineOutcome, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
 import {installVisualHost, invalidateVisualExtensions, invalidateVisualSession, refreshVisualExtensions} from '../visual/host'
 
@@ -496,6 +497,14 @@ export function pluginEvent(name: string, value: (session: PluginSession) => unk
   }
 }
 
+function clearSafeModeBootThemeCache() {
+  try {
+    localStorage.removeItem('bilimusic-extension-theme-boot')
+  } catch {
+    // Restricted WebViews may block storage removal.
+  }
+}
+
 export function installExtensionHost() {
   if (!hasExtensionHost) return () => undefined
   const physical = ++epoch
@@ -732,6 +741,9 @@ export function installExtensionHost() {
   document.addEventListener('visibilitychange', visibility)
   const refreshSafeMode = () => {
     contentProviders.clear()
+    dismissEmbeddedView(false)
+    discardAllStandard()
+    clearSafeModeBootThemeCache()
     invalidateProviderScope(providerScope(ports))
     invalidateVisualSession('safe_mode')
     icons.refresh()

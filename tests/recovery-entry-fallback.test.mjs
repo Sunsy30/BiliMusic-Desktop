@@ -278,4 +278,41 @@ for (const entry of ['main', 'large-screen']) {
       cleanupDom(dom)
     }
   })
+
+  test(`${entry} entry purges boot theme cache and tokens when starting in plugin safe mode`, async () => {
+    const dom = prepareDom('https://tauri.localhost/')
+    localStorage.setItem('bilimusic-extension-theme', 'good.theme:main')
+    localStorage.setItem('bilimusic-extension-theme-boot', '{"v":1,"plugin":"good.theme","themeId":"main"}')
+    document.documentElement.dataset.extensionTheme = 'good.theme'
+    document.documentElement.style.setProperty('--base', '#112233')
+    document.documentElement.style.setProperty('--cyan', '#445566')
+    globalThis.__entryTest = {
+      rendered: undefined,
+      isTauri: () => true,
+      invoke: async command => {
+        assert.equal(command, 'startup_boot_status')
+        return {
+          recoveryRequired: false,
+          databaseOk: true,
+          restartRequired: false,
+          databaseDeleted: false,
+          safeMode: true
+        }
+      }
+    }
+    try {
+      new Function('require', 'module', 'exports', entries[entry])(require, {}, {})
+      for (let attempt = 0; attempt < 50 && !globalThis.__entryTest.rendered; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
+      assert.ok(globalThis.__entryTest.rendered, `${entry} rendered normal safe-mode app`)
+      assert.equal(localStorage.getItem('bilimusic-extension-theme-boot'), null)
+      assert.equal(localStorage.getItem('bilimusic-extension-theme'), 'good.theme:main')
+      assert.equal(document.documentElement.dataset.extensionTheme, undefined)
+      assert.equal(document.documentElement.style.getPropertyValue('--base'), '')
+      assert.equal(document.documentElement.style.getPropertyValue('--cyan'), '')
+    } finally {
+      cleanupDom(dom)
+    }
+  })
 }

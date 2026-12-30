@@ -11,7 +11,7 @@ import 'core-js/web/queue-microtask'
 import '../styles/components/content-visibility.css'
 import {installTextScale} from '../services/textScale'
 import {RecoveryShell} from '../runtime/RecoveryShell'
-import {fetchStartupBootStatus, resetExtensionThemeStorage, resolveBootMode} from '../runtime/recovery'
+import {clearExtensionThemeBootCache, fetchStartupBootStatus, resetExtensionThemeStorage, resolveBootMode} from '../runtime/recovery'
 import {StrictMode, useEffect} from 'react'
 import {installStartupDiagnostics} from '../services/diagnostics'
 import {createRoot} from 'react-dom/client'
@@ -84,6 +84,7 @@ async function bootLargeScreen() {
     )
     return
   }
+  if (status?.safeMode) clearExtensionThemeBootCache()
   const [{SubtitleController}, {LargeScreenApp}, {installLargeScreenRuntime}] = await Promise.all([import('../features/lyrics/useBiliSubtitles'), import('./LargeScreenApp'), import('../runtime/bootAssembly')])
   stopRuntime = installLargeScreenRuntime(client)
   createRoot(document.getElementById('root')!).render(

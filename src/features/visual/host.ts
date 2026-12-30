@@ -1,4 +1,4 @@
-import {invoke} from '@tauri-apps/api/core'
+import {invoke, isTauri} from '@tauri-apps/api/core'
 import {accountEpoch} from '../../services/accountScope'
 import {assessCapabilityAccess, executeWithCapabilityGuard} from '../../domain/capabilitySelection'
 import {subscribeMediaQuery} from '../../shared/subscribeMediaQuery'
@@ -30,7 +30,7 @@ import {getVisualBuiltinLayout} from './layout'
 import {isVisualFloatingWindowName, normalizeVisualWindow, resolveVisualDeviceContext, VISUAL_DEVICE_MAIN_WINDOW, VISUAL_DEVICE_FLOATING_WINDOW} from './device'
 import {commitVisualState, commitVisualStateAsync, configureVisualStateStore, getVisualState} from './storage'
 import {normalizeVisualComposition, type VisualComposition} from './compositionModel'
-import {createBuiltinDefaultDraft, clearScopedDraftLayoutState, lockVisualLegacyParamOwners, visualCompositionDraft} from './composition'
+import {createBuiltinDefaultDraft, createBuiltinTargetRestoreDraft, lockVisualLegacyParamOwners} from './composition'
 
 export type VisualPreferenceScope = 'region' | 'device' | 'global'
 export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string; readonly window?: string}
@@ -44,6 +44,9 @@ export type VisualRestoreBuiltinInput = {
   readonly expectedSelectionRevision?: number
   readonly expectedStateRevision?: number
   readonly expectedAccountEpoch?: number
+  /** When true, also clears extension theme overrides, boot cache and icon theme
+   * selection atomically after the built-in composition transaction commits. */
+  readonly resetAppearance?: boolean
 }
 export type VisualRestoreBuiltinResult = {readonly ok: true; readonly snapshot: VisualSelectionSnapshot} | {readonly ok: false; readonly reason: string}
 export type VisualHostContextInput = Partial<Pick<VisualResolutionContext, 'platform' | 'device' | 'window' | 'reducedMotion' | 'protectedTargets'>> & {readonly deviceHint?: string}
@@ -1016,17 +1019,81 @@ export async function resetVisualPreferences(): Promise<VisualSelectionSnapshot>
 }
 
 const RESERVED_DEVICE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const EXTENSION_THEME_PREFERENCE_KEY = 'bilimusic-extension-theme'
+const EXTENSION_THEME_BOOT_CACHE_KEY = 'bilimusic-extension-theme-boot'
+const EXTENSION_THEME_SELECTION_EVENT = 'bilimusic-extension-theme-selected'
+const EXTENSION_THEME_DATA_ATTRS = ['extensionTheme', 'extensionThemeBackgrounds', 'extensionThemeIcons', 'extensionThemeFonts', 'themePaint', 'themeMaterial', 'themeTabFill', 'wallpaper'] as const
+const EXTENSION_THEME_TOKENS = [
+  '--base',
+  '--panel',
+  '--panel-raised',
+  '--line',
+  '--ink',
+  '--muted',
+  '--cyan',
+  '--extension-theme-accent-text',
+  '--brand',
+  '--brand-foreground',
+  '--shadow-color',
+  '--extension-theme-selection',
+  '--extension-theme-focus',
+  '--extension-theme-danger',
+  '--extension-theme-warning',
+  '--extension-theme-success',
+  '--extension-theme-app-shade',
+  '--extension-theme-player-shade',
+  '--extension-theme-lyrics-shade',
+  '--extension-theme-app-backdrop',
+  '--extension-theme-app-color'
+] as const
 
-function restoreTargetComposition(intents: VisualIntents, current: VisualComposition, target: string, deviceContext: ReturnType<typeof preferenceDeviceContext>): VisualComposition {
-  if (!target.startsWith('layout:')) return current
-  const compositionDraft = visualCompositionDraft(intents, current, 'device', deviceContext.device, {window: deviceContext.window, platform: deviceContext.platform})
-  return clearScopedDraftLayoutState(compositionDraft, {
-    scope: 'device',
-    device: deviceContext.device,
-    window: deviceContext.window,
-    platform: deviceContext.platform,
-    target
-  }).composition
+function clearAppearanceThemeDom(): void {
+  if (typeof document === 'undefined' || !document.documentElement) return
+  const root = document.documentElement
+  for (const attr of EXTENSION_THEME_DATA_ATTRS) delete root.dataset[attr]
+  for (const token of EXTENSION_THEME_TOKENS) root.style.removeProperty(token)
+  for (const node of Array.from(document.querySelectorAll('style[data-extension-theme-styles]'))) {
+    node.remove()
+  }
+}
+
+async function resetAppearanceOverrides(): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(EXTENSION_THEME_PREFERENCE_KEY, 'default')
+      } catch {
+        // Ignore quota/security storage failures and still clear the boot cache.
+      }
+      try {
+        localStorage.removeItem(EXTENSION_THEME_BOOT_CACHE_KEY)
+      } catch {
+        // Ignore blocked storage removal.
+      }
+    }
+  } catch {
+    // Restricted WebViews can throw when reading global localStorage.
+  }
+  clearAppearanceThemeDom()
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EXTENSION_THEME_SELECTION_EVENT, {detail: {plugin: 'default', themeId: ''}}))
+  }
+  if (isTauri()) {
+    await invoke('plugin_select_icon_theme', {selection: null}).catch(() => undefined)
+  }
+}
+
+function buildBuiltinRestoreDraft(intents: VisualIntents, current: VisualComposition, target: string, deviceContext: ReturnType<typeof preferenceDeviceContext>): {readonly intents: VisualIntents; readonly composition: VisualComposition} {
+  if (target === 'preset') {
+    return createBuiltinDefaultDraft({intents, composition: current}, deviceContext, {clearInheritedRules: true})
+  }
+  if (target.startsWith('layout:')) {
+    return createBuiltinTargetRestoreDraft({intents, composition: current}, deviceContext, target, state.current)
+  }
+  return {
+    intents: withVisualPreference(intents, 'device', target, {kind: 'builtin'}, deviceContext.scopeKey),
+    composition: current
+  }
 }
 
 function restoreContextIsStale(input: VisualRestoreBuiltinInput): boolean {
@@ -1034,37 +1101,49 @@ function restoreContextIsStale(input: VisualRestoreBuiltinInput): boolean {
   return typeof input.expectedSelectionRevision === 'number' && state.revision !== input.expectedSelectionRevision
 }
 
-/** Restoring the preset resets the current device/window composition as in the editor.
- * Restore one other target to the trusted built-in layout for the effective device.
- * The explicit device preference masks device, global and preset layout
- * sources while preserving unrelated preferences, other devices, global
- * intents and user presets. Prepare/commit keeps persistence atomic with the
- * account session and selection revision. */
+function resolveBuiltinRestoreRequest(input: VisualRestoreBuiltinInput): {readonly target: string; readonly deviceContext: ReturnType<typeof preferenceDeviceContext>} | undefined {
+  const target = normalizeVisualTarget(input.target)
+  if (!target) return undefined
+  const requestedDevice = typeof input.device === 'string' ? input.device.trim() : ''
+  if (RESERVED_DEVICE_KEYS.has(requestedDevice)) return undefined
+  const deviceContext = preferenceDeviceContext({device: requestedDevice || undefined, window: input.window})
+  if (!deviceContext.scopeKey) return undefined
+  return {target, deviceContext}
+}
+
+function restoreExpectedGuards(input: VisualRestoreBuiltinInput) {
+  return {
+    ...(typeof input.expectedSelectionRevision === 'number' ? {baseRevision: input.expectedSelectionRevision} : {}),
+    ...(typeof input.expectedStateRevision === 'number' ? {baseStateRevision: input.expectedStateRevision} : {}),
+    ...(typeof input.expectedAccountEpoch === 'number' ? {expectedAccountEpoch: input.expectedAccountEpoch} : {})
+  }
+}
+
+/** Restoring the preset or a layout target executes one cross-scope atomic
+ * reset transaction: active scope and inherited scope-chain adjustments,
+ * optionParams (including hide rules), instanceParams and buttonBindings are
+ * cleared/masked so broken global rules never leak back, while preserving
+ * unrelated surfaces, global intents and other devices. Prepare/commit keeps
+ * persistence atomic with the account session and selection revision. */
 export async function restoreVisualBuiltinPreference(input: VisualRestoreBuiltinInput): Promise<VisualRestoreBuiltinResult> {
   ensureInitialized()
   syncSessionEpoch()
-  const target = normalizeVisualTarget(input.target)
-  if (!target) return {ok: false, reason: 'invalid_argument'}
-  const requestedDevice = typeof input.device === 'string' ? input.device.trim() : ''
-  if (RESERVED_DEVICE_KEYS.has(requestedDevice)) return {ok: false, reason: 'invalid_argument'}
-  const deviceContext = preferenceDeviceContext({device: requestedDevice || undefined, window: input.window})
-  const device = deviceContext.scopeKey
-  if (!device) return {ok: false, reason: 'invalid_argument'}
+  const request = resolveBuiltinRestoreRequest(input)
+  if (!request) return {ok: false, reason: 'invalid_argument'}
   const currentComposition = getVisualState().composition
-  const defaults = target === 'preset' ? createBuiltinDefaultDraft({intents: state.intents, composition: currentComposition}, deviceContext) : undefined
-  const nextIntents = defaults?.intents ?? withVisualPreference(state.intents, 'device', target, {kind: 'builtin'}, device)
-  const nextComposition = defaults?.composition ?? restoreTargetComposition(nextIntents, currentComposition, target, deviceContext)
-  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents) && JSON.stringify(nextComposition) === JSON.stringify(currentComposition)) {
+  const next = buildBuiltinRestoreDraft(state.intents, currentComposition, request.target, request.deviceContext)
+  if (JSON.stringify(next.intents) === JSON.stringify(state.intents) && JSON.stringify(next.composition) === JSON.stringify(currentComposition)) {
+    if (!input.resetAppearance) return {ok: true, snapshot: state.current}
+    if (restoreContextIsStale(input)) return {ok: false, reason: 'stale_context'}
+    await resetAppearanceOverrides()
     return {ok: true, snapshot: state.current}
   }
   if (restoreContextIsStale(input)) return {ok: false, reason: 'stale_context'}
   const prepared = await prepareVisualSelection({
-    intents: nextIntents,
-    composition: nextComposition,
-    context: {platform: deviceContext.platform, device: deviceContext.device, window: deviceContext.window},
-    ...(typeof input.expectedSelectionRevision === 'number' ? {baseRevision: input.expectedSelectionRevision} : {}),
-    ...(typeof input.expectedStateRevision === 'number' ? {baseStateRevision: input.expectedStateRevision} : {}),
-    ...(typeof input.expectedAccountEpoch === 'number' ? {expectedAccountEpoch: input.expectedAccountEpoch} : {})
+    intents: next.intents,
+    composition: next.composition,
+    context: {platform: request.deviceContext.platform, device: request.deviceContext.device, window: request.deviceContext.window},
+    ...restoreExpectedGuards(input)
   })
   if (!prepared.ok) {
     prepared.dispose()
@@ -1072,6 +1151,7 @@ export async function restoreVisualBuiltinPreference(input: VisualRestoreBuiltin
   }
   const committed = await commitPreparedAsync(prepared, 'preference', 'commit')
   if (!committed.ok) return {ok: false, reason: committed.reason ?? 'stale_context'}
+  if (input.resetAppearance) await resetAppearanceOverrides()
   return {ok: true, snapshot: state.current}
 }
 

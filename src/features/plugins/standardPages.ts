@@ -989,6 +989,11 @@ export function discardStandard(session: PluginSession) {
   for (const page of pages()) if (page.session === session) page.destroy()
 }
 
+export function discardAllStandard() {
+  const sessions = new Set(pages().map(page => page.session))
+  for (const session of sessions) discardStandard(session)
+}
+
 function sameTarget(a: Declaration, b: Declaration) {
   if ('directory' in a) return 'directory' in b && a.directory === b.directory && a.ranked === b.ranked
   return !('directory' in b)

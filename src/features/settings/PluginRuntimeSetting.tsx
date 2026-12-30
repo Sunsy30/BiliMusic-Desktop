@@ -18,6 +18,13 @@ const settings = {
     read: () => commands.extensionSafeMode(),
     save: async (enabled: boolean) => {
       await commands.extensionSetSafeMode(enabled)
+      if (enabled) {
+        try {
+          localStorage.removeItem('bilimusic-extension-theme-boot')
+        } catch {
+          // Restricted WebViews may block storage removal.
+        }
+      }
       window.dispatchEvent(new Event('bilimusic-plugin-safe-mode-changed'))
       return enabled
     }
