@@ -30,7 +30,7 @@
 .plugin-permission-row > * + * { margin-left: 8px; }
 .plugin-permission-list label { display: flex; gap: 8px; cursor: pointer; }
 .plugin-permission-list small { color: var(--muted); }
-.plugin-permission-risk { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--coral); color: var(--coral); font-size: var(--text-11); font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.plugin-permission-risk, .plugin-permission-risk[data-risk="high"], .plugin-consent-option > .plugin-permission-risk { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--coral); color: var(--coral); font-size: var(--text-11); font-weight: 600; line-height: 1.4; white-space: nowrap; }
 .plugin-permission-scope { display: block; padding-left: 24px; margin-top: 2px; color: var(--muted); font-size: var(--text-12); line-height: 1.5; overflow-wrap: anywhere; }
 .plugin-permission-scope > span { margin-right: 4px; font-weight: 600; }
 .plugin-permission-scope[data-unrestricted="true"], .plugin-consent-scope[data-unrestricted="true"], .plugin-plan-scope[data-unrestricted="true"] { color: var(--coral); }
@@ -75,6 +75,7 @@
 }
 .plugin-consent-option > strong { flex: 1; min-width: 0; }
 .plugin-consent-option > span { color: var(--muted); font-size: var(--text-11); white-space: nowrap; }
+.plugin-consent-option > .plugin-permission-risk { color: var(--coral); }
 .plugin-consent-option > input { flex: none; }
 .plugin-consent-scope { display: block; color: var(--muted); font-size: var(--text-12); line-height: 1.55; }
 .plugin-consent-scope > span { margin-inline-end: 4px; font-weight: 600; }

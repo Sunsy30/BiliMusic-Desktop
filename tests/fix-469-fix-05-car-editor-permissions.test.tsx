@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
+import postcss from 'postcss'
+import selectorParser from 'postcss-selector-parser'
 import {act, cleanup, fireEvent, render, renderHook, waitFor, within} from '@testing-library/react'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 import {PluginPermissionDialog} from '../src/features/plugins/PluginPermissionDialog'
@@ -28,6 +30,7 @@ import {
   type VisualLayoutValue
 } from '../src/features/visual/index'
 import {installDirectionalFocus} from '../src/large-screen/focus'
+import {installViewport} from '../src/shared/viewportRuntime'
 import {pluginPermissionRisk, usePluginStore, type InstalledPlugin, type PluginEntry, type PluginPermissionRequest, type PluginSnapshot} from '../src/services/pluginRegistry'
 import type {DeclaredParam} from '../src/features/settings/compositionEditorData'
 
@@ -232,8 +235,102 @@ describe('U-12: large-screen spatial focus with embedded plugin pages & Chromium
     expect(css).toMatch(/\[data-layout="large"\]\s*button:focus[\s\S]*outline:\s*3px solid var\(--cyan\)/)
     expect(css).toMatch(/\[data-layout="large"\]\s*button:focus:not\(:focus-visible\)/)
     expect(css).toMatch(/\[data-layout="large"\]\s*button\[aria-pressed="true"\][^{]*\{[^}]*background:var\(--large-pressed-surface\);background:color-mix\(/)
-    for (const overlay of ['.large-scrim', '.dialog-backdrop', '.sleep-timer-backdrop', '.playlist-import-backdrop', '.lyric-chooser-backdrop', '.comments-sheet-overlay', '.action-sheet-scrim', '.action-menu-panel.action-menu-sheet']) {
+    for (const overlay of ['.large-scrim', '.dialog-backdrop', '.extension-dialog-backdrop', '.sleep-timer-backdrop', '.playlist-import-backdrop', '.lyric-chooser-backdrop', '.comments-sheet-overlay', '.action-sheet-scrim', '.action-menu-panel.action-menu-sheet']) {
       expect(css).toContain(`[data-layout="large"][data-keyboard-open] ${overlay}`)
+    }
+  })
+
+  test('54px keyboard-bar clearance beats viewport.css [data-ui-layer] cascade (including .extension-dialog-backdrop) and updates viewportRuntime overlay bounds', async () => {
+    const specificity = (selector: string): readonly [number, number, number] => {
+      let a = 0
+      let b = 0
+      let c = 0
+      selectorParser(root => {
+        root.walk(node => {
+          if (node.type === 'id') a += 1
+          else if (node.type === 'class' || node.type === 'attribute') b += 1
+          else if (node.type === 'pseudo') {
+            if (node.value.startsWith('::')) c += 1
+            else if (node.value !== ':where') b += 1
+          } else if (node.type === 'tag') c += 1
+        })
+      }).processSync(selector)
+      return [a, b, c]
+    }
+    const compareSpecificity = (left: readonly [number, number, number], right: readonly [number, number, number]) => left[0] - right[0] || left[1] - right[1] || left[2] - right[2]
+    const resolveCascadedProp = (cssText: string, el: Element, prop: string): string | undefined => {
+      const parsed = postcss.parse(cssText)
+      let best: {spec: readonly [number, number, number]; order: number; value: string} | undefined
+      let order = 0
+      parsed.walkRules(rule => {
+        if (rule.parent?.type === 'atrule') return
+        const matchingSpecs: (readonly [number, number, number])[] = []
+        for (const raw of rule.selectors) {
+          try {
+            if (el.matches(raw)) matchingSpecs.push(specificity(raw))
+          } catch {
+            // ignore unsupported pseudo selectors in jsdom
+          }
+        }
+        if (!matchingSpecs.length) return
+        matchingSpecs.sort((x, y) => compareSpecificity(y, x))
+        const ruleSpec = matchingSpecs[0]
+        rule.walkDecls(prop, decl => {
+          order += 1
+          if (!best || compareSpecificity(ruleSpec, best.spec) >= 0) {
+            best = {spec: ruleSpec, order, value: decl.value.trim()}
+          }
+        })
+      })
+      return best?.value
+    }
+
+    const largeCss = readFileSync(resolve(process.cwd(), 'src/large-screen/large-screen.css'), 'utf8')
+    const viewportCss = readFileSync(resolve(process.cwd(), 'src/shared/viewport.css'), 'utf8')
+    // Match production dist-large-screen bundle order: large-screen.css BEFORE viewport.css
+    const bundleCss = `${largeCss}\n${viewportCss}`
+
+    const root = document.documentElement
+    root.dataset.layout = 'large'
+    root.setAttribute('data-keyboard-open', '')
+    root.style.setProperty('--visible-top', '0px')
+    root.style.setProperty('--visible-height', '400px')
+
+    const probe = document.createElement('div')
+    probe.className = 'ui-inset-probe'
+    document.body.appendChild(probe)
+
+    const stopViewport = installViewport(probe)
+    try {
+      // viewportRuntime immediately accounts for the 54px .large-keyboard-bar in --ui-overlay-y / --ui-overlay-height
+      expect(root.style.getPropertyValue('--ui-overlay-y')).toBe('54px')
+      expect(root.style.getPropertyValue('--ui-overlay-height')).toBe('346px')
+
+      // Every [data-ui-layer] overlay must resolve to large-screen.css 54px clearance over viewport.css in W3C cascade
+      for (const className of ['dialog-backdrop', 'extension-dialog-backdrop', 'lyric-chooser-backdrop', 'playlist-import-backdrop', 'comments-sheet-overlay']) {
+        const el = document.createElement('div')
+        el.className = `${className} ui-frame-layer`
+        el.setAttribute('data-ui-layer', 'dialog')
+        document.body.appendChild(el)
+        expect(resolveCascadedProp(bundleCss, el, 'top')).toBe('calc(var(--visible-top,0px) + 54px)')
+        expect(resolveCascadedProp(bundleCss, el, 'height')).toBe('calc(var(--visible-height,100%) - 54px)')
+        if (className !== 'comments-sheet-overlay') {
+          expect(resolveCascadedProp(bundleCss, el, 'padding')).toBe('8px 24px')
+        }
+      }
+
+      // Closing the soft keyboard restores --ui-overlay-y to 0px via MutationObserver
+      root.removeAttribute('data-keyboard-open')
+      await waitFor(() => {
+        expect(root.style.getPropertyValue('--ui-overlay-y')).toBe('0px')
+        expect(root.style.getPropertyValue('--ui-overlay-height')).toBe('400px')
+      })
+    } finally {
+      stopViewport()
+      delete root.dataset.layout
+      root.removeAttribute('data-keyboard-open')
+      root.style.removeProperty('--visible-top')
+      root.style.removeProperty('--visible-height')
     }
   })
 })
@@ -315,6 +412,17 @@ describe('L-15: composition editor undo coalescing, apply baseline reset, and pr
       act(() => result.current.undo())
       expect(result.current.past).toHaveLength(0)
       expect(result.current.editorParamValues[accentParam.instanceId]).toBe('#112233')
+
+      // lyricScaleGestureKey stays aligned with the lyric scale coalesceKey ('lyric-scale' when preset has no lyric_scale option)
+      expect(result.current.lyricScaleGestureKey).toBe('lyric-scale')
+      act(() => {
+        result.current.beginGesture(result.current.lyricScaleGestureKey)
+        result.current.changeLyricScale(1.1)
+        result.current.changeLyricScale(1.2)
+        result.current.changeLyricScale(1.3)
+        result.current.endGesture()
+      })
+      expect(result.current.past).toHaveLength(1)
     } finally {
       world.stop()
     }
@@ -539,37 +647,51 @@ describe('U-15: plugin permission risk badges, granted scopes, localized rendere
     expect(pluginPermissionRisk('views.open')).toBe('low')
   })
 
-  test('PluginPermissionDialog displays high-risk badge, localized renderers, and unrestricted scope notice', () => {
-    const permissions: PluginPermissionRequest[] = [
-      {name: 'files.read', required: true},
-      {name: 'views.open', required: false, scope: {renderers: ['standard', 'webview']}},
-      {name: 'library.write', required: true}
-    ]
-    usePluginStore.setState({
-      permissionConsent: {
-        name: '测试插件',
-        action: 'install',
-        permissions,
-        finish: () => undefined
-      }
-    })
-    render(<PluginPermissionDialog />)
-    // CollectionDialog portals into document.body
-    const items = Array.from(document.querySelectorAll('.plugin-consent-list > li'))
-    expect(items).toHaveLength(3)
+  test('PluginPermissionDialog displays high-risk badge (preserving danger color on optional permissions), localized renderers, and unrestricted scope notice', () => {
+    const contributionsCss = readFileSync(resolve(process.cwd(), 'src/features/plugins/contributions.css'), 'utf8')
+    const style = document.createElement('style')
+    style.textContent = contributionsCss
+    document.head.appendChild(style)
+    try {
+      const permissions: PluginPermissionRequest[] = [
+        {name: 'files.read', required: true},
+        {name: 'views.open', required: false, scope: {renderers: ['standard', 'webview']}},
+        {name: 'library.write', required: true},
+        {name: 'clipboard.read', required: false}
+      ]
+      usePluginStore.setState({
+        permissionConsent: {
+          name: '测试插件',
+          action: 'install',
+          permissions,
+          finish: () => undefined
+        }
+      })
+      render(<PluginPermissionDialog />)
+      // CollectionDialog portals into document.body
+      const items = Array.from(document.querySelectorAll('.plugin-consent-list > li'))
+      expect(items).toHaveLength(4)
 
-    // files.read -> high risk badge + unrestricted notice
-    expect(items[0].querySelector('.plugin-permission-risk[data-risk="high"]')?.textContent).toBe('高风险')
-    expect(items[0].querySelector('.plugin-consent-scope[data-unrestricted="true"]')?.textContent).toContain('无范围限制')
+      // files.read -> high risk badge + unrestricted notice
+      expect(items[0].querySelector('.plugin-permission-risk[data-risk="high"]')?.textContent).toBe('高风险')
+      expect(items[0].querySelector('.plugin-consent-scope[data-unrestricted="true"]')?.textContent).toContain('无范围限制')
 
-    // views.open -> no high-risk badge + localized renderers (no raw English 'renderers')
-    expect(items[1].querySelector('.plugin-permission-risk')).toBeNull()
-    expect(items[1].textContent).toContain('页面渲染方式')
-    expect(items[1].textContent).toContain('标准页面、WebView 页面')
-    expect(items[1].textContent).not.toContain('renderers')
+      // views.open -> no high-risk badge + localized renderers (no raw English 'renderers')
+      expect(items[1].querySelector('.plugin-permission-risk')).toBeNull()
+      expect(items[1].textContent).toContain('页面渲染方式')
+      expect(items[1].textContent).toContain('标准页面、WebView 页面')
+      expect(items[1].textContent).not.toContain('renderers')
 
-    // library.write -> unrestricted notice
-    expect(items[2].querySelector('.plugin-consent-scope[data-unrestricted="true"]')?.textContent).toContain('无范围限制')
+      // library.write -> unrestricted notice
+      expect(items[2].querySelector('.plugin-consent-scope[data-unrestricted="true"]')?.textContent).toContain('无范围限制')
+
+      // optional high-risk clipboard.read -> badge inside .plugin-consent-option keeps var(--coral) instead of muted span color
+      const optionalRisk = items[3].querySelector<HTMLElement>('.plugin-consent-option > .plugin-permission-risk[data-risk="high"]')
+      expect(optionalRisk?.textContent).toBe('高风险')
+      expect(getComputedStyle(optionalRisk!).color).toBe('var(--coral)')
+    } finally {
+      style.remove()
+    }
   })
 
   test('ExtensionsSettings management page shows high-risk badges, granted scopes, and distinguishes missing required permissions from reinstall', () => {
@@ -658,6 +780,27 @@ describe('U-15: plugin permission risk badges, granted scopes, localized rendere
     })
     const reinstallPrimary = within(view.container.querySelector('.plugin-detail-actions')!).getByRole('button', {name: '重新安装'})
     expect(reinstallPrimary).toBeDefined()
+    expect(view.container.querySelector('.plugin-permission-warning')).toBeNull()
+
+    // Contrast: when plugin is revoked even with missing required permissions, primary button stays '恢复可用版本' (NOT '授予必需权限')
+    const newerRelease = {...entry.releases[0], version: '1.1.0'}
+    const entryWithRecovery: PluginEntry = {...entry, releases: [entry.releases[0], newerRelease]}
+    const revokedInstalled: InstalledPlugin = {
+      ...missingRequiredInstalled,
+      entry: entryWithRecovery,
+      revoked: true
+    }
+    act(() => {
+      usePluginStore.setState({
+        snapshot: {
+          ...snapshot,
+          catalog: {...snapshot.catalog!, plugins: [entryWithRecovery], revoked: [{id: entry.id, version: '1.0.0'}]},
+          installed: [revokedInstalled]
+        }
+      })
+    })
+    const recoverPrimary = within(view.container.querySelector('.plugin-detail-actions')!).getByRole('button', {name: '恢复可用版本'})
+    expect(recoverPrimary).toBeDefined()
     expect(view.container.querySelector('.plugin-permission-warning')).toBeNull()
   })
 })

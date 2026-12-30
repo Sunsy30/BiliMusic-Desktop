@@ -565,7 +565,9 @@ function CompositionCategoryPanel({
               />
             </>
           )}
-          {category.id === 'lyrics' && <CompositionLyricsPanel scalePercent={scalePercent} disabled={locked || lyricOptionPending} resetAvailable={resetLyricScaleAvailable} onChange={changeLyricScale} onReset={resetLyricScale} onGestureStart={editor.beginGesture} onGestureEnd={editor.endGesture} />}
+          {category.id === 'lyrics' && (
+            <CompositionLyricsPanel scalePercent={scalePercent} disabled={locked || lyricOptionPending} resetAvailable={resetLyricScaleAvailable} gestureKey={editor.lyricScaleGestureKey} onChange={changeLyricScale} onReset={resetLyricScale} onGestureStart={editor.beginGesture} onGestureEnd={editor.endGesture} />
+          )}
           {category.id === 'widgets' && (
             <CompositionLayoutPanel
               mode="widgets"

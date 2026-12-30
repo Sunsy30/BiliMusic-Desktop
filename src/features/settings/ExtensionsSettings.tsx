@@ -308,7 +308,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
   const installedRelease = installed?.entry.releases.find(item => item.version === installed.package.version)
   const release = target ?? installedRelease ?? releases?.latest
   const missingRequired = missingRequiredPluginPermissions(installed, snapshot)
-  const needsRequiredPermission = Boolean(installed && !installed.trusted && !installed.authorityIssue && missingRequired.length > 0)
+  const needsRequiredPermission = Boolean(installed && !installed.revoked && !installed.trusted && !installed.authorityIssue && missingRequired.length > 0)
   const repair = Boolean(installed && !installed.trusted && !needsRequiredPermission && target?.version === installed.package.version)
   const needsConsent = target && snapshot ? applicablePluginPermissions(target, snapshot.platform).filter(permission => supportsPluginPermission(snapshot, permission.name, target)) : []
   const reviewPermissions = needsConsent.length > 0 && !installed

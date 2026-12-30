@@ -21,6 +21,20 @@ function insets(probe: HTMLElement) {
   const style = getComputedStyle(probe)
   return {top: parseFloat(style.paddingTop) || 0, right: parseFloat(style.paddingRight) || 0, bottom: parseFloat(style.paddingBottom) || 0, left: parseFloat(style.paddingLeft) || 0}
 }
+const LARGE_KEYBOARD_BAR_HEIGHT = 54
+
+function avoidLargeKeyboardBar(root: HTMLElement, visible: ViewRect, overlay: ViewRect): ViewRect {
+  if (root.dataset.layout !== 'large' || !root.hasAttribute('data-keyboard-open')) return overlay
+  const barBottom = visible.top + LARGE_KEYBOARD_BAR_HEIGHT
+  if (barBottom <= overlay.top) return overlay
+  const bottom = overlay.top + overlay.height
+  return {
+    ...overlay,
+    top: Math.min(bottom, barBottom),
+    height: Math.max(0, bottom - barBottom)
+  }
+}
+
 function measure(probe: HTMLElement, host?: ViewRect, keyboard?: Keyboard) {
   const root = document.documentElement
   const visual = window.visualViewport
@@ -34,7 +48,7 @@ function measure(probe: HTMLElement, host?: ViewRect, keyboard?: Keyboard) {
   const safe = insets(probe)
   const area = availableViewport(layout, visible, safe, host)
   const cut = keyboard?.boundingRect
-  const overlay = cut ? avoidOcclusion(area, cut) : area
+  const overlay = avoidLargeKeyboardBar(root, visible, cut ? avoidOcclusion(area, cut) : area)
   const tail = !host && overlay.top + overlay.height === layout.height - safe.bottom ? safe.bottom : 0
   return {layout, area, overlay, tail, insetTop: safe.top}
 }
@@ -84,7 +98,11 @@ export function installViewport(probe: HTMLElement, host?: ViewRect) {
     if (!pending) pending = requestAnimationFrame(update)
   }
   const keys = publish(measure(probe, host, keyboard))
-  const signature = () => [...safeAreaSides.flatMap(side => ['--native-safe-' + side, '--safe-tweak-' + side]), '--visible-height', '--visible-top', '--native-layout-height'].map(name => root.style.getPropertyValue(name)).join('/')
+  const signature = () =>
+    [...safeAreaSides.flatMap(side => ['--native-safe-' + side, '--safe-tweak-' + side]), '--visible-height', '--visible-top', '--native-layout-height']
+      .map(name => root.style.getPropertyValue(name))
+      .concat([root.dataset.layout ?? '', root.hasAttribute('data-keyboard-open') ? '1' : '0'])
+      .join('/')
   let previous = signature()
   const observer = new MutationObserver(() => {
     const next = signature()
@@ -92,7 +110,7 @@ export function installViewport(probe: HTMLElement, host?: ViewRect) {
     previous = next
     schedule()
   })
-  observer.observe(root, {attributes: true, attributeFilter: ['style']})
+  observer.observe(root, {attributes: true, attributeFilter: ['style', 'data-layout', 'data-keyboard-open']})
   const events: Array<[EventTarget | undefined | null, string]> = [
     [window, 'resize'],
     [window, 'orientationchange'],

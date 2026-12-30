@@ -1512,12 +1512,13 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     if (getScopedDraftOptionParam(state, VISUAL_LYRIC_SCALE_PARAM, optionScope) === undefined) return state
     return withScopedDraftOptionParam(state, VISUAL_LYRIC_SCALE_PARAM, null, optionScope)
   }
+  const customLyricScaleOption = !isBuiltinCompositionSnapshot(preview.snapshot) ? optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM && Boolean(item.option)) : undefined
+  const lyricScaleGestureKey = customLyricScaleOption?.instanceId ?? 'lyric-scale'
   const changeLyricScale = (scale: number) => {
     if (readOnlyPreview) return
     const normalized = normalizeVisualLyricScale(scale)
-    const lyricOption = optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM)
-    if (lyricOption?.option && !isBuiltinCompositionSnapshot(preview.snapshot)) {
-      changeOption(lyricOption, normalized, {coalesce: true})
+    if (customLyricScaleOption) {
+      changeOption(customLyricScaleOption, normalized, {coalesce: true})
       return
     }
     const scopeOptions = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}
@@ -1529,7 +1530,7 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     // already stored at this scope (possibly overriding a non-100% inherited
     // value) must stay explicit, so only clear when the baseline has none.
     const clearsEdit = normalized === 1 && !hasExplicitBaseline && Math.abs(inheritedBaseline - 1) < 1e-9
-    updateComposition(clearLyricScaleOptionOverride(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, clearsEdit ? null : normalized)), {coalesceKey: 'lyric-scale'})
+    updateComposition(clearLyricScaleOptionOverride(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, clearsEdit ? null : normalized)), {coalesceKey: lyricScaleGestureKey})
   }
   const resetLyricScale = () => {
     if (readOnlyPreview) return
@@ -1755,6 +1756,7 @@ export function useCompositionEditor(options?: UseCompositionEditorOptions) {
     previewError: preview.error,
     preparing: preview.preparing,
     previewFresh: preview.fresh,
+    lyricScaleGestureKey,
     beginGesture,
     endGesture,
     layoutSurface,

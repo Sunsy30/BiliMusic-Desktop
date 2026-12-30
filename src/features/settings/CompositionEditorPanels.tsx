@@ -79,6 +79,7 @@ export function CompositionLyricsPanel({
   scalePercent,
   disabled,
   resetAvailable,
+  gestureKey = 'lyric-scale',
   onChange,
   onReset,
   onGestureStart,
@@ -87,6 +88,7 @@ export function CompositionLyricsPanel({
   scalePercent: number
   disabled: boolean
   resetAvailable: boolean
+  gestureKey?: string
   onChange: (percent: number) => void
   onReset: () => void
   onGestureStart?: (key: string) => void
@@ -110,7 +112,7 @@ export function CompositionLyricsPanel({
           disabled={disabled}
           aria-label="歌词字号"
           data-focus="composition-lyric-scale"
-          onPointerDown={() => onGestureStart?.('lyric-scale')}
+          onPointerDown={() => onGestureStart?.(gestureKey)}
           onPointerUp={onGestureEnd}
           onPointerCancel={onGestureEnd}
           onBlur={onGestureEnd}
