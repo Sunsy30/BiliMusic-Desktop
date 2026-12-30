@@ -1074,3 +1074,128 @@ async fn restored_listening_statistics_propagate_through_initialized_webdav_stat
 
     server.abort();
 }
+
+#[tokio::test]
+async fn merge_listening_restore_after_lease_recovery_never_tombstones_restored_counters() {
+    use crate::sync::{Config, statistics, statistics_v2, test_dav};
+
+    let (cfg, secret, _store, server) = test_dav::server().await;
+    let init_device = |root: &TempDirectory, cfg: &Config| {
+        let (db, epoch) = database(root, &cfg.uid);
+        {
+            let c = db.0.lock().unwrap();
+            c.execute(
+                "INSERT INTO sync_settings VALUES(1,?1)",
+                [serde_json::to_string(cfg).unwrap()],
+            )
+            .unwrap();
+            statistics::init(&c, &db.1, &cfg.uid).unwrap();
+        }
+        (db, epoch)
+    };
+    let total_seconds = |db: &Database, cfg: &Config| -> f64 {
+        statistics::query(&db.0.lock().unwrap(), &db.1, &cfg.uid).unwrap()["total"]["seconds"]
+            .as_f64()
+            .unwrap()
+    };
+
+    let root_a = TempDirectory::new();
+    let root_b = TempDirectory::new();
+    let (dev_a, epoch_a) = init_device(&root_a, &cfg);
+    let (dev_b, _) = init_device(&root_b, &cfg);
+
+    // Record initial seconds under A's own source, publish via WebDAV so a lease exists.
+    let (day, month, source_before) = {
+        let c = dev_a.0.lock().unwrap();
+        let source = statistics::init(&c, &dev_a.1, &cfg.uid).unwrap();
+        let day: String = c
+            .query_row("SELECT date('now','+8 hours')", [], |r| r.get(0))
+            .unwrap();
+        let month = day[..7].to_owned();
+        let mut bucket = statistics::Bucket {
+            schema: 1,
+            uid: cfg.uid.clone(),
+            source: source.clone(),
+            month: month.clone(),
+            revision: 1,
+            ..Default::default()
+        };
+        bucket.days.insert(day.clone(), 40.0);
+        bucket.tracks.insert(TRACK.into(), 40.0);
+        bucket
+            .daily
+            .entry(day.clone())
+            .or_default()
+            .insert(TRACK.into(), 40.0);
+        statistics::save(&c, &bucket, true, true).unwrap();
+        (day, month, source)
+    };
+    statistics_v2::exchange(&dev_a, &cfg, &secret)
+        .await
+        .unwrap();
+    statistics_v2::exchange(&dev_b, &cfg, &secret)
+        .await
+        .unwrap();
+    assert_eq!(total_seconds(&dev_b, &cfg), 40.0);
+
+    // Build a backup containing a higher counter for A's pre-recovery source.
+    let root_backup = TempDirectory::new();
+    let (dev_backup, epoch_backup) = database(&root_backup, &cfg.uid);
+    {
+        let c = dev_backup.0.lock().unwrap();
+        statistics::init(&c, &dev_backup.1, &cfg.uid).unwrap();
+        let mut bucket = statistics::Bucket {
+            schema: 1,
+            uid: cfg.uid.clone(),
+            source: source_before.clone(),
+            month: month.clone(),
+            revision: 2,
+            ..Default::default()
+        };
+        bucket.days.insert(day.clone(), 120.0);
+        bucket.tracks.insert(TRACK.into(), 120.0);
+        bucket
+            .daily
+            .entry(day.clone())
+            .or_default()
+            .insert(TRACK.into(), 120.0);
+        statistics::save(&c, &bucket, false, false).unwrap();
+    }
+    let backup = build(&dev_backup, &epoch_backup).unwrap();
+
+    // Remove the external writer lease directory so `ensure()` triggers lease recovery
+    // (which rotates `listening_meta['source']` and clears `state.observed`) inside `fold_restored`.
+    fs::remove_dir_all(dev_a.1.join("statistics-v2")).unwrap();
+
+    restore_with(&dev_a, || Ok(payload(&backup)), ImportMode::Merge, &epoch_a).unwrap();
+
+    let source_after = statistics::meta(&dev_a.0.lock().unwrap(), "source")
+        .unwrap()
+        .unwrap();
+    assert_ne!(
+        source_after, source_before,
+        "lease recovery must rotate the local writer source"
+    );
+
+    // Subsequent exchanges must publish and preserve the restored 120s without emitting tombstones.
+    statistics_v2::exchange(&dev_a, &cfg, &secret)
+        .await
+        .unwrap();
+    statistics_v2::exchange(&dev_b, &cfg, &secret)
+        .await
+        .unwrap();
+    assert_eq!(total_seconds(&dev_a, &cfg), 120.0);
+    assert_eq!(total_seconds(&dev_b, &cfg), 120.0);
+
+    // A second exchange ensures `capture()` remains clean after stabilization.
+    statistics_v2::exchange(&dev_a, &cfg, &secret)
+        .await
+        .unwrap();
+    statistics_v2::exchange(&dev_b, &cfg, &secret)
+        .await
+        .unwrap();
+    assert_eq!(total_seconds(&dev_a, &cfg), 120.0);
+    assert_eq!(total_seconds(&dev_b, &cfg), 120.0);
+
+    server.abort();
+}

@@ -215,12 +215,14 @@ test('maps all sync protocol field names and readable object titles without leak
   assert.equal(s.objectTitle({key: 'collection:up:295967580', field: 'creatorNote', local: '', remote: ''}), 'UP 主（UID 295967580）')
   assert.equal(s.objectTitle({key: 'collection:season:42:99', field: 'folderId', local: '', remote: ''}), '合集 #99（UP 主 42）')
   assert.equal(s.objectTitle({key: 'linkedFolder:123456', field: 'name', local: 'A', remote: 'B'}), 'B 站收藏夹 #123456')
-  assert.equal(s.objectTitle({key: 'item:import:8076ad4b-2861-4be1-8b08-a6a0fb0b0579:bilibili:BV1xx411c7mD:1', field: '__parent', local: 'playlist:x', remote: null}), '导入歌单 · 视频 BV1xx411c7mD')
+  assert.equal(s.objectTitle({key: 'item:import:8076ad4b-2861-4be1-8b08-a6a0fb0b0579|bilibili:BV1xx411c7mD:1', field: '__parent', local: 'playlist:x', remote: null}), '导入歌单 · 视频 BV1xx411c7mD')
+  assert.equal(s.objectTitle({key: 'item:8076ad4b-2861-4be1-8b08-a6a0fb0b0579|bilibili:BV1xx411c7mD:2', field: '__parent', local: 'playlist:x', remote: null}), '歌单 8076ad4b · 视频 BV1xx411c7mD（分 P 2）')
+  assert.equal(s.objectTitle({key: 'item:8076ad4b-2861-4be1-8b08-a6a0fb0b0579|local:track-42', field: 'position', local: 0, remote: 1}), '歌单 8076ad4b · local:track-42')
   assert.equal(s.objectTitle({key: 'track:bilibili:BV1xx411c7mD:1', field: '__record', local: null, remote: null}, [{cell: {type: 'value', value: {fields: {overrideTitle: '晴天'}}}, label: '云端'}]), '晴天')
 })
 test('explains unselectable rows and remaining items when bulk keep-local cannot auto-select deleted parent', async () => {
   const s = setup()
-  const parentKey = 'item:import:8076ad4b-2861-4be1-8b08-a6a0fb0b0579:bilibili:BV1xx411c7mD:1'
+  const parentKey = 'item:import:8076ad4b-2861-4be1-8b08-a6a0fb0b0579|bilibili:BV1xx411c7mD:1'
   const trackKey = 'track:bilibili:BV1xx411c7mD:1'
   s.setConflicts(
     [

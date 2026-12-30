@@ -129,11 +129,13 @@ pub async fn storage_overview(
         .app_cache_dir()
         .map_err(|_| "无法读取应用缓存目录".to_owned())?;
 
-    let active_download_paths = {
+    let (active_download_paths, active_db_path) = {
         let connection = database.0.lock().map_err(|_| "数据库正忙".to_owned())?;
-        read_download_paths(&connection)?
+        (
+            read_download_paths(&connection)?,
+            Database::active_database_path(&data_dir),
+        )
     };
-    let active_db_path = Database::active_database_path(&data_dir);
 
     let blob_location = blobs.location();
     let default_blob_root = data_dir.join("plugin-blobs");
@@ -236,11 +238,11 @@ pub async fn storage_overview(
     let playback_cache = proxy.cache().ok().cloned();
     let state = storage.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let download_files = collect_download_files_across_profiles(
+        let mut download_files = Some(collect_download_files_across_profiles(
             active_download_paths,
             &data_dir,
             Some(&active_db_path),
-        );
+        ));
         // Empty SQLite indexes still occupy disk space. Offer cleanup only for payloads.
         let status = playback_cache.and_then(|cache| cache.status().ok());
         for spec in &mut specs {
@@ -253,7 +255,9 @@ pub async fn storage_overview(
                     spec.reclaimable = super::plugin_pages::has_cached_artwork(&cache_dir)
                 }
                 "downloads" => {
-                    spec.paths = download_files.clone();
+                    if let Some(paths) = download_files.take() {
+                        spec.paths = paths;
+                    }
                 }
                 _ => {}
             }

@@ -132,12 +132,12 @@ function formatPlaylistTitle(rest: string, field: string): string {
 }
 
 function formatItemTitle(rest: string): string {
-  const biliIndex = rest.indexOf(':bilibili:')
-  if (biliIndex <= 0) return formatTrackReference(rest)
-  const playlistId = rest.slice(0, biliIndex)
-  const trackLabel = formatTrackReference(rest.slice(biliIndex + 1))
+  const separator = rest.indexOf('|')
+  if (separator <= 0) return formatTrackReference(rest)
+  const playlistId = rest.slice(0, separator)
+  const trackLabel = formatTrackReference(rest.slice(separator + 1))
   const playlistLabel = playlistId.startsWith('import:') ? '导入歌单' : `歌单 ${shortId(playlistId)}`
-  return `${playlistLabel} · ${trackLabel}`
+  return trackLabel ? `${playlistLabel} · ${trackLabel}` : playlistLabel
 }
 
 function titleFromOptions(conflict: Pick<SyncConflict, 'local' | 'remote'>, options?: CandidateOption[]): string {

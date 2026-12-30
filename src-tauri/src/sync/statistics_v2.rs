@@ -517,7 +517,6 @@ pub(super) fn fold_restored(
         return Ok(());
     }
     let day = cutoff(c)?;
-    let own_prefix = statistics::meta(c, "source")?.map(|source| format!("statistics:{source}:"));
     let mut incoming = Facts::new();
     for bucket in buckets {
         for (key, cell) in bucket_facts(bucket, &day)? {
@@ -554,6 +553,8 @@ pub(super) fn fold_restored(
             continue;
         }
         let mut lease = ensure(c, directory, &target, &mut state)?;
+        let own_prefix =
+            statistics::meta(c, "source")?.map(|source| format!("statistics:{source}:"));
         let overlay = outbox::overlay(c, &target, Domain::Statistics)?;
         let mut delta = Facts::new();
         for (key, cell) in &incoming {
