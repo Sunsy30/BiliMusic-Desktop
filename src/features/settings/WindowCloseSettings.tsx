@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {PanelBottomClose} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {commands, type WindowCloseBehavior} from '../../services/bindings.gen'

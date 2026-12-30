@@ -40,6 +40,10 @@ function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="tru
   const [previewLoaded, setPreviewLoaded] = useState<string>()
   const availableThumbnail = thumbnail && failedThumbnail !== thumbnail ? thumbnail : undefined
   const mainSrc = variant === 'thumbnail' && availableThumbnail ? availableThumbnail : normalized
+  // Lazy images can use their laid-out width (sizes=auto). Older engines
+  // use the row-size fallback. Never supply alternate URLs for signed art.
+  const larger = variant === 'thumbnail' && availableThumbnail ? artworkThumbnail(normalized, 'preview') : undefined
+  const qq = larger?.startsWith('https://y.gtimg.cn/')
   const hasImage = Boolean(mainSrc && failed !== mainSrc)
   const showPreview = progressive && Boolean(availableThumbnail)
   const fullReady = progressive && hasImage && loaded === mainSrc
@@ -87,6 +91,8 @@ function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="tru
           key={mainSrc}
           className={progressive ? 'artwork-original' : undefined}
           src={mainSrc}
+          sizes={larger ? 'auto, 64px' : undefined}
+          srcSet={larger ? `${availableThumbnail} ${qq ? 150 : 160}w, ${larger} ${qq ? 300 : 320}w` : undefined}
           alt=""
           loading={progressive ? 'eager' : 'lazy'}
           decoding="async"

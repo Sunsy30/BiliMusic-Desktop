@@ -27,7 +27,12 @@ for (const [name, path] of [
       const seen = [current]
       q.update({tracks: fixture.items.map(i => ({...i, title: i.id, durationSeconds: 20, source: {provider: 'bilibili', bvid: i.bvid, cid: 1, page: 1}})), repeatMode: 'all', shuffled: true, accountSession: 'a', owner: 'web', version: 1})
       for (let i = 1; i < 12; i++) {
+        const before = q.snapshotDeck()
         current = q.target(current, 1, false).id
+        assert.deepEqual(q.snapshotDeck(), before)
+        q.observe(current)
+        const saved = q.snapshotDeck()
+        assert.equal(saved.history[saved.cursor], current)
         seen.push(current)
       }
       assert.equal(new Set(seen).size, 12)
@@ -68,11 +73,11 @@ for (index,op) in (f["operations"] as! [[String:Any]]).enumerated(){
  let result=d.target(queue,current,op["direction"] as! Int)
  precondition(result==op["result"] as? String,"Shuffle differs at operation \\(index): \\(String(describing:result))")
 }
-print("70 operations matched")`
+print("\\((f["operations"] as! [[String:Any]]).count) operations matched")`
     )
     // eslint-disable-next-line sonarjs/no-os-command-from-path -- test helper intentionally uses PATH
     execFileSync('xcrun', ['swiftc', 'native/ios-player/ios/Sources/ShuffleDeck.swift', join(dir, 'main.swift'), '-o', join(dir, 'shuffle')], {stdio: 'pipe'})
-    assert.match(execFileSync(join(dir, 'shuffle'), [resolve('tests/fixtures/shuffle.json')], {encoding: 'utf8'}), /70 operations matched/)
+    assert.match(execFileSync(join(dir, 'shuffle'), [resolve('tests/fixtures/shuffle.json')], {encoding: 'utf8'}), /72 operations matched/)
   } finally {
     await rm(dir, {force: true, recursive: true})
   }

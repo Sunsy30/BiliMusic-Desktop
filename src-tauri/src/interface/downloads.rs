@@ -1506,7 +1506,9 @@ async fn write_download_tags(
         return original;
     };
     // Tags are optional. Do not evict cache entries or use the warning reserve.
-    let Some(mut reservation) = reserve_tag_copy(governance, path, metadata.len(), &tags) else {
+    let Some(mut reservation) =
+        reserve_tag_copy(governance, path, metadata.len(), &tags, format.extension)
+    else {
         return original;
     };
     let Ok(target) = attempt.create_tagged() else {
@@ -1541,7 +1543,14 @@ fn reserve_tag_copy(
     path: &std::path::Path,
     source_len: u64,
     tags: &crate::infrastructure::audio_tags::TrackTags,
+    extension: &str,
 ) -> Option<VolumeReservation> {
+    if extension.eq_ignore_ascii_case("m4a") {
+        // The new moov includes all artwork, text and padding. The old moov
+        // may remain as a free atom, so reserving just the new tags is unsafe.
+        let bytes = source_len.checked_add(crate::infrastructure::audio_tags::MAX_MP4_MOVIE)?;
+        return governance.reserve(path, bytes, WriteClass::Cache).ok();
+    }
     let text = [
         Some(tags.title.as_str()),
         tags.artist.as_deref(),
@@ -2309,14 +2318,18 @@ mod export_tests {
             comment: None,
             cover: None,
         };
-        let first = reserve_tag_copy(&state, path, 500 * mib, &tags).unwrap();
-        assert!(reserve_tag_copy(&state, path, 2 * mib, &tags).is_none());
+        // The available staging budget here is 502 MiB.
+        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags, "M4A").is_none());
+        assert!(reserve_tag_copy(&state, path, 485 * mib, &tags, "m4a").is_some());
+        assert!(reserve_tag_copy(&state, path, u64::MAX, &tags, "m4a").is_none());
+        let first = reserve_tag_copy(&state, path, 500 * mib, &tags, "flac").unwrap();
+        assert!(reserve_tag_copy(&state, path, 2 * mib, &tags, "flac").is_none());
         drop(first);
         tags.cover = Some(Cover {
             data: vec![0; (2 * mib) as usize],
         });
-        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags).is_none());
-        assert!(reserve_tag_copy(&state, path, 499 * mib, &tags).is_some());
+        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags, "flac").is_none());
+        assert!(reserve_tag_copy(&state, path, 499 * mib, &tags, "flac").is_some());
     }
 
     #[test]

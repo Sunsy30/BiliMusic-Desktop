@@ -15,6 +15,8 @@ fn invalid() -> CommandError {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Strategy {
     OnDemand,
+    #[cfg(any(bm_portable, all(test, desktop)))]
+    Transport,
     Full,
 }
 
@@ -78,6 +80,18 @@ fn worker_loop(queue: std::sync::mpsc::Receiver<Job>, strategy: Strategy) {
                 runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > end)));
                 let result = context
                     .with(|ctx| -> rquickjs::Result<String> {
+                        #[cfg(any(bm_portable, all(test, desktop)))]
+                        if strategy == Strategy::Transport {
+                            if !loaded.full {
+                                ctx.eval::<(), _>(include_str!(concat!(
+                                    env!("OUT_DIR"),
+                                    "/desktop-policy.js"
+                                )))?;
+                                loaded.full = true;
+                            }
+                            let policy: Function = ctx.globals().get("desktopPolicy")?;
+                            return policy.call((input.to_string(),));
+                        }
                         let global = if strategy == Strategy::Full || loaded.full {
                             if !loaded.full {
                                 ctx.eval::<(), _>(BUNDLE)?;
@@ -165,10 +179,37 @@ pub(super) async fn rank(input: Value) -> Result<Value, CommandError> {
     production_worker()?.rank(input).await
 }
 
+#[cfg(any(bm_portable, all(test, desktop)))]
+pub(crate) async fn transport(input: Value) -> Result<Value, String> {
+    static POLICY: std::sync::OnceLock<Option<Worker>> = std::sync::OnceLock::new();
+    POLICY
+        .get_or_init(|| Worker::start("desktop-policy", Strategy::Transport).ok())
+        .as_ref()
+        .ok_or("播放规则不可用")?
+        .rank(input)
+        .await
+        .map_err(|_| "播放规则计算失败".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test]
+    #[cfg(desktop)]
+    async fn desktop_policy_uses_the_shared_deck_and_resume() {
+        let next = transport(
+            json!({"action":"target","items":[{"id":"a"},{"id":"b"}],"current":"a","direction":1}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(next["id"], "b");
+        let p=transport(json!({"action":"play","position":50,"automaticResume":{"durationSeconds":90,"thresholdSeconds":100,"introSeconds":3,"enabled":true}})).await.unwrap();
+        assert_eq!(p["position"], 3);
+        let r=transport(json!({"action":"target","items":[{"id":"a"},{"id":"b"}],"current":"a","direction":1,"shuffled":true})).await.unwrap();
+        assert_eq!(r["id"], "b");
+        assert_eq!(r["deck"]["history"], json!(["a", "b"]));
+    }
     #[tokio::test]
     async fn shared_policy_and_no_ambient_authority() {
         assert_eq!(

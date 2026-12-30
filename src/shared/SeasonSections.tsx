@@ -1,10 +1,10 @@
-import {useState} from 'react'
+import {useStageState, type StageRestore} from './stageRestore'
 import type {SeasonSection} from '../domain/bilibili'
 import {selectedSeasonSection} from '../domain/seasonSections'
 import '../styles/components/season-sections.css'
 
-export function useSeasonSection(reference: string, sections: SeasonSection[] | undefined) {
-  const [choice, setChoice] = useState<{reference: string; id?: string}>()
+export function useSeasonSection(reference: string, sections: SeasonSection[] | undefined, visit?: StageRestore) {
+  const [choice, setChoice] = useStageState(visit, 'section', () => ({reference}))
   const selected = selectedSeasonSection(sections, choice?.reference === reference ? choice.id : undefined)?.id
   return [selected, (id?: string) => setChoice({reference, id})] as const
 }

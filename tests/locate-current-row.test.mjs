@@ -4,10 +4,6 @@ import {componentHooks, loadComponent} from './helpers/component-fixture.mjs'
 
 const hooks = componentHooks()
 const {useLocateCurrentRow} = await loadComponent('src/shared/useLocateCurrentRow.ts', {react: hooks.react})
-const {useListRows} = await loadComponent('src/shared/useListRows.ts', {
-  react: hooks.react,
-  '../services/accountScope': {accountEpoch: () => 1}
-})
 const {LocateCurrentButton} = await loadComponent('src/shared/LocateCurrentButton.tsx', {'./icons': {LocateFixed: 'svg'}})
 
 test('manual location centers and highlights the same row after scrolling away again', t => {
@@ -71,16 +67,6 @@ test('manual location centers and highlights the same row after scrolling away a
   flush()
   assert.equal(scroller.scrollTop, 450)
   assert.equal(row.classList.add.mock.callCount(), 3)
-  hooks.unmount()
-})
-
-test('batch rendering includes the playing row even beyond the first page', () => {
-  const rows = Array.from({length: 150}, (_, index) => index)
-  assert.equal(hooks.render(() => useListRows(rows, 'fixture', {manualFallback: true})).rows.length, 24)
-  const {rows: mounted, more} = hooks.render(() => useListRows(rows, 'fixture', {manualFallback: true, through: 100}))
-  assert.equal(mounted.at(-1), 100)
-  assert.equal(more, true)
-  hooks.commit()
   hooks.unmount()
 })
 

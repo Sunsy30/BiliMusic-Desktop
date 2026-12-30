@@ -1,0 +1,66 @@
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {audioCommand, backgroundScope, desktopAvailable} from '../features/player/desktopOutput'
+import {usePlaylistImport} from '../services/playlistImport'
+import {usePluginStore} from '../services/pluginRegistry'
+import {sameOwner, saveForeground, type Checkpoint} from '../runtime/backgroundHandoff'
+import {trayGrace} from '../runtime/trayGrace'
+
+export function useTrayGrace(ready: boolean, route: string, search: string, scroll: () => HTMLElement | null | undefined) {
+  const [saved, setSaved] = useState<Checkpoint>()
+  const read = useRef<() => Checkpoint | undefined>(() => undefined)
+  const last = useRef<Checkpoint | undefined>(undefined)
+  const parked = !!saved && ready && sameOwner(saved, backgroundScope())
+  if (saved && !parked) setSaved(undefined)
+  useLayoutEffect(() => {
+    read.current = () => {
+      const scope = backgroundScope()
+      const job = usePlaylistImport.getState().job
+      const stage = scroll()
+      if (!scope || !ready || !stage) return
+      return saveForeground(scope, {
+        route,
+        search,
+        anchor: stage.scrollTop,
+        interactive: !!document.querySelector('[aria-modal="true"]:not([aria-hidden="true"]),dialog[open],[role="menu"],[contenteditable="true"]:focus,textarea:focus,input:focus'),
+        editing: !!job && job.state !== 'done',
+        video: !!(document.pictureInPictureElement || document.querySelector('video')),
+        plugin: !!usePluginStore.getState().permissionConsent || !!document.querySelector('iframe')
+      })
+    }
+    if (parked) last.current = saved
+    else {
+      const prior = last.current
+      last.current = undefined
+      if (prior && route === prior.route && sameOwner(prior, backgroundScope())) {
+        const stage = scroll()
+        if (stage) stage.scrollTop = prior.anchor
+      }
+    }
+  })
+  useEffect(() => {
+    if (parked) window.dispatchEvent(new Event('memorypressure'))
+  }, [parked])
+  useEffect(() => {
+    if (!desktopAvailable) return
+    const {wake, hide} = trayGrace(
+      () => read.current(),
+      ticket => audioCommand<boolean>({action: 'parkView', ...ticket}),
+      setSaved
+    )
+    const close = (e: Event) => hide((e as CustomEvent<number>).detail)
+    const visible = () => {
+      if (!document.hidden) wake()
+    }
+    const events = ['focus', 'bm-main-recall', 'bilimusic-account-changing', 'bilimusic-desktop-owner', 'pagehide', 'bm-document-ready']
+    window.addEventListener('bm-main-tray', close)
+    document.addEventListener('visibilitychange', visible)
+    for (const e of events) window.addEventListener(e, wake)
+    return () => {
+      window.removeEventListener('bm-main-tray', close)
+      document.removeEventListener('visibilitychange', visible)
+      for (const e of events) window.removeEventListener(e, wake)
+      wake()
+    }
+  }, [])
+  return parked
+}

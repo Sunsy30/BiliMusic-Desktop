@@ -397,6 +397,7 @@ const acceptanceStubs = {
       codec: 'aac'
     })
     export const getTrackPlaybackUrl = async track => globalThis.__m5Host?.playbackUrl?.(track.id) ?? 'm5-audio://' + encodeURIComponent(track.id)
+    export const preparePlayedTrack = async track => (globalThis.__m5Host?.preparePlayedTrack ? globalThis.__m5Host.preparePlayedTrack(track) : track)
     export const recordPlayedTrack = async track => (globalThis.__m5Host?.recordPlayedTrack ? globalThis.__m5Host.recordPlayedTrack(track) : track)
     export const getVideoSource = async () => ({videoUrl: '', mimeType: '', codecs: '', bandwidth: 0})
     export const getPlaybackSource = async () => ({qualityId: 0, audioUrl: '', backupUrls: [], mimeType: '', codecs: '', bandwidth: 0})

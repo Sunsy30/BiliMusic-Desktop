@@ -50,6 +50,7 @@ function StandardCollectionDetail({
   locateCurrent = true,
   hideBack = false,
   searchQuery,
+  visit,
   resumeRequest,
   active = true
 }: {
@@ -61,6 +62,7 @@ function StandardCollectionDetail({
   readonly locateCurrent?: boolean
   readonly hideBack?: boolean
   readonly searchQuery?: string
+  readonly visit?: import('../../shared/stageRestore').StageRestore
   readonly resumeRequest?: CollectionResumeRequest
   readonly active?: boolean
 }) {
@@ -119,7 +121,7 @@ function StandardCollectionDetail({
   const isHidden = (track: Track) => Boolean(visibilityScope && isVisibilityOrigin(visibilityScope) && trackHidden(track, visibilityScope, visibilityRules))
   const season = detail?.season
   const sections = detail?.catalog?.sections
-  const [selectedSection, setSelectedSection] = useSeasonSection(item.bvid, sections)
+  const [selectedSection, setSelectedSection] = useSeasonSection(item.bvid, sections, visit)
   const {tracks, playbackTracks, resumePlaybackTracks} = useMemo(() => {
     if (!detail) return {tracks: [], playbackTracks: [], resumePlaybackTracks: []}
     const sort = (rows: Track[]) =>
@@ -272,6 +274,7 @@ function StandardCollectionDetail({
         </button>
       )}
       <VideoPartsList
+        visit={visit}
         stickyToolbar
         key={item.bvid}
         loading={loadingTracks}
@@ -494,5 +497,5 @@ function CollectionCatalogStatus({loading, fallback, error, unavailable, count, 
 }
 
 export function CollectionDetail(props: Parameters<typeof StandardCollectionDetail>[0]) {
-  return props.item.bvid.startsWith('up:') ? <CreatorPage item={props.item} onOpen={props.onOpenCollection} searchQuery={props.searchQuery} active={props.active} /> : <StandardCollectionDetail {...props} />
+  return props.item.bvid.startsWith('up:') ? <CreatorPage visit={props.visit} item={props.item} onOpen={props.onOpenCollection} searchQuery={props.searchQuery} active={props.active} /> : <StandardCollectionDetail {...props} />
 }

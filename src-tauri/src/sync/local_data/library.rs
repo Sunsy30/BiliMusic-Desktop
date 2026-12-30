@@ -27,7 +27,7 @@ struct Table {
 const TRACKS: &str = "SELECT t.id FROM tracks t JOIN source_items s ON s.id=t.source_item_id
     WHERE s.provider='bilibili' AND NOT EXISTS(SELECT 1 FROM local_audio a WHERE a.track_id=t.id)
     AND (EXISTS(SELECT 1 FROM favorites f WHERE f.track_id=t.id)
-      OR EXISTS(SELECT 1 FROM playlist_items p WHERE p.track_id=t.id)
+      OR t.id IN (SELECT track_id FROM playlist_items)
       OR EXISTS(SELECT 1 FROM play_history h WHERE h.track_id=t.id)
       OR EXISTS(SELECT 1 FROM metadata_overrides m WHERE m.track_id=t.id)
       OR EXISTS(SELECT 1 FROM lyrics l WHERE l.track_id=t.id AND (l.selected_manually<>0 OR l.bias_source<>'none' OR l.bias_ms<>0)))";

@@ -1,0 +1,9 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "android-large",
+    "android-large-armv7"
+  ],
+  "summary": "降低小内存车机的图片预取并发。",
+  "detail": "大屏设备内存未知或不超过 2 GiB 时缩小可再生的封面缓存、并发和预取区，保留完整列表。"
+}

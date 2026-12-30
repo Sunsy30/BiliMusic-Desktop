@@ -1,5 +1,5 @@
 /* Compact rows: the content occupies one flexible column; actions never wrap below it. */
-.downloads-view .download-list > .download-row {
+.downloads-view .download-list > div > .download-row {
   display:grid;
   grid-template-columns:minmax(0,1fr) auto;
   align-items:center;
@@ -30,7 +30,7 @@
 :root[data-theme=light] .download-state.completed {color:#137783;background:#e4f4f4;}
 :root[data-theme=light] .download-state.failed,:root[data-theme=light] .download-state.missing {color:#b84431;background:#fff0eb;}
 @media(max-width:760px){
-  .downloads-view .download-list > .download-row {padding:8px var(--layout-row-inline);min-height:68px;height:auto;}
+  .downloads-view .download-list > div > .download-row {padding:8px var(--layout-row-inline);min-height:68px;height:auto;}
 }
 
 .downloads-toolbar,
@@ -116,7 +116,7 @@
 @media(max-width:420px) {
   .download-selection-trigger > svg { display:none; }
 }
-.downloads-view .download-list > .download-directory {
+.downloads-view .download-list > div > .download-directory {
   justify-content:flex-start;
   width:100%;
   min-height:68px;
@@ -144,7 +144,7 @@
   border-radius:4px;
   background:var(--panel-raised);
 }
-.downloads-view .download-list > .download-catalog-row[data-offline-unavailable] .download-copy strong {color:var(--muted);}
+.downloads-view .download-list > div > .download-catalog-row[data-offline-unavailable] .download-copy strong {color:var(--muted);}
 
 .downloads-view { padding:0 0 28px; }
 .download-directory .download-check {

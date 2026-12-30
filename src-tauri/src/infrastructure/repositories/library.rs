@@ -158,17 +158,19 @@ impl LibraryRepository {
         Ok(())
     }
 
+    pub(crate) fn confirm_play(tx: &rusqlite::Transaction<'_>, id: &str) -> rusqlite::Result<()> {
+        tx.execute("INSERT INTO play_history (track_id,played_at) VALUES (?1,strftime('%Y-%m-%d %H:%M:%f','now'))",[id])?;
+        super::track_cleanup::evict_recent_history(tx)?;
+        Ok(())
+    }
+
     pub fn record_play(
         connection: &mut Connection,
         track: &TrackInput,
     ) -> rusqlite::Result<TrackRecord> {
         let tx = connection.transaction()?;
         Self::upsert_source(&tx, track)?;
-        tx.execute(
-            "INSERT INTO play_history (track_id,played_at) VALUES (?1,strftime('%Y-%m-%d %H:%M:%f','now'))",
-            params![track.id],
-        )?;
-        super::track_cleanup::evict_recent_history(&tx)?;
+        Self::confirm_play(&tx, &track.id)?;
         tx.commit()?;
         Self::get(connection, &track.id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
