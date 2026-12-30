@@ -2255,3 +2255,155 @@ test('Harmony pausing during preparation clears awaitingHandoff', async () => {
     await h.plugin.destroy()
   }
 })
+
+test('Harmony background HTTP 403 / IO error performs single-attempt refresh recovery at preserved position without looping (D-03)', async () => {
+  const h = setup()
+  try {
+    const [first, second] = nativeTracks
+    await h.command('queue', mirror([first, second]))
+    await h.command('play', {...first, url: 'http://127.0.0.1:1234/expired'})
+    h.player.currentTime = 42_500
+    const backgroundBefore = h.background.length
+    // Simulate expired CDN URL (HTTP 403 / IO network error 5411004) in background.
+    h.plugin.visibility(false)
+    h.player.callbacks.error[0]({code: 5411004, message: 'HTTP 403'})
+    await drain()
+    assert.equal(h.mock.resolveRequests.length, 1, 'should issue one refresh:true resolution')
+    const req = h.mock.resolveRequests[0]
+    assert.equal(req.payload.refresh, true)
+    assert.equal(req.payload.firstStart, false)
+    assert.equal(req.payload.position, 42.5)
+    assert.equal(req.payload.initialErrorCode, 'ohos_media:5411004')
+    assert.ok(!h.background.slice(backgroundBefore).includes('stop'), 'background task must remain alive during recovery')
+
+    // Deliver refreshed URL; playback resumes at 42.5s.
+    await h.command('resolved', {
+      request: req.request,
+      data: JSON.stringify({track: first, url: 'http://127.0.0.1:1234/refreshed', position: 42.5})
+    })
+    await drain()
+    assert.equal(h.player.source, 'http://127.0.0.1:1234/refreshed')
+    assert.equal(h.player.currentTime, 42_500)
+    assert.equal((await h.command('snapshot')).value.status, 'playing')
+
+    // A second IO error on the same playback start must NOT trigger an infinite retry loop.
+    h.player.callbacks.error[0]({code: 5400103, message: 'IO failed again'})
+    await drain()
+    assert.equal(h.mock.resolveRequests.length, 1, 'recovery budget is strictly single-attempt')
+    const failed = (await h.command('snapshot')).value
+    assert.equal(failed.status, 'error')
+    assert.equal(failed.errorCode, 'ohos_media:5400103')
+    assert.equal(failed.recoveryAttempted, true)
+    assert.equal(h.background.at(-1), 'stop')
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('Harmony 12s playback stall triggers single-attempt refresh recovery and respects offline/local/paused guards (D-03)', async () => {
+  const h = setup()
+  const originalNow = Date.now
+  let now = 500_000
+  Date.now = () => now
+  try {
+    const [first] = nativeTracks
+    await h.command('queue', mirror([first]))
+    await h.command('play', {...first, url: 'http://127.0.0.1:1234/stalled'})
+    h.player.currentTime = 33_000
+    h.plugin.checkPlaybackTick()
+    now += 12_500
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal(h.mock.resolveRequests.length, 1)
+    assert.equal(h.mock.resolveRequests[0].payload.refresh, true)
+    assert.equal(h.mock.resolveRequests[0].payload.position, 33)
+    assert.equal(h.mock.resolveRequests[0].payload.initialErrorCode, 'audio_stalled')
+
+    // Resolve and stall again -> must stop without looping.
+    await h.command('resolved', {
+      request: h.mock.resolveRequests[0].request,
+      data: JSON.stringify({track: first, url: 'http://127.0.0.1:1234/stalled-2', position: 33})
+    })
+    await drain()
+    h.plugin.checkPlaybackTick()
+    now += 12_500
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal(h.mock.resolveRequests.length, 1)
+    assert.equal((await h.command('snapshot')).value.errorCode, 'audio_stalled')
+
+    // Offline-only queue must never trigger online refresh recovery.
+    await h.command('queue', mirror([first], 'off', 2, {offlineOnly: true}))
+    await h.command('play', {...first, url: 'http://127.0.0.1:1234/offline'})
+    h.player.callbacks.error[0]({code: 5400103, message: 'IO'})
+    await drain()
+    assert.equal(h.mock.resolveRequests.length, 1)
+  } finally {
+    Date.now = originalNow
+    await h.plugin.destroy()
+  }
+})
+
+test('Harmony executes trackTrim intro skip on start and early outro advance in background (D-09)', async () => {
+  const h = setup()
+  try {
+    const first = {...nativeTracks[0], durationSeconds: 180, bounds: {startMs: 12_000, endMs: 165_000, introSeconds: 12, endSeconds: 165}}
+    const second = {...nativeTracks[1], durationSeconds: 180, bounds: {startMs: 8_000, introSeconds: 8}}
+    await h.command('queue', mirror([first, second]))
+    await h.command('play', {...first, url: 'http://127.0.0.1:1234/first', position: 0})
+    assert.equal(h.player.currentTime, 12_000, 'intro bound must be skipped on initial play')
+
+    // Reaching outro bound (165s) triggers early advance to next track.
+    h.player.currentTime = 164_000
+    h.plugin.checkPlaybackTick()
+    assert.equal(h.mock.resolveRequests.length, 0)
+    h.player.currentTime = 165_000
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal(h.mock.resolveRequests.length, 1)
+    assert.equal(h.mock.resolveRequests[0].payload.track.id, second.id)
+    assert.deepEqual(h.mock.resolveRequests[0].payload.track.bounds, second.bounds)
+
+    // Resolved second track skips its 8s intro automatically.
+    await h.command('resolved', {
+      request: h.mock.resolveRequests[0].request,
+      data: JSON.stringify({
+        track: second,
+        bounds: second.bounds,
+        url: 'http://127.0.0.1:1234/second',
+        position: 0,
+        automaticResume: {enabled: true, thresholdSeconds: 600, collection: false, durationSeconds: 180, introSeconds: 8}
+      })
+    })
+    await drain()
+    assert.equal(h.player.currentTime, 8_000)
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('Harmony queue mirror updates preserve and refresh imported catalog metadata in AVSession (D-02)', async () => {
+  const h = setup()
+  try {
+    const imported = {
+      ...nativeTracks[0],
+      title: '呓语',
+      displayTitle: '呓语',
+      artist: '毛不易',
+      album: '小王',
+      importedEntry: {entryId: 'entry:1', playlistId: 'import:qq', song: {title: '呓语', artists: ['毛不易'], album: '小王'}},
+      importedSourceMetadata: {title: '毛不易《呓语》录屏', displayTitle: '毛不易《呓语》录屏'}
+    }
+    await h.command('queue', mirror([imported]))
+    await h.command('play', {...imported, url: 'http://127.0.0.1:1234/imported'})
+    await h.plugin.metadataTasks
+    assert.equal(h.metadata.at(-1).title, '呓语')
+    assert.equal(h.metadata.at(-1).artist, '毛不易')
+    assert.equal(h.metadata.at(-1).album, '小王')
+    const snap = (await h.command('snapshot')).value
+    assert.equal(snap.track.title, '呓语')
+    assert.equal(snap.track.importedSourceMetadata.title, '毛不易《呓语》录屏')
+  } finally {
+    await h.plugin.destroy()
+  }
+})

@@ -22,6 +22,8 @@ mod ios_playback;
 mod linux_memory;
 #[cfg(desktop)]
 mod mini_player;
+#[path = "native_playback/mobile_plan.rs"]
+pub(crate) mod mobile_plan;
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos", test))]
 mod native_playback;
 #[cfg(target_env = "ohos")]
@@ -531,6 +533,7 @@ pub fn run() {
             interface::commands::library_recent,
             interface::playback::playback_position,
             interface::playback::playback_checkpoint,
+            interface::playback::mobile_playback_plan,
             interface::playback::collection_progress,
             interface::commands::library_toggle_favorite,
             interface::commands::library_update_metadata,

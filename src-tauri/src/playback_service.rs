@@ -25,6 +25,7 @@ use tauri::Manager;
 pub(crate) mod lyrics;
 #[path = "native_playback/occurrence.rs"]
 mod occurrence;
+pub(crate) use crate::mobile_plan;
 
 #[cfg(any(
     target_os = "android",
@@ -154,10 +155,16 @@ fn resolved_title(
     {
         stored.title.clone()
     } else {
-        track["displayTitle"]
-            .as_str()
-            .unwrap_or(&stored.title)
-            .to_owned()
+        let source_display = if track["titleOverridden"].as_bool() != Some(true)
+            && track["importedSourceMetadata"].is_object()
+        {
+            track["importedSourceMetadata"]["displayTitle"]
+                .as_str()
+                .or_else(|| track["importedSourceMetadata"]["title"].as_str())
+        } else {
+            track["displayTitle"].as_str()
+        };
+        source_display.unwrap_or(&stored.title).to_owned()
     }
 }
 
@@ -733,8 +740,16 @@ async fn resolve_inner(
                 .map_err(|_| CommandError::database("数据库正忙"))?;
         imported_presentation(&c, &mut track).map_err(CommandError::database)?;
     }
+    let bounds_plan = mobile_plan::apply_resolution_bounds(
+        &mut track,
+        payload["track"].get("bounds"),
+        stored.duration_seconds as f64,
+    );
+    let intro_seconds = bounds_plan
+        .as_ref()
+        .map_or(0.0, |bounds| bounds.intro_seconds);
     // Select the saved checkpoint here, but apply duration policy only after
-    // AVPlayer has read this video's real media duration. No cloud read is needed.
+    // AVPlayer/ExoPlayer has read this video's real media duration. No cloud read is needed.
     let explicit = payload["position"]
         .as_f64()
         .filter(|p| refresh && p.is_finite() && *p >= 0.0);
@@ -742,7 +757,7 @@ async fn resolve_inner(
     let position = if let Some(position) = explicit {
         position
     } else if restart || local {
-        0.0
+        intro_seconds
     } else {
         let db = app.state::<Database>();
         let connection =
@@ -754,14 +769,19 @@ async fn resolve_inner(
     let automatic_resume = if explicit.is_some() || restart || local {
         Value::Null
     } else {
-        json!({
+        let mut policy = json!({
             "enabled": payload["autoResume"].as_bool() != Some(false),
             "thresholdSeconds": payload["resumeThresholdSeconds"].as_f64().unwrap_or_default(),
             "collection": payload["collectionPlayback"].as_bool() == Some(true)
                 || track["partCount"].as_u64().unwrap_or_default() > 1
                 || track["source"]["page"].as_u64().unwrap_or_default() > 1,
             "durationSeconds": stored.duration_seconds,
-        })
+            "introSeconds": intro_seconds,
+        });
+        if let Some(end_seconds) = bounds_plan.as_ref().and_then(|bounds| bounds.end_seconds) {
+            policy["endSeconds"] = json!(end_seconds);
+        }
+        policy
     };
     #[cfg(not(target_os = "android"))]
     let lyrics = {
@@ -775,13 +795,14 @@ async fn resolve_inner(
     };
     #[cfg(not(target_os = "android"))]
     let lyrics = lyrics.as_ref().and_then(lyrics::saved_timeline);
-    let result = json!({"url":plan.url, "source":plan.source, "upgradeUrl":plan.upgrade_url, "loudnessGainDb":plan.loudness_gain_db, "track":track, "position":position, "automaticResume":automatic_resume, "entryId":entry_id, "parts":parts});
+    let mut result = json!({"url":plan.url, "source":plan.source, "upgradeUrl":plan.upgrade_url, "loudnessGainDb":plan.loudness_gain_db, "track":track, "position":position, "automaticResume":automatic_resume, "entryId":entry_id, "parts":parts});
+    if let Some(bounds) = bounds_plan.as_ref() {
+        result["bounds"] = bounds.to_wire_json();
+    }
     #[cfg(not(target_os = "android"))]
-    let result = {
-        let mut result = result;
+    {
         result["lyrics"] = json!(lyrics);
-        result
-    };
+    }
     Ok(result)
 }
 
@@ -966,6 +987,23 @@ mod tests {
         imported_presentation(&c, &mut removed).unwrap();
         assert!(removed.get("importedEntry").is_none());
         assert_eq!(removed["title"], source.title);
+
+        // Catalog displayTitle must not overwrite source metadata during background re-resolution (D-02).
+        let stored = LibraryRepository::get(&c, &source.id).unwrap().unwrap();
+        let mirrored_catalog = json!({
+            "id": source.id,
+            "title": "呓语",
+            "displayTitle": "呓语",
+            "artist": "毛不易",
+            "coverUrl": "https://music.test/album",
+            "titleOverridden": false,
+            "importedSourceMetadata": {
+                "title": source.title,
+                "displayTitle": source.title,
+                "coverUrl": source.cover_url
+            }
+        });
+        assert_eq!(resolved_title(&mirrored_catalog, &stored), source.title);
     }
     #[test]
     fn old_native_queue_titles_cannot_replace_cached_chapters_or_manual_names() {

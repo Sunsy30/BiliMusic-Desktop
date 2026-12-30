@@ -7,7 +7,14 @@ const DEFAULT_SCOPE = 'local'
 const UNKNOWN_SCOPE_PREFIX = 'unknown:'
 const MAX_ENTRIES_PER_SCOPE = 1000
 
-const readListeningScope = () => (isTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(DEFAULT_SCOPE))
+function inTauri() {
+  try {
+    return typeof isTauri === 'function' && isTauri()
+  } catch {
+    return false
+  }
+}
+const readListeningScope = () => (inTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(DEFAULT_SCOPE))
 const unknownScope = (epoch: number) => `${UNKNOWN_SCOPE_PREFIX}${epoch}`
 const isUnknownScope = (scope: string) => scope.startsWith(UNKNOWN_SCOPE_PREFIX)
 export const MIN_PLAYABLE_SPAN_SECONDS = 5
@@ -93,10 +100,18 @@ type TrackTrimStore = {
   entries: Record<string, TrackTrim>
 }
 
+function safeAccountEpoch() {
+  try {
+    return accountEpoch()
+  } catch {
+    return 0
+  }
+}
+
 export const useTrackTrim = create<TrackTrimStore>(() => ({
-  scope: isTauri() ? unknownScope(accountEpoch()) : DEFAULT_SCOPE,
-  ready: !isTauri(),
-  entries: isTauri() ? {} : loadScopeEntries(DEFAULT_SCOPE)
+  scope: inTauri() ? unknownScope(safeAccountEpoch()) : DEFAULT_SCOPE,
+  ready: !inTauri(),
+  entries: inTauri() ? {} : loadScopeEntries(DEFAULT_SCOPE)
 }))
 
 let pendingActions: Array<{epoch: number; apply: (scope: string) => void}> = []
@@ -232,12 +247,12 @@ export function resetTrackTrimForAccount() {
   refreshTicket++
   knownEpoch = -1
   pendingActions = []
-  if (isTauri()) useTrackTrim.setState({scope: unknownScope(accountEpoch()), ready: false, entries: {}})
+  if (inTauri()) useTrackTrim.setState({scope: unknownScope(accountEpoch()), ready: false, entries: {}})
   else useTrackTrim.setState({scope: DEFAULT_SCOPE, ready: true, entries: loadScopeEntries(DEFAULT_SCOPE)})
 }
 
-if (typeof window !== 'undefined') {
-  if (isTauri()) void refreshTrackTrimScope()
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  if (inTauri()) void refreshTrackTrimScope()
   window.addEventListener('bilimusic-account-changing', () => {
     resetTrackTrimForAccount()
   })

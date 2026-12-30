@@ -6,15 +6,76 @@ import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
 import {isLocalTrack, type Track} from '../../domain/track'
+import {effectiveTrackBounds, getTrackTrim, useTrackTrim} from '../../services/trackTrim'
 import type {ResumeThreshold} from './resumePolicy'
-import {sourceTrack} from '../../domain/importedPresentation'
 
-// Avoid mirrored display/video fields, transient artwork and other presentation
-// state on the native IPC channel. Rust resolves the original by the opaque ID.
-function mirrorTrack(track: Track): Track {
-  if (!isLocalTrack(track)) return sourceTrack(track)
-  const {id, source, title, artist, album, durationSeconds, liked, coverUrl} = track
-  return {id, source, title, artist, album, durationSeconds, liked, ...(coverUrl && !coverUrl.startsWith('data:') ? {coverUrl} : {})}
+export type NativePlaybackBounds = {
+  startMs: number
+  endMs?: number
+  outroMs?: number
+  introSeconds: number
+  endSeconds?: number
+}
+
+type MirroredTrack = Track & {bounds?: NativePlaybackBounds}
+
+function positiveFinite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+export function resolveNativePlaybackBounds(track: Track): NativePlaybackBounds | undefined {
+  const trim = getTrackTrim(track.id)
+  if (trim) {
+    const {introSeconds, endSeconds} = effectiveTrackBounds(trim, track.durationSeconds)
+    if (track.durationSeconds > 0) {
+      if (introSeconds <= 0 && endSeconds === undefined) return undefined
+      return {
+        startMs: Math.round(introSeconds * 1000),
+        ...(endSeconds !== undefined ? {endMs: Math.round(endSeconds * 1000)} : {}),
+        introSeconds,
+        ...(endSeconds !== undefined ? {endSeconds} : {})
+      }
+    }
+    const outroMs = trim.outroSeconds > 0 ? Math.round(trim.outroSeconds * 1000) : undefined
+    if (introSeconds <= 0 && outroMs === undefined) return undefined
+    return {
+      startMs: Math.round(introSeconds * 1000),
+      ...(outroMs !== undefined ? {outroMs} : {}),
+      introSeconds
+    }
+  }
+  const existing = (track as Track & {bounds?: Partial<NativePlaybackBounds>}).bounds
+  if (!existing) return undefined
+  const rawStartMs = positiveFinite(existing.startMs) ?? (positiveFinite(existing.introSeconds) !== undefined ? Math.round(positiveFinite(existing.introSeconds)! * 1000) : 0)
+  const rawEndMs = positiveFinite(existing.endMs) ?? (positiveFinite(existing.endSeconds) !== undefined ? Math.round(positiveFinite(existing.endSeconds)! * 1000) : undefined)
+  const rawOutroMs = positiveFinite(existing.outroMs)
+  if (rawStartMs <= 0 && rawEndMs === undefined && rawOutroMs === undefined) return undefined
+  const startMs = Math.round(rawStartMs)
+  const endMs = rawEndMs !== undefined ? Math.round(rawEndMs) : undefined
+  const outroMs = rawOutroMs !== undefined ? Math.round(rawOutroMs) : undefined
+  return {
+    startMs,
+    ...(endMs !== undefined ? {endMs} : {}),
+    ...(outroMs !== undefined ? {outroMs} : {}),
+    introSeconds: startMs / 1000,
+    ...(endMs !== undefined ? {endSeconds: endMs / 1000} : {})
+  }
+}
+
+// Preserve imported playlist catalog presentation (title/artist/album/cover +
+// importedSourceMetadata + importedEntry) so native lock-screen cards and
+// background transitions never revert to raw Bilibili video metadata (D-02),
+// while attaching per-track trim bounds for background intro/outro skip (D-09).
+export function mirrorTrack(track: Track): MirroredTrack {
+  const bounds = resolveNativePlaybackBounds(track)
+  if (isLocalTrack(track)) {
+    const {id, source, title, artist, album, durationSeconds, liked, coverUrl} = track
+    return {id, source, title, artist, album, durationSeconds, liked, ...(coverUrl && !coverUrl.startsWith('data:') ? {coverUrl} : {}), ...(bounds ? {bounds} : {})}
+  }
+  const mirrored: MirroredTrack = track.coverUrl?.startsWith('data:') ? {...track, coverUrl: undefined} : {...track}
+  if (bounds) mirrored.bounds = bounds
+  else delete mirrored.bounds
+  return mirrored
 }
 
 function projectOccurrences(q: EntryQueue, origins: Record<string, string[]> = {}) {
@@ -78,6 +139,26 @@ export async function nativeQueueEnvelope(
 }
 
 let latestWrite: {version: number; done: Promise<string>} | undefined
+let lastMobileMirror: {plugin: 'android-player' | 'ios-player' | 'ohos-player'; epoch: number; args: Parameters<typeof nativeQueueEnvelope>} | undefined
+let trimSubscribed = false
+
+function ensureTrimSubscription() {
+  if (trimSubscribed) return
+  trimSubscribed = true
+  try {
+    useTrackTrim.subscribe((state, previous) => {
+      if (state.entries === previous.entries || !lastMobileMirror) return
+      if (lastMobileMirror.epoch !== accountEpoch()) {
+        lastMobileMirror = undefined
+        return
+      }
+      const {plugin, args} = lastMobileMirror
+      void writeNativeQueue(plugin, ...args).catch(() => undefined)
+    })
+  } catch {
+    // Partial test mocks of trackTrim may omit useTrackTrim.
+  }
+}
 
 async function sendQueuePages(plugin: 'desktop-output' | 'android-player' | 'ios-player' | 'ohos-player', envelope: Awaited<ReturnType<typeof nativeQueueEnvelope>>, epoch: number) {
   // Keep the complete native queue for background playback. Send track payloads
@@ -97,6 +178,10 @@ async function sendQueuePages(plugin: 'desktop-output' | 'android-player' | 'ios
 
 export function writeNativeQueue(plugin: 'desktop-output' | 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>): Promise<string> {
   const epoch = accountEpoch()
+  if (plugin !== 'desktop-output') {
+    lastMobileMirror = {plugin, epoch, args}
+    ensureTrimSubscription()
+  }
   const envelopeTask = nativeQueueEnvelope(...args)
   const assignedVersion = version
   const task: Promise<string> = (async () => {
@@ -108,7 +193,8 @@ export function writeNativeQueue(plugin: 'desktop-output' | 'android-player' | '
         const extra = new Map(args[0].map(t => [t.id, t as Track & {bounds?: unknown; checkpointBinding?: unknown}]))
         for (const t of envelope.tracks) {
           const item = extra.get(t.id)
-          Object.assign(t, {bounds: item?.bounds, checkpointBinding: item?.checkpointBinding})
+          const bounds = item?.bounds ?? (t as Track & {bounds?: unknown}).bounds
+          Object.assign(t, {...(bounds !== undefined ? {bounds} : {}), checkpointBinding: item?.checkpointBinding})
         }
       }
       await sendQueuePages(plugin, envelope, epoch)

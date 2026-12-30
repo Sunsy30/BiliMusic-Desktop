@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["android", "android-large", "android-large-armv7", "ios", "ohos"],
+  "summary": "移动三端统一接入 Rust 播放规则规划，保留导入歌单目录展示与后台片头片尾跳过，补齐鸿蒙后台音源过期重解析并修复重复队列项去重。",
+  "detail": "通过 playback_core 移动端规划桥统一片头片尾裁切边界、续播与单次后台重解析规则；修复队列镜像与 iOS 播放剥离 importedPresentation 导致锁屏与通知回退原始视频名的问题；Android/iOS/HarmonyOS 原生播放器同步执行后台跳过片头片尾；鸿蒙后台遇音源过期或卡顿时按原进度单次 refresh 重解析，并修复 NativeQueue.resolved 按 queueEntryId 去重。"
+}

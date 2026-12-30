@@ -1,16 +1,20 @@
 import { ShuffleState } from '../../../src/domain/shuffle';
 import { ShuffleDeck, ShuffleItem } from '../../../src/domain/shuffle';
-import { AutomaticResumePolicy } from './ResumePolicy';
+import { AutomaticResumePolicy, PlaybackBounds } from './ResumePolicy';
+export { PlaybackBounds };
 // System queue mirror only. URLs, metadata, resume policy and recording are
 // resolved by the shared Rust executor, never by the WebView.
 export interface QueueSource { provider: string; bvid: string; cid: number; page: number; aid?: number; uploaderId?: number; uploaderName?: string }
-export interface QueueTrack { queueId?: string; queueRevision?: number; queueEntryId?: string; bindingVersion?: number; bindingStatus?: string; id: string; title: string; artist?: string; album?: string; coverUrl?: string; durationSeconds: number; source: QueueSource; resolveParts?: boolean; partCount?: number; videoTitle?: string; displayTitle?: string; chapterContext?: boolean; publishedAt?: number; playCount?: number }
+export interface ImportedSourceMetadata { title?: string; displayTitle?: string; artist?: string; album?: string; coverUrl?: string }
+export interface ImportedSong { sourceId?: string; title: string; artists: string[]; aliases?: string[]; durationSeconds?: number; album?: string; coverUrl?: string }
+export interface ImportedEntry { entryId: string; playlistId: string; order?: number; song?: ImportedSong; trackId?: string; mode?: string; revision?: string; message?: string }
+export interface QueueTrack { queueId?: string; queueRevision?: number; queueEntryId?: string; bindingVersion?: number; bindingStatus?: string; id: string; title: string; artist?: string; album?: string; coverUrl?: string; durationSeconds: number; source: QueueSource; resolveParts?: boolean; partCount?: number; videoTitle?: string; displayTitle?: string; titleOverridden?: boolean; chapterContext?: boolean; publishedAt?: number; playCount?: number; importedEntry?: ImportedEntry; importedSourceMetadata?: ImportedSourceMetadata; bounds?: PlaybackBounds }
 export interface PlayNextEntry { id: string; ticket: number }
 export interface QueueUpdate { shuffleState?: ShuffleState; expansionProtocol?: number; pageOffset?: number; pageTotal?: number; currentQueueEntryId?: string; offlineOnly?: boolean; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]; entryOrigins?: Record<string,string[]>; tracks: QueueTrack[]; repeatMode: string; shuffled: boolean; autoResume?: boolean; resumeThresholdSeconds?: number; collectionPlayback?: boolean; collectionRef?: string; accountSession: string; version: number; owner: string }
-export interface ResolvePayload { diagnosticId?: string; offlineOnly?: boolean; visibilityScopes: string[]; track: QueueTrack; accountSession: string; restart: boolean; autoResume: boolean; resumeThresholdSeconds: number; collectionPlayback: boolean; subtitles?: boolean; subtitleLanguage?: string; subtitleRevision?: number }
+export interface ResolvePayload { diagnosticId?: string; initialErrorCode?: string; offlineOnly?: boolean; visibilityScopes: string[]; track: QueueTrack; accountSession: string; restart: boolean; refresh?: boolean; firstStart?: boolean; position?: number; autoResume: boolean; resumeThresholdSeconds: number; collectionPlayback: boolean; subtitles?: boolean; subtitleLanguage?: string; subtitleRevision?: number }
 export interface NotificationLyricLine { timeMs: number; text: string; endTimeMs?: number }
 export interface NativeLyrics { rawText: string; lines: NotificationLyricLine[]; biasMs: number; subtitles?: boolean }
-export interface ResolveResult { handoff?: string; skip?: boolean; loudnessGainDb?: number; lyrics?: NativeLyrics; url?: string; upgradeUrl?: string; error?: string; errorCode?: string; track?: QueueTrack; position?: number; entryId?: string; parts?: QueueTrack[]; automaticResume?: AutomaticResumePolicy; kind?: string; id?: string; timeline?: NativeLyrics; subtitleRevision?: number }
+export interface ResolveResult { handoff?: string; skip?: boolean; loudnessGainDb?: number; lyrics?: NativeLyrics; url?: string; upgradeUrl?: string; error?: string; errorCode?: string; track?: QueueTrack; bounds?: PlaybackBounds; position?: number; entryId?: string; parts?: QueueTrack[]; automaticResume?: AutomaticResumePolicy; kind?: string; id?: string; timeline?: NativeLyrics; subtitleRevision?: number }
 interface SessionNeighbors { previous?: string; next?: string }
 export class NativeQueue {
   private cursor: string = '';
@@ -50,6 +54,7 @@ export class NativeQueue {
   collectionRef: string = '';
   private origins: Record<string,string[]> = {};
   private offlineOnly: boolean = false;
+  isOfflineOnly(): boolean { return this.offlineOnly; }
   private entryOrder: string[] = [];
   private playNext: PlayNextEntry[] = [];
   private consumedNext: Map<string, number> = new Map();
@@ -182,9 +187,20 @@ export class NativeQueue {
     if (this.shuffled) this.shuffle.observe(this.shuffleItems(),id);
   }
 
-  payload(track: QueueTrack, ended: boolean): ResolvePayload {
-    return {offlineOnly:this.offlineOnly, visibilityScopes:this.origins[this.key(track)] ?? [],track, accountSession:this.accountSession, restart:ended && this.repeatMode === 'one', autoResume:this.autoResume, resumeThresholdSeconds:this.threshold,
-      collectionPlayback:this.collection || (track.partCount ?? 0) > 1 || track.source.page > 1 || this.tracks.some(item=>item.id!==track.id && item.source.bvid===track.source.bvid)};
+  payload(track: QueueTrack, ended: boolean, refresh: boolean = false, position?: number): ResolvePayload {
+    const request: ResolvePayload = {
+      offlineOnly:this.offlineOnly,
+      visibilityScopes:this.origins[this.key(track)] ?? [],
+      track,
+      accountSession:this.accountSession,
+      restart:!refresh && ended && this.repeatMode === 'one',
+      autoResume:this.autoResume,
+      resumeThresholdSeconds:this.threshold,
+      collectionPlayback:this.collection || (track.partCount ?? 0) > 1 || track.source.page > 1 || this.tracks.some(item=>item.id!==track.id && item.source.bvid===track.source.bvid),
+    };
+    if (refresh) request.refresh = true;
+    if (position !== undefined && Number.isFinite(position) && position >= 0) request.position = position;
+    return request;
   }
   skip(entry: string): QueueTrack | undefined {
     const index=this.tracks.findIndex(track=>this.key(track)===entry);
@@ -212,6 +228,13 @@ export class NativeQueue {
     this.expansionVersion++;
     this.entryOrder=this.entryOrder.flatMap(id=>id===result.entryId?result.parts!.map(track=>track.id):[id]);
     const seen: Set<string> = new Set();
-    this.tracks = this.tracks.flatMap(track=>track.id===result.entryId ? result.parts! : [track]).filter(track=>{if(seen.has(track.id))return false;seen.add(track.id);return true;});
+    this.tracks = this.tracks
+      .flatMap(track => this.key(track) === result.entryId ? result.parts! : [track])
+      .filter(track => {
+        const key = this.key(track);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
   }
 }

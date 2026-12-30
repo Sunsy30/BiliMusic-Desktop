@@ -99,6 +99,14 @@ pub fn bilimusic_ohos_resume_checkpoint(payload: String) -> String {
         .to_string()
 }
 
+#[napi_derive_ohos::napi]
+pub fn bilimusic_ohos_mobile_plan(payload: String) -> String {
+    serde_json::from_str::<serde_json::Value>(&payload)
+        .map(crate::mobile_plan::plan_mobile_playback_json)
+        .unwrap_or(serde_json::Value::Null)
+        .to_string()
+}
+
 static RESOLVE_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[napi_derive_ohos::napi]
 pub fn bilimusic_ohos_cancel_resolve() {

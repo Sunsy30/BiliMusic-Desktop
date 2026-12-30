@@ -599,7 +599,11 @@ class PlayerPlugin: Plugin {
             awaitingStart = true
             let suppliedTrack = args.track?.id == args.id ? args.track : nil
             let preparedTrack = state.track?.id == args.id ? state.track : nil
-            state.track = tracks.first { $0.queueKey == key } ?? suppliedTrack ?? preparedTrack
+            var activeTrack = tracks.first { $0.queueKey == key } ?? suppliedTrack ?? preparedTrack
+            if activeTrack?.bounds == nil {
+                activeTrack?.bounds = args.bounds ?? suppliedTrack?.bounds ?? preparedTrack?.bounds
+            }
+            state.track = activeTrack
             prepareArtwork(for: state.track)
             state.duration = state.track?.durationSeconds ?? 0
             userVolume = Float(min(1, max(0, args.volume ?? 1)))
@@ -1089,6 +1093,18 @@ class PlayerPlugin: Plugin {
         carAudioRoute = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio }
     }
 
+    private func resolveCurrentBounds(duration: Double) -> ResolvedPlaybackBounds? {
+        guard let bounds = state.track?.bounds else { return nil }
+        return resolvePlaybackBounds(
+            startMs: bounds.startMs,
+            endMs: bounds.endMs,
+            outroMs: bounds.outroMs,
+            introSeconds: bounds.introSeconds,
+            endSeconds: bounds.endSeconds,
+            duration: duration > 0 ? duration : (state.track?.durationSeconds ?? 0)
+        )
+    }
+
     private func start(
         _ url: URL,
         at position: Double = 0,
@@ -1114,7 +1130,9 @@ class PlayerPlugin: Plugin {
         state.stopped = false
         state.status = autoplay ? "buffering" : "paused"
         startPosition = position
-        initialSeekPending = position > 0 || automaticResume != nil
+        let hasIntroBound = !observesStartPosition && !recoveryAttempted && position == 0 &&
+            (resolveCurrentBounds(duration: state.duration)?.startSeconds ?? 0) > 0
+        initialSeekPending = position > 0 || automaticResume != nil || hasIntroBound
         initialUserSeek = observesStartPosition
         mediaSourceInvalidated = false
         NSLog("BiliMusic audio start: host=%@ port=%ld position=%.3f", url.host ?? "", url.port ?? 0, position)
@@ -1156,13 +1174,28 @@ class PlayerPlugin: Plugin {
                     if duration.isFinite, duration > 0 {
                         self.state.duration = duration
                     }
-                    let position: Double
+                    let bounds = self.resolveCurrentBounds(duration: duration)
+                    var effectivePolicy = self.playbackRecovery.automaticResume
+                    if var policy = effectivePolicy {
+                        if let intro = bounds?.startSeconds, intro > (policy.introSeconds ?? 0) {
+                            policy.introSeconds = intro
+                        }
+                        if let end = bounds?.endSeconds, policy.endSeconds == nil || end < policy.endSeconds! {
+                            policy.endSeconds = end
+                        }
+                        effectivePolicy = policy
+                    }
+                    var position: Double
                     do { position = try playbackStartPosition(
                         self.startPosition,
                         duration: duration,
-                        policy: self.playbackRecovery.automaticResume
+                        policy: effectivePolicy
                     ) } catch { self.fail(error.localizedDescription, code: "duration_unavailable")
                         return
+                    }
+                    if effectivePolicy == nil, !self.initialUserSeek, !self.recoveryAttempted, position == 0,
+                       let intro = bounds?.startSeconds, intro > 0 {
+                        position = intro
                     }
                     self.playbackRecovery.chosePosition()
                     self.startPosition = position
@@ -1684,8 +1717,9 @@ class PlayerPlugin: Plugin {
             let position = player.currentTime().seconds
             guard position.isFinite else { return }
             let duration = state.duration
+            let effectiveEnd = resolveCurrentBounds(duration: duration)?.endSeconds ?? duration
             observedPosition = completed || didFinishTrack || position < 1 ||
-                (duration > 0 && position >= duration - 1) ? 0 : position
+                (effectiveEnd > 0 && position >= effectiveEnd - 1) ? 0 : position
             positionObservedAt = Int64(Date().timeIntervalSince1970 * 1000)
         }
         guard positionObservedAt > 0 else { return }
@@ -1757,6 +1791,12 @@ class PlayerPlugin: Plugin {
             }
             if duration.isFinite, duration > 0 {
                 state.duration = duration
+            }
+            if state.advancing, desiredPlaying, !didFinishTrack, !seekPending, !initialSeekPending,
+               let end = resolveCurrentBounds(duration: state.duration)?.endSeconds,
+               state.position >= end {
+                advance(1, ended: true)
+                return
             }
             if desiredPlaying, player.timeControlStatus == .playing {
                 savePosition()
@@ -1837,8 +1877,9 @@ class PlayerPlugin: Plugin {
         lastNowPlayingStatus = state.status
         lastNowPlayingID = id
         lastNowPlayingLyric = currentNotificationLyric()
+        let displayTitle = state.track?.displayTitle.flatMap { $0.isEmpty ? nil : $0 } ?? state.track?.title ?? "BiliMusic"
         let text = notificationMediaText(
-            title: state.track?.title ?? "BiliMusic",
+            title: displayTitle,
             artist: state.track?.artist ?? "歌手未知",
             lyric: lastNowPlayingLyric
         )
@@ -2097,7 +2138,11 @@ class PlayerPlugin: Plugin {
         }
         let explicitPosition = result.track?.id == nil || result.track?.id == state.id ? resolutionSeekPosition : nil
         resolutionSeekPosition = nil
-        if let track = result.track {
+        if var track = result.track {
+            let existingBounds = tracks.first(where: { $0.queueKey == track.queueKey })?.bounds ?? state.track?.bounds
+            if track.bounds == nil {
+                track.bounds = result.bounds ?? existingBounds
+            }
             if let key = track.queueEntryId, let index = tracks.firstIndex(where: { $0.queueKey == key }) {
                 tracks[index] = track
                 queueCursor = key

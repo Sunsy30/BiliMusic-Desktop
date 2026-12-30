@@ -85,6 +85,14 @@ pub fn playback_checkpoint(
     scoped_checkpoint(&database, &track_id, &scope)
 }
 
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn mobile_playback_plan(
+    request: crate::mobile_plan::MobilePlaybackPlanRequest,
+) -> crate::mobile_plan::MobilePlaybackPlanResponse {
+    crate::mobile_plan::plan_mobile_playback(&request)
+}
+
 fn scoped_checkpoint(
     database: &Database,
     track_id: &str,
