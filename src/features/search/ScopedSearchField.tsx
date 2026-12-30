@@ -31,7 +31,19 @@ export function ScopedSearchField({value, onChange, creator = false, className =
           else onChange(event.target.value)
         }}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !composing.current && !event.nativeEvent.isComposing) event.currentTarget.blur()
+          if (composing.current || event.nativeEvent.isComposing) return
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (draft || value) {
+              setDraft(undefined)
+              onChange('')
+            } else {
+              event.currentTarget.blur()
+            }
+            return
+          }
+          if (event.key === 'Enter') event.currentTarget.blur()
         }}
       />
       {value && (

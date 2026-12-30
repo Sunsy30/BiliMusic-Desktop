@@ -171,12 +171,16 @@ export function createLyricSpringController() {
   let content: HTMLDivElement | null = null
   let scrollPath: ScrollPath | null = null
   let drawnTop = 0
+  let lastCommittedTop: number | null = null
   const rows = new Map<HTMLParagraphElement, LineMotion>()
 
   const stop = () => {
     if (frame) cancelAnimationFrame(frame)
     frame = 0
-    if (container && scrollPath) container.scrollTop = drawnTop
+    if (container && scrollPath) {
+      container.scrollTop = drawnTop
+      lastCommittedTop = container.scrollTop
+    }
     content?.style.removeProperty('transform')
     scrollPath = null
     content = null
@@ -223,6 +227,7 @@ export function createLyricSpringController() {
     if (instant || (previousIndex >= 0 && (activeIndex < previousIndex || activeIndex - previousIndex > 4))) {
       stop()
       scroll.scrollTop = target
+      lastCommittedTop = scroll.scrollTop
       return
     }
     if (container !== scroll || content !== layer) stop()
@@ -266,6 +271,7 @@ export function createLyricSpringController() {
     if (!container || !content || !scrollPath) return
     // Let the engine quantize the in-flight offset once and use its readback for the trailing rows.
     container.scrollTop = drawnTop
+    lastCommittedTop = container.scrollTop
     const rounding = container.scrollTop - drawnTop
     content.style.removeProperty('transform')
     const now = performance.now()
@@ -276,5 +282,7 @@ export function createLyricSpringController() {
     }
   }
 
-  return {animate, releaseForUserScroll, stop}
+  const isProgrammaticScroll = (top: number) => lastCommittedTop !== null && Math.abs(top - lastCommittedTop) <= 2
+
+  return {animate, releaseForUserScroll, stop, isProgrammaticScroll}
 }

@@ -242,7 +242,8 @@ export function installMobileGestures() {
       // previous tab instead of popping the whole route.
       const tabOwnsBackSwipe = Boolean(usableTabs?.hasAttribute('data-swipe-previous'))
       const row = target.closest('[data-overflow-panel],.track-context-menu,.icon-action,.action-menu-trigger') ? null : target.closest<HTMLElement>('.result-main,.library-entry,.library-track,.video-part-row,[data-video-result-context],.result-card,.queue-entry,.track-row')
-      press = {x: touch.clientX, y: touch.clientY, time: event.timeStamp, direction: 'pending', row, edge: !tabOwnsBackSwipe && canPop && !horizontallyScrollable(target, edgeSurface) ? edgeSurface : null, fallbackBack: fromEdge && !edgeSurface && !usableTabs, tabs: usableTabs}
+      const fallbackBack = fromEdge && !edgeSurface && !usableTabs && !horizontallyScrollable(target, document.documentElement)
+      press = {x: touch.clientX, y: touch.clientY, time: event.timeStamp, direction: 'pending', row, edge: !tabOwnsBackSwipe && canPop && !horizontallyScrollable(target, edgeSurface) ? edgeSurface : null, fallbackBack, tabs: usableTabs}
       if (!row) return
       feedbackTimer = setTimeout(() => row.setAttribute('data-touch-holding', ''), 110)
       menuTimer = setTimeout(() => {

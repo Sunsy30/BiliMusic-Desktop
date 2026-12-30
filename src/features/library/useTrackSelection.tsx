@@ -5,9 +5,11 @@ import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {BatchMatchButton} from './BatchMatchButton'
 import {LinkedMatchButton} from './LinkedMatchControls'
 import {useSelectionOperation} from './useSelectionOperation'
-import {useState} from 'react'
+import {useContext, useEffect, useRef, useState} from 'react'
 import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
 import {Download, EyeOff, FolderPlus, ListPlus, SkipForward, Trash2} from '../../shared/icons'
+import {registerBackMode} from '../../shared/overlayStack'
+import {ListActivity, StageVisible} from '../../shared/useListMotion'
 import type {Track} from '../../domain/track'
 import {useDownloadBatch} from '../downloads/downloadBatch'
 import {chooseDownload} from '../downloads/downloadRequest'
@@ -31,6 +33,19 @@ export function useTrackSelection(tracks: Track[], visit?: StageRestore) {
     setSelecting(false)
     setIds(new Set())
   }
+  const stageVisible = useContext(StageVisible)
+  const listActive = useContext(ListActivity)
+  const visibleRef = useRef(stageVisible && listActive)
+  visibleRef.current = stageVisible && listActive
+  const exitRef = useRef(exit)
+  exitRef.current = exit
+  useEffect(() => {
+    if (!selecting) return
+    return registerBackMode(
+      () => visibleRef.current,
+      () => exitRef.current()
+    )
+  }, [selecting])
   return {
     selecting,
     ids,

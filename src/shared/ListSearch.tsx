@@ -1,6 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {Search, X} from './icons'
 import {focusSearch} from './focusSearch'
+import {cancelStageScrollRestore} from './restoreScroll'
 import type {Track} from '../domain/track'
 
 export function matchesListSearch(query: string, ...values: (string | undefined)[]) {
@@ -43,8 +44,10 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
   }
   useLayoutEffect(() => {
     if (!previous.current.trim() && query.trim() && origin.current) {
+      cancelStageScrollRestore(origin.current.element)
       origin.current.element.scrollTop = 0
     } else if (previous.current.trim() && !query.trim() && origin.current) {
+      cancelStageScrollRestore(origin.current.element)
       origin.current.element.scrollTop = origin.current.top
       origin.current = undefined
     }
@@ -76,7 +79,9 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
             value={query}
             onChange={event => change(event.target.value)}
             onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
               if (event.key === 'Escape') {
+                event.preventDefault()
                 event.stopPropagation()
                 close()
               }

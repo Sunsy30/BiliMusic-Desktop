@@ -2,6 +2,7 @@ import {resources} from './listResources'
 import {StageVisible} from './useListMotion'
 import {useContext, Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer, type Range, type VirtualItem, type Virtualizer} from '@tanstack/react-virtual'
+import {cancelStageScrollRestore} from './restoreScroll'
 import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
 import {RowGroup} from './Rows'
 
@@ -27,11 +28,29 @@ type Props<T> = {
 const focusSelector = '[data-row-primary],button:not([disabled]),[tabindex="0"]'
 const indexOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>('[data-index]')?.dataset.index : undefined)
 
-function useGeometry(host: HTMLDivElement | null) {
-  const [box, setBox] = useState<{scroll: HTMLElement | null; margin: number; gap: number} | undefined>(undefined)
+function readTextScaleFactor() {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return 1
+  const raw = document.documentElement.style.getPropertyValue('--text-scale') || getComputedStyle(document.documentElement).getPropertyValue('--text-scale')
+  const parsed = Number.parseFloat(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
+}
+
+function useTextScaleState() {
+  const [state, setState] = useState(() => ({revision: 0, factor: readTextScaleFactor()}))
+  useLayoutEffect(() => {
+    const onScale = () => setState(previous => ({revision: previous.revision + 1, factor: readTextScaleFactor()}))
+    window.addEventListener('bilimusic-text-scale', onScale)
+    return () => window.removeEventListener('bilimusic-text-scale', onScale)
+  }, [])
+  return state
+}
+
+function useGeometry(host: HTMLDivElement | null, scaleRevision: number, visible: boolean) {
+  const [box, setBox] = useState<{scroll: HTMLElement | null; margin: number; gap: number; revealed: number} | undefined>(undefined)
   useLayoutEffect(() => {
     if (!host) return
     const scroll = findScrollRoot(host.parentElement ?? host)
+    let wasHidden = false
     const read = () => {
       const style = getComputedStyle(host)
       const gap = parseFloat(style.rowGap) || 0
@@ -42,11 +61,17 @@ function useGeometry(host: HTMLDivElement | null) {
       // the last visible margin and row measurements avoids clamping scrollTop
       // and losing the return position when the page becomes visible again.
       if (hostRect.width === 0 && hostRect.height === 0 && (!scrollRect || (scrollRect.width === 0 && scrollRect.height === 0))) {
-        setBox(old => (old?.scroll === scroll ? old : {scroll, margin: 0, gap}))
+        wasHidden = true
+        setBox(old => (old?.scroll === scroll ? old : {scroll, margin: 0, gap, revealed: old?.revealed ?? 0}))
         return
       }
+      const becameVisible = wasHidden
+      wasHidden = false
       const margin = scroll ? host.getBoundingClientRect().top - scroll.getBoundingClientRect().top - scroll.clientTop + scroll.scrollTop + (parseFloat(style.paddingTop) || 0) : 0
-      setBox(old => (old?.scroll === scroll && old.gap === gap && Math.abs(old.margin - margin) < 0.25 ? old : {scroll, margin, gap}))
+      setBox(old => {
+        const revealed = (old?.revealed ?? 0) + (becameVisible ? 1 : 0)
+        return old?.scroll === scroll && old.gap === gap && old.revealed === revealed && Math.abs(old.margin - margin) < 0.25 ? old : {scroll, margin, gap, revealed}
+      })
     }
     read()
     if (!scroll || typeof ResizeObserver === 'undefined') return
@@ -66,7 +91,7 @@ function useGeometry(host: HTMLDivElement | null) {
       for (const element of scroll.querySelectorAll<HTMLElement>(STICKY_TOOLBAR_SELECTOR)) observe(element)
     }
     return () => observer.disconnect()
-  }, [host])
+  }, [host, scaleRevision, visible])
   return box
 }
 
@@ -112,10 +137,14 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     },
     [container]
   )
-  const geometry = useGeometry(host)
+  const visible = useContext(StageVisible)
+  const {revision: scaleRevision, factor: textScaleFactor} = useTextScaleState()
+  const scaledEstimate = Math.round(estimate * Math.max(1, textScaleFactor))
+  const geometry = useGeometry(host, scaleRevision, visible)
   const scroll = geometry?.scroll
   const margin = geometry?.margin ?? 0
   const gap = geometry?.gap ?? 0
+  const revealed = geometry?.revealed ?? 0
   const keys = useMemo(() => rows.map(identity), [rows, identity])
   const getItemKey = useCallback((index: number) => keys[index], [keys])
   const [focused, setFocused] = useState<string>()
@@ -156,7 +185,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     count: rows.length,
     enabled: active,
     getScrollElement: () => scroll ?? null,
-    estimateSize: () => estimate,
+    estimateSize: () => scaledEstimate,
     measureElement: measure,
     observeElementRect: observeRect,
     getItemKey,
@@ -165,6 +194,24 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     scrollMargin: margin,
     gap
   })
+  const lastScale = useRef(scaleRevision)
+  const staleScale = useRef(false)
+  useLayoutEffect(() => {
+    const scaleChanged = lastScale.current !== scaleRevision
+    if (scaleChanged) {
+      lastScale.current = scaleRevision
+      staleScale.current = true
+    }
+    if (!staleScale.current) return
+    virtual.measure()
+    if (!visible || !active || !host) return
+    const rect = host.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) return
+    staleScale.current = false
+    for (const child of host.querySelectorAll<HTMLElement>(':scope > [data-index]')) {
+      virtual.measureElement(child)
+    }
+  }, [scaleRevision, visible, active, host, virtual, margin, gap, revealed])
   useLayoutEffect(() => {
     // Reordering may look like a backward scroll. Preserve the first visible
     // item when measurements of fully hidden rows above it change.
@@ -227,6 +274,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
       const index = keys.indexOf((event as CustomEvent<string>).detail)
       if (index < 0) return
       event.preventDefault()
+      cancelStageScrollRestore(scroll)
       virtual.scrollToIndex(index, {align: 'center'})
     }
     host.addEventListener('locate-row', jump)
@@ -234,7 +282,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
       host.removeEventListener('locate-row', jump)
       cancelAnimationFrame(frame.current)
     }
-  }, [active, keys, host, virtual])
+  }, [active, keys, host, scroll, virtual])
   const first = virtual.range ? Math.max(0, virtual.range.startIndex - 8) : undefined
   const last = virtual.range ? Math.min(rows.length - 1, virtual.range.endIndex + 8) : undefined
   const sent = useRef<{start: number; end: number; handler: Props<T>['onRange']} | undefined>(undefined)
@@ -255,6 +303,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
       // Retain directional navigation between action columns on TV/car.
       if (spatialNavigation && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && host?.querySelector('[data-index="' + target + '"]')) return
       event.preventDefault()
+      cancelStageScrollRestore(scroll)
       virtual.scrollToIndex(target, {align: 'auto'})
       cancelAnimationFrame(frame.current)
       const focusTarget = () =>
@@ -268,9 +317,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     }
     host.addEventListener('keydown', onKeyDown)
     return () => host.removeEventListener('keydown', onKeyDown)
-  }, [host, active, rows.length, virtual, spatialNavigation])
+  }, [host, active, rows.length, scroll, virtual, spatialNavigation])
   const limit = !enabled || geometry?.scroll === null ? rows.length : 20
-  const visible = useContext(StageVisible)
   const content = !visible ? spacer('paused', total) : active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
   if (rowGroup) {
     return (
@@ -330,6 +378,7 @@ export function GalleryRows<T>(props: Readonly<Omit<Props<T>, 'children'> & {chi
   const fallbackContainer = useRef<HTMLDivElement | null>(null)
   const hostContainer = container ?? fallbackContainer
   const [columns, setColumns] = useState(1)
+  const visible = useContext(StageVisible)
   const hasRows = rows.length > 0
   useLayoutEffect(() => {
     const host = hostContainer.current
@@ -353,13 +402,15 @@ export function GalleryRows<T>(props: Readonly<Omit<Props<T>, 'children'> & {chi
             if (records.some(record => record.target instanceof HTMLElement && record.target.parentElement?.hasAttribute('data-gallery-line'))) update()
           })
     mutations?.observe(host, {subtree: true, attributes: true, attributeFilter: ['style']})
+    window.addEventListener('bilimusic-text-scale', update)
     if (!observer) window.addEventListener('resize', update)
     return () => {
       observer?.disconnect()
       mutations?.disconnect()
+      window.removeEventListener('bilimusic-text-scale', update)
       if (!observer) window.removeEventListener('resize', update)
     }
-  }, [hostContainer, hasRows])
+  }, [hostContainer, hasRows, visible])
   const lines = useMemo(() => Array.from({length: Math.ceil(rows.length / columns)}, (_, i) => rows.slice(i * columns, (i + 1) * columns)), [rows, columns])
   const lineKey = (line: readonly T[]) => identity(line[0])
   const pinned = pinnedKey === undefined ? undefined : lines.find(line => line.some(row => identity(row) === pinnedKey))

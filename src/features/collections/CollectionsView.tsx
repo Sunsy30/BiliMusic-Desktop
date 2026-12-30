@@ -290,6 +290,7 @@ export function CollectionsView({
           readOnly={organizer.editing}
           onChange={event => updateSearch({filter: event.target.value})}
           onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
             if (event.key === 'Enter') {
               event.preventDefault()
               event.stopPropagation()

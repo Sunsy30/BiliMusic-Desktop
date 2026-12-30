@@ -95,8 +95,16 @@ export function SearchField(props: Props) {
         onKeyDown={event => {
           if (composing || event.nativeEvent.isComposing) return
           if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (visible) {
+              setDismissed(true)
+              setActive(-1)
+              return
+            }
             setDismissed(true)
             setActive(-1)
+            event.currentTarget.blur()
             return
           }
           if (!visible) return

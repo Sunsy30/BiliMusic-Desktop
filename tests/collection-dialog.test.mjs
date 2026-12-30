@@ -38,14 +38,15 @@ function fixture(t, {canClose, onClose, reduced = false}) {
     Object.defineProperty(globalThis, name, {configurable: true, value})
     t.after(() => (descriptor ? Object.defineProperty(globalThis, name, descriptor) : delete globalThis[name]))
   }
-  const render = () => {
-    const tree = hooks.render(() => CollectionDialog({title: '测试', onClose, canClose}))
+  const render = (extra = {}) => {
+    const tree = hooks.render(() => CollectionDialog({title: '测试', onClose, canClose, ...extra}))
     tree.props.ref.current = layer
     hooks.commit()
     return tree
   }
   const clickClose = tree => tree.props.children.props.children.props.children[1].props.children[1].props.onClick()
-  return {root, render, clickClose}
+  const clickBackdrop = tree => tree.props.onMouseDown({target: layer, currentTarget: layer})
+  return {root, layer, window, render, clickClose, clickBackdrop}
 }
 
 test('busy dialog rejects dismissal before starting an animation', t => {
@@ -76,4 +77,33 @@ test('a parent that keeps the dialog mounted leaves a visible, registered dialog
 test('playlist picker passes its pending guard to the collection dialog', () => {
   const source = readFileSync('src/features/library/PlaylistPicker.tsx', 'utf8')
   assert.match(source, /<CollectionDialog[^>]*canClose=\{\(\) => !pending\}/)
+})
+
+test('dismissible=false and closeLocked=true block backdrop click, close button, and mid-animation close', t => {
+  const onClose = t.mock.fn()
+  const {render, clickClose, clickBackdrop} = fixture(t, {onClose})
+
+  // dismissible=false hides close button and blocks backdrop click
+  const nonDismissible = render({dismissible: false})
+  clickBackdrop(nonDismissible)
+  t.mock.timers.tick(200)
+  assert.equal(onClose.mock.callCount(), 0)
+  assert.equal(render({dismissible: false}).props['data-closing'], undefined)
+
+  // closeLocked=true blocks both close button and backdrop click
+  const locked = render({dismissible: true, closeLocked: true})
+  clickClose(locked)
+  clickBackdrop(locked)
+  t.mock.timers.tick(200)
+  assert.equal(onClose.mock.callCount(), 0)
+  assert.equal(render({dismissible: true, closeLocked: true}).props['data-closing'], undefined)
+
+  // becoming closeLocked=true during the 155ms closing animation aborts close
+  const unlocked = render({dismissible: true, closeLocked: false})
+  clickClose(unlocked)
+  assert.equal(render({dismissible: true, closeLocked: false}).props['data-closing'], true)
+  render({dismissible: true, closeLocked: true})
+  t.mock.timers.tick(200)
+  assert.equal(onClose.mock.callCount(), 0)
+  assert.equal(render({dismissible: true, closeLocked: true}).props['data-closing'], undefined)
 })

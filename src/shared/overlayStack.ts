@@ -2,7 +2,9 @@ import type {SlideTiming} from './slideNavigation'
 
 type BackSlide = {element: HTMLElement; timing: SlideTiming}
 type Overlay = {element: HTMLElement; dismiss: (timing?: SlideTiming) => void}
+type BackMode = {isVisible: () => boolean; dismiss: () => void}
 const layers: Overlay[] = []
+const backModes: BackMode[] = []
 const presenceListeners = new Set<() => void>()
 
 export const hasActiveOverlay = (except?: HTMLElement | null) => layers.some(layer => layer.element !== except)
@@ -48,6 +50,25 @@ export function registerOverlay(element: HTMLElement, dismiss: Overlay['dismiss'
 
 export function isTopOverlay(element: HTMLElement | null) {
   return (element ?? undefined) === layers.at(-1)?.element
+}
+
+export function registerBackMode(isVisible: () => boolean, dismiss: () => void) {
+  const mode: BackMode = {isVisible, dismiss}
+  backModes.push(mode)
+  return () => {
+    const index = backModes.indexOf(mode)
+    if (index >= 0) backModes.splice(index, 1)
+  }
+}
+
+export function dismissActiveBackMode() {
+  for (let index = backModes.length - 1; index >= 0; index--) {
+    const mode = backModes[index]
+    if (!mode.isVisible()) continue
+    mode.dismiss()
+    return true
+  }
+  return false
 }
 
 export function dispatchBack(slide?: BackSlide) {
