@@ -4,7 +4,6 @@
 //! isolation across window hide and process restart.
 
 use super::imported_entries::{Entry, Song};
-use crate::interface::error::CommandError;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -26,21 +25,6 @@ pub struct ImportJobError {
     pub stage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<String>,
-}
-
-impl From<&CommandError> for ImportJobError {
-    fn from(error: &CommandError) -> Self {
-        Self {
-            code: error.code.to_owned(),
-            message: error.message.clone(),
-            retryable: error.retryable,
-            retry_at: error.retry_at,
-            http_status: error.http_status,
-            upstream_code: error.upstream_code,
-            stage: error.stage.map(str::to_owned),
-            operation: error.operation.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

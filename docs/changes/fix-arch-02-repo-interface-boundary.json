@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "将 ImportJobError 的 CommandError 映射迁至 interface 层，恢复 Rust 仓储架构边界单测"
+}
