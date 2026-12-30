@@ -823,4 +823,36 @@ test('R29 effect authorization uses current extension manifest/grants and R27 se
   assert.equal(destination.style.getPropertyValue('transform'), '')
   assert.equal(registry.activeLeases, 0)
   assert.equal(scheduler.getStats().subscribers, 0)
+
+  // R-BUG-20: deferred commitAt: 'end' keeps the overlay mounted while its
+  // compiled exit visual runs 0 -> 1, then commits and releases busy state.
+  let deferredCommits = 0
+  let deferredReleases = 0
+  const deferred = controller.begin({
+    kind: 'portal',
+    intent: 'back',
+    role: 'navigation.stack',
+    targets,
+    durationMs: 120,
+    reducedMotion: false,
+    onCommit: () => {
+      deferredCommits++
+    },
+    onRelease: () => {
+      deferredReleases++
+    }
+  })
+  assert.ok(deferred.executor)
+  deferred.confirm({durationMs: 120, easing: 'linear', release: true, commitAt: 'end'})
+  assert.equal(deferredCommits, 0)
+  assert.equal(deferred.committed, false)
+  assert.equal(deferred.released, false)
+  for (let index = 0; index < 12 && !deferred.released; index++) scope.runFrame(scope.now() + 20)
+  assert.equal(deferredCommits, 1)
+  assert.equal(deferredReleases, 1)
+  assert.equal(deferred.progress, 1)
+  assert.equal(deferred.committed, true)
+  assert.equal(deferred.released, true)
+  assert.equal(registry.activeLeases, 0)
+  assert.equal(scheduler.getStats().subscribers, 0)
 })
