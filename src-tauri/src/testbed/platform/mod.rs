@@ -109,6 +109,10 @@ pub(crate) trait LaunchEntry: Send + Sync {
 
 #[cfg(target_os = "windows")]
 pub(crate) mod windows;
+// Compiled in all test builds (including Windows) so shared contract tests
+// can use the in-memory adapter on non-Windows targets and locally type-check.
+#[cfg(test)]
+pub(crate) mod testing;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::WindowsPlatform;
 

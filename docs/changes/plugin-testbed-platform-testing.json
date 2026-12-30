@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "为 testbed 平台抽象增加仅测试构建编译的内存测试适配器。",
+  "detail": "新增 platform/testing.rs：临时目录 ProfileStore、无进程 ProcessGuard、记录型 LaunchEntry 与 FrontendDescriptor 实现，供非 Windows 共享合同测试和本地测试构建使用；不进入生产构建，不改变运行时行为。"
+}
