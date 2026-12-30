@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "更新 large-player-navigation.test.mjs mock 选择器以兼容 .large-main:not([hidden]) 恢复 checks CI"
+}
