@@ -2,6 +2,7 @@ import {useRef, useState} from 'react'
 import {useMutation, useQueryClient} from '@tanstack/react-query'
 import type {Playlist} from '../domain/library'
 import {useAccountChangingReset} from '../runtime/appShellCore'
+import {accountEpoch} from '../services/accountScope'
 import {commandErrorMessage, createLinkedPlaylist, createPlaylist} from '../services/desktopApi'
 import {accountQueryKey} from '../services/queryKeys'
 import {OverlayRoot} from '../shared/Frames'
@@ -30,8 +31,9 @@ export function CreatePlaylistDialog({onClose, onCreated}: Props) {
   useAccountChangingReset(onClose)
 
   const createList = useMutation({
-    mutationFn: (name: string) => (createLinked ? createLinkedPlaylist(name) : createPlaylist(name)),
-    onSuccess: playlist => {
+    mutationFn: async ({name, linked}: {name: string; linked: boolean; epoch: number}) => (linked ? createLinkedPlaylist(name) : createPlaylist(name)),
+    onSuccess: (playlist, variables) => {
+      if (variables.epoch !== accountEpoch()) return
       void queryClient.invalidateQueries({queryKey: accountQueryKey('playlists')})
       onCreated(playlist)
     }
@@ -53,7 +55,9 @@ export function CreatePlaylistDialog({onClose, onCreated}: Props) {
         aria-label="新建歌单"
         onSubmit={event => {
           event.preventDefault()
-          if (playlistName.trim()) createList.mutate(playlistName)
+          if (!createList.isPending && playlistName.trim()) {
+            createList.mutate({name: playlistName, linked: createLinked, epoch: accountEpoch()})
+          }
         }}
       >
         <header>

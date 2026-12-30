@@ -188,6 +188,7 @@ export function LargeScreenApp() {
   })
   useExtensionNavigation({
     onSearch: nextQuery => {
+      ++extensionPlaylistRequest.current
       setQueueOpen(false)
       setMenu(undefined)
       setSearchKind('video')
@@ -196,6 +197,7 @@ export function LargeScreenApp() {
       else navigate({kind: 'search'})
     },
     onPlaylist: id => {
+      const request = ++extensionPlaylistRequest.current
       setQueueOpen(false)
       setMenu(undefined)
       const cached = client.getQueryData<Playlist[]>(accountQueryKey('playlists'))?.find(item => item.id === id)
@@ -204,7 +206,6 @@ export function LargeScreenApp() {
         return
       }
       const epoch = accountEpoch()
-      const request = ++extensionPlaylistRequest.current
       void (async () => {
         try {
           const items = await listPlaylists()
@@ -222,11 +223,13 @@ export function LargeScreenApp() {
       })()
     },
     onCollection: collection => {
+      ++extensionPlaylistRequest.current
       setQueueOpen(false)
       setMenu(undefined)
       navigate({kind: 'collection', item: seasonCollection(collection)})
     },
     onAccount: () => {
+      ++extensionPlaylistRequest.current
       setQueueOpen(false)
       setMenu(undefined)
       if (route.kind === 'settings') dismissEmbeddedView(false)
