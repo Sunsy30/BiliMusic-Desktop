@@ -133,14 +133,27 @@ struct ProxyState {
 
 // IDs only, never strong references to files, tracks or cache blocks. Retain
 // the previous reader during a handoff until the next reader is established.
+const MAX_PENDING_PLANS: usize = 4;
+
+struct PendingPlan {
+    routes: Vec<String>,
+    until: Instant,
+}
+
 #[derive(Default)]
 struct RouteLeases {
     playback: Vec<String>,
     readers: std::collections::VecDeque<String>,
-    pending: Vec<(String, Instant)>,
+    pending: std::collections::VecDeque<PendingPlan>,
 }
 
 impl ProxyState {
+    fn route_id(&self, url: &str) -> Option<String> {
+        let raw = url.split('?').next()?;
+        let mut parts = raw.strip_suffix("/index.m3u8").unwrap_or(raw).rsplit('/');
+        let id = parts.next()?;
+        (parts.next()? == self.access_token).then(|| id.to_owned())
+    }
     fn make_room(&self, entries: &mut HashMap<String, MediaEntry>) {
         if entries.len() < MAX_ENTRIES {
             return;
@@ -155,7 +168,7 @@ impl ProxyState {
                     && !leases
                         .pending
                         .iter()
-                        .any(|(key, until)| key == *id && *until > now)
+                        .any(|plan| plan.until > now && plan.routes.iter().any(|key| key == *id))
             })
             .min_by_key(|(_, e)| e.expires_at)
             .map(|(k, _)| k.clone())
@@ -374,17 +387,14 @@ impl MediaProxy {
     // its actual live route, never a different plan's pending reservation.
     #[cfg(bm_output)]
     pub(crate) fn adopt_output_route(&self, url: &str) {
-        let Some(raw) = url.split('?').next() else {
+        let Some(id) = self.state.route_id(url) else {
             return;
         };
-        let mut parts = raw.trim_end_matches("/index.m3u8").rsplit('/');
-        let Some(id) = parts.next() else { return };
-        if parts.next() != Some(self.state.access_token.as_str()) {
-            return;
-        }
         let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
-        leases.playback = vec![id.to_owned()];
-        leases.pending.retain(|(k, _)| k != id);
+        leases.playback = vec![id.clone()];
+        leases
+            .pending
+            .retain(|plan| !plan.routes.iter().any(|key| key == &id));
     }
     async fn local_url(&self, id: &str) -> String {
         let server = self.server.lock().await;
@@ -413,46 +423,74 @@ impl MediaProxy {
     }
 
     pub(crate) fn reserve_playback(&self, url: &str, upgrade: Option<&str>) {
-        let until = Instant::now() + Duration::from_secs(30);
-        let pending = std::iter::once(url)
-            .chain(upgrade)
-            .filter_map(|url| {
-                let raw = url.split('?').next()?;
-                let mut parts = raw.strip_suffix("/index.m3u8").unwrap_or(raw).rsplit('/');
-                let id = parts.next()?;
-                (parts.next()? == self.state.access_token).then(|| (id.to_owned(), until))
-            })
-            .collect();
-        self.state
-            .leases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pending = pending;
+        let mut routes = Vec::with_capacity(2);
+        for candidate in std::iter::once(url).chain(upgrade) {
+            if let Some(id) = self.state.route_id(candidate)
+                && !routes.contains(&id)
+            {
+                routes.push(id);
+            }
+        }
+        if routes.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let until = now + Duration::from_secs(30);
+        let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
+        leases
+            .pending
+            .retain(|plan| plan.until > now && !plan.routes.iter().any(|key| key == &routes[0]));
+        leases.pending.push_back(PendingPlan { routes, until });
+        while leases.pending.len() > MAX_PENDING_PLANS {
+            leases.pending.pop_front();
+        }
     }
 
     pub(crate) fn decide_playback(&self, url: &str, accepted: bool) {
-        let Some(raw) = url.split('?').next() else {
+        self.decide_playback_plan(url, None, accepted);
+    }
+
+    pub(crate) fn decide_playback_plan(&self, url: &str, upgrade: Option<&str>, accepted: bool) {
+        let Some(id) = self.state.route_id(url) else {
             return;
         };
-        let mut parts = raw.strip_suffix("/index.m3u8").unwrap_or(raw).rsplit('/');
-        let Some(id) = parts.next() else { return };
-        if parts.next() != Some(self.state.access_token.as_str()) {
-            return;
-        }
-        let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
+        let upgrade_id = upgrade.and_then(|u| self.state.route_id(u));
         let now = Instant::now();
-        if !leases
+        let mut leases = self.state.leases.lock().unwrap_or_else(|e| e.into_inner());
+        let matched = leases
             .pending
             .iter()
-            .any(|(key, until)| key == id && *until > now)
-        {
+            .position(|plan| plan.routes.iter().any(|key| key == &id))
+            .and_then(|index| leases.pending.remove(index));
+        leases.pending.retain(|plan| plan.until > now);
+        if !accepted {
             return;
         }
-        let plan = std::mem::take(&mut leases.pending);
-        if accepted {
-            // Both the startup stream and its optional upgrade belong to this plan.
-            leases.playback = plan.into_iter().map(|(key, _)| key).collect();
+        let mut promoted = match matched {
+            Some(plan) => plan.routes,
+            None => {
+                // Promote registered routes even if startup exceeded the pending
+                // reservation TTL or concurrent prefetches rotated pending slots.
+                if let Ok(entries) = self.state.entries.try_read()
+                    && !entries.get(&id).is_some_and(|entry| entry.expires_at > now)
+                {
+                    return;
+                }
+                vec![id]
+            }
+        };
+        if let Some(uid) = upgrade_id
+            && !promoted.contains(&uid)
+        {
+            let keep = match self.state.entries.try_read() {
+                Ok(entries) => entries.get(&uid).is_some_and(|e| e.expires_at > now),
+                Err(_) => true,
+            };
+            if keep {
+                promoted.push(uid);
+            }
         }
+        leases.playback = promoted;
     }
 
     pub async fn register_stream(
@@ -1155,12 +1193,19 @@ impl CachedAudio {
             // Only the persistence path needs contiguous data. Release the
             // watch guard before disk I/O and preserve clear-cache generations.
             let bytes = sender.borrow().contiguous(received as usize);
-            let saved = audio
-                .cache
-                .write(&audio.variant, span.2, index, &bytes, audio.generation);
+            let writer = audio.clone();
+            let total = span.2;
+            let saved = tokio::task::spawn_blocking(move || {
+                writer
+                    .cache
+                    .write(&writer.variant, total, index, &bytes, writer.generation)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok);
             sender.send_modify(|block| block.finished = Some(Ok(())));
             audio.active.lock().await.remove(&index);
-            if let Ok(saved) = saved {
+            if let Some(saved) = saved {
                 if saved.evicted
                     && let Some(app) = &app
                 {
@@ -3608,6 +3653,60 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert!(!proxy.owns_audio_route(&url).await);
         assert_eq!(client.get(&url).send().await.unwrap().status(), 410);
+    }
+
+    #[tokio::test]
+    async fn concurrent_prefetch_and_expired_pending_keep_playback_and_upgrade_pinned() {
+        let proxy = super::MediaProxy::start().await.unwrap();
+        let path = std::env::temp_dir().join(format!("lease-{}.m4a", uuid::Uuid::new_v4()));
+        tokio::fs::write(&path, b"0123456789").await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let primary = proxy.register_local(path.clone()).await;
+        let upgrade = proxy.register_local(path.clone()).await;
+        proxy.reserve_playback(&primary, Some(&upgrade));
+
+        // A concurrent warm prefetch must not overwrite the primary reservation.
+        let warm = proxy.register_local(path.clone()).await;
+        let warm_upgrade = proxy.register_local(path.clone()).await;
+        proxy.reserve_playback(&warm, Some(&warm_upgrade));
+        proxy.decide_playback(&warm, false);
+
+        // Accepting primary still pins both primary and its upgrade route.
+        proxy.decide_playback(&primary, true);
+        for _ in 0..26 {
+            let temp = proxy.register_local(path.clone()).await;
+            assert_eq!(client.get(temp).send().await.unwrap().status(), 200);
+        }
+        assert_eq!(client.head(&primary).send().await.unwrap().status(), 200);
+        assert_eq!(client.head(&upgrade).send().await.unwrap().status(), 200);
+
+        // Even when startup exceeds the 30s pending TTL and pending is pruned,
+        // accepting a live registered route + upgrade still pins both routes.
+        let slow = proxy.register_local(path.clone()).await;
+        let slow_upgrade = proxy.register_local(path.clone()).await;
+        proxy.reserve_playback(&slow, Some(&slow_upgrade));
+        {
+            let mut leases = proxy.state.leases.lock().unwrap();
+            for plan in &mut leases.pending {
+                plan.until = std::time::Instant::now() - std::time::Duration::from_secs(1);
+            }
+        }
+        let unrelated = proxy.register_local(path.clone()).await;
+        proxy.reserve_playback(&unrelated, None);
+        proxy.decide_playback(&unrelated, false);
+
+        proxy.decide_playback_plan(&slow, Some(&slow_upgrade), true);
+        for _ in 0..26 {
+            let temp = proxy.register_local(path.clone()).await;
+            assert_eq!(client.get(temp).send().await.unwrap().status(), 200);
+        }
+        assert_eq!(client.head(&slow).send().await.unwrap().status(), 200);
+        assert_eq!(
+            client.head(&slow_upgrade).send().await.unwrap().status(),
+            200
+        );
+        tokio::fs::remove_file(path).await.unwrap();
     }
 
     #[tokio::test]

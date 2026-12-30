@@ -1931,7 +1931,7 @@ class PlayerPlugin: Plugin {
             if direction > 0, let requested = playNext.lazy.compactMap({ entry in
                 self.tracks.first { $0.queueKey == entry.id && $0.queueKey != current }
             }).first {
-                shuffleDeck.discardProposal()
+                shuffleDeck.proposeOverride(shuffleItems(), current, requested.queueKey)
                 resolve(requested)
                 return
             }

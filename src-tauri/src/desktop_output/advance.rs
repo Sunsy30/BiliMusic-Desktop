@@ -14,10 +14,17 @@ pub(super) struct Pending {
     authority: Option<crate::interface::queue_resolution::ResolutionFence>,
     pub direction: i32,
     result: tokio::sync::oneshot::Receiver<Result<Value, String>>,
+    app: Option<AppHandle>,
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.live.store(false, Ordering::Release)
+        self.live.store(false, Ordering::Release);
+        if let Some(app) = &self.app
+            && let Ok(Ok(plan)) = self.result.try_recv()
+            && let Some(url) = plan["url"].as_str()
+        {
+            app.state::<MediaProxy>().decide_playback(url, false);
+        }
     }
 }
 impl Pending {
@@ -128,6 +135,7 @@ impl Service {
             warm,
             direction,
             result: rx,
+            app: Some(app.clone()),
         });
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -176,6 +184,9 @@ impl Service {
             return Err("候选授权或绑定已改变".into());
         }
         if !live(app, &self.account) {
+            if let Some(url) = plan["url"].as_str() {
+                app.state::<MediaProxy>().decide_playback(url, false);
+            }
             return Err("会话失效".into());
         }
         plan["accountSession"] = json!(self.account);
@@ -269,6 +280,7 @@ mod tests {
             policy: json!({}),
             target: json!({"id":"B"}),
             result: tokio::sync::oneshot::channel().1,
+            app: None,
         }
     }
     #[test]

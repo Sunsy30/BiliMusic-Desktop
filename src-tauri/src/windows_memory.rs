@@ -21,7 +21,9 @@ fn apply(
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
     use windows::core::Interface;
-    // Tauri dispatches this closure on the controller's owning thread.
+    // SAFETY: Tauri dispatches `with_webview` on the controller's owning STA thread,
+    // and `controller` is a valid borrowed COM interface pointer for the closure lifetime.
+    // All COM calls check returned HRESULTs without dereferencing unvalidated raw pointers.
     unsafe {
         if !visible && controller.SetIsVisible(false).is_err() {
             return;

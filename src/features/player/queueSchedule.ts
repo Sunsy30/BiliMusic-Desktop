@@ -80,6 +80,7 @@ type Pending = {
   result: Promise<Resolved | undefined>
   run: (signal: AbortSignal) => Promise<Resolved | undefined>
   binding?: PluginSourceBinding
+  prefetch: boolean
   started: boolean
   settled: boolean
   timer?: ReturnType<typeof setTimeout>
@@ -130,7 +131,7 @@ export class Matches {
       if (!task.settled) this.finish(task, false, error)
     }
   }
-  private create(row: Occurrence, run: Pending['run'], binding?: PluginSourceBinding, deferred = false): Pending {
+  private create(row: Occurrence, run: Pending['run'], binding?: PluginSourceBinding, deferred = false, prefetch = false): Pending {
     let resolveResult!: (value: Resolved | undefined) => void
     let rejectResult!: (error: unknown) => void
     const result = new Promise<Resolved | undefined>((resolve, reject) => {
@@ -144,6 +145,7 @@ export class Matches {
       result,
       run,
       binding,
+      prefetch,
       started: false,
       settled: false,
       resolveResult,
@@ -170,11 +172,11 @@ export class Matches {
     if (task) this.abort(task)
     this.used.delete(id)
   }
-  get(row: Occurrence, run: (signal: AbortSignal) => Promise<Resolved | undefined>, binding?: PluginSourceBinding) {
+  get(row: Occurrence, run: (signal: AbortSignal) => Promise<Resolved | undefined>, binding?: PluginSourceBinding, reuse = true) {
     const id = row.queueEntryId
     const previous = this.running.get(id)
     if (previous?.version === row.bindingVersion) {
-      if (previous.started) return previous
+      if (previous.started && (reuse || !previous.prefetch)) return previous
       this.abort(previous)
       return this.create(row, run, binding)
     }
@@ -208,7 +210,7 @@ export class Matches {
         continue
       }
       const deferred = index === 1 && samePluginBinding(active[0].binding, binding)
-      const task = this.create(row, signal => run(row, signal), binding, deferred)
+      const task = this.create(row, signal => run(row, signal), binding, deferred, true)
       this.used.add(row.queueEntryId)
       void task.result
         .then(answer => {
