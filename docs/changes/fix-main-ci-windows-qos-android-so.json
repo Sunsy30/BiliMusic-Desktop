@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "加固 Android 原生库 strip 段校验并消除 Windows CI 数据库 QoS 测试的磁盘同步抖动。",
+  "detail": "Android APK 校验改为直接用 NDK llvm-readelf 检查 .symtab/.debug_ 段并将单个已裁剪 .so 上限调整为 36 MiB（同步更新 release_packages.py），同时在临时测试数据库上关闭 fsync 以避免 Windows CI 虚拟盘刷盘尖峰导致的测试误报。"
+}

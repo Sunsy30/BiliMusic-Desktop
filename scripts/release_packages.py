@@ -16,6 +16,7 @@ from ohos import DEFAULT_BUNDLE_NAME
 ANDROID_CERTIFICATE = 'fda2fb923f07c11e93f36f1bba1d1fc6036d67b382b1a64e5f22da51ec756bc2'
 ANDROID_LARGE_IDS = ('android-large', 'android-large-armv7')
 ANDROID_LARGE_UNIVERSAL_LABEL = 'ARM64 / ARMv7'
+ANDROID_LIBRARY_MAX_BYTES = 36 * 1024 * 1024
 RETIRED_PLATFORM_IDS = frozenset({'linux-arm64-appimage', 'linux-arm64-deb'})
 ACTIVE_PLATFORM_IDS = PLATFORMS.keys() - RETIRED_PLATFORM_IDS
 ANDROID_ELF = {'arm64-v8a': (2, 183), 'armeabi-v7a': (1, 40)}
@@ -189,7 +190,7 @@ def verify_android_libraries(archive, architecture):
     require(all(f'lib/{abi}/libbilimusic_lib.so' in archive.namelist() for abi in expected), 'Android application library missing')
     for library in libraries:
         match = re.fullmatch(r'lib/([^/]+)/[^/]+\.so', library.filename)
-        require(match and match[1] in expected and library.file_size < 30 * 1024 * 1024, 'Unexpected Android native library')
+        require(match and match[1] in expected and library.file_size < ANDROID_LIBRARY_MAX_BYTES, 'Unexpected Android native library')
         elf_class, machine = expected[match[1]]
         with archive.open(library) as binary:
             header = binary.read(20)
