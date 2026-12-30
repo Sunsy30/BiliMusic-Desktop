@@ -148,6 +148,24 @@ function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, m
   return output
 }
 
+function quartileEstimate(sizes: number[]): number | undefined {
+  if (sizes.length === 0) return undefined
+  sizes.sort((a, b) => a - b)
+  // Lower quartile resists expanded detail rows (~200px) while tracking
+  // uniform row height changes (such as text-scale updates).
+  return Math.round(sizes[Math.floor((sizes.length - 1) * 0.25)])
+}
+
+function visibleRowHeights(children: readonly HTMLElement[]): number[] {
+  const heights: number[] = []
+  for (const child of children) {
+    if (typeof child.getClientRects === 'function' && child.getClientRects().length === 0) continue
+    const height = child.offsetHeight
+    if (Number.isFinite(height) && height > 0) heights.push(height)
+  }
+  return heights
+}
+
 export function WindowedRows<T>(props: Readonly<Props<T>>) {
   const {rows, identity, spatialNavigation, enabled = true, container, estimate = 64, onRange, initialPosition, onPositionChange, rowGroup = false} = props
   const [host, setHost] = useState<HTMLDivElement | null>(null)
@@ -160,7 +178,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   )
   const visible = useContext(StageVisible)
   const {revision: scaleRevision, factor: textScaleFactor} = useTextScaleState()
-  const scaledEstimate = Math.round(estimate * Math.max(1, textScaleFactor))
+  const measuredEstimateRef = useRef<number | undefined>(undefined)
+  const lastEstimatedRef = useRef<number>(estimate)
   const geometry = useGeometry(host, scaleRevision, visible)
   const scroll = geometry?.scroll
   const margin = geometry?.margin ?? 0
@@ -173,15 +192,30 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   const focus = retained === undefined ? -1 : keys.indexOf(retained)
   const rangeExtractor = useCallback((range: Range) => rangeWithFocus(range, focus), [focus])
   const active = Boolean(enabled && scroll)
+  const estimateSize = useCallback(() => {
+    const value = measuredEstimateRef.current ?? estimate
+    lastEstimatedRef.current = value
+    return value
+  }, [estimate])
   const measure = useCallback((element: HTMLElement, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLElement, HTMLElement>) => {
+    const index = instance.indexFromElement(element)
+    const key = instance.options.getItemKey(index)
     // Hidden retained pages report a zero ResizeObserver box. Reuse the
     // measured size instead of caching zero for every mounted row.
     if (typeof element.getClientRects === 'function' && element.getClientRects().length === 0) {
-      const index = instance.indexFromElement(element)
-      const key = instance.options.getItemKey(index)
       return instance.itemSizeCache.get(key) ?? instance.options.estimateSize(index)
     }
-    return defaultMeasureElement(element, entry, instance)
+    const size = defaultMeasureElement(element, entry, instance)
+    if (Number.isFinite(size) && size > 0) {
+      const sizes: number[] = [size]
+      for (const [cachedKey, cachedSize] of instance.itemSizeCache) {
+        if (cachedKey !== key && Number.isFinite(cachedSize) && cachedSize > 0) sizes.push(cachedSize)
+      }
+      if (sizes.length >= 2 || measuredEstimateRef.current === undefined) {
+        measuredEstimateRef.current = quartileEstimate(sizes)
+      }
+    }
+    return size
   }, [])
   const observeRect = useCallback((instance: Virtualizer<HTMLElement, HTMLElement>, cb: (rect: {width: number; height: number}) => void) => {
     const element = instance.scrollElement
@@ -206,7 +240,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     count: rows.length,
     enabled: active,
     getScrollElement: () => scroll ?? null,
-    estimateSize: () => scaledEstimate,
+    estimateSize,
     measureElement: measure,
     observeElementRect: observeRect,
     getItemKey,
@@ -215,24 +249,38 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     scrollMargin: margin,
     gap
   })
-  const lastScale = useRef({revision: scaleRevision, factor: textScaleFactor})
+  const lastScale = useRef({estimate, revision: scaleRevision, factor: textScaleFactor})
   const staleScale = useRef(false)
   useLayoutEffect(() => {
-    const scaleChanged = lastScale.current.revision !== scaleRevision || lastScale.current.factor !== textScaleFactor
+    const scaleChanged = lastScale.current.estimate !== estimate || lastScale.current.revision !== scaleRevision || lastScale.current.factor !== textScaleFactor
     if (scaleChanged) {
-      lastScale.current = {revision: scaleRevision, factor: textScaleFactor}
+      lastScale.current = {estimate, revision: scaleRevision, factor: textScaleFactor}
+      measuredEstimateRef.current = undefined
       staleScale.current = true
     }
     if (!staleScale.current) return
-    virtual.measure()
-    if (!visible || !active || !host) return
+    if (!visible || !active || !host) {
+      virtual.measure()
+      return
+    }
     const rect = host.getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) return
+    if (rect.width === 0 && rect.height === 0) {
+      virtual.measure()
+      return
+    }
     staleScale.current = false
-    for (const child of host.querySelectorAll<HTMLElement>(':scope > [data-index]')) {
+    const children = Array.from(host.querySelectorAll<HTMLElement>(':scope > [data-index]'))
+    const seeded = quartileEstimate(visibleRowHeights(children))
+    if (seeded !== undefined) measuredEstimateRef.current = seeded
+    virtual.measure()
+    for (const child of children) {
       virtual.measureElement(child)
     }
-  }, [scaleRevision, textScaleFactor, visible, active, host, virtual, margin, gap, revealed])
+    const converged = measuredEstimateRef.current
+    if (converged !== undefined && lastEstimatedRef.current !== converged) {
+      virtual.measure()
+    }
+  }, [estimate, scaleRevision, textScaleFactor, visible, active, host, virtual, margin, gap, revealed])
   useLayoutEffect(() => {
     // Reordering may look like a backward scroll. Preserve the first visible
     // item when measurements of fully hidden rows above it change.

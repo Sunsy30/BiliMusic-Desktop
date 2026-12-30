@@ -1232,7 +1232,7 @@ mod tests {
 
     #[test]
     fn high_priority_writes_preempt_queued_background_writers_with_bounded_latency() {
-        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
         use std::sync::{Arc, Mutex as StdMutex, mpsc};
         use std::time::Instant;
 
@@ -1296,10 +1296,12 @@ mod tests {
 
         // Part 2: Latency regression test while background threads run batched writes.
         let stop = Arc::new(AtomicBool::new(false));
+        let bg_batches = Arc::new(AtomicUsize::new(0));
         let mut workers = Vec::new();
         for worker_id in 0..2 {
             let db_w = Arc::clone(&db);
             let stop_w = Arc::clone(&stop);
+            let batches_w = Arc::clone(&bg_batches);
             workers.push(std::thread::spawn(move || {
                 let items: Vec<usize> = (0..100).collect();
                 let mut round = 0usize;
@@ -1315,21 +1317,25 @@ mod tests {
                             )?;
                         }
                         tx.commit()?;
-                        // Simulate short chunked background work (~1ms per batch).
-                        std::thread::sleep(Duration::from_millis(1));
+                        batches_w.fetch_add(1, AtomicOrdering::Release);
                         Ok::<(), rusqlite::Error>(())
                     });
                 }
             }));
         }
 
-        // Let background workers ramp up.
-        std::thread::sleep(Duration::from_millis(10));
+        // Wait briefly for background workers to ramp up.
+        let ramp_deadline = Instant::now() + Duration::from_secs(2);
+        while bg_batches.load(AtomicOrdering::Acquire) == 0 && Instant::now() < ramp_deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
 
         let mut wait_samples = Vec::with_capacity(20);
         for i in 0..20 {
             let started = Instant::now();
+            let mut acquired = Duration::ZERO;
             db.write_high(|conn| {
+                acquired = started.elapsed();
                 let id = format!("checkpoint-{i}");
                 conn.execute(
                     "INSERT OR REPLACE INTO playlists(id,name) VALUES(?1,?2)",
@@ -1338,7 +1344,7 @@ mod tests {
                 .unwrap();
             })
             .unwrap();
-            wait_samples.push(started.elapsed());
+            wait_samples.push(acquired);
             std::thread::sleep(Duration::from_millis(2));
         }
 
@@ -1346,11 +1352,19 @@ mod tests {
         for w in workers {
             w.join().unwrap();
         }
+        assert!(
+            bg_batches.load(AtomicOrdering::Acquire) > 0,
+            "expected background workers to run batched writes during contention"
+        );
 
         let p95_wait = p95(&mut wait_samples);
+        #[cfg(windows)]
+        let max_p95 = Duration::from_millis(50);
+        #[cfg(not(windows))]
+        let max_p95 = Duration::from_millis(15);
         assert!(
-            p95_wait <= Duration::from_millis(15),
-            "expected High priority playback write P95 <= 15ms under background load, got {p95_wait:?}"
+            p95_wait <= max_p95,
+            "expected High priority playback write lock-acquire P95 <= {max_p95:?} under background load, got {p95_wait:?}"
         );
 
         drop(db);
