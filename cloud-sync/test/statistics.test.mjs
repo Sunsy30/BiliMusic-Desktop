@@ -83,3 +83,24 @@ test('reject wrong identities, malformed payloads, revisions and index before mo
   assert.equal((await put({...b, tracks: {x: 50}})).status, 409)
   assert.equal((await fetch(url, {method: 'PUT', headers, body: 'broken gzip'})).status, 400)
 })
+test('strictly validates YYYY-MM-DD calendar dates for days, daily, day_plays and daily_plays', async t => {
+  const {root, token} = await setup(t)
+  const source = randomUUID(),
+    b = sample(source),
+    url = `${root}/statistics/${source}/2026-11.json.gz`,
+    headers = {Authorization: `Bearer ${token}`}
+  const put = async payload => fetch(url, {method: 'PUT', headers, body: gzipSync(JSON.stringify(payload))})
+  for (const invalidDay of ['not-a-date', '2026-1-2', '2026-13-01', '2026-00-10', '2026-11-00', '2025-02-29', '2026-02-30', '2026-04-31']) {
+    assert.equal((await put({...b, days: {[invalidDay]: 60}})).status, 400, `days:${invalidDay}`)
+    assert.equal((await put({...b, daily: {[invalidDay]: {'bilibili:BV1:1': 60}}})).status, 400, `daily:${invalidDay}`)
+    assert.equal((await put({...b, day_plays: {[invalidDay]: 2}})).status, 400, `day_plays:${invalidDay}`)
+    assert.equal((await put({...b, daily_plays: {[invalidDay]: {'bilibili:BV1:1': 2}}})).status, 400, `daily_plays:${invalidDay}`)
+  }
+  const valid = {
+    ...b,
+    plays: {'bilibili:BV1:1': 3},
+    day_plays: {'2024-02-29': 1, '2026-11-12': 2},
+    daily_plays: {'2024-02-29': {'bilibili:BV1:1': 1}, '2026-11-12': {'bilibili:BV1:1': 2}}
+  }
+  assert.equal((await put(valid)).status, 200)
+})

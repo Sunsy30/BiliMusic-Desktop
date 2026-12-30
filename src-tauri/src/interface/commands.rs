@@ -91,6 +91,24 @@ pub fn library_record_play(
     LibraryRepository::record_play(&mut connection, &track).map_err(CommandError::database)
 }
 
+fn query_library_tracks(
+    connection: &rusqlite::Connection,
+    favorites_only: Option<bool>,
+    saved_only: Option<bool>,
+) -> Result<Vec<TrackRecord>, CommandError> {
+    if saved_only.unwrap_or(false) {
+        LibraryRepository::saved(connection, LibraryRepository::MAX_LIST_LIMIT)
+            .map_err(CommandError::database)
+    } else {
+        LibraryRepository::list(
+            connection,
+            favorites_only.unwrap_or(false),
+            LibraryRepository::MAX_LIST_LIMIT,
+        )
+        .map_err(CommandError::database)
+    }
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn library_tracks(
@@ -102,12 +120,7 @@ pub fn library_tracks(
         .0
         .lock()
         .map_err(|_| CommandError::database("数据库正忙"))?;
-    if saved_only.unwrap_or(false) {
-        LibraryRepository::saved(&connection, 500).map_err(CommandError::database)
-    } else {
-        LibraryRepository::list(&connection, favorites_only.unwrap_or(false), 500)
-            .map_err(CommandError::database)
-    }
+    query_library_tracks(&connection, favorites_only, saved_only)
 }
 
 #[tauri::command]
@@ -1449,6 +1462,61 @@ fn feedback_link_url(destination: &str) -> Result<&'static str, CommandError> {
         "group" => Ok("https://qm.qq.com/q/zZSxVQpwf6"),
         _ => Err(CommandError::validation("未知的联系入口")),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn library_tracks_returns_more_than_500_saved_and_favorite_tracks() {
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    crate::infrastructure::migrations::migrate(&connection).unwrap();
+    PlaylistRepository::create(&connection, "extra", "Extra").unwrap();
+    let tx = connection.transaction().unwrap();
+    let mut playlist_ids = Vec::new();
+    for cid in 1..=540 {
+        let track = TrackInput {
+            id: format!("bilibili:BV1xx411c7mD:{cid}"),
+            bvid: "BV1xx411c7mD".into(),
+            aid: Some(1),
+            cid,
+            page: 1,
+            title: format!("Song {cid}"),
+            source_title: String::new(),
+            source_title_context: None,
+            artist: Some("Artist".into()),
+            album: None,
+            cover_url: None,
+            duration_seconds: 180,
+            uploader_id: None,
+            uploader_name: None,
+        };
+        LibraryRepository::upsert_source(&tx, &track).unwrap();
+        if cid <= 520 {
+            LibraryRepository::set_favorite(&tx, &track.id, true).unwrap();
+        } else {
+            playlist_ids.push(track.id);
+        }
+    }
+    tx.commit().unwrap();
+    PlaylistRepository::add_tracks(&connection, "extra", &playlist_ids, false).unwrap();
+
+    assert_eq!(
+        query_library_tracks(&connection, Some(true), Some(false))
+            .unwrap()
+            .len(),
+        520
+    );
+    assert_eq!(
+        query_library_tracks(&connection, Some(false), Some(true))
+            .unwrap()
+            .len(),
+        540
+    );
+    assert_eq!(
+        query_library_tracks(&connection, Some(false), Some(false))
+            .unwrap()
+            .len(),
+        540
+    );
 }
 
 #[cfg(test)]

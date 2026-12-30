@@ -19,11 +19,17 @@ function counters(v, max, key) {
   return object(v) && Object.keys(v).length <= max && Object.entries(v).every(([k, n]) => key(k) && Number.isFinite(n) && n >= 0)
 }
 const counterKey = k => typeof k === 'string' && k.length <= 240
-function dailyCounters(v) {
-  return object(v) && Object.keys(v).length <= MAX_DAYS && Object.entries(v).every(([d, ts]) => dayKeyPattern.test(d) && counters(ts, MAX_COUNTERS, counterKey))
+function validDayKey(k) {
+  if (typeof k !== 'string' || !dayKeyPattern.test(k)) return false
+  const year = Number(k.slice(0, 4))
+  const month = Number(k.slice(5, 7))
+  const day = Number(k.slice(8, 10))
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
-function dailyPlaysCounters(v) {
-  return object(v) && Object.keys(v).length <= MAX_DAYS && Object.values(v).every(ts => counters(ts, MAX_COUNTERS, counterKey))
+function dailyCounters(v) {
+  return object(v) && Object.keys(v).length <= MAX_DAYS && Object.entries(v).every(([d, ts]) => validDayKey(d) && counters(ts, MAX_COUNTERS, counterKey))
 }
 function nameEntries(v) {
   return object(v) && Object.keys(v).length <= MAX_COUNTERS && Object.entries(v).every(([k, n]) => counterKey(k) && Array.isArray(n) && n.length === 2 && n.every(t => typeof t === 'string' && Buffer.byteLength(t) <= 4096))
@@ -43,13 +49,14 @@ function validateMonth(value, uid, month) {
     !Number.isSafeInteger(value.revision) ||
     value.revision < 0 ||
     !counters(value.tracks, MAX_COUNTERS, counterKey) ||
-    !counters(value.days, MAX_DAYS, k => dayKeyPattern.test(k)) ||
+    !counters(value.days, MAX_DAYS, validDayKey) ||
     !dailyCounters(value.daily) ||
     !nameEntries(value.names)
   )
     throw new ApiError(400, '统计内容无效')
-  for (const field of ['plays', 'day_plays']) if (value[field] !== undefined && !counters(value[field], MAX_COUNTERS, counterKey)) throw new ApiError(400, '统计次数无效')
-  if (value.daily_plays !== undefined && !dailyPlaysCounters(value.daily_plays)) throw new ApiError(400, '逐日次数无效')
+  if (value.plays !== undefined && !counters(value.plays, MAX_COUNTERS, counterKey)) throw new ApiError(400, '统计次数无效')
+  if (value.day_plays !== undefined && !counters(value.day_plays, MAX_DAYS, validDayKey)) throw new ApiError(400, '统计次数无效')
+  if (value.daily_plays !== undefined && !dailyCounters(value.daily_plays)) throw new ApiError(400, '逐日次数无效')
 }
 async function readBody(req) {
   let size = 0

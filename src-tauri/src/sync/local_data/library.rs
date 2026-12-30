@@ -1,9 +1,12 @@
 use super::{ImportMode, files::Counts};
 use crate::{
     infrastructure::repositories::{imported_entries, list_preferences, lyrics::LyricBiasSource},
-    sync::{chapter_songs, chapters, favorite_order, model, statistics, visibility},
+    sync::{
+        chapter_songs, chapters, favorite_order, model, playlist_order, statistics, statistics_v2,
+        visibility,
+    },
 };
-use rusqlite::{Connection, params, params_from_iter, types::ValueRef};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -153,6 +156,8 @@ pub struct Library {
     tables: BTreeMap<String, Vec<Row>>,
     local_sort: BTreeMap<String, String>,
     favorite_order: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    import_playlist_order: BTreeMap<String, Vec<String>>,
     chapters: Vec<chapters::BackupChapter>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     chapter_songs: BTreeMap<String, Vec<chapter_songs::ChapterSong>>,
@@ -253,6 +258,14 @@ pub fn capture(c: &Connection, root: &Path, uid: &str) -> Result<Library, String
         .map_err(db_error)?;
     let favorite_order = serde_json::from_str(&favorite_order::positions(c).map_err(db_error)?)
         .map_err(|_| invalid())?;
+    let import_playlist_order = playlist_order::backup(c)?
+        .into_iter()
+        .filter(|(playlist_id, _)| {
+            tables["playlists"]
+                .iter()
+                .any(|row| row[0] == playlist_id.as_str())
+        })
+        .collect();
     let imported_entries = imported_entries::registers(c, false)?
         .into_iter()
         .filter_map(|(id, register)| {
@@ -290,6 +303,7 @@ pub fn capture(c: &Connection, root: &Path, uid: &str) -> Result<Library, String
         tables,
         local_sort,
         favorite_order,
+        import_playlist_order,
         chapters: chapters::backup(c)?,
         chapter_songs: chapter_songs::backup(c)?,
         visibility: visibility::rules(c)?,
@@ -421,6 +435,14 @@ impl Library {
             return Err(invalid());
         }
         favorite_order::validate(&serde_json::json!(self.favorite_order))?;
+        playlist_order::validate_backup(&self.import_playlist_order)?;
+        if self
+            .import_playlist_order
+            .keys()
+            .any(|playlist_id| !playlists.contains(playlist_id.as_str()))
+        {
+            return Err(invalid());
+        }
         chapters::validate_backup(&self.chapters)?;
         chapter_songs::validate_backup(&self.chapter_songs)?;
         visibility::validate_backup(&self.visibility)?;
@@ -572,6 +594,12 @@ pub fn apply(
     if mode == ImportMode::Overwrite || (!has_order && !data.favorite_order.is_empty()) {
         favorite_order::save(c, root, &data.favorite_order).map_err(db_error)?;
     }
+    playlist_order::restore_backup(
+        c,
+        root,
+        data.import_playlist_order,
+        mode == ImportMode::Overwrite,
+    )?;
     chapters::restore_backup(c, root, data.chapters, mode == ImportMode::Overwrite)?;
     chapter_songs::restore(c, root, data.chapter_songs, mode == ImportMode::Overwrite)?;
     visibility::restore_backup(c, root, data.visibility, mode == ImportMode::Overwrite)?;
@@ -609,11 +637,37 @@ fn restore_listening(
         // never rewind a source that has already published higher counters.
         statistics::put_meta(c, "source", &uuid::Uuid::new_v4().to_string())?;
     }
+    let own = statistics::meta(c, "source")?.unwrap_or_default();
+    let mut restored = Vec::with_capacity(buckets.len());
     for mut bucket in buckets {
-        if statistics::load(c, &bucket.source, &bucket.month)?.is_none() {
-            bucket.uid = uid.into();
-            statistics::save(c, &bucket, false, false)?;
-        }
+        bucket.uid = uid.into();
+        let saved = if let Some(mut existing) = statistics::load(c, &bucket.source, &bucket.month)?
+        {
+            let before = existing.clone();
+            statistics_v2::maximum(&mut existing, &bucket);
+            let owned = existing.source == own;
+            let changed = existing != before;
+            if owned && changed {
+                existing.revision = existing.revision.saturating_add(1);
+            }
+            let old_dirty: bool = c
+                .query_row(
+                    "SELECT dirty FROM listening_buckets WHERE source=?1 AND month=?2",
+                    params![existing.source, existing.month],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db_error)?
+                .unwrap_or(false);
+            statistics::save(c, &existing, owned, owned && (old_dirty || changed))?;
+            existing
+        } else {
+            let owned = bucket.source == own;
+            statistics::save(c, &bucket, owned, owned)?;
+            bucket
+        };
+        restored.push(saved);
     }
+    statistics_v2::fold_restored(c, root, uid, &restored, mode == ImportMode::Overwrite)?;
     Ok(())
 }

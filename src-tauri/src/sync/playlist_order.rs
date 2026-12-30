@@ -86,16 +86,21 @@ pub(crate) fn positions(c: &Connection, playlist: &str) -> rusqlite::Result<Opti
     }
 }
 
+fn validate_local_playlist(playlist: &str) -> Result<(), String> {
+    let local_id = playlist.strip_prefix("import:").unwrap_or_default();
+    if local_id.is_empty() || playlist.len() > 100 || local_id.contains(['|', '\r', '\n', '\0']) {
+        return Err("导入歌单排序键无效".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn save(
     c: &Connection,
     root: &Path,
     playlist: &str,
     ordered: &[String],
 ) -> rusqlite::Result<()> {
-    let local_id = playlist.strip_prefix("import:").unwrap_or_default();
-    if local_id.is_empty() || playlist.len() > 100 || local_id.contains(['|', '\r', '\n', '\0']) {
-        return Err(invalid("导入歌单排序键无效"));
-    }
+    validate_local_playlist(playlist).map_err(invalid)?;
     let value = serde_json::to_value(ordered).map_err(invalid)?;
     validate(&value).map_err(invalid)?;
     let mut register = read(c, playlist)?;
@@ -106,6 +111,100 @@ pub(crate) fn save(
     // The caller's transaction covers the order edit and the corresponding local list update.
     register_extension::edit_register(c, root, &EXTENSION, &mut register, cell).map_err(invalid)?;
     write(c, playlist, &register)
+}
+
+pub(super) fn backup(c: &Connection) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let mut query = c
+        .prepare("SELECT key,value FROM sync_info WHERE key GLOB ?1")
+        .map_err(|_| "无法读写本机资料数据库".to_owned())?;
+    let rows = query
+        .query_map([format!("{KEY_PREFIX}*")], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|_| "无法读写本机资料数据库".to_owned())?;
+    let mut orders = BTreeMap::new();
+    for row in rows {
+        let (key, value) = row.map_err(|_| "无法读写本机资料数据库".to_owned())?;
+        let Some(playlist) = key.strip_prefix(KEY_PREFIX) else {
+            continue;
+        };
+        let register: Register =
+            serde_json::from_str(&value).map_err(|_| "导入歌单排序记录无效".to_owned())?;
+        if let Some(Cell::Value(order)) = selected(&register) {
+            let items: Vec<String> = serde_json::from_value(order.clone())
+                .map_err(|_| "导入歌单排序记录无效".to_owned())?;
+            orders.insert(playlist.to_owned(), items);
+        }
+    }
+    Ok(orders)
+}
+
+pub(super) fn validate_backup(orders: &BTreeMap<String, Vec<String>>) -> Result<(), String> {
+    for (playlist, items) in orders {
+        validate_local_playlist(playlist)?;
+        let value = serde_json::to_value(items).map_err(|_| "导入歌单排序记录无效".to_owned())?;
+        validate(&value)?;
+    }
+    Ok(())
+}
+
+pub(super) fn restore_backup(
+    c: &Connection,
+    root: &Path,
+    orders: BTreeMap<String, Vec<String>>,
+    overwrite: bool,
+) -> Result<(), String> {
+    if overwrite {
+        let mut query = c
+            .prepare("SELECT key FROM sync_info WHERE key GLOB ?1")
+            .map_err(|_| "无法读写本机资料数据库".to_owned())?;
+        let existing = query
+            .query_map([format!("{KEY_PREFIX}*")], |row| row.get::<_, String>(0))
+            .map_err(|_| "无法读写本机资料数据库".to_owned())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法读写本机资料数据库".to_owned())?;
+        for key in existing {
+            let Some(playlist) = key.strip_prefix(KEY_PREFIX) else {
+                continue;
+            };
+            if orders.contains_key(playlist) {
+                continue;
+            }
+            let playlist_exists: bool = c
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM playlists WHERE id=?1)",
+                    [playlist],
+                    |row| row.get(0),
+                )
+                .map_err(|_| "无法读写本机资料数据库".to_owned())?;
+            if playlist_exists {
+                let mut register = read(c, playlist).map_err(|_| "无法读写本机资料数据库")?;
+                if !(register.values.len() == 1 && selected(&register) == Some(&Cell::Missing)) {
+                    register_extension::edit_register(
+                        c,
+                        root,
+                        &EXTENSION,
+                        &mut register,
+                        Cell::Missing,
+                    )?;
+                    write(c, playlist, &register).map_err(|_| "无法读写本机资料数据库")?;
+                }
+            } else {
+                c.execute("DELETE FROM sync_info WHERE key=?1", [&key])
+                    .map_err(|_| "无法读写本机资料数据库".to_owned())?;
+            }
+        }
+    }
+    for (playlist, ordered) in orders {
+        if overwrite
+            || positions(c, &playlist)
+                .map_err(|_| "无法读写本机资料数据库")?
+                .is_none()
+        {
+            save(c, root, &playlist, &ordered).map_err(|_| "无法读写本机资料数据库")?;
+        }
+    }
+    Ok(())
 }
 
 fn scope(library: &Snapshot) -> BTreeSet<String> {

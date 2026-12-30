@@ -298,7 +298,7 @@ fn materialize(doc: &Document, cutoff: &str) -> Result<Vec<Bucket>, String> {
     }
     Ok(result.into_values().collect())
 }
-fn maximum(into: &mut Bucket, other: &Bucket) {
+pub(super) fn maximum(into: &mut Bucket, other: &Bucket) {
     for (a, b) in [
         (&mut into.tracks, &other.tracks),
         (&mut into.days, &other.days),
@@ -434,6 +434,160 @@ pub(super) fn ensure_recording_identity(
             Err(e)
         }
     }
+}
+
+fn register_max_u64(register: &Register, field_name: &str) -> Option<u64> {
+    register
+        .values
+        .iter()
+        .filter_map(|candidate| match &candidate.cell {
+            Cell::Value(value) if field_name == "revision" => value.as_u64(),
+            Cell::Value(value) => value.get(1).and_then(Value::as_u64),
+            Cell::Missing => None,
+        })
+        .max()
+}
+
+fn fact_u64(cell: &Cell, field_name: &str) -> Option<u64> {
+    match cell {
+        Cell::Value(value) if field_name == "revision" => value.as_u64(),
+        Cell::Value(value) => value.get(1).and_then(Value::as_u64),
+        Cell::Missing => None,
+    }
+}
+
+fn should_fold_fact(existing: Option<&Register>, field_name: &str, cell: &Cell) -> bool {
+    let Some(register) = existing else {
+        return true;
+    };
+    if field_name == "__present" {
+        return !register
+            .values
+            .iter()
+            .any(|candidate| candidate.cell == *cell);
+    }
+    if field_name.starts_with("n:") {
+        return register
+            .values
+            .last()
+            .is_none_or(|candidate| candidate.cell != *cell);
+    }
+    match (
+        register_max_u64(register, field_name),
+        fact_u64(cell, field_name),
+    ) {
+        (Some(current), Some(next)) => next > current,
+        (None, Some(_)) => true,
+        _ => false,
+    }
+}
+
+/// Fold locally restored listening buckets into any initialized v2 statistics
+/// runtime for this account so subsequent WebDAV sync publishes them without
+/// rewinding already-published counters or dropping uncaptured local samples.
+pub(super) fn fold_restored(
+    c: &Connection,
+    directory: &std::path::Path,
+    uid: &str,
+    buckets: &[Bucket],
+    overwrite: bool,
+) -> Result<(), String> {
+    if uid.is_empty() {
+        return Ok(());
+    }
+    let has_state_table: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_v2_state')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !has_state_table {
+        return Ok(());
+    }
+    let mut query = c
+        .prepare("SELECT target,json FROM sync_v2_state WHERE key='statistics-runtime'")
+        .map_err(err)?;
+    let runtimes = query
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(err)?;
+    if runtimes.is_empty() {
+        return Ok(());
+    }
+    let day = cutoff(c)?;
+    let mut incoming = Facts::new();
+    for bucket in buckets {
+        for (key, cell) in bucket_facts(bucket, &day)? {
+            let (_, field_name): (String, String) = serde_json::from_str(&key).map_err(err)?;
+            let replace = match incoming.get(&key) {
+                None => true,
+                Some(prev) => {
+                    if field_name == "__present" || field_name.starts_with("n:") {
+                        true
+                    } else {
+                        fact_u64(&cell, &field_name) > fact_u64(prev, &field_name)
+                    }
+                }
+            };
+            if replace {
+                incoming.insert(key, cell);
+            }
+        }
+    }
+    for (target, raw_state) in runtimes {
+        let mut state: State =
+            serde_json::from_str(&raw_state).map_err(|_| "新版同步本机状态损坏".to_owned())?;
+        if state.genesis.uid != uid {
+            continue;
+        }
+        let has_doc: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_v2_documents WHERE target=?1 AND domain='statistics')",
+                [&target],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if !has_doc {
+            continue;
+        }
+        let mut lease = ensure(c, directory, &target, &mut state)?;
+        let own_prefix =
+            statistics::meta(c, "source")?.map(|source| format!("statistics:{source}:"));
+        let overlay = outbox::overlay(c, &target, Domain::Statistics)?;
+        let mut delta = Facts::new();
+        for (key, cell) in &incoming {
+            let (_, field_name): (String, String) = serde_json::from_str(key).map_err(err)?;
+            if should_fold_fact(overlay.registers.get(key), &field_name, cell) {
+                delta.insert(key.clone(), cell.clone());
+            }
+        }
+        if !delta.is_empty() {
+            let applied = delta.clone();
+            outbox::mutate_in_transaction(
+                c,
+                &target,
+                Domain::Statistics,
+                &mut lease,
+                None,
+                |_| Ok(((), delta)),
+            )?;
+            if !overwrite && let Some(prefix) = own_prefix.as_deref() {
+                for (key, cell) in applied {
+                    let (entity, _): (String, String) = serde_json::from_str(&key).map_err(err)?;
+                    if entity.starts_with(prefix) {
+                        state.observed.insert(key, cell);
+                    }
+                }
+            }
+        }
+        if overwrite {
+            state.observed = Facts::new();
+        }
+        engine::put(c, &target, "statistics-runtime", &state)?;
+    }
+    Ok(())
 }
 #[cfg(test)]
 pub async fn exchange(db: &Database, cfg: &Config, secret: &Secret) -> Result<(), String> {
