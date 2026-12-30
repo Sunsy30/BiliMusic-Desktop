@@ -19,35 +19,9 @@ import {
 } from './recovery'
 import './recovery.css'
 
-function windowControlGlyph(action: WindowControl, expanded: boolean) {
-  if (action === 'minimize') {
-    return (
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-        <line x1="2" y1="6" x2="10" y2="6" />
-      </svg>
-    )
-  }
-  if (action === 'close') {
-    return (
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-        <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
-        <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
-      </svg>
-    )
-  }
-  if (expanded) {
-    return (
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
-        <rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" />
-        <path d="M4 3.5V2.2C4 2.1 4.1 2 4.2 2H9.8C9.9 2 10 2.1 10 2.2V7.8C10 7.9 9.9 8 9.8 8H8.5" />
-      </svg>
-    )
-  }
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
-      <rect x="2" y="2" width="8" height="8" rx="0.8" />
-    </svg>
-  )
+function windowControlGlyphName(action: WindowControl, expanded: boolean): 'minimize' | 'maximize' | 'restore' | 'close' {
+  if (action === 'toggle-maximize') return expanded ? 'restore' : 'maximize'
+  return action
 }
 
 function reloadWithoutRecovery() {
@@ -238,9 +212,7 @@ export function RecoveryShell({status, faults = [], onRetry}: {readonly status: 
                 const label = windowControlLabel(action, isMaximized)
                 return (
                   <button type="button" key={action} className="recovery-window-control" data-window-control={action} aria-label={label} title={label} onClick={() => void handleWindowControl(action)}>
-                    <span className="recovery-window-control-glyph" aria-hidden="true">
-                      {windowControlGlyph(action, isMaximized)}
-                    </span>
+                    <span className="recovery-window-control-glyph" data-glyph={windowControlGlyphName(action, isMaximized)} aria-hidden="true" />
                   </button>
                 )
               })}

@@ -1003,6 +1003,45 @@ test('recovery shell exposes frameless drag region, window controls and exit act
     view.unmount()
   }
 
+  // Native desktop windows with Tauri metadata synchronize maximized state on mount and toggle.
+  Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}})
+  document.documentElement.dataset.platform = 'desktop'
+  document.documentElement.dataset.layout = 'desktop'
+  const originalInternals = globalThis.__TAURI_INTERNALS__
+  t.after(() => {
+    if (originalInternals === undefined) delete globalThis.__TAURI_INTERNALS__
+    else globalThis.__TAURI_INTERNALS__ = originalInternals
+  })
+  globalThis.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}}
+  let maximized = false
+  const syncCalls = []
+  globalThis.r15Test = {
+    isTauri: () => true,
+    invoke: async (command, args) => {
+      syncCalls.push([command, args])
+      if (command === 'plugin:window|is_maximized') return maximized
+      if (command === 'plugin:window|toggle_maximize') {
+        maximized = !maximized
+        return null
+      }
+      return null
+    },
+    copyText: async () => {}
+  }
+  const syncView = testing.render(createElement(runtime.RecoveryShell, {status: runtime.defaultStartupBootStatus()}))
+  await testing.waitFor(() => {
+    assert.ok(syncCalls.some(([cmd]) => cmd === 'plugin:window|is_maximized'))
+  })
+  assert.ok(syncView.getByRole('button', {name: '最大化窗口'}))
+  await testing.act(async () => {
+    testing.fireEvent.click(syncView.getByRole('button', {name: '最大化窗口'}))
+  })
+  await testing.waitFor(() => {
+    assert.ok(syncView.getByRole('button', {name: '还原窗口'}))
+  })
+  assert.equal(syncView.container.querySelector('[data-window-control="toggle-maximize"] .recovery-window-control-glyph')?.getAttribute('data-glyph'), 'restore')
+  syncView.unmount()
+
   // Mobile platforms must omit desktop window chrome and exit action.
   document.documentElement.dataset.platform = 'android'
   document.documentElement.dataset.layout = 'mobile'

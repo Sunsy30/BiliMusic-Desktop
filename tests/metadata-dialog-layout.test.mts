@@ -94,13 +94,19 @@ test('desktop lyrics editor keeps the save footer above the player dock after ma
     const save = footer.getByRole('button', {name: '保存修改'})
     const bounds = await save.boundingBox()
     assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= height, 'Save must be visible without scrolling the dialog')
+    const footerBox = await footer.boundingBox()
+    assert.ok(footerBox && footerBox.width > 48, 'Metadata footer must have measurable bounds')
+    // Inset horizontally past the dialog's 22px bottom corner radius so the
+    // screenshot compares the opaque footer surface and buttons without sampling
+    // translucent backdrop pixels outside the rounded corners.
+    const footerClip = {x: footerBox.x + 24, y: footerBox.y, width: footerBox.width - 48, height: footerBox.height}
     // An inert dock still paints over the editor even when Playwright can click through it.
-    const withDock = await footer.screenshot()
+    const withDock = await page.screenshot({clip: footerClip, animations: 'disabled'})
     const dock = page.locator('.player-dock')
     await dock.evaluate(el => {
       el.style.visibility = 'hidden'
     })
-    const withoutDock = await footer.screenshot()
+    const withoutDock = await page.screenshot({clip: footerClip, animations: 'disabled'})
     await dock.evaluate(el => {
       el.style.visibility = ''
     })
