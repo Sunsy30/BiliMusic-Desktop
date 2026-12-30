@@ -168,6 +168,7 @@ html[data-window="lyrics-unlock"],html[data-window="lyrics-unlock"] body,html[da
 .floating-stage .lyric-original:not([data-stage-active]) .lyric-word,
 .floating-stage .lyric-original:not([data-stage-active]) .lyric-cluster { color:inherit; -webkit-text-fill-color:currentColor; transform:none; filter:none; opacity:1; }
 .floating-stage .lyric-secondary { display:block; margin-top:.12em; color:var(--floating-inactive,var(--lyric-unsung)); font-size:.58em; font-weight:500; opacity:.82; }
+.floating-stage .lyric-reading { margin-top:0; margin-bottom:.12em; }
 .floating-stage .lyric-original[data-stage-typography="vertical"] { writing-mode:vertical-rl; text-orientation:mixed; white-space:normal; height:42vh; min-height:64px; max-height:140px; width:max-content; max-width:100%; margin-left:auto; margin-right:auto; line-height:1.15; letter-spacing:.08em; overflow:visible; }
 .floating-stage .lyric-original[data-stage-typography="vertical"] .lyric-word { display:inline; white-space:normal; }
 .floating-stage .lyric-original[data-stage-typography="path"] { position:relative; display:block; height:42vh; min-height:64px; max-height:140px; width:100%; }

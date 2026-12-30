@@ -796,6 +796,7 @@ export function LyricsView({
   }, [stageActive, timeline.lines, timeline.biasMs, timeline.timed, timeline.holdUntilNext, timeline.source, timeline.activeChapterIndex, supplementMode, stageSelection.layout])
   const stageTextActive = Boolean(stageModel && stageSelection.primary)
   const stageState = lyricStageState(stageActive, stageSelection.reducedMotion)
+  const stageTextState = lyricStageState(stageTextActive, stageSelection.reducedMotion)
   useLayoutEffect(() => {
     const root = scrollRef.current
     if (!open || !stageActive || !stageModel || !root) {
@@ -1662,8 +1663,8 @@ export function LyricsView({
       onScroll={open && browsingLyrics ? updateBrowseLine : undefined}
       onPointerLeave={() => setHoveredLine(null)}
       className={`lyrics-scroll${timingPreview ? ' lyrics-timing-preview' : ''}`}
-      data-lyric-stage={stageState}
-      data-lyric-layout={stageActive ? stageSelection.layout : undefined}
+      data-lyric-stage={stageTextState}
+      data-lyric-layout={stageTextActive ? stageSelection.layout : undefined}
       data-browsing={browsingLyrics || undefined}
       data-following={(timeline.timed && activeIndex >= 0 && !browsingLyrics && !timingPreview) || undefined}
       style={lyricRange.windowed ? ({'--lyric-window-top': `${lyricRange.topSpacerPx}px`, '--lyric-window-bottom': `${lyricRange.bottomSpacerPx}px`} as CSSProperties) : undefined}

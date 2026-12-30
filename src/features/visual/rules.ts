@@ -105,6 +105,8 @@ export type VisualSelectionSnapshot = {
   readonly intents: VisualIntents
   readonly entries: readonly VisualEffectiveEntry[]
   readonly byTarget: Readonly<Record<string, VisualEffectiveEntry>>
+  /** Transitive plugin widget entries referenced inline by resolved layouts or widgets, keyed by reference. */
+  readonly components?: Readonly<Record<string, VisualEffectiveEntry>>
   readonly preset?: ActiveVisualPreset
   readonly conflicts: readonly VisualTransitionConflict[]
   /** Optional per-instance resolved values carried by the isolated plugin
@@ -569,7 +571,7 @@ function visitLayoutAdjustmentNodes(adjustments: unknown, visit: (node: unknown)
   for (const adjustment of adjustments) if (isPlainRecord(adjustment) && adjustment.op === 'replace') visit(adjustment.node)
 }
 
-export function collectDocumentReferences(category: VisualCategory, document: Record<string, unknown>): string[] {
+export function collectDocumentReferences(category: VisualCategory, document: Readonly<Record<string, unknown>>): string[] {
   const references = new Set<string>()
   const visit = (node: unknown) => {
     if (!isPlainRecord(node)) return
@@ -1281,6 +1283,62 @@ export function resolveVisualSelection(input: {readonly intents: VisualIntents; 
   return resolveCatalogSelection(buildVisualCatalog(input), input.intents, input.revision)
 }
 
+type InlineComponentQueueItem = {readonly record: VisualContributionRecord; readonly source: VisualSource}
+
+function seedInlineComponentQueue(catalog: VisualCatalog, entries: ReadonlyMap<string, VisualEffectiveEntry>) {
+  const visited = new Set<string>()
+  const queue: InlineComponentQueueItem[] = []
+  const orderedEntries = [...entries.values()].sort((left, right) => compareText(left.target, right.target))
+  for (const entry of orderedEntries) {
+    if (entry.kind !== 'plugin' || (entry.category !== 'layouts' && entry.category !== 'widgets') || !entry.reference) continue
+    const record = catalog.records.get(entry.reference)
+    if (!record || visited.has(record.reference)) continue
+    visited.add(record.reference)
+    queue.push({record, source: entry.source})
+  }
+  return {visited, queue}
+}
+
+function resolveInlineChildWidget(catalog: VisualCatalog, parent: VisualContributionRecord, childReference: string): VisualContributionRecord | undefined {
+  const parsed = parseVisualReference(childReference)
+  if (!parsed || parsed.kind !== 'plugin' || parsed.category !== 'widgets') return undefined
+  if (!dependencyAllowed(parent.extension.manifest, parsed.namespace, catalog.context.platform)) return undefined
+  const assessment = catalog.assess(parsed.reference)
+  if (!assessment.ok) return undefined
+  const selected = selectCapabilityProvider(catalog.providers, {preference: {kind: 'plugin', provider: parsed.namespace, id: parsed.id}, allowBuiltIn: false})
+  return selected.status === 'selected' && selected.provider.record === assessment.record ? selected.provider.record : undefined
+}
+
+function resolveInlineComponents(catalog: VisualCatalog, entries: ReadonlyMap<string, VisualEffectiveEntry>): Readonly<Record<string, VisualEffectiveEntry>> | undefined {
+  const resolved = new Map<string, VisualEffectiveEntry>()
+  const {visited, queue} = seedInlineComponentQueue(catalog, entries)
+  for (let index = 0; index < queue.length; index += 1) {
+    const {record, source} = queue[index]
+    for (const childReference of collectDocumentReferences(record.category, record.document)) {
+      if (resolved.has(childReference)) continue
+      const child = resolveInlineChildWidget(catalog, record, childReference)
+      if (!child) continue
+      resolved.set(child.reference, pluginEntry(`component:${child.reference}`, source, child))
+      if (!visited.has(child.reference)) {
+        visited.add(child.reference)
+        queue.push({record: child, source})
+      }
+    }
+  }
+  if (!resolved.size) return undefined
+  const ordered = [...resolved.entries()].sort(([left], [right]) => compareText(left, right))
+  return Object.freeze(Object.fromEntries(ordered))
+}
+
+export function findVisualComponentEntry(snapshot: VisualSelectionSnapshot, reference: string): VisualEffectiveEntry | undefined {
+  const direct = snapshot.components?.[reference]
+  if (direct && direct.kind === 'plugin' && direct.category === 'widgets' && direct.document) return direct
+  for (const entry of snapshot.entries) {
+    if (entry.kind === 'plugin' && entry.category === 'widgets' && entry.document && entry.reference === reference) return entry
+  }
+  return undefined
+}
+
 /** Multiple independent previews can share validation of the same package. */
 export function resolveCatalogSelection(catalog: VisualCatalog, choices: VisualIntents, revision = 0): VisualSelectionSnapshot {
   const intents = normalizeVisualIntents(choices)
@@ -1301,12 +1359,14 @@ export function resolveCatalogSelection(catalog: VisualCatalog, choices: VisualI
     for (const target of defaults.keys()) targets.add(target)
     const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, defaults, true, localPreset, entries, ranks)
     resolveRemainingTargets(targets, intents, catalog, deviceKeys, defaults, true, localPreset, requiredActions, entries, ranks)
-    return freezeSnapshot(intents, context, revision, entries, preset, [], ranks)
+    const components = resolveInlineComponents(catalog, entries)
+    return freezeSnapshot(intents, context, revision, entries, preset, [], ranks, components)
   }
   const emptyDefaults = new Map<string, PresetDefault>()
   const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, false, entries, ranks)
   resolveRemainingTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, false, requiredActions, entries, ranks)
-  return freezeSnapshot(intents, context, revision, entries, undefined, [], ranks)
+  const components = resolveInlineComponents(catalog, entries)
+  return freezeSnapshot(intents, context, revision, entries, undefined, [], ranks, components)
 }
 
 function freezeSnapshot(
@@ -1316,7 +1376,8 @@ function freezeSnapshot(
   entriesMap: Map<string, VisualEffectiveEntry>,
   preset: ActiveVisualPreset | undefined,
   conflicts: VisualTransitionConflict[],
-  ranks: ReadonlyMap<string, number>
+  ranks: ReadonlyMap<string, number>,
+  components?: Readonly<Record<string, VisualEffectiveEntry>>
 ): VisualSelectionSnapshot {
   const groups = new Map<string, VisualEffectiveEntry[]>()
   for (const entry of entriesMap.values()) {
@@ -1347,6 +1408,7 @@ function freezeSnapshot(
     intents,
     entries: Object.freeze(entries),
     byTarget,
+    ...(components ? {components} : {}),
     ...(preset ? {preset} : {}),
     conflicts: Object.freeze(nextConflicts)
   })

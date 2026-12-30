@@ -154,7 +154,8 @@ describe('R50 review: numeric option step and local style runtime alignment', ()
     expect(rules.some(rule => rule.part === 'surface' && rule.value === '#ff0000')).toBe(false)
     expect(rules).toContainEqual(expect.objectContaining({node: 'root', part: 'surface', property: 'background', value: '#102030'}))
     const css = compilePartRules(undefined, 'scope', rules)
-    expect(css).toContain('{background:#102030}')
+    expect(css).not.toContain('{background:#102030}')
+    expect(css).toContain('{color:#4fa3a5}')
     expect(css).not.toContain('color:#ff0000')
 
     const localCss = compilePartRules(undefined, 'scope', [

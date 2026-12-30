@@ -3,6 +3,7 @@ import {resolveLyricTimeline} from '../lyrics/lyricPresentation'
 import {StageLineContent} from '../lyrics/lyricStageContent'
 import {createLyricStageModelFor, LyricStageController, lyricStageTypography, resolveLyricStage} from '../lyrics/lyricStageRuntime'
 import {AudioFeatureHub} from './audio'
+import type {VisualComposition} from './composition'
 import type {VisualCatalogListing} from './host'
 import type {VisualSelectionSnapshot} from './rules'
 import {useVisualPlayback, useVisualPlaybackSelector} from './visualPlayback'
@@ -24,7 +25,7 @@ function timedLines(lines: readonly SampleLine[], duration: number) {
 
 // Reuse the player's stage, bindings and word renderer, but supply only
 // gallery-local data. Painting explicitly avoids a second animation clock.
-export function GalleryLyrics({snapshot, catalog, lines}: Readonly<{snapshot: VisualSelectionSnapshot; catalog?: VisualCatalogListing; lines: readonly SampleLine[]}>) {
+export function GalleryLyrics({snapshot, catalog, composition, lines}: Readonly<{snapshot: VisualSelectionSnapshot; catalog?: VisualCatalogListing; composition?: VisualComposition; lines: readonly SampleLine[]}>) {
   const playback = useVisualPlayback()
   const {subscribe, getState} = playback
   const {current, durationSeconds, sessionKey} = playback.state
@@ -66,6 +67,7 @@ export function GalleryLyrics({snapshot, catalog, lines}: Readonly<{snapshot: Vi
       root: root.current,
       selection,
       model,
+      ...(composition ? {composition} : {}),
       extensionResolver: (id, digest) => catalog?.available.find(record => record.plugin === id && (!digest || record.digest === digest))?.extension,
       audioHub: new AudioFeatureHub(),
       mode: 'base'
@@ -77,13 +79,22 @@ export function GalleryLyrics({snapshot, catalog, lines}: Readonly<{snapshot: Vi
       controller.destroy()
       stage.current = null
     }
-  }, [selection, model, catalog, subscribe])
+  }, [selection, model, catalog, composition, subscribe])
   // A clock tick may land before React has mounted the incoming line.
   useLayoutEffect(() => {
     stage.current?.paint()
-  }, [activeIndex, model, catalog])
+  }, [activeIndex, model, catalog, composition])
   return (
-    <div ref={root} className="lyrics-scroll composition-preview-lyrics" data-preview-lyrics="true" data-following="true" data-lyric-stage={selection.effects.length ? 'active' : undefined} data-lyric-layout={selection.layout} data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
+    <div
+      ref={root}
+      className="lyrics-scroll composition-preview-lyrics"
+      data-preview-lyrics="true"
+      data-following="true"
+      data-lyric-stage={selection.primary ? 'active' : undefined}
+      data-lyric-layout={selection.primary ? selection.layout : undefined}
+      data-lyric-scale={scale}
+      style={{'--preview-lyric-scale': String(scale)} as CSSProperties}
+    >
       <div className="lyric-scroll-content">
         {[activeIndex - 1, activeIndex, activeIndex + 1].map(index => {
           const line = model.lines[(index + model.lines.length) % model.lines.length]
