@@ -972,3 +972,106 @@ test('drawing stage uses the shared draw memory lease and releases it on failure
   assert.equal(api.memorySnapshot().draw.entries, baseline.entries)
   assert.equal(decoration.children.length, 0)
 })
+
+test('audio hub keeps async pending taps alive, recovers after quiet intros and isolates frame keys', () => {
+  let pendingReady = false
+  let pendingOpens = 0
+  let pendingCloses = 0
+  const asyncHub = new api.AudioFeatureHub({
+    provider: {
+      id: 'async-meter',
+      open() {
+        pendingOpens++
+        return {
+          sample() {
+            if (!pendingReady) return undefined
+            return {bands: new Float32Array(16).fill(0.5), energy: 0.6, peak: 0.9}
+          },
+          close() {
+            pendingCloses++
+          }
+        }
+      }
+    }
+  })
+  const asyncConsumer = asyncHub.createConsumer()
+  const req = {visible: true, playing: true, positionMs: 1000, rate: 1, needsBands: true, needsEnergy: true, needsPeak: true, allowAnalysis: true}
+  assert.equal(asyncConsumer.sample(req, 0).source, 'time')
+  assert.equal(asyncHub.stats().analysisActive, true)
+  assert.equal(pendingOpens, 1)
+  assert.equal(pendingCloses, 0)
+  pendingReady = true
+  const arrived = asyncConsumer.sample(req, 16)
+  assert.equal(arrived.source, 'analysis')
+  assert.ok(Math.abs(arrived.energy - 0.6) < 1e-6)
+  asyncConsumer.dispose()
+
+  let level = 0
+  let quietOpens = 0
+  let quietCloses = 0
+  const quietHub = new api.AudioFeatureHub({
+    provider: {
+      id: 'quiet-intro',
+      open() {
+        quietOpens++
+        return {
+          sample: () => ({bands: new Float32Array(16).fill(level), energy: level, peak: level}),
+          close() {
+            quietCloses++
+          }
+        }
+      }
+    }
+  })
+  const quietConsumer = quietHub.createConsumer()
+  assert.equal(quietConsumer.sample(req, 0).source, 'analysis')
+  assert.equal(quietConsumer.sample(req, 1600).source, 'time')
+  assert.equal(quietOpens, 1)
+  assert.equal(quietCloses, 1)
+  assert.equal(quietHub.stats().analysisActive, false)
+  // Still inside cooldown -> does not thrash open()
+  assert.equal(quietConsumer.sample(req, 2000).source, 'time')
+  assert.equal(quietOpens, 1)
+  // Quiet intro finishes and cooldown expires -> retries and recovers live analysis.
+  level = 0.45
+  const recovered = quietConsumer.sample(req, 1600 + api.AUDIO_ANALYSIS_RETRY_MS)
+  assert.equal(recovered.source, 'analysis')
+  assert.ok(Math.abs(recovered.energy - 0.45) < 1e-6)
+  assert.equal(quietOpens, 2)
+  quietConsumer.dispose()
+
+  let sampleCalls = 0
+  const cacheHub = new api.AudioFeatureHub({
+    provider: {
+      id: 'cache-test',
+      open() {
+        return {
+          sample() {
+            sampleCalls++
+            const v = sampleCalls * 0.1
+            return {bands: new Float32Array(16).fill(v), energy: v, peak: v}
+          },
+          close() {}
+        }
+      }
+    }
+  })
+  const c1 = cacheHub.createConsumer()
+  const c2 = cacheHub.createConsumer()
+  // Same externalKey with slight nowMs drift must reuse the exact same cached snapshot.
+  const k1 = c1.sample(req, 100.1, 'frame-1')
+  const k2 = c2.sample(req, 100.7, 'frame-1')
+  assert.equal(k2, k1)
+  assert.equal(sampleCalls, 1)
+  // Different externalKey at the exact same nowMs must NOT reuse the previous snapshot.
+  const k3 = c2.sample(req, 100.7, 'frame-2')
+  assert.notEqual(k3, k1)
+  assert.equal(sampleCalls, 2)
+  // Numeric externalKey must not collide with an unkeyed call sharing the same numeric nowMs.
+  const t1 = c1.sample(req, 200)
+  const n1 = c2.sample(req, 250, 200)
+  assert.notEqual(n1, t1)
+  assert.equal(sampleCalls, 4)
+  c1.dispose()
+  c2.dispose()
+})

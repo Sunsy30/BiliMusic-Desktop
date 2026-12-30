@@ -200,3 +200,129 @@ test('desktop restart of the same song and reopening the overlay issue new timel
   assert.ok(reopened.timelineRevision > second.timelineRevision)
   assert.notEqual(reopened.binding, second.binding)
 })
+
+test('desktop late sessionId avoids double load and bilimusic-desktop-owner toggles clock and forwards subtitles', async t => {
+  const timers = new Set()
+  const prevSetInterval = window.setInterval
+  const prevClearInterval = window.clearInterval
+  window.setInterval = fn => {
+    timers.add(fn)
+    return fn
+  }
+  window.clearInterval = fn => timers.delete(fn)
+  t.after(() => {
+    window.setInterval = prevSetInterval
+    window.clearInterval = prevClearInterval
+  })
+
+  const updates = []
+  const audioCommands = []
+  const player = createStore(() => ({current: track, rate: 1, status: 'playing', progressSeconds: 0}))
+  const subtitle = createStore(() => ({scope: 'book-captions', active: false, lines: []}))
+  const floating = createStore(() => ({enabled: true}))
+  let desktopOutput = true
+  let session
+  let loadCalls = 0
+  let releaseLyrics
+  const pendingLyrics = new Promise(resolve => {
+    releaseLyrics = resolve
+  })
+  let subtitleMode = 'auto'
+  let subtitleLang = 'ai-zh'
+
+  const {startFloatingLyrics} = await loadComponent('src/features/lyrics/floatingLyricsRuntime.ts', {
+    '../player/desktopOutput': {
+      desktopAvailable: true,
+      get desktopOutput() {
+        return desktopOutput
+      },
+      desktopSession: () => session,
+      audioCommand: async request => {
+        audioCommands.push(request)
+      }
+    },
+    '../../shared/documentSession': {documentSession: async () => 'window'},
+    '../../services/floatingLyrics': {useFloatingLyrics: floating},
+    '@tauri-apps/api/core': {
+      isTauri: () => false,
+      async invoke(command, args) {
+        if (command === 'floating_lyrics_update') {
+          updates.push(args.frame)
+          return {}
+        }
+        return {}
+      }
+    },
+    '@tauri-apps/api/event': {listen: async () => () => {}},
+    '../../services/platform': {isMobile: false, isIOS: false, isAndroid: false, isOHOS: false},
+    './platform': {isMobile: false, isIOS: false, isAndroid: false, isOHOS: false},
+    '../../services/desktopApi': {
+      inDesktopShell: true,
+      getStoredLyrics: async () => {
+        loadCalls++
+        return pendingLyrics
+      },
+      enrichStoredLyricLines: async () => null
+    },
+    './desktopApi': {inDesktopShell: true, getStoredLyrics: async () => null},
+    '../../services/accountScope': {accountEpoch: () => 0},
+    './accountScope': {accountEpoch: () => 0},
+    '../../services/subtitlePreference': {
+      readSubtitleMode: () => subtitleMode,
+      readSubtitlePreference: () => (subtitleLang ? {language: subtitleLang} : undefined)
+    },
+    '../../services/theme': {useThemeStore: createStore(() => ({theme: 'dark'}))},
+    '../../services/floatingLyricsPreferences': {useFloatingPreferences: createStore(() => ({fontSize: 18}))},
+    '../player/playerStore': {
+      usePlayerStore: player,
+      logicalPlaybackIdentity: () => 'web-session',
+      playbackClock: () => player.getState().progressSeconds,
+      nativeLyricPlaybackSession: () => undefined
+    },
+    '../player/playerShell': {
+      getPlayerReadonlyState: () => player.getState(),
+      subscribePlayerReadonly: listener => player.subscribe((state, previous) => listener(state, previous)),
+      usePlayerReadonly: selector => selector(player.getState())
+    },
+    './useBiliSubtitles': {subtitleScope: () => 'book-captions', useSubtitleState: subtitle}
+  })
+  t.after(startFloatingLyrics())
+  await endOfTurn()
+  assert.equal(loadCalls, 1)
+  assert.equal(timers.size, 0, 'native desktop owner does not run the web polling timer')
+  assert.deepEqual(audioCommands, [{action: 'subtitle-preference', enabled: true, language: 'ai-zh'}])
+
+  // Late sessionId arrives while getStoredLyrics is still in flight -> must NOT double-load or drop the first lookup.
+  session = 'late-session'
+  player.setState({progressSeconds: 0.2})
+  await endOfTurn()
+  assert.equal(loadCalls, 1)
+
+  releaseLyrics({trackId: track.id, rawText: '[00:00.00]第一句歌词', parsedJson: JSON.stringify([{timeMs: 0, text: '第一句歌词'}]), biasMs: 0})
+  await endOfTurn()
+  assert.equal(loadCalls, 1)
+  assert.equal(updates.at(-1).driver, 'late-session')
+  assert.equal(updates.at(-1).querying, false)
+  assert.equal(updates.at(-1).lines?.[0]?.text, '第一句歌词')
+
+  // Subtitle preference update forwards to desktop audio driver.
+  subtitleMode = 'off'
+  subtitleLang = ''
+  window.dispatchEvent(new Event('bilimusic-subtitle-preference'))
+  await endOfTurn()
+  assert.deepEqual(audioCommands.at(-1), {action: 'subtitle-preference', enabled: false, language: ''})
+
+  // Switching owner from native desktop output -> web audio starts clock interval and republishes non-driver packet.
+  desktopOutput = false
+  window.dispatchEvent(new Event('bilimusic-desktop-owner'))
+  await endOfTurn()
+  assert.equal(timers.size, 1)
+  assert.equal(updates.at(-1).driver, undefined)
+
+  // Switching back to native desktop output stops the web polling timer.
+  desktopOutput = true
+  window.dispatchEvent(new Event('bilimusic-desktop-owner'))
+  await endOfTurn()
+  assert.equal(timers.size, 0)
+  assert.equal(updates.at(-1).driver, 'late-session')
+})

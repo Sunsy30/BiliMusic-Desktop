@@ -1,6 +1,7 @@
 import {documentSession} from '../../shared/documentSession'
 import {invoke} from '@tauri-apps/api/core'
 import type {Track} from '../../domain/track'
+import type {AudioFeatureProvider} from '../visual/audio'
 import {createNativeClock} from './nativeClock'
 import {createSnapshotOrder} from './snapshotOrder'
 import type {NativeAudioState, NativeControlAction} from './contracts'
@@ -14,6 +15,7 @@ export function selectDesktopOutput(enabled: boolean) {
   if (!desktopAvailable || desktopOutput === enabled) return
   desktopOutput = enabled
   levels = []
+  syncAudioFeatureProvider()
   window.dispatchEvent(new Event('bilimusic-desktop-owner'))
 }
 export const audioCommand = async <T = void>(request: object) => {
@@ -27,24 +29,47 @@ function meter(enabled: boolean) {
   meterRevision = Math.max(Date.now(), meterRevision + 1)
   void audioCommand({action: 'analysis', value: enabled ? 1 : 0, settingsRevision: meterRevision}).catch(() => undefined)
 }
-if (desktopOutput)
-  void import('../visual/audio').then(({registerAudioFeatureProvider}) =>
-    registerAudioFeatureProvider({
-      id: 'core-audio',
-      open: (_el, count) => {
-        if (!desktopOutput) return null
+const coreAudioProvider: AudioFeatureProvider = {
+  id: 'core-audio',
+  taintCheck: false,
+  open: (_el, count) => {
+    if (!desktopOutput) return null
+    let closed = false
+    levels = []
+    meter(true)
+    return {
+      sample: () => {
+        if (closed || !desktopOutput) return null
+        if (levels.length !== 18) return undefined
+        return {energy: levels[16] ?? 0, peak: levels[17] ?? 0, bands: Array.from({length: count}, (_, i) => levels[Math.floor((i * 16) / count)] ?? 0)}
+      },
+      close() {
+        if (closed) return
+        closed = true
         levels = []
-        meter(true)
-        return {
-          sample: () => (levels.length !== 18 ? null : {energy: levels[16] ?? 0, peak: levels[17] ?? 0, bands: Array.from({length: count}, (_, i) => levels[Math.floor((i * 16) / count)] ?? 0)}),
-          close() {
-            levels = []
-            meter(false)
-          }
-        }
+        meter(false)
       }
+    }
+  }
+}
+let registerFeatureProvider: ((provider: AudioFeatureProvider | null) => void) | undefined
+let providerSyncGeneration = 0
+function syncAudioFeatureProvider() {
+  if (!desktopAvailable) return
+  const target = desktopOutput ? coreAudioProvider : null
+  if (registerFeatureProvider) {
+    registerFeatureProvider(target)
+    return
+  }
+  const generation = ++providerSyncGeneration
+  void import('../visual/audio')
+    .then(({registerAudioFeatureProvider}) => {
+      registerFeatureProvider = registerAudioFeatureProvider
+      if (generation === providerSyncGeneration) registerAudioFeatureProvider(desktopOutput ? coreAudioProvider : null)
     })
-  )
+    .catch(() => undefined)
+}
+if (desktopOutput) syncAudioFeatureProvider()
 const order = createSnapshotOrder()
 const clock = createNativeClock()
 let listener: Promise<() => void> | undefined
@@ -54,7 +79,9 @@ export function desktopSession(id: string) {
 }
 export function receive(s: NativeAudioState) {
   if (!order.accept(s)) return
-  levels = (s as NativeAudioState & {meter?: number[]}).meter ?? []
+  const sample = (s as NativeAudioState & {meter?: number[]}).meter
+  if (Array.isArray(sample)) levels = sample
+  else if (!s.action) levels = []
   if (!s.action) clock.update(s, performance.now())
   consumer?.(s)
 }

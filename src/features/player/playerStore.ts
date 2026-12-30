@@ -888,6 +888,7 @@ function bindAudioEvents(element: HTMLAudioElement) {
 function playerAudio() {
   if (!audio) {
     audio = new Audio()
+    audio.crossOrigin = 'anonymous'
     registerPlaybackAudioElement(audio)
     audio.preload = 'metadata'
     const state = usePlayerStore.getState()
