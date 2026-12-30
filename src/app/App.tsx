@@ -2003,6 +2003,13 @@ export function App() {
               setActiveNav(compact ? '此刻' : '收藏库')
               scrollCollection(0)
             }}
+            onLogin={() => {
+              setImportOpen(false)
+              setRematchPlaylist(undefined)
+              resetCollection()
+              setLyricsOpen(false)
+              setActiveNav('我的')
+            }}
             onClose={() => {
               setImportOpen(false)
               setRematchPlaylist(undefined)

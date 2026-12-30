@@ -4,7 +4,7 @@ import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 import {advanceAccountEpoch} from '../src/services/accountScope'
 import {FeedbackEntryContext, useOpenFeedback, type FeedbackEntry} from '../src/shared/feedbackEntry'
 
-const invoke = vi.hoisted(() => vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>())
+const invoke = vi.hoisted(() => vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(async () => undefined))
 const copyText = vi.hoisted(() => vi.fn<(text: string) => Promise<void>>())
 const listen = vi.hoisted(() => vi.fn<() => Promise<() => void>>())
 
@@ -15,6 +15,7 @@ vi.mock('@tauri-apps/api/core', async load => ({
 }))
 vi.mock('../src/shared/copyText', () => ({copyText}))
 vi.mock('../src/shared/documentEvents', () => ({listen}))
+vi.mock('../src/features/player/playerStore', () => ({prepareForApplicationUpdate: vi.fn()}))
 vi.mock('../src/services/desktopApi', () => ({
   inDesktopShell: true,
   commandErrorMessage: (error: unknown) => (error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error))
@@ -22,8 +23,12 @@ vi.mock('../src/services/desktopApi', () => ({
 
 const {ActionableErrorBanner} = await import('../src/shared/ActionableErrorBanner')
 const {FeedbackProvider} = await import('../src/features/settings/FeedbackSettings')
+const {UpdateSettings} = await import('../src/features/settings/UpdateSettings')
 const {WindowCloseSettings} = await import('../src/features/settings/WindowCloseSettings')
 const {SystemTitleLyricsSettings} = await import('../src/features/settings/SystemTitleLyricsSettings')
+const {importFavoriteFolders} = await import('../src/services/biliFavoriteImport')
+const {resolveUserError} = await import('../src/services/userErrors')
+const {useUpdateStore} = await import('../src/services/updates')
 const {resetHostCapabilitiesCache} = await import('../src/services/hostCapabilities')
 
 beforeEach(() => {
@@ -39,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  useUpdateStore.setState({phase: 'idle', result: undefined, error: '', notice: '', received: 0, total: undefined})
   vi.unstubAllGlobals()
 })
 
@@ -98,6 +104,73 @@ describe('ActionableErrorBanner', () => {
     expect(copied).not.toContain('SESSDATA')
     expect(copied).not.toContain('leak_me')
     expect(copied).not.toContain('secret@example.com')
+  })
+
+  test('disables retry button when retryDisabled is true, applies ui-btn class, and resets copy state when error changes', async () => {
+    const onRetry = vi.fn()
+    const firstError = {code: 'bili_unexpected_response', message: 'first'}
+    const secondError = {code: 'bili_unexpected_response', message: 'second'}
+    const {rerender} = render(<ActionableErrorBanner error={firstError} context={{feature: '歌单', domain: 'library'}} onRetry={onRetry} retryDisabled />)
+
+    const retryButton = screen.getByRole('button', {name: '重试'}) as HTMLButtonElement
+    expect(retryButton.disabled).toBe(true)
+    expect(retryButton.className).toContain('ui-btn')
+
+    fireEvent.click(screen.getByRole('button', {name: '复制诊断信息'}))
+    await waitFor(() => expect(screen.getByRole('button', {name: '已复制诊断'})).toBeTruthy())
+    expect(screen.getByRole('status').textContent).toContain('已复制脱敏诊断摘要')
+
+    rerender(<ActionableErrorBanner error={secondError} context={{feature: '歌单', domain: 'library'}} onRetry={onRetry} retryDisabled={false} />)
+    expect((screen.getByRole('button', {name: '重试'}) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByRole('button', {name: '复制诊断信息'})).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+})
+
+describe('UpdateSettings and favorite folder error preservation regressions', () => {
+  test('keeps available update install button visible alongside error and wires ready install retry', () => {
+    useUpdateStore.setState({
+      phase: 'ready',
+      error: '安装器启动失败',
+      notice: '',
+      received: 100,
+      total: 100,
+      result: {
+        version: '0.7.0',
+        available: true,
+        installable: true,
+        platform: 'mac-aarch64',
+        status: 'available'
+      }
+    })
+    render(<UpdateSettings />)
+    expect(screen.getByRole('alert')).toBeTruthy()
+    expect(screen.getByRole('button', {name: '安装并重启'})).toBeTruthy()
+    expect(screen.getByRole('button', {name: '重试安装'})).toBeTruthy()
+  })
+
+  test('preserves structured L1 verification cause in importFavoriteFolders instead of flattening to unexpected', async () => {
+    const verificationError = {code: 'bili_verification_required', message: 'B 站需要安全验证'}
+    const results = await importFavoriteFolders({
+      folders: [{id: 42, title: '测试收藏夹', media_count: 1}],
+      mode: 'link',
+      scope: 'guest',
+      copyIds: new Map(),
+      stopped: () => false,
+      progress: () => undefined,
+      result: () => undefined,
+      link: async () => {
+        throw verificationError
+      },
+      videos: async () => ({medias: [], has_more: false}),
+      detail: async () => ({bvid: 'BV1xx411c7mD', aid: 1, title: '', coverUrl: '', uploaderName: '', uploaderId: 1, parts: []}),
+      save: async () => ({id: '1', name: '1', description: '', isSystem: false, createdAt: 0, trackCount: 0})
+    })
+    expect(results).toHaveLength(1)
+    expect(results[0].cause).toBe(verificationError)
+    const resolved = resolveUserError(results[0].cause ?? results[0].error, {feature: '导入 B 站收藏夹', domain: 'catalog'})
+    expect(resolved.tier).toBe('self_service')
+    expect(resolved.actions).toContain('open_bili_verification')
   })
 })
 

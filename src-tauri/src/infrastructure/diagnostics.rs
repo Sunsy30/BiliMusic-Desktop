@@ -343,10 +343,7 @@ impl Input {
         }
         let catalog_step = matches!(
             self.step,
-            Step::CatalogSearch
-                | Step::CatalogFolder
-                | Step::CatalogDetail
-                | Step::CatalogComments
+            Step::CatalogSearch | Step::CatalogFolder | Step::CatalogDetail | Step::CatalogComments
         );
         if catalog_step != (self.area == Area::Catalog) {
             return None;
@@ -1516,12 +1513,8 @@ mod tests {
         assert_eq!(secret_records.len(), 1);
         assert!(secret_records[0].event.code.is_none());
 
-        let serialized = serde_json::to_string(&[
-            import_records,
-            catalog_records,
-            secret_records,
-        ])
-        .unwrap();
+        let serialized =
+            serde_json::to_string(&[import_records, catalog_records, secret_records]).unwrap();
         for forbidden in [
             "SESSDATA",
             "Bearer",
@@ -1539,14 +1532,24 @@ mod tests {
 
         // Mismatched area/step pairs are rejected.
         assert!(
-            Input::new(&operation(), Area::Import, Step::CatalogSearch, Outcome::Failed)
-                .sanitized()
-                .is_none()
+            Input::new(
+                &operation(),
+                Area::Import,
+                Step::CatalogSearch,
+                Outcome::Failed
+            )
+            .sanitized()
+            .is_none()
         );
         assert!(
-            Input::new(&operation(), Area::Catalog, Step::ImportRead, Outcome::Failed)
-                .sanitized()
-                .is_none()
+            Input::new(
+                &operation(),
+                Area::Catalog,
+                Step::ImportRead,
+                Outcome::Failed
+            )
+            .sanitized()
+            .is_none()
         );
         diagnostic.flush_on_exit();
     }

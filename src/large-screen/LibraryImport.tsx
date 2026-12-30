@@ -87,6 +87,7 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
       {picker && (
         <ImportFavorites
           onClose={close}
+          onLogin={login}
           onImported={id => void openPlaylist(id)}
           onViewCollections={onViewCollections}
           onLargeFavorites={() => {

@@ -891,16 +891,19 @@ pub async fn bili_comments(
         return Err(CommandError::validation("无效的视频 AV 标识"));
     }
     let profile = active_profile_id(&database);
-    provider.comments(aid, next.unwrap_or(0)).await.map_err(|err| {
-        CommandError::bilibili(err).attach_diagnostic(
-            &diagnostics,
-            profile,
-            Area::Catalog,
-            Step::CatalogComments,
-            Some(Source::Online),
-            None,
-        )
-    })
+    provider
+        .comments(aid, next.unwrap_or(0))
+        .await
+        .map_err(|err| {
+            CommandError::bilibili(err).attach_diagnostic(
+                &diagnostics,
+                profile,
+                Area::Catalog,
+                Step::CatalogComments,
+                Some(Source::Online),
+                None,
+            )
+        })
 }
 
 #[tauri::command]

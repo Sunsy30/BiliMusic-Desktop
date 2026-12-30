@@ -104,7 +104,7 @@ export function PlaylistsView({
                   {organizer.error}
                 </p>
               )}
-              {failed && <ActionableErrorBanner compact error={error} context={{feature: '读取歌单列表', domain: 'library', fallback: '歌单读取失败，请稍后重试'}} onRetry={onRetry} retryLabel={retrying ? '正在重试…' : '重试'} />}
+              {failed && <ActionableErrorBanner compact error={error} context={{feature: '读取歌单列表', domain: 'library', fallback: '歌单读取失败，请稍后重试'}} onRetry={onRetry} retryDisabled={retrying} retryLabel={retrying ? '正在重试…' : '重试'} />}
               <PlaylistGrid playlists={organizer.order(ordered, playlistEntity)} organizer={organizer} active={active} loading={!visible} failed={failed} onOpen={onOpen} onRemoved={onRemoved} />
             </>
           )

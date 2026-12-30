@@ -89,7 +89,7 @@ impl CommandError {
     /// when the error is unexpected (L3). Expected user-actionable or guided
     /// errors are returned unchanged without polluting diagnostic storage.
     pub fn attach_diagnostic(
-        mut self,
+        self,
         diagnostics: &Diagnostics,
         profile: Option<String>,
         area: Area,
@@ -109,7 +109,7 @@ impl CommandError {
                 bvid,
                 self.operation.as_deref(),
             );
-            self.operation = Some(operation);
+            return self.with_operation(operation);
         }
         self
     }
@@ -205,14 +205,11 @@ impl CommandError {
             ProviderError::Network(error) => {
                 let status = error.status().map(|s| s.as_u16());
                 let code = match status {
-                    Some(502 | 503 | 504) => "upstream_unavailable",
+                    Some(502..=504) => "upstream_unavailable",
                     _ => "network_unavailable",
                 };
-                let mut result = Self::new(
-                    code,
-                    format!("网络请求失败: {}", error.without_url()),
-                    true,
-                );
+                let mut result =
+                    Self::new(code, format!("网络请求失败: {}", error.without_url()), true);
                 result.http_status = status;
                 result
             }
@@ -492,8 +489,14 @@ mod tests {
             CommandError::bilibili(ProviderError::PreviewOnly).code,
             "bili_preview_only"
         );
-        assert_eq!(CommandError::storage_error("disk full").code, "storage_error");
-        assert_eq!(CommandError::unsupported("not supported").code, "unsupported");
+        assert_eq!(
+            CommandError::storage_error("disk full").code,
+            "storage_error"
+        );
+        assert_eq!(
+            CommandError::unsupported("not supported").code,
+            "unsupported"
+        );
         assert_eq!(
             CommandError::upstream_unexpected("bad json").code,
             "upstream_unexpected"
@@ -524,10 +527,8 @@ mod tests {
 
     #[tokio::test]
     async fn attach_diagnostic_records_only_unexpected_errors_and_correlates_operation_id() {
-        let dir = std::env::temp_dir().join(format!(
-            "bilimusic-error-diag-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("bilimusic-error-diag-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let diagnostics = Diagnostics::open(dir.clone());
 

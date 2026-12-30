@@ -50,6 +50,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
       setRequestIssue(null)
       setOutcome(null)
       setMessage('')
+      setLastError(null)
       setEditing(false)
       setPassword('')
       setConsent(false)
@@ -373,7 +374,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
               onBackup={saved?.uid && !status.data?.localError && !status.data?.trackRepair ? () => void exportBackup() : undefined}
             />
           )}
-          {message && (
+          {message && lastError == null && (
             <p className="sync-message" role="status">
               {message}
             </p>

@@ -814,24 +814,45 @@ function GuestDiagnosticSummary({draft}: {readonly draft: FeedbackDraft}) {
   const id = useId()
   const [open, setOpen] = useState(Boolean(draft.operation))
   const [busy, setBusy] = useState(false)
-  const [environment, setEnvironment] = useState<DiagnosticEnvironment>()
-  const [records, setRecords] = useState<DiagnosticRecord[]>()
-  const [loaded, setLoaded] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [snapshot, setSnapshot] = useState<{operation: string | undefined; environment?: DiagnosticEnvironment; records?: DiagnosticRecord[]; loaded: boolean}>(() => ({
+    operation: draft.operation,
+    loaded: false
+  }))
+  const [noticeState, setNoticeState] = useState<{operation: string | undefined; text: string}>(() => ({
+    operation: draft.operation,
+    text: ''
+  }))
+  const requestGeneration = useRef(0)
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  const isCurrentSnapshot = snapshot.loaded && snapshot.operation === draft.operation
+  const environment = isCurrentSnapshot ? snapshot.environment : undefined
+  const records = isCurrentSnapshot ? snapshot.records : undefined
+  const notice = noticeState.operation === draft.operation ? noticeState.text : ''
 
   const loadSnapshot = useCallback(async () => {
-    if (loaded) return {environment, records}
+    const targetOperation = draft.operation
+    const request = ++requestGeneration.current
     setBusy(true)
     try {
-      const [env, recent] = await Promise.all([readDiagnosticEnvironment().catch(() => undefined), diagnosticsRecent(draft.operation).catch(() => [])])
-      setEnvironment(env)
-      setRecords(recent)
-      setLoaded(true)
+      const [env, recent] = await Promise.all([readDiagnosticEnvironment().catch(() => undefined), diagnosticsRecent(targetOperation).catch(() => [])])
+      if (mounted.current && request === requestGeneration.current) {
+        setSnapshot({operation: targetOperation, environment: env, records: recent, loaded: true})
+      }
       return {environment: env, records: recent}
     } finally {
-      setBusy(false)
+      if (mounted.current && request === requestGeneration.current) {
+        setBusy(false)
+      }
     }
-  }, [draft.operation, environment, loaded, records])
+  }, [draft.operation])
 
   useEffect(() => {
     if (!draft.operation) return
@@ -843,18 +864,21 @@ function GuestDiagnosticSummary({draft}: {readonly draft: FeedbackDraft}) {
   const togglePreview = () => {
     const next = !open
     setOpen(next)
-    if (next && !loaded) void loadSnapshot()
+    if (next && !isCurrentSnapshot) void loadSnapshot()
   }
 
   const copySummary = async () => {
-    setNotice('')
-    const snapshot = loaded ? {environment, records} : await loadSnapshot()
-    const text = formatGuestDiagnosticSummary(draft, snapshot.environment, snapshot.records)
+    const targetOperation = draft.operation
+    const request = requestGeneration.current
+    setNoticeState({operation: targetOperation, text: ''})
+    const currentSnapshot = isCurrentSnapshot ? {environment, records} : await loadSnapshot()
+    if (!mounted.current || (isCurrentSnapshot && request !== requestGeneration.current)) return
+    const text = formatGuestDiagnosticSummary(draft, currentSnapshot.environment, currentSnapshot.records)
     try {
       await copyText(text)
-      setNotice('已复制脱敏诊断摘要，可在 QQ 群或 GitHub 反馈时粘贴')
+      if (mounted.current) setNoticeState({operation: targetOperation, text: '已复制脱敏诊断摘要，可在 QQ 群或 GitHub 反馈时粘贴'})
     } catch {
-      setNotice('复制失败，请重试')
+      if (mounted.current) setNoticeState({operation: targetOperation, text: '复制失败，请重试'})
     }
   }
 

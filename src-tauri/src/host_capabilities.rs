@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostPlatform {
     MacOs,
@@ -90,7 +91,10 @@ pub const fn assemble_host_capabilities(
             && tray_available,
         supports_close_ask: matches!(platform, HostPlatform::Windows) && tray_available,
         // System status-bar / title lyrics are only supported on Android and HarmonyOS.
-        supports_system_title_lyrics: matches!(platform, HostPlatform::Android | HostPlatform::Ohos),
+        supports_system_title_lyrics: matches!(
+            platform,
+            HostPlatform::Android | HostPlatform::Ohos
+        ),
         supports_desktop_sleep: is_desktop,
         supports_mobile_audio: is_mobile,
         supports_floating_lyrics: is_desktop,

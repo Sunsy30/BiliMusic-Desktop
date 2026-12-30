@@ -142,6 +142,7 @@ else void mount()
 
 import './styles/collections.css'
 import './shared/video-result.css'
+import './shared/actionable-error-banner.css'
 import './styles/downloads.css'
 
 import './styles/mobile-pages.css'

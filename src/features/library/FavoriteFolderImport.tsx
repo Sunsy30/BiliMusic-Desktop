@@ -292,34 +292,37 @@ export function FavoriteFolderImport({
           </p>
         )}
         {error != null && <ActionableErrorBanner error={error} context={{feature: '导入 B 站收藏夹', domain: 'catalog'}} onLogin={onLogin} onRetry={!busy && chosen.length ? () => void run() : undefined} />}
-        {error == null && !busy && results.some(result => result.error) && (
-          <ActionableErrorBanner
-            compact
-            error={{
-              code: results.find(result => result.error)?.error?.includes('不完整') ? 'folder_incomplete' : 'bili_unexpected_response',
-              message: results.find(result => result.error)?.error ?? '部分收藏夹导入失败'
-            }}
-            context={{feature: '导入 B 站收藏夹', domain: 'catalog'}}
-            onLogin={onLogin}
-            onRetry={chosen.length ? () => void run() : undefined}
-            retryLabel="重试所选"
-            extraActions={
-              mode === 'link' ? (
-                <button
-                  type="button"
-                  className="actionable-error-btn"
-                  onClick={() => {
-                    setMode('copy')
-                    setResults([])
-                    setStatus('')
-                  }}
-                >
-                  改为复制为本地歌单
-                </button>
-              ) : undefined
-            }
-          />
-        )}
+        {error == null &&
+          !busy &&
+          (() => {
+            const failedResult = results.find(result => result.error)
+            if (!failedResult) return null
+            return (
+              <ActionableErrorBanner
+                compact
+                error={failedResult.cause ?? failedResult.error}
+                context={{feature: '导入 B 站收藏夹', domain: 'catalog'}}
+                onLogin={onLogin}
+                onRetry={chosen.length ? () => void run() : undefined}
+                retryLabel="重试所选"
+                extraActions={
+                  mode === 'link' ? (
+                    <button
+                      type="button"
+                      className="ui-btn actionable-error-btn"
+                      onClick={() => {
+                        setMode('copy')
+                        setResults([])
+                        setStatus('')
+                      }}
+                    >
+                      改为复制为本地歌单
+                    </button>
+                  ) : undefined
+                }
+              />
+            )
+          })()}
         {autoMatch && (
           <p className={autoMatch.failed ? 'import-error' : 'import-inline-status'} role={autoMatch.failed ? 'alert' : 'status'}>
             {autoMatch.text}

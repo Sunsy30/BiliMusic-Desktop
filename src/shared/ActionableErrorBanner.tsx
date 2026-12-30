@@ -7,7 +7,6 @@ import {currentDisplayVersion} from './version'
 import {openBiliVerification} from '../services/biliRequestStatus'
 import {formatDiagnosticEnvironment, readDiagnosticEnvironment} from '../services/diagnosticEnvironment'
 import {resolveUserError, type ResolvedUserError, type UserErrorActionKind, type UserErrorContext} from '../services/userErrors'
-import './actionable-error-banner.css'
 
 export interface ActionableErrorBannerProps {
   readonly error: unknown
@@ -16,6 +15,7 @@ export interface ActionableErrorBannerProps {
   readonly className?: string
   readonly feedbackTitle?: string
   readonly onRetry?: () => void
+  readonly retryDisabled?: boolean
   readonly retryLabel?: string
   readonly onLogin?: () => void
   readonly onLoginNetease?: () => void
@@ -35,6 +35,7 @@ type ActionButtonSpec = {
   key: UserErrorActionKind
   label: string
   primary?: boolean
+  disabled?: boolean
   icon: ReactNode
   onClick: () => void
 }
@@ -57,10 +58,10 @@ function buildActionButtons(
   const {props, canOpenFeedback, copied, onVerify, onCopy, onFeedback} = handlers
   const has = (kind: UserErrorActionKind) => resolved.actions.includes(kind)
   const buttons: ActionButtonSpec[] = []
-  const add = (key: UserErrorActionKind, label: string, icon: ReactNode, onClick: (() => void) | undefined, preferPrimary = false) => {
+  const add = (key: UserErrorActionKind, label: string, icon: ReactNode, onClick: (() => void) | undefined, preferPrimary = false, disabled = false) => {
     if (!onClick) return
     const primary = preferPrimary || !buttons.some(item => item.primary)
-    buttons.push({key, label, primary, icon, onClick})
+    buttons.push({key, label, primary, disabled, icon, onClick})
   }
 
   if (has('open_bili_verification')) add('open_bili_verification', '前往 B 站完成验证', <ExternalLink size={14} aria-hidden="true" />, onVerify, true)
@@ -75,7 +76,7 @@ function buildActionButtons(
   if (has('skip_item')) add('skip_item', props.skipLabel || '跳过当前继续', <ArrowRight size={14} aria-hidden="true" />, props.onSkip)
   if (props.onRetry && (has('retry') || resolved.retryable)) {
     const label = props.retryLabel || (has('open_bili_verification') ? '已完成验证，继续' : '重试')
-    add('retry', label, <RefreshCw size={14} aria-hidden="true" />, props.onRetry)
+    add('retry', label, <RefreshCw size={14} aria-hidden="true" />, props.onRetry, false, Boolean(props.retryDisabled))
   }
   if (resolved.tier === 'unexpected' && canOpenFeedback) {
     add('submit_feedback', '提交反馈（附诊断信息）', <MessageSquareText size={14} aria-hidden="true" />, onFeedback)
@@ -94,8 +95,9 @@ function buildActionButtons(
 export function ActionableErrorBanner(props: ActionableErrorBannerProps) {
   const {error, context, compact = false, className, feedbackTitle, onDismiss, extraActions} = props
   const openFeedback = useOpenFeedback()
-  const [status, setStatus] = useState('')
-  const [copied, setCopied] = useState(false)
+  const [feedbackState, setFeedbackState] = useState<{key: unknown; status: string; copied: boolean}>(() => ({key: error, status: '', copied: false}))
+  const status = feedbackState.key === error ? feedbackState.status : ''
+  const copied = feedbackState.key === error ? feedbackState.copied : false
 
   if (!error) return null
   const resolved = resolveUserError(error, context)
@@ -103,14 +105,20 @@ export function ActionableErrorBanner(props: ActionableErrorBannerProps) {
   const effectiveFeedbackTitle = feedbackTitle || (context?.feature ? `${context.feature}异常（${resolved.code}）` : `${resolved.title}（${resolved.code}）`)
 
   const handleOpenVerification = () => {
-    setStatus('')
+    const targetError = error
+    setFeedbackState(previous => ({key: targetError, status: '', copied: previous.key === targetError ? previous.copied : false}))
     void openBiliVerification().catch(() => {
-      setStatus('无法自动打开验证页面，请手动在浏览器访问 bilibili.com 完成安全验证后重试。')
+      setFeedbackState(previous => ({
+        key: targetError,
+        status: '无法自动打开验证页面，请手动在浏览器访问 bilibili.com 完成安全验证后重试。',
+        copied: previous.key === targetError ? previous.copied : false
+      }))
     })
   }
 
   const handleCopyDiagnostics = async () => {
-    setStatus('')
+    const targetError = error
+    setFeedbackState(previous => ({key: targetError, status: '', copied: previous.key === targetError ? previous.copied : false}))
     let envText: string | undefined
     if (isTauri()) {
       try {
@@ -121,10 +129,9 @@ export function ActionableErrorBanner(props: ActionableErrorBannerProps) {
     }
     try {
       await copyText(buildDiagnosticText(resolved, envText))
-      setCopied(true)
-      setStatus('已复制脱敏诊断摘要')
+      setFeedbackState({key: targetError, copied: true, status: '已复制脱敏诊断摘要'})
     } catch {
-      setStatus('复制失败，请重试')
+      setFeedbackState({key: targetError, copied: false, status: '复制失败，请重试'})
     }
   }
 
@@ -154,7 +161,7 @@ export function ActionableErrorBanner(props: ActionableErrorBannerProps) {
           {(buttons.length > 0 || extraActions) && (
             <div className="actionable-error-actions">
               {buttons.map(button => (
-                <button key={button.key} type="button" data-focus={`error-action-${button.key}`} className={button.primary ? 'actionable-error-btn actionable-error-btn-primary' : 'actionable-error-btn'} onClick={button.onClick}>
+                <button key={button.key} type="button" disabled={button.disabled} data-focus={`error-action-${button.key}`} className={button.primary ? 'ui-btn actionable-error-btn actionable-error-btn-primary' : 'ui-btn actionable-error-btn'} onClick={button.onClick}>
                   {button.icon}
                   <span>{button.label}</span>
                 </button>
