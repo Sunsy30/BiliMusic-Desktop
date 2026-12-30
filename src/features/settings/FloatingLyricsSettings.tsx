@@ -4,7 +4,7 @@ import {FloatingLyricsColors} from '../lyrics/FloatingLyricsColors'
 import {FloatingLyricMarquee} from '../lyrics/FloatingLyricMarquee'
 import {FloatingCenteredLines} from '../lyrics/FloatingCenteredLines'
 import {SettingsDisclosure} from './SettingsDisclosure'
-import {floatingLanguages, useFloatingPreferences} from '../../services/floatingLyricsPreferences'
+import {floatingBackgroundTones, floatingLanguages, resolveFloatingBackgroundTone, useFloatingPreferences} from '../../services/floatingLyricsPreferences'
 import {floatingCapability, setFloatingLyrics, useFloatingLyrics, type FloatingCapability} from '../../services/floatingLyrics'
 import {isMobile, isOHOS, isAndroid} from '../../services/platform'
 import {commandErrorMessage} from '../../services/desktopApi'
@@ -24,7 +24,7 @@ function previewLine(language: string) {
 }
 export function FloatingLyricsSettings() {
   const {enabled, busy, error} = useFloatingLyrics()
-  const {fontSize, locked, showUnlockButton, activeColor, inactiveColor, alignment, language, update} = useFloatingPreferences()
+  const {fontSize, locked, showUnlockButton, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity, update} = useFloatingPreferences()
   const [capability, setCapability] = useState<FloatingCapability | null>(null)
   useEffect(() => {
     let alive = true
@@ -43,6 +43,8 @@ export function FloatingLyricsSettings() {
   const fontSupported = capability?.supported && capability.fontSizeSupported !== false
   const colorSupported = capability?.supported && capability.colorSupported !== false && !isOHOS
   const alignmentSupported = capability?.supported && (!isMobile || isAndroid)
+  const backdropSupported = !isOHOS && (!isMobile || isAndroid)
+  const previewBackgroundTone = backdropSupported && background ? resolveFloatingBackgroundTone(activeColor, inactiveColor, backgroundTone) : undefined
   return (
     <SettingsDisclosure
       icon={
@@ -64,36 +66,38 @@ export function FloatingLyricsSettings() {
         {capability?.supported && (fontSupported || colorSupported) && (
           <div className="floating-settings-layout">
             <div className="floating-settings-row">
-              <div className="floating-settings-preview" aria-label="悬浮歌词样式预览" style={{'--preview-active': activeColor, '--preview-inactive': inactiveColor, '--preview-font-size': `${fontSize}px`} as CSSProperties}>
+              <div className="floating-settings-preview" aria-label="悬浮歌词样式预览" style={{'--preview-active': activeColor, '--preview-inactive': inactiveColor, '--preview-font-size': `${fontSize}px`, '--floating-background-opacity': String(backgroundOpacity / 100)} as CSSProperties}>
                 <small>样式预览</small>
-                {alignment === 'center' && language !== 'romanization' ? (
-                  <FloatingCenteredLines
-                    lines={previewFlowLines}
-                    timeMs={1300}
-                    fontSize={fontSize}
-                    identityPrefix="preview-flow"
-                    language={language === 'translation' || language === 'bilingual' ? language : 'original'}
-                    className="floating-lyric-lines floating-preview-lines"
-                    style={{'--floating-font-size': `${fontSize}px`, '--floating-active': activeColor, '--floating-inactive': inactiveColor} as CSSProperties}
-                  />
-                ) : (
-                  <div className="floating-preview-lines" data-reading={language === 'romanization' || undefined}>
-                    <FloatingLyricMarquee identity="preview-first" active={false} timeMs={0} centerSlot={alignment === 'center' && language !== 'romanization' ? 0 : undefined}>
-                      <p>
-                        {language === 'romanization' && 'haru no kaze'}
-                        {language === 'translation' && 'The wind rises'}
-                        {language !== 'romanization' && language !== 'translation' && (
-                          <>
-                            <span>起风</span>了
-                          </>
-                        )}
-                      </p>
-                    </FloatingLyricMarquee>
-                    <FloatingLyricMarquee identity="preview-next" active={false} timeMs={0} centerSlot={alignment === 'center' && language !== 'romanization' ? 1 : undefined}>
-                      <p>{language === 'romanization' ? <span>{previewLine(language)}</span> : previewLine(language)}</p>
-                    </FloatingLyricMarquee>
-                  </div>
-                )}
+                <div className="floating-preview-stage" data-background={background || undefined} data-background-tone={previewBackgroundTone}>
+                  {alignment === 'center' && language !== 'romanization' ? (
+                    <FloatingCenteredLines
+                      lines={previewFlowLines}
+                      timeMs={1300}
+                      fontSize={fontSize}
+                      identityPrefix="preview-flow"
+                      language={language === 'translation' || language === 'bilingual' ? language : 'original'}
+                      className="floating-lyric-lines floating-preview-lines"
+                      style={{'--floating-font-size': `${fontSize}px`, '--floating-active': activeColor, '--floating-inactive': inactiveColor} as CSSProperties}
+                    />
+                  ) : (
+                    <div className="floating-preview-lines" data-reading={language === 'romanization' || undefined}>
+                      <FloatingLyricMarquee identity="preview-first" active={false} timeMs={0} centerSlot={alignment === 'center' && language !== 'romanization' ? 0 : undefined}>
+                        <p>
+                          {language === 'romanization' && 'haru no kaze'}
+                          {language === 'translation' && 'The wind rises'}
+                          {language !== 'romanization' && language !== 'translation' && (
+                            <>
+                              <span>起风</span>了
+                            </>
+                          )}
+                        </p>
+                      </FloatingLyricMarquee>
+                      <FloatingLyricMarquee identity="preview-next" active={false} timeMs={0} centerSlot={alignment === 'center' && language !== 'romanization' ? 1 : undefined}>
+                        <p>{language === 'romanization' ? <span>{previewLine(language)}</span> : previewLine(language)}</p>
+                      </FloatingLyricMarquee>
+                    </div>
+                  )}
+                </div>
               </div>
               {colorSupported && (
                 <div className="floating-palette-setting">
@@ -143,6 +147,38 @@ export function FloatingLyricsSettings() {
                     <input aria-label="悬浮歌词字号" type="range" min="18" max="48" step="2" value={fontSize} style={{'--range-fill': `${((fontSize - 18) / 30) * 100}%`} as CSSProperties} onChange={event => update({fontSize: Number(event.target.value)})} />
                   </label>
                 )}
+              </div>
+            )}
+            {backdropSupported && (
+              <div className="floating-settings-backdrop">
+                <label className="floating-backdrop-toggle">
+                  <input type="checkbox" aria-label="开启歌词背景" checked={background} onChange={event => update({background: event.target.checked})} />
+                  <span>
+                    歌词背景<small>给歌词区域加圆角半透明底板，提升可读性</small>
+                  </span>
+                </label>
+                <div className="floating-backdrop-options" data-disabled={!background || undefined}>
+                  <div className="floating-palette-setting">
+                    <span>背景明暗</span>
+                    <div className="floating-choice-options floating-background-tones" role="group" aria-label="歌词背景明暗">
+                      {floatingBackgroundTones.map(item => (
+                        <button key={item.id} type="button" className="ui-btn ui-btn-ghost" aria-pressed={backgroundTone === item.id} disabled={!background} onClick={() => update({backgroundTone: item.id})}>
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="floating-font-setting">
+                    <span>
+                      背景不透明度
+                      <output>
+                        {backgroundOpacity}
+                        <small>%</small>
+                      </output>
+                    </span>
+                    <input aria-label="歌词背景不透明度" type="range" min="20" max="85" step="1" value={backgroundOpacity} disabled={!background} style={{'--range-fill': `${((backgroundOpacity - 20) / 65) * 100}%`} as CSSProperties} onChange={event => update({backgroundOpacity: Number(event.target.value)})} />
+                  </label>
+                </div>
               </div>
             )}
           </div>

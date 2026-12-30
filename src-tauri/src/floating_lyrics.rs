@@ -709,6 +709,9 @@ fn merge_driver(stored: &mut Value, frame: &Value) -> Result<Option<Value>, Stri
         "alignment",
         "activeColor",
         "inactiveColor",
+        "background",
+        "backgroundTone",
+        "backgroundOpacity",
         "biasMs",
         "subtitles",
     ] {
@@ -734,7 +737,7 @@ fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
     let mut stored = Value::Null;
     lyric_packet(&mut stored,json!({"driver":"new","binding":"new","id":"same","lines":[{"text":"current"}],"playing":false})).unwrap();
     let mut page =
-        json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600});
+        json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600,"background":true,"backgroundTone":"dark","backgroundOpacity":70});
     assert!(
         merge_driver(&mut stored, &page)
             .unwrap()
@@ -743,6 +746,9 @@ fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
             .is_none()
     );
     assert_eq!(stored["biasMs"], 600);
+    assert_eq!(stored["background"], true);
+    assert_eq!(stored["backgroundTone"], "dark");
+    assert_eq!(stored["backgroundOpacity"], 70);
     page["lines"] = json!([]);
     page["biasMs"] = 0.into();
     page["querying"] = true.into();
@@ -1408,6 +1414,9 @@ pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&
             "alignment",
             "activeColor",
             "inactiveColor",
+            "background",
+            "backgroundTone",
+            "backgroundOpacity",
         ] {
             if let Some(t) = stored.get(k) {
                 packet[k] = t.clone()

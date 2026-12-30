@@ -6,7 +6,7 @@ import {listen} from '../../shared/documentEvents'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {LockKeyhole, LockKeyholeOpen, Move, Languages, Palette, Pause, Play, SkipBack, SkipForward, X, Minus, Plus} from '../../shared/icons'
 import type {FloatingFrame} from '../../services/floatingLyrics'
-import {applyFloatingPreferencesSnapshot, floatingLanguages, useFloatingPreferences, type FloatingPreferences} from '../../services/floatingLyricsPreferences'
+import {applyFloatingPreferencesSnapshot, floatingLanguages, resolveFloatingBackgroundTone, useFloatingPreferences, type FloatingBackgroundTone, type FloatingPreferences} from '../../services/floatingLyricsPreferences'
 import {FloatingLyricsColors} from './FloatingLyricsColors'
 import {createLyricClock} from './lyricClock'
 import {lyricAt, effectiveFloatingLanguage, floatingDisplaySlots, hasLyricTranslation} from '../../domain/lyricTimeline'
@@ -116,7 +116,7 @@ function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWi
 }
 
 export function FloatingLyricsWindow() {
-  const {fontSize, locked, activeColor, inactiveColor, alignment, language, update} = useFloatingPreferences()
+  const {fontSize, locked, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity, update} = useFloatingPreferences()
   const receiveFrame = useCallback((value: FloatingFrame) => {
     document.documentElement.dataset.theme = value.theme
     if (value.fontSize !== undefined && value.locked !== undefined)
@@ -126,7 +126,10 @@ export function FloatingLyricsWindow() {
         ...(value.activeColor !== undefined ? {activeColor: value.activeColor} : {}),
         ...(value.inactiveColor !== undefined ? {inactiveColor: value.inactiveColor} : {}),
         ...(value.alignment !== undefined ? {alignment: value.alignment} : {}),
-        ...(value.language !== undefined ? {language: value.language} : {})
+        ...(value.language !== undefined ? {language: value.language} : {}),
+        ...(value.background !== undefined ? {background: value.background} : {}),
+        ...(value.backgroundTone !== undefined ? {backgroundTone: value.backgroundTone} : {}),
+        ...(value.backgroundOpacity !== undefined ? {backgroundOpacity: value.backgroundOpacity} : {})
       })
   }, [])
   const {frame, timeMs, lyricClock} = useLyricWindowStream('floating-lyrics-frame', 'floating_lyrics_snapshot', false, receiveFrame)
@@ -142,10 +145,13 @@ export function FloatingLyricsWindow() {
       inactiveColor={inactiveColor}
       alignment={alignment}
       language={language}
+      background={background}
+      backgroundTone={backgroundTone}
+      backgroundOpacity={backgroundOpacity}
       update={value => {
         update(value)
-        const {fontSize, locked, activeColor, inactiveColor, alignment, language} = useFloatingPreferences.getState()
-        void emitTo('main', 'floating-lyrics-preferences', {fontSize, locked, activeColor, inactiveColor, alignment, language})
+        const {fontSize, locked, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity} = useFloatingPreferences.getState()
+        void emitTo('main', 'floating-lyrics-preferences', {fontSize, locked, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity})
       }}
       control={action => void invoke('floating_lyrics_control', {action})}
       onDrag={() => void getCurrentWindow().startDragging()}
@@ -358,6 +364,9 @@ export function PluginLyricsWindow() {
       inactiveColor={frame?.inactiveColor}
       alignment={frame?.alignment}
       language={frame?.language}
+      background={frame?.background}
+      backgroundTone={frame?.backgroundTone}
+      backgroundOpacity={frame?.backgroundOpacity}
       update={() => undefined}
       control={() => undefined}
       onDrag={() => void getCurrentWindow().startDragging()}
@@ -557,6 +566,9 @@ export function FloatingLyricsSurface({
   inactiveColor = '#91a6b5',
   alignment = 'edges',
   language = 'original',
+  background = false,
+  backgroundTone = 'auto',
+  backgroundOpacity = 60,
   externalUnlock = false,
   pluginWindow = false,
   update,
@@ -578,6 +590,9 @@ export function FloatingLyricsSurface({
   readonly inactiveColor?: string
   readonly alignment?: FloatingPreferences['alignment']
   readonly language?: FloatingPreferences['language']
+  readonly background?: boolean
+  readonly backgroundTone?: FloatingBackgroundTone
+  readonly backgroundOpacity?: number
   readonly externalUnlock?: boolean
   readonly pluginWindow?: boolean
   readonly update: (value: Partial<FloatingPreferences>) => void
@@ -601,6 +616,7 @@ export function FloatingLyricsSurface({
     slots = floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), displayLanguage),
     originalSlots = displayLanguage === 'original' ? slots : floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), 'original')
   const {compactLayout, compactSlots, compactOriginalSlots, showDragTitle} = layoutSurfaceState(effectiveLayout, viewportWidth, displayLanguage, slots, originalSlots)
+  const resolvedBackgroundTone = background ? resolveFloatingBackgroundTone(activeColor, inactiveColor, backgroundTone) : undefined
   const hasTranslation = hasLyricTranslation(lines)
   const hasReading = lines.some(line => Boolean(line.romanization?.trim()))
   const choices = floatingLanguages.filter(item => item.id === 'original' || (item.id === 'romanization' ? hasReading : hasTranslation))
@@ -617,11 +633,20 @@ export function FloatingLyricsSurface({
       data-locked={locked}
       data-colors-open={colorsOpen && !locked}
       data-plugin-window={pluginWindow || undefined}
+      data-background={background || undefined}
+      data-background-tone={resolvedBackgroundTone}
       data-floating-layout-surface={effectiveLayout?.reference}
       data-lyric-stage={stage?.state}
       data-lyric-layout={stage?.layout}
       aria-label={pluginWindow ? '独立歌词窗口' : '双行悬浮歌词'}
-      style={{'--floating-font-size': `${fontSize}px`, '--floating-active': activeColor, '--floating-inactive': inactiveColor} as CSSProperties}
+      style={
+        {
+          '--floating-font-size': `${fontSize}px`,
+          '--floating-active': activeColor,
+          '--floating-inactive': inactiveColor,
+          '--floating-background-opacity': String(Math.min(85, Math.max(20, backgroundOpacity)) / 100)
+        } as CSSProperties
+      }
     >
       <header className="floating-controls">
         <span

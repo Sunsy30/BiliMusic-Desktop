@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
@@ -23,6 +24,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 // The service owns the renderer and reads the same audio engine clock. No
 // WebView timer or second audio session is needed when the app is backgrounded.
@@ -53,7 +55,11 @@ object FloatingLyricsOverlay {
         private set
     private var activeColor = 0xFFB4F3E9.toInt()
     private var inactiveColor = 0xFF91A6B5.toInt()
+    private var background = false
+    private var backgroundTone = FloatingLyricBackground.DEFAULT_TONE
+    private var backgroundOpacity = FloatingLyricBackground.DEFAULT_OPACITY
     private var layout: WindowManager.LayoutParams? = null
+    private var plate: LinearLayout? = null
     private var unlock: FloatingLyricsUnlockButton? = null
     private var unlockLayout: WindowManager.LayoutParams? = null
     private var controls: FloatingLyricsToolbar? = null
@@ -157,6 +163,11 @@ object FloatingLyricsOverlay {
                 ) = args.optString(key).takeIf { it.matches(Regex("#[0-9a-fA-F]{6}")) }?.let { Color.parseColor(it) } ?: fallback
                 activeColor = color("activeColor", activeColor)
                 inactiveColor = color("inactiveColor", inactiveColor)
+                background = args.optBoolean("background", background)
+                if (args.has("backgroundTone")) backgroundTone = FloatingLyricBackground.normalizeTone(args.optString("backgroundTone"))
+                if (args.has("backgroundOpacity")) {
+                    backgroundOpacity = FloatingLyricBackground.normalizeOpacity(args.optInt("backgroundOpacity", backgroundOpacity))
+                }
                 if (args.has("alignment")) {
                     val centered = args.optString("alignment") == "center"
                     if (centered != centerAlignment) {
@@ -180,6 +191,7 @@ object FloatingLyricsOverlay {
                 controls?.displayFontSize(fontSize)
                 text?.centerSlot = 0.takeIf { centerAlignment }
                 nextText?.centerSlot = 1.takeIf { centerAlignment }
+                applyBackground(context)
                 applyLock(context)
                 owner?.notifyLyricsChanged()
             }
@@ -277,8 +289,40 @@ object FloatingLyricsOverlay {
         view = null
         text = null
         nextText = null
+        plate = null
         controls = null
         layout = null
+    }
+
+    private fun applyBackground(
+        context: Context,
+        row: LinearLayout? = view as? LinearLayout,
+    ) {
+        if (row == null) return
+        val plate = plate ?: return
+        val density = context.resources.displayMetrics.density
+        if (background) {
+            plate.background =
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 18f * density
+                    setColor(FloatingLyricBackground.plateColor(activeColor, inactiveColor, backgroundTone, backgroundOpacity))
+                    setStroke(
+                        (1f * density).roundToInt().coerceAtLeast(1),
+                        FloatingLyricBackground.borderColor(activeColor, inactiveColor, backgroundTone),
+                    )
+                }
+            val horizontal = (14 * density).roundToInt()
+            val vertical = (10 * density).roundToInt()
+            plate.setPadding(horizontal, vertical, horizontal, vertical)
+            val edge = (2 * density).roundToInt()
+            row.setPadding(edge, edge, edge, edge)
+        } else {
+            plate.background = null
+            plate.setPadding(0, 0, 0, 0)
+            row.setPadding((12 * density).toInt(), (8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt())
+        }
+        row.requestLayout()
     }
 
     private fun show() {
@@ -290,9 +334,15 @@ object FloatingLyricsOverlay {
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((12 * density).toInt(), (8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt())
                 setBackgroundColor(Color.TRANSPARENT)
             }
+        val plate =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.TRANSPARENT)
+            }
+        this.plate = plate
 
         fun lyricLabel(size: Float) =
             ScrollingLyricView(context).apply {
@@ -305,16 +355,18 @@ object FloatingLyricsOverlay {
             }
         val label = lyricLabel(fontSize)
         text = label
-        row.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        plate.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val next =
             lyricLabel(fontSize).apply {
                 gravity = Gravity.END
                 setTextColor(inactiveColor)
             }
         nextText = next
-        row.addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        plate.addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         label.centerSlot = 0.takeIf { centerAlignment }
         next.centerSlot = 1.takeIf { centerAlignment }
+        row.addView(plate, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        applyBackground(context, row)
         val tools =
             FloatingLyricsToolbar(context) { action ->
                 controlVisibility.reveal(android.os.SystemClock.uptimeMillis())
@@ -455,6 +507,7 @@ object FloatingLyricsOverlay {
             }
         label.setOnTouchListener(touch)
         next.setOnTouchListener(touch)
+        plate.setOnTouchListener(touch)
         var firstLayout = true
         row.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val restored = if (firstLayout) saved?.pixels(maxX(), maxY()) else null

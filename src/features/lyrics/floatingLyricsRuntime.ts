@@ -144,6 +144,9 @@ export function startFloatingLyrics() {
       inactiveColor: style.inactiveColor,
       alignment: style.alignment,
       language: style.language,
+      background: style.background,
+      backgroundTone: style.backgroundTone,
+      backgroundOpacity: style.backgroundOpacity,
       capturedAt: Date.now()
     }
     if (isMobile) {
@@ -294,9 +297,21 @@ export function startFloatingLyrics() {
   }
   const configure = (languageChanged = false) => {
     if (isIOS || isOHOS) return
-    const {fontSize, locked, showUnlockButton, activeColor, inactiveColor, alignment, language} = useFloatingPreferences.getState()
+    const {fontSize, locked, showUnlockButton, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity} = useFloatingPreferences.getState()
     if (isAndroid) {
-      readNativeLanguage({action: 'configure', fontSize, locked, showUnlockButton, activeColor, inactiveColor, alignment, ...(languageChanged ? {language} : {initialLanguage: language})})
+      readNativeLanguage({
+        action: 'configure',
+        fontSize,
+        locked,
+        showUnlockButton,
+        activeColor,
+        inactiveColor,
+        alignment,
+        background,
+        backgroundTone,
+        backgroundOpacity,
+        ...(languageChanged ? {language} : {initialLanguage: language})
+      })
     } else void invoke('floating_lyrics_configure', {locked}).catch(() => undefined)
   }
   stop.push(
