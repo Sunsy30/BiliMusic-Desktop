@@ -103,3 +103,75 @@ test('native driver assertions accept an optional block body and reject other ca
   // Long whitespace between the branch and the call must not backtrack.
   assert.match(`"next" -> ${' '.repeat(50000)}advance(1)`, pattern)
 })
+
+test('Swift shuffle playNext preserves current track in history and played set without premature mutation', {skip: process.platform !== 'darwin'}, async () => {
+  const plugin = await readFile('native/ios-player/ios/Sources/PlayerPlugin.swift', 'utf8')
+  assert.match(plugin, /shuffleDeck\.proposeOverride\(shuffleItems\(\), current, requested\.queueKey\)/)
+  const dir = await mkdtemp(join(tmpdir(), 'bilimusic-swift-playnext-'))
+  try {
+    await writeFile(
+      join(dir, 'main.swift'),
+      `import Foundation
+let items = ["1", "2", "3", "4"].map { ShuffleItem(id: $0, artist: "", bvid: "BV\\($0)") }
+let d = ShuffleDeck()
+let beforeHistory = d.snapshot()["history"] as! [String]
+precondition(beforeHistory.isEmpty)
+d.proposeOverride(items, "1", "4")
+// Unconfirmed proposal must not mutate the deck.
+precondition((d.snapshot()["history"] as! [String]).isEmpty)
+d.confirm(items, "4")
+precondition(d.snapshot()["history"] as! [String] == ["1", "4"])
+let played1 = Set(d.snapshot()["played"] as! [String])
+precondition(played1 == Set(["1", "4"]))
+// Previous from "4" must return to "1".
+precondition(d.propose(items, "4", -1) == "1")
+// Chain a second playNext "3", then verify only "2" remains in the round.
+d.proposeOverride(items, "4", "3")
+d.confirm(items, "3")
+precondition(d.propose(items, "3", -1) == "4")
+precondition(d.propose(items, "3", 1) == "2")
+print("swift-playnext-ok")
+`
+    )
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- test helper intentionally uses PATH
+    execFileSync('xcrun', ['swiftc', 'native/ios-player/ios/Sources/ShuffleDeck.swift', join(dir, 'main.swift'), '-o', join(dir, 'playnext')], {stdio: 'pipe'})
+    assert.match(execFileSync(join(dir, 'playnext'), {encoding: 'utf8'}), /swift-playnext-ok/)
+  } finally {
+    await rm(dir, {force: true, recursive: true})
+  }
+})
+
+test('Swift ExpansionPage paginates dictionary groups in deterministic sorted key order', {skip: process.platform !== 'darwin'}, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bilimusic-swift-pages-'))
+  try {
+    await writeFile(
+      join(dir, 'main.swift'),
+      `import Foundation
+struct PlayNextEntry: Decodable { let id: String; let ticket: Int64 }
+func makeTrack(_ id: String) -> QueueTrack {
+    let data = Data("{\\"id\\":\\"\\(id)\\",\\"title\\":\\"\\(id)\\",\\"durationSeconds\\":10,\\"source\\":{\\"provider\\":\\"bilibili\\",\\"bvid\\":\\"BV\\(id)\\",\\"cid\\":1,\\"page\\":1}}".utf8)
+    return try! JSONDecoder().decode(QueueTrack.self, from: data)
+}
+let groups: [String: [QueueTrack]] = [
+    "g-c": (0..<300).map { makeTrack("c-\\($0)") },
+    "g-a": (0..<300).map { makeTrack("a-\\($0)") },
+    "g-b": (0..<300).map { makeTrack("b-\\($0)") }
+]
+let p0 = ExpansionPage(engine: "e", version: 1, groups: groups, offset: 0)
+let p1 = ExpansionPage(engine: "e", version: 1, groups: groups, offset: 512)
+precondition(p0.expandedEntries["g-a"]?.count == 300)
+precondition(p0.expandedEntries["g-b"]?.count == 212)
+precondition(p0.expandedEntries["g-c"] == nil)
+precondition(p1.expandedEntries["g-a"] == nil)
+precondition(p1.expandedEntries["g-b"]?.count == 88)
+precondition(p1.expandedEntries["g-c"]?.count == 300)
+print("swift-pages-ok")
+`
+    )
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- test helper intentionally uses PATH
+    execFileSync('xcrun', ['swiftc', 'native/ios-player/ios/Sources/PlaybackContract.swift', 'native/ios-player/ios/Sources/QueuePages.swift', join(dir, 'main.swift'), '-o', join(dir, 'pages')], {stdio: 'pipe'})
+    assert.match(execFileSync(join(dir, 'pages'), {encoding: 'utf8'}), /swift-pages-ok/)
+  } finally {
+    await rm(dir, {force: true, recursive: true})
+  }
+})

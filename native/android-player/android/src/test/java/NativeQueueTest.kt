@@ -143,13 +143,24 @@ class NativeQueueTest {
         }
 
         mirror(1, 1)
+        val initialDeck = q.snapshotDeck()?.toString()
         assertEquals("4", q.target("1", 1, true)!!.getString("id"))
+        assertEquals(initialDeck, q.snapshotDeck()?.toString())
+        // Unconfirmed target must not consume playNext or mutate shuffle state.
+        assertEquals("4", q.target("1", 1, true)!!.getString("id"))
+        q.observe("4")
+        // Confirming playNext must retain track "1" in shuffle history and played set.
+        assertEquals("1", q.target("4", -1, false)!!.getString("id"))
         mirror(2, 1)
         assertEquals("3", q.target("4", 1, false)!!.getString("id"))
+        q.observe("3")
         mirror(3, 1)
         assertEquals("4", q.target("3", -1, false)!!.getString("id"))
+        q.observe("4")
         assertEquals("3", q.target("4", 1, false)!!.getString("id"))
+        q.observe("3")
         assertEquals("2", q.target("3", 1, true)!!.getString("id"))
+        q.observe("2")
         mirror(4, 2)
         assertEquals("4", q.target("2", 1, true)!!.getString("id"))
     }
