@@ -1,14 +1,14 @@
 import {useTrayGrace} from './useTrayGrace'
+import {CreatePlaylistDialog} from './CreatePlaylistDialog'
+import {TopSearchField, type TopSearchHandle} from './TopSearchField'
+import {useDockSwipe} from './useDockSwipe'
 import {QueueSwitchNotice} from '../features/player/QueueSwitchNotice'
 import {playbackClick} from '../shared/playbackClick'
-import {useModalFocus} from '../shared/useModalFocus'
-import {OverlayRoot} from '../shared/Frames'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {McpConfirmDialog} from '../features/mcp/McpConfirmDialog'
 import {ThemeControlIcon} from '../shared/ThemeControlIcon'
 import {dismissActiveBackMode, isTopOverlay} from '../shared/overlayStack'
 import {useOverlayDismiss} from '../shared/useOverlayDismiss'
-import {swipeAxis, trackSwipeDirection} from '../shared/gestureRelease'
 import {useVerticalDismiss} from '../shared/useVerticalDismiss'
 import {usePanelPresence} from '../shared/usePanelPresence'
 import {usePanelReveal} from '../shared/usePanelReveal'
@@ -42,7 +42,6 @@ import {useSyncAttention, revealSync} from '../services/syncAttention'
 import {unreadPluginUpdates, usePluginStore} from '../services/pluginRegistry'
 import {useFeedbackUpdates} from '../services/feedbackUpdates'
 import {CreatorsView} from '../features/collections/CreatorsView'
-import {createLinkedPlaylist} from '../services/desktopApi'
 import {PlaylistEntry} from '../features/library/PlaylistEntry'
 import {LinkedFolderView} from '../features/library/LinkedFolderView'
 import type {Collection} from '../services/collections'
@@ -60,10 +59,10 @@ import {hydrateVisibleTracks} from '../features/sync/librarySync'
 import {LyricsBackdrop} from '../features/lyrics/LyricsBackdrop'
 import {setImmersiveWindow} from '../services/immersiveWindow'
 import {stageVisit, type StageRestore} from '../shared/stageRestore'
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent} from 'react'
 import {useVisibilityRules} from '../services/contentVisibility'
 import {currentDisplayVersion} from '../shared/version'
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
+import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {UserRound, X, ArrowLeft, ArrowDownUp, Check, ChevronDown, ChevronRight, Heart, Home, Library, ListFilter, ListMusic, ListPlus, LoaderCircle, Trash2, Pause, Play, Plus, Search, SkipBack, SkipForward, Sparkles, Waves, Sun, Moon} from '../shared/icons'
 import {startPlaybackOnLaunch, updatePlaybackFavorites, usePlayerStore} from '../features/player/playerStore'
 import {clearPlaybackError, closeQueuePanel, getPlayerReadonlyState, openQueuePanel} from '../features/player/playerShell'
@@ -78,11 +77,9 @@ import {PluginPermissionDialog} from '../features/plugins/PluginPermissionDialog
 import {StandardOutlet} from '../features/plugins/StandardView'
 import {EmbeddedExtensionPage} from '../features/plugins/EmbeddedExtensionPage'
 import {backEmbeddedView, dismissEmbeddedView, useEmbeddedExtensionView} from '../features/plugins/embeddedView'
-import {EXTENSION_NAVIGATION} from '../features/plugins/workspace'
+import {useAccountChangingReset, useExtensionNavigation} from '../runtime/appShellCore'
 import {seasonCollection} from '../services/mediaSources'
-import type {SeasonSummary} from '../domain/bilibili'
 import {ScopedSearchField} from '../features/search/ScopedSearchField'
-import {SearchField} from '../features/search/SearchField'
 import {useSearchHistory} from '../features/search/useSearchHistory'
 import {LocalMusicDialogs} from '../features/library/LocalMusicDialogs'
 import {TrackLyricsDialog} from '../features/lyrics/TrackLyricsDialog'
@@ -91,7 +88,7 @@ import {isLocalTrack} from '../domain/track'
 import {LibraryView, MusicLibraryView} from '../features/library/LibraryView'
 import {LyricsView} from '../features/lyrics/LyricsView'
 import {formatDuration} from '../shared/time'
-import {commandErrorMessage, createPlaylist, getVideoParts, saveLibraryTrack, FAVORITES_PLAYLIST, inDesktopShell, listPlaylists, listRecentTracks, toggleStoredFavorite} from '../services/desktopApi'
+import {commandErrorMessage, getVideoParts, saveLibraryTrack, FAVORITES_PLAYLIST, inDesktopShell, listPlaylists, listRecentTracks, toggleStoredFavorite} from '../services/desktopApi'
 import {CopyPlaybackDiagnostics, PlaybackErrorText} from '../features/player/PlaybackError'
 import {toTrack} from '../services/collectionTrack'
 import {accountEpoch} from '../services/accountScope'
@@ -197,6 +194,7 @@ export function App() {
   const [playlistsExpanded, setPlaylistsExpanded] = useState(() => localStorage.getItem('playlists-expanded') !== 'false')
   const [sleepTimerOpen, setSleepTimerOpen] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
+  const topSearch = useRef<TopSearchHandle>(null)
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null)
   const [collectionResume, setCollectionResume] = useState<CollectionResumeRequest>()
   const [collectionSearch, setCollectionSearch] = useState('')
@@ -244,7 +242,6 @@ export function App() {
     [navigateStage]
   )
   const [lyricsOpen, setLyricsOpen] = useState(false)
-  const [searchFocused, setSearchFocused] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [rematchPlaylist, setRematchPlaylist] = useState<Playlist>()
   const resetCollection = () => {
@@ -300,23 +297,6 @@ export function App() {
     })
     return () => cancelAnimationFrame(frame)
   }, [visit, selectedCollection])
-  useEffect(() => {
-    const clear = () => {
-      resetCollection()
-      setActiveNav('此刻')
-      setImportOpen(false)
-      setRematchPlaylist(undefined)
-      setSleepTimerOpen(false)
-      setLyricsOpen(false)
-      libraryReturn.current = null
-      searchReturn.current = undefined
-      setVisit(stageVisit())
-      extensionsReturn.current = undefined
-      pluginListReturn.current = undefined
-    }
-    window.addEventListener('bilimusic-account-changing', clear)
-    return () => window.removeEventListener('bilimusic-account-changing', clear)
-  }, [])
   const embeddedView = useEmbeddedExtensionView(state => state.current)
   const embeddedOrigin = useRef<{view: string; collection: Collection | null} | undefined>(undefined)
   const embeddedActive = Boolean(embeddedView && (embeddedOrigin.current?.view !== embeddedView.view || selectedCollection === embeddedOrigin.current.collection || !selectedCollection))
@@ -332,13 +312,10 @@ export function App() {
       return
     }
     embeddedOrigin.current = {view: embeddedView.view, collection: selectedCollection}
-    searchInput.current?.blur()
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the embedded view must clear the search focus in the same layout pass; deferring it would flash the focused field.
-    setSearchFocused(false)
+    topSearch.current?.blur()
   }, [embeddedView])
   const [feedbackLoginRequested, requestFeedbackLogin] = useState(false)
   const [libraryTab, setLibraryTab] = useState<'saved' | 'recent' | 'downloads' | 'local'>('saved')
-  const [query, setQuery] = useState('')
   const [submittedQuery, setSubmittedQuery] = useState('')
   const searchScroll = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -452,20 +429,11 @@ export function App() {
   const miniRestoreLyrics = useRef(false)
   const miniChanging = useRef(false)
   const [creatingPlaylist, setCreatingPlaylist] = useState(false)
-  const createDialog = useRef<HTMLDivElement>(null)
-  useModalFocus(createDialog, creatingPlaylist)
-  useOverlayDismiss(createDialog, creatingPlaylist, () => setCreatingPlaylist(false))
-  const [playlistName, setPlaylistName] = useState('')
-  const [createLinked, setCreateLinked] = useState(false)
   const [actionError, setActionError] = useState('')
   const importJobState = usePlaylistImport(value => value.job?.state)
   const importRunning = importJobState === 'matching' || importJobState === 'waiting' || importJobState === 'saving'
   const [favoritePending, setFavoritePending] = useState(false)
   const favoriteRequests = useRef(new Map<string, {epoch: number; desired: boolean}>())
-  const dockGesture = useRef<{id: number; startX: number; startY: number; startedAt: number; group: HTMLElement; axis?: ReturnType<typeof swipeAxis>} | null>(null)
-  const suppressDockClick = useRef(false)
-  const dockSwitch = useRef<{from: string; direction: number; expires: number} | undefined>(undefined)
-  const [dockSwipePhase, setDockSwipePhase] = useState<'idle' | 'dragging' | 'enter-left' | 'enter-right'>('idle')
   const themePreference = useThemeStore(state => state.preference)
   const cycleTheme = useThemeStore(state => state.cycleTheme)
   const systemSupported = systemThemeSupported()
@@ -489,16 +457,6 @@ export function App() {
       }),
     [homeTracks.data, queryClient]
   )
-  const createList = useMutation({
-    mutationFn: (name: string) => (createLinked ? createLinkedPlaylist(name) : createPlaylist(name)),
-    onSuccess: playlist => {
-      void queryClient.invalidateQueries({queryKey: accountQueryKey('playlists')})
-      setActiveNav(`playlist:${playlist.id}`)
-      setCreatingPlaylist(false)
-      setPlaylistName('')
-      setCreateLinked(false)
-    }
-  })
   const displayPreferences = useListPreferences()
   const allPlaylists = rankList(playlists.data || [FAVORITES_PLAYLIST], displayPreferences.data?.preferences || [], playlistEntity)
   const sidebarOrganizer = useOrganizer(
@@ -709,6 +667,29 @@ export function App() {
   const next = usePlayerStore(state => state.next)
   const previous = usePlayerStore(state => state.previous)
   const [confirmQueueClear, setConfirmQueueClear] = useState(false)
+  useAccountChangingReset(() => {
+    resetCollection()
+    setActiveNav('此刻')
+    setSubmittedQuery('')
+    topSearch.current?.reset()
+    setCreatingPlaylist(false)
+    setImportOpen(false)
+    setRematchPlaylist(undefined)
+    setSleepTimerOpen(false)
+    setLyricsOpen(false)
+    setDuplicatePreview(false)
+    setQueueSorting(false)
+    setConfirmQueueClear(false)
+    setResetRequest(null)
+    closeCompositionEditor()
+    setActionError('')
+    requestFeedbackLogin(false)
+    libraryReturn.current = null
+    searchReturn.current = undefined
+    setVisit(stageVisit())
+    extensionsReturn.current = undefined
+    pluginListReturn.current = undefined
+  })
   const clearQueue = usePlayerStore(state => state.clearQueue)
   const playbackError = usePlayerStore(state => state.error)
   useEffect(() => {
@@ -773,26 +754,20 @@ export function App() {
       setBaseNav('探索')
       setLyricsOpen(false)
       if (value !== undefined) {
-        setQuery(value)
+        topSearch.current?.setQuery(value, keepInputFocus)
         setSubmittedQuery(value.trim())
-        setSearchFocused(keepInputFocus)
       }
     })
   }
-  useEffect(() => {
-    const navigate = (event: Event) => {
-      const target = (event as CustomEvent<{kind: 'search'; query: string} | {kind: 'playlist'; id: string} | {kind: 'collection'; collection: SeasonSummary} | {kind: 'account'}>).detail
-      if (target.kind === 'search') openSearch(target.query)
-      if (target.kind === 'playlist') openPlaylist(target.id)
-      if (target.kind === 'collection') openCollection(seasonCollection(target.collection), embeddedActive && selectedCollection ? 'collection' : undefined)
-      if (target.kind === 'account') {
-        resetCollection()
-        setLyricsOpen(false)
-        setActiveNav('我的')
-      }
+  useExtensionNavigation({
+    onSearch: value => openSearch(value),
+    onPlaylist: id => openPlaylist(id),
+    onCollection: collection => openCollection(seasonCollection(collection), embeddedActive && selectedCollection ? 'collection' : undefined),
+    onAccount: () => {
+      resetCollection()
+      setLyricsOpen(false)
+      setActiveNav('我的')
     }
-    window.addEventListener(EXTENSION_NAVIGATION, navigate)
-    return () => window.removeEventListener(EXTENSION_NAVIGATION, navigate)
   })
   const openSearchInput = () => {
     // iOS only shows the keyboard when focus happens within the original tap.
@@ -819,7 +794,7 @@ export function App() {
   }
   const submitSearch = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!selectedCollection) runSearch(query)
+    if (!selectedCollection) runSearch(topSearch.current?.getQuery() ?? '')
   }
   const toggleCurrentFavorite = async (expectedId = current?.id) => {
     const latest = usePlayerStore.getState().current
@@ -887,54 +862,11 @@ export function App() {
     window.addEventListener('bilimusic-recent-changed', refreshRecent)
     return () => window.removeEventListener('bilimusic-recent-changed', refreshRecent)
   }, [queryClient])
-  useLayoutEffect(() => {
-    const pending = dockSwitch.current
-    if (!pending || current?.id === pending.from) return
-    dockSwitch.current = undefined
-    if (current && !dockGesture.current && performance.now() < pending.expires) {
-      setDockSwipePhase(pending.direction < 0 ? 'enter-left' : 'enter-right')
-    }
-  }, [current?.id])
-
-  const startDockSwipe = (event: ReactPointerEvent<HTMLElement>) => {
-    suppressDockClick.current = false
-    const target = event.target as Element
-    const group = event.currentTarget.querySelector<HTMLDivElement>('.dock-track-group')
-    if (!isMobile || !current || dockGesture.current || !event.isPrimary || event.button !== 0 || event.pointerType === 'mouse' || !group || target.closest('button:not(.dock-track),input,[role="slider"]')) return
-    dockGesture.current = {id: event.pointerId, startX: event.clientX, startY: event.clientY, startedAt: event.timeStamp, group}
-    // Keep capture on the original target. Moving it to the wrapper emits
-    // lostpointercapture on the pressed button during the same gesture.
-    target.setPointerCapture(event.pointerId)
-    setDockSwipePhase('idle')
-  }
-  const moveDockSwipe = (event: ReactPointerEvent<HTMLElement>) => {
-    const gesture = dockGesture.current
-    if (gesture?.id !== event.pointerId) return
-    const dx = event.clientX - gesture.startX
-    const dy = event.clientY - gesture.startY
-    if (!gesture.axis) {
-      gesture.axis = swipeAxis(dx, dy)
-      if (!gesture.axis) return
-      if (gesture.axis === 'horizontal') setDockSwipePhase('dragging')
-    }
-    if (gesture.axis === 'horizontal') gesture.group.style.setProperty('--dock-drag-x', `${Math.max(-96, Math.min(96, dx * 0.82))}px`)
-  }
-  const settleDockSwipe = (event: ReactPointerEvent<HTMLElement>, commit: boolean, expires: number) => {
-    const gesture = dockGesture.current
-    if (gesture?.id !== event.pointerId) return
-    dockGesture.current = null
-    gesture.group.style.removeProperty('--dock-drag-x')
-    const dx = event.clientX - gesture.startX,
-      dy = event.clientY - gesture.startY
-    const elapsed = event.timeStamp - gesture.startedAt
-    const axis = gesture.axis ?? swipeAxis(dx, dy)
-    suppressDockClick.current = Boolean(axis)
-    const direction = commit && axis === 'horizontal' ? trackSwipeDirection(dx, elapsed) : 0
-    setDockSwipePhase('idle')
-    if (direction && current) dockSwitch.current = {from: current.id, direction, expires}
-    if (direction < 0) void next()
-    else if (direction > 0) void previous()
-  }
+  const {dockHostRef, startDockSwipe, moveDockSwipe, settleDockSwipe, onDockAnimationEnd, consumeSuppressedClick} = useDockSwipe({
+    currentId: current?.id,
+    onNext: next,
+    onPrevious: previous
+  })
   useEffect(installWindowShortcuts, [])
 
   useEffect(() => {
@@ -951,10 +883,9 @@ export function App() {
         setLyricsOpen(false)
         return
       }
-      if (searchFocused) {
+      if (topSearch.current?.isFocused()) {
         event.preventDefault()
-        searchInput.current?.blur()
-        setSearchFocused(false)
+        topSearch.current.blur()
         return
       }
       if (dismissActiveBackMode()) {
@@ -1005,7 +936,7 @@ export function App() {
     }
     window.addEventListener('bilimusic-back', back)
     return () => window.removeEventListener('bilimusic-back', back)
-  }, [lyricsOpen, importOpen, searchFocused, libraryDetail, selectedCollection, submittedQuery, activeNav, settingsActive, extensionsActive, pluginId, miniMode, embeddedActive])
+  }, [lyricsOpen, importOpen, libraryDetail, selectedCollection, submittedQuery, activeNav, settingsActive, extensionsActive, pluginId, miniMode, embeddedActive])
 
   const browseInert = lyricsPresent
   // Leave the outgoing surface in place throughout opening and swipe-down gestures.
@@ -1020,10 +951,11 @@ export function App() {
     return () => clearTimeout(timer)
   }, [lyricsOpen, lyricsDragging])
   const parked = useTrayGrace(
-    homeActive && !detailActive && !miniMode && !lyricsOpen && !lyricsPresent && !queueOpen && !queueSorting && !importOpen && !compositionEditorOpen && !sleepTimerOpen && !searchFocused && !!current && isLocalTrack(current) && isBuiltinLayoutSurface(visualSurfaces.bar),
+    homeActive && !detailActive && !miniMode && !lyricsOpen && !lyricsPresent && !queueOpen && !queueSorting && !importOpen && !compositionEditorOpen && !sleepTimerOpen && !!current && isLocalTrack(current) && isBuiltinLayoutSurface(visualSurfaces.bar),
     activeNav,
-    query,
-    activeStageScroll
+    () => topSearch.current?.getQuery() ?? '',
+    activeStageScroll,
+    () => Boolean(topSearch.current?.isFocused())
   )
   const stageVisible = !parked && !miniMode && !(lyricsOpen && lyricsPresent && covered)
   const wideTabletDock = tabletPlayer && !compactPlayer
@@ -1119,10 +1051,7 @@ export function App() {
       data-visual-control="collapse"
       data-visual-binding="collapse"
       onClick={event => {
-        if (event.detail && suppressDockClick.current) {
-          suppressDockClick.current = false
-          return
-        }
+        if (consumeSuppressedClick(event.detail)) return
         setLyricsOpen(false)
       }}
       disabled={!current}
@@ -1223,7 +1152,7 @@ export function App() {
           if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu, playbackStatus: lyricSlots.playbackStatus}, callbacks: {...buttonCallbacks, renderActions: undefined}})
           const nodeClasses = {
             ...BUILTIN_PAGE_NODE_CLASSES,
-            ...(mode === 'compact' ? {} : {'player.dock_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`}),
+            ...(mode === 'compact' ? {} : {'player.dock_track_group': 'dock-track-group dock-swipe-idle'}),
             ...(presentation?.nodeClasses ?? {})
           }
           const dockAttributes = buildLyricsDockAttributes(mode, tabletPlayer)
@@ -1252,10 +1181,7 @@ export function App() {
       data-visual-control={control}
       data-visual-binding={control}
       onClick={event => {
-        if (event.detail && suppressDockClick.current) {
-          suppressDockClick.current = false
-          return
-        }
+        if (consumeSuppressedClick(event.detail)) return
         if (lyricsOpen) setLyricsOpen(false)
         else showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)
       }}
@@ -1330,8 +1256,8 @@ export function App() {
     const barNodeClasses = barBuiltin
       ? {
           ...BUILTIN_BAR_NODE_CLASSES,
-          'player.bar_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`,
-          'player.bar_track_group_lyrics': `dock-track-group dock-swipe-${dockSwipePhase}`
+          'player.bar_track_group': 'dock-track-group dock-swipe-idle',
+          'player.bar_track_group_lyrics': 'dock-track-group dock-swipe-idle'
         }
       : undefined
     const barNodeAttributes = barBuiltin
@@ -1342,6 +1268,7 @@ export function App() {
       : undefined
     return (
       <footer
+        ref={dockHostRef}
         className="player-dock"
         data-mini-dock={compactPlayer || undefined}
         data-dock-crossfade={(browseDock && (!isMobile || tabletPlayer)) || undefined}
@@ -1353,10 +1280,7 @@ export function App() {
         onPointerUp={event => settleDockSwipe(event, true, performance.now() + 1200)}
         onPointerCancel={event => settleDockSwipe(event, false, 0)}
         onLostPointerCapture={event => settleDockSwipe(event, false, 0)}
-        onAnimationEnd={event => {
-          const target = event.target
-          if (target instanceof Element && target.classList.contains('dock-track-group')) setDockSwipePhase('idle')
-        }}
+        onAnimationEnd={onDockAnimationEnd}
         onContextMenu={event => {
           if (current && (event.target as Element).closest('.dock-track-group')) showTrackMenu(event, current, undefined, undefined, {rowPrimary: 'none'})
         }}
@@ -1579,27 +1503,21 @@ export function App() {
                 {selectedCollection ? (
                   <ScopedSearchField className="collection-topbar-search" creator={selectedCollection.bvid.startsWith('up:')} value={collectionSearch} onChange={setCollectionSearch} />
                 ) : (
-                  <>
-                    <SearchField
-                      inputRef={searchInput}
-                      value={query}
-                      focused={searchFocused}
-                      history={exploreLandingActive && hasExploreSlots ? [] : searchHistory}
-                      onFocus={() => {
-                        setSearchFocused(true)
-                        resetCollection()
-                        setActiveNav('探索', 'tab')
-                      }}
-                      onBlur={() => setSearchFocused(false)}
-                      onChange={value => {
-                        setQuery(value)
-                        if (!value.trim()) setSubmittedQuery('')
-                      }}
-                      onSearch={runSearch}
-                      onClear={() => openSearch('', true)}
-                      onClearHistory={clearHistory}
-                    />
-                  </>
+                  <TopSearchField
+                    handleRef={topSearch}
+                    inputRef={searchInput}
+                    initialQuery={submittedQuery}
+                    history={exploreLandingActive && hasExploreSlots ? [] : searchHistory}
+                    hasSubmittedQuery={Boolean(submittedQuery)}
+                    onActivateSearch={() => {
+                      resetCollection()
+                      if (activeNav !== '探索') setActiveNav('探索', 'tab')
+                    }}
+                    onClearSubmitted={() => setSubmittedQuery('')}
+                    onSubmitSearch={runSearch}
+                    onClear={() => openSearch('', true)}
+                    onClearHistory={clearHistory}
+                  />
                 )}
 
                 {!selectedCollection && activeFolder === undefined && (
@@ -2037,42 +1955,13 @@ export function App() {
           />
         )}
         {creatingPlaylist && (
-          <OverlayRoot
-            ref={createDialog}
-            className="dialog-backdrop"
-            role="presentation"
-            onMouseDown={e => {
-              if (e.target === e.currentTarget) setCreatingPlaylist(false)
+          <CreatePlaylistDialog
+            onClose={() => setCreatingPlaylist(false)}
+            onCreated={playlist => {
+              setActiveNav(`playlist:${playlist.id}`)
+              setCreatingPlaylist(false)
             }}
-          >
-            <form
-              className="playlist-create-dialog"
-              role="dialog"
-              aria-modal="true"
-              aria-label="新建歌单"
-              onSubmit={e => {
-                e.preventDefault()
-                if (playlistName.trim()) createList.mutate(playlistName)
-              }}
-            >
-              <header>
-                <h3>新建歌单</h3>
-                <button type="button" aria-label="关闭" onClick={() => setCreatingPlaylist(false)}>
-                  <X size={18} />
-                </button>
-              </header>
-              {/* eslint-disable-next-line jsx-a11y/no-autofocus -- the new-playlist dialog focuses its name field when it opens */}
-              <input autoFocus aria-label="歌单名称" maxLength={createLinked ? 40 : 80} value={playlistName} onChange={e => setPlaylistName(e.target.value)} placeholder="歌单名称" />
-              <label className="create-linked-option">
-                <input type="checkbox" checked={createLinked} disabled={createList.isPending} onChange={event => setCreateLinked(event.target.checked)} />
-                <span>
-                  与 B 站收藏夹同步<small>在 B 站账号下新建私密收藏夹</small>
-                </span>
-              </label>
-              {createList.isError && <p className="inline-error">{commandErrorMessage(createList.error)}</p>}
-              <button disabled={createList.isPending || !playlistName.trim()}>创建歌单</button>
-            </form>
-          </OverlayRoot>
+          />
         )}
         <LocalMusicDialogs lyrics={(track, onClose) => <TrackLyricsDialog track={track} onClose={onClose} />} />
         <TrackActionsHost

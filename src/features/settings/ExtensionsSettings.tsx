@@ -1,4 +1,5 @@
 import {Select} from '../../shared/Select'
+import {useListSearchInput} from '../../shared/listSearchController'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
 import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {commands} from '../../services/bindings.gen'
@@ -145,6 +146,8 @@ export function ExtensionsSettings({pluginId, onOpenPlugin, visible = true}: Rea
     </li>
   )
 
+  const pluginSearchInputProps = useListSearchInput({value: query, onChange: setQuery})
+
   if (pluginId) {
     const installed = snapshot?.installed.find(item => item.package.id === pluginId)
     const published = snapshot?.catalog?.plugins.find(entry => entry.id === pluginId)
@@ -175,7 +178,7 @@ export function ExtensionsSettings({pluginId, onOpenPlugin, visible = true}: Rea
         <div className="plugin-market-tools">
           <div className="plugin-search">
             <Search size={18} aria-hidden="true" />
-            <input type="search" data-focus="plugin-search" aria-label="搜索插件" placeholder="搜索插件名称、作者或关键词" value={query} onChange={event => setQuery(event.currentTarget.value)} />
+            <input type="search" data-focus="plugin-search" aria-label="搜索插件" placeholder="搜索插件名称、作者或关键词" value={query} onChange={event => setQuery(event.currentTarget.value)} {...pluginSearchInputProps} />
             {query && (
               <button
                 type="button"

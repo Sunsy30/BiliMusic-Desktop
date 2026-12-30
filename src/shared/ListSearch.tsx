@@ -1,7 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {Search, X} from './icons'
 import {focusSearch} from './focusSearch'
-import {isImeComposing} from './ime'
+import {useListSearchInput} from './listSearchController'
 import {cancelStageScrollRestore} from './restoreScroll'
 import type {Track} from '../domain/track'
 
@@ -27,6 +27,7 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
     onChange('')
     requestAnimationFrame(() => trigger.current?.focus({preventScroll: true}))
   }
+  const searchInputProps = useListSearchInput({onEscape: close})
   useLayoutEffect(() => {
     if (!open) return
     const toolbar = holder.current?.closest('.library-list-toolbar')
@@ -68,26 +69,7 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
       {open ? (
         <label className="search-field list-search-field">
           <Search size={16} aria-hidden="true" />
-          <input
-            ref={input}
-            data-focus={focusId && focusId + '-input'}
-            type="search"
-            role="searchbox"
-            disabled={disabled}
-            autoComplete="off"
-            aria-label={label}
-            placeholder={label}
-            value={query}
-            onChange={event => change(event.target.value)}
-            onKeyDown={event => {
-              if (isImeComposing(event.nativeEvent)) return
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                event.stopPropagation()
-                close()
-              }
-            }}
-          />
+          <input ref={input} data-focus={focusId && focusId + '-input'} type="search" role="searchbox" disabled={disabled} autoComplete="off" aria-label={label} placeholder={label} value={query} onChange={event => change(event.target.value)} {...searchInputProps} />
           <button type="button" data-focus={focusId && focusId + '-close'} aria-label="关闭列表搜索" disabled={disabled} onClick={close}>
             <X size={16} />
           </button>

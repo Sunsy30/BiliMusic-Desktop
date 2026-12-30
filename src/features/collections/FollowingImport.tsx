@@ -7,6 +7,7 @@ import {commandErrorMessage, getAccountProfile} from '../../services/desktopApi'
 import {importAccountSession} from '../../services/importedEntries'
 import {accountKeyAt} from '../../services/queryKeys'
 import {Artwork} from '../../shared/Artwork'
+import {useListSearchInput} from '../../shared/listSearchController'
 import {LoadMore} from '../../shared/LoadMore'
 import {TouchOptions} from '../../shared/TouchOptions'
 
@@ -19,6 +20,7 @@ export function FollowingImport({busy, onBusyChange, onDone, onLogin, manualPagi
   const [chosen, setChosen] = useState(new Set<number>())
   const [destination, setDestination] = useState('')
   const [filter, setFilter] = useState('')
+  const filterInputProps = useListSearchInput({value: filter, onChange: setFilter})
   const [error, setError] = useState('')
   const saving = useRef(false)
   const alive = useRef(false)
@@ -153,7 +155,7 @@ export function FollowingImport({busy, onBusyChange, onDone, onLogin, manualPagi
                 <span className="import-search-icon">
                   <Search size={17} />
                 </span>
-                <input type="search" aria-label="查找已关注的 UP 主" placeholder="查找 UP 主" value={filter} onChange={event => setFilter(event.target.value)} />
+                <input type="search" aria-label="查找已关注的 UP 主" placeholder="查找 UP 主" value={filter} onChange={event => setFilter(event.target.value)} {...filterInputProps} />
               </label>
             )}
             {query.isPending && (

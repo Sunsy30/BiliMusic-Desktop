@@ -15,14 +15,14 @@ import {ExtensionSettingsEntry} from '../features/settings/ExtensionsSettings'
 import {LoudnessSettings} from '../features/settings/LoudnessSettings'
 import {AudioFocusSettings} from '../features/settings/AudioFocusSettings'
 import {SystemTitleLyricsSettings} from '../features/settings/SystemTitleLyricsSettings'
-import {accountQueryKey, accountQueryFilter, resetAccountQueries} from '../services/queryKeys'
+import {accountQueryKey} from '../services/queryKeys'
 import {useEffect, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {QRCodeSVG} from 'qrcode.react'
 import {Cloud, Disc, Download, LogOut, MonitorPlay, QrCode, UserRound} from '../shared/icons'
-import {commandErrorMessage, generateLoginQr, getAccountProfile, inDesktopShell, logoutBilibili, pollLoginQr} from '../services/desktopApi'
+import {commandErrorMessage, generateLoginQr, getAccountProfile, inDesktopShell, pollLoginQr} from '../services/desktopApi'
 import type {QrLogin} from '../domain/account'
-import {resetPlayerForAccount} from '../features/player/playerStore'
+import {completeAuthenticatedAccountSwitch, largeKeepAwakePreference, logoutAccountSession, setLargeKeepAwakePreference} from '../runtime/appShellCore'
 import {DiagnosticsSettings} from '../features/settings/DiagnosticsSettings'
 import {FeedbackSettings} from '../features/settings/FeedbackSettings'
 import {UpdateSettings} from '../features/settings/UpdateSettings'
@@ -39,7 +39,7 @@ export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequ
   const attention = useSyncAttention(s => s.library || s.statistics)
   const [size, setSize] = useState(() => Number(localStorage.getItem('large-ui-size')) || 1)
   const [lyrics, setLyrics] = useState(() => Number(localStorage.getItem('large-lyrics-size')) || 1)
-  const [awake, setAwake] = useState(() => localStorage.getItem('large-keep-awake') === 'true')
+  const [awake, setAwake] = useState(largeKeepAwakePreference)
   return (
     <>
       <LargeAccount openRequest={Number(loginRequested)} />
@@ -136,8 +136,7 @@ export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequ
           onClick={() => {
             const next = !awake
             setAwake(next)
-            localStorage.setItem('large-keep-awake', String(next))
-            window.dispatchEvent(new Event('bilimusic-display-changed'))
+            setLargeKeepAwakePreference(next)
           }}
         >
           <MonitorPlay aria-hidden="true" />
@@ -156,11 +155,13 @@ function LargeAccount({openRequest}: {readonly openRequest: number}) {
     [qr, setQr] = useState<QrLogin>(),
     [revision, setRevision] = useState(0),
     [message, setMessage] = useState(''),
+    [errorMessage, setErrorMessage] = useState(''),
     [busy, setBusy] = useState(false)
   const refetchProfile = profile.refetch
   useEffect(() => {
     if (!openRequest) return
     setMessage('')
+    setErrorMessage('')
     setOpen(true)
     void refetchProfile()
   }, [openRequest, refetchProfile])
@@ -169,6 +170,7 @@ function LargeAccount({openRequest}: {readonly openRequest: number}) {
     let cancelled = false,
       timer = 0
     setQr(undefined)
+    setErrorMessage('')
     setMessage('正在生成二维码…')
     void generateLoginQr()
       .then(login => {
@@ -179,26 +181,23 @@ function LargeAccount({openRequest}: {readonly openRequest: number}) {
           try {
             const status = await pollLoginQr(login.key)
             if (status.status === 'authenticated') {
-              await resetPlayerForAccount()
-              await client.cancelQueries(accountQueryFilter)
-              await resetAccountQueries(client)
-              window.dispatchEvent(new Event('bilimusic-account-changed'))
-              window.dispatchEvent(new Event('bilimusic-sync-configured'))
+              await completeAuthenticatedAccountSwitch(client)
               if (!cancelled) setOpen(false)
               return
             }
             if (cancelled) return
+            setErrorMessage('')
             setMessage(status.message || (status.status === 'confirmed' ? '已扫码，请在手机上确认' : '等待扫码'))
             if (status.status === 'expired' || status.status === 'error') return
           } catch (e) {
-            if (!cancelled) setMessage(commandErrorMessage(e))
+            if (!cancelled) setErrorMessage(commandErrorMessage(e))
           }
           if (!cancelled) timer = window.setTimeout(poll, 2000)
         }
         timer = window.setTimeout(poll, 1200)
       })
       .catch(e => {
-        if (!cancelled) setMessage(commandErrorMessage(e))
+        if (!cancelled) setErrorMessage(commandErrorMessage(e))
       })
     return () => {
       cancelled = true
@@ -206,17 +205,14 @@ function LargeAccount({openRequest}: {readonly openRequest: number}) {
     }
   }, [open, revision, profile.data?.loggedIn, client])
   const logout = async () => {
+    if (busy) return
     setBusy(true)
+    setErrorMessage('')
     try {
-      await client.cancelQueries(accountQueryFilter)
-      await resetPlayerForAccount()
-      await logoutBilibili()
-      await resetAccountQueries(client)
-      window.dispatchEvent(new Event('bilimusic-account-changed'))
-      window.dispatchEvent(new Event('bilimusic-sync-configured'))
+      await logoutAccountSession(client)
       setOpen(false)
     } catch (e) {
-      setMessage(commandErrorMessage(e))
+      setErrorMessage(commandErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -229,6 +225,7 @@ function LargeAccount({openRequest}: {readonly openRequest: number}) {
         data-primary-focus
         onClick={() => {
           setMessage('')
+          setErrorMessage('')
           setOpen(true)
         }}
       >
@@ -255,12 +252,24 @@ function LargeAccount({openRequest}: {readonly openRequest: number}) {
                 <LogOut />
                 退出登录
               </button>
-              <p role="status">{message}</p>
+              {errorMessage ? (
+                <p className="large-error" role="alert">
+                  {errorMessage}
+                </p>
+              ) : (
+                message && <p role="status">{message}</p>
+              )}
             </div>
           ) : (
             <div className="large-qr">
               {qr ? <QRCodeSVG value={qr.url} size={224} marginSize={3} /> : <QrCode size={80} />}
-              <p role="status">{message}</p>
+              {errorMessage ? (
+                <p className="large-error" role="alert">
+                  {errorMessage}
+                </p>
+              ) : (
+                <p role="status">{message}</p>
+              )}
               <button onClick={() => setRevision(r => r + 1)}>刷新二维码</button>
             </div>
           )}

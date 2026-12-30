@@ -7,7 +7,7 @@ import {trayGrace} from '../runtime/trayGrace'
 
 const currentDocument = () => (window as Window & {__BM_DOCUMENT__?: string}).__BM_DOCUMENT__
 
-export function useTrayGrace(ready: boolean, route: string, search: string, scroll: () => HTMLElement | null | undefined) {
+export function useTrayGrace(ready: boolean, route: string, search: string | (() => string), scroll: () => HTMLElement | null | undefined, isInteractive?: () => boolean) {
   const [saved, setSaved] = useState<Checkpoint>()
   const read = useRef<() => Checkpoint | undefined>(() => undefined)
   const last = useRef<Checkpoint | undefined>(undefined)
@@ -20,9 +20,9 @@ export function useTrayGrace(ready: boolean, route: string, search: string, scro
       if (!scope || !ready || !stage) return
       return saveForeground(scope, {
         route,
-        search,
+        search: typeof search === 'function' ? search() : search,
         anchor: stage.scrollTop,
-        interactive: !!document.querySelector('[aria-modal="true"]:not([aria-hidden="true"]),dialog[open],[role="menu"],[contenteditable="true"]:focus,textarea:focus,input:focus'),
+        interactive: Boolean(isInteractive?.()) || !!document.querySelector('[aria-modal="true"]:not([aria-hidden="true"]),dialog[open],[role="menu"],[contenteditable="true"]:focus,textarea:focus,input:focus'),
         // External playlist import and batch downloads now execute as Rust
         // SQLite-backed background jobs, so a collapsed background job does
         // not require pinning the foreground WebView during tray handoff.

@@ -528,9 +528,6 @@
         "css-logical-props": {
           "count": 17
         },
-        "css-matches-pseudo": {
-          "count": 1
-        },
         "css-math-functions": {
           "count": 60
         },
@@ -2539,6 +2536,16 @@
         },
         "viewport-unit-variants": {
           "count": 1
+        }
+      }
+    },
+    "src/styles/safe-area.css": {
+      "chrome66": {
+        "css-env-function": {
+          "count": 8
+        },
+        "css-math-functions": {
+          "count": 4
         }
       }
     },

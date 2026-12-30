@@ -14,6 +14,7 @@ import {directoryRows, downloadQueueSource, downloadCount, downloadTitle, matche
 import {isIOS, isAndroid, isOHOS, isMobile} from '../../services/platform'
 import {bootDownloadQueue, cancelDownload, pauseActiveDownload, resumeDownload, retryFailedDownload, useDownloadBatch, visibleDownloadQueue} from './downloadBatch'
 import {focusSearch} from '../../shared/focusSearch'
+import {useListSearchInput} from '../../shared/listSearchController'
 import {FloatingListAction} from '../../shared/FloatingListActions'
 import {StickyListToolbar} from '../../shared/StickyListToolbar'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
@@ -252,6 +253,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
           })()
         }
       : undefined
+  const downloadSearchInputProps = useListSearchInput({onEscape: closeSearch})
   useEffect(() => {
     const reset = () => {
       setExporting(false)
@@ -317,20 +319,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
             {searchOpen ? (
               <div className="collections-search downloads-search">
                 <Search size={16} aria-hidden="true" />
-                <input
-                  ref={searchInput}
-                  type="search"
-                  aria-label="搜索下载"
-                  placeholder="搜索歌曲、目录或 BV 号"
-                  value={search}
-                  onChange={event => setSearch(event.currentTarget.value)}
-                  onKeyDown={event => {
-                    if (event.key === 'Escape') {
-                      event.stopPropagation()
-                      closeSearch()
-                    }
-                  }}
-                />
+                <input ref={searchInput} type="search" aria-label="搜索下载" placeholder="搜索歌曲、目录或 BV 号" value={search} onChange={event => setSearch(event.currentTarget.value)} {...downloadSearchInputProps} />
                 <button type="button" className="ui-btn ui-btn-ghost" data-theme-part="button" data-theme-variant="toolbar" aria-label="关闭搜索" onClick={closeSearch}>
                   <X size={16} />
                 </button>

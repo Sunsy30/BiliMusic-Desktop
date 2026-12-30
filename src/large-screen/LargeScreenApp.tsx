@@ -3,6 +3,7 @@ import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {LocateCurrentButton} from '../shared/LocateCurrentButton'
 import {useLocateCurrentRow} from '../shared/useLocateCurrentRow'
 import {dispatchBack} from '../shared/overlayStack'
+import {isImeComposing} from '../shared/ime'
 import {SharedDialogProvider} from '../shared/SharedDialog'
 import {usePageMotion} from '../shared/pageMotion'
 import {useUpdateStore} from '../services/updates'
@@ -15,14 +16,18 @@ import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {AlertCircle, ArrowLeft, Cloud, Download, Heart, Home, Library, Play, Search, Settings, Trash2} from '../shared/icons'
 import {LocalMusicDialogs} from '../features/library/LocalMusicDialogs'
+import {PlaylistPicker} from '../features/library/PlaylistPicker'
 import {openLocal} from '../features/library/localMusicState'
 import {LargeLyricSearch} from './LyricSearch'
+import type {Playlist} from '../domain/library'
 import {isLocalTrack, type Track} from '../domain/track'
 import {Artwork} from '../shared/Artwork'
 import {captureBookmark, restoreView, type FocusBookmark} from './navigation'
 import {LargeKeyboardBar, dismissLargeKeyboard} from './keyboard'
 import {commandErrorMessage, listPlaylists, listRecentTracks, saveLibraryTrack, toggleStoredFavorite} from '../services/desktopApi'
+import {seasonCollection} from '../services/mediaSources'
 import {accountEpoch} from '../services/accountScope'
+import {LARGE_KEEP_AWAKE_EVENT, largeKeepAwakePreference, lyricsKeepAwakeActive, useAccountChangingReset, useExtensionNavigation, useKeepScreenAwake, useSharedPlaylistSelection} from '../runtime/appShellCore'
 import {hydrateVisibleTracks} from '../features/sync/librarySync'
 import {useSyncAttention} from '../services/syncAttention'
 import {unreadPluginUpdates, usePluginStore} from '../services/pluginRegistry'
@@ -91,8 +96,11 @@ export function LargeScreenApp() {
   const [historyDelete, setHistoryDelete] = useState<Track[]>()
   const current = usePlayerStore(s => s.current),
     queue = usePlayerStore(s => s.queue)
+  const playbackStatus = usePlayerStore(s => s.status)
   const playbackError = usePlayerStore(s => s.error)
-  const playbackFailed = usePlayerStore(s => s.status === 'error')
+  const playbackFailed = playbackStatus === 'error'
+  const {adding: pendingPlaylistSelection, close: closePlaylistPicker} = useSharedPlaylistSelection()
+  const extensionPlaylistRequest = useRef(0)
   const attention = useSyncAttention(s => s.library || s.statistics),
     [message, setMessage] = useState(''),
     [actionError, setActionError] = useState('')
@@ -163,28 +171,76 @@ export function LargeScreenApp() {
         client
       ).catch(() => undefined)
   }, [queue, client])
-  useEffect(() => {
-    const changed = () => {
-      history.current = []
-      setFilters({})
-      setQuery('')
-      setSearchKind('video')
-      setMenu(undefined)
-      setHistoryDelete(undefined)
+  useAccountChangingReset(() => {
+    ++extensionPlaylistRequest.current
+    history.current = []
+    setFilters({})
+    setQuery('')
+    setSearchKind('video')
+    setMenu(undefined)
+    setHistoryDelete(undefined)
+    setQueueOpen(false)
+    setSleep(false)
+    setActionError('')
+    requestFeedbackLogin(false)
+    dismissEmbeddedView(false)
+    setRoute({kind: 'home'})
+  })
+  useExtensionNavigation({
+    onSearch: nextQuery => {
       setQueueOpen(false)
-      setSleep(false)
-      setActionError('')
-      setRoute({kind: 'home'})
+      setMenu(undefined)
+      setSearchKind('video')
+      setQuery(nextQuery.trim())
+      if (route.kind === 'search') dismissEmbeddedView(false)
+      else navigate({kind: 'search'})
+    },
+    onPlaylist: id => {
+      setQueueOpen(false)
+      setMenu(undefined)
+      const cached = client.getQueryData<Playlist[]>(accountQueryKey('playlists'))?.find(item => item.id === id)
+      if (cached) {
+        navigate({kind: 'playlist', playlist: cached})
+        return
+      }
+      const epoch = accountEpoch()
+      const request = ++extensionPlaylistRequest.current
+      void (async () => {
+        try {
+          const items = await listPlaylists()
+          if (epoch !== accountEpoch() || request !== extensionPlaylistRequest.current) return
+          client.setQueryData(accountQueryKey('playlists'), items)
+          const matched = items.find(item => item.id === id)
+          if (matched) navigate({kind: 'playlist', playlist: matched})
+          else {
+            setTab('playlists')
+            navigate({kind: 'library'})
+          }
+        } catch (cause) {
+          if (epoch === accountEpoch() && request === extensionPlaylistRequest.current) setActionError(commandErrorMessage(cause))
+        }
+      })()
+    },
+    onCollection: collection => {
+      setQueueOpen(false)
+      setMenu(undefined)
+      navigate({kind: 'collection', item: seasonCollection(collection)})
+    },
+    onAccount: () => {
+      setQueueOpen(false)
+      setMenu(undefined)
+      if (route.kind === 'settings') dismissEmbeddedView(false)
+      else navigate({kind: 'settings'})
     }
+  })
+  useEffect(() => {
     const status = (event: Event) => setMessage(String((event as CustomEvent).detail || ''))
     const recent = () => {
       void client.invalidateQueries({queryKey: accountQueryKey('home-recent')})
     }
-    window.addEventListener('bilimusic-account-changing', changed)
     window.addEventListener('bilimusic-sync-status', status)
     window.addEventListener('bilimusic-recent-changed', recent)
     return () => {
-      window.removeEventListener('bilimusic-account-changing', changed)
       window.removeEventListener('bilimusic-sync-status', status)
       window.removeEventListener('bilimusic-recent-changed', recent)
     }
@@ -204,7 +260,7 @@ export function LargeScreenApp() {
       if (back()) event.preventDefault()
     }
     const keyboard = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !['Escape', 'BrowserBack'].includes(event.key)) {
+      if (event.defaultPrevented || isImeComposing(event) || !['Escape', 'BrowserBack'].includes(event.key)) {
         return
       }
       if (dispatchBack()) event.preventDefault()
@@ -216,26 +272,10 @@ export function LargeScreenApp() {
       window.removeEventListener('keydown', keyboard)
     }
   }, [back])
-  useEffect(() => {
-    if (!isAndroid) return
-    let alive = true,
-      requested = false
-    const apply = () => {
-      if (!alive) {
-        return
-      }
-      const keep = route.kind === 'player' && localStorage.getItem('large-keep-awake') === 'true'
-      requested = keep
-      void controlMobileAudio('keepAwake', keep ? 1 : 0).catch(() => undefined)
-    }
-    apply()
-    window.addEventListener('bilimusic-display-changed', apply)
-    return () => {
-      alive = false
-      window.removeEventListener('bilimusic-display-changed', apply)
-      if (requested) void controlMobileAudio('keepAwake', 0).catch(() => undefined)
-    }
-  }, [route.kind])
+  useKeepScreenAwake(lyricsKeepAwakeActive(route.kind === 'player' && !embeddedView, playbackStatus), {
+    readPreference: largeKeepAwakePreference,
+    preferenceEvent: LARGE_KEEP_AWAKE_EVENT
+  })
   const favorite = async (track: Track) => {
     if (isLocalTrack(track)) return
     if (toggling.current) return
@@ -359,7 +399,7 @@ export function LargeScreenApp() {
               </header>
             )}
             <StandardOutlet current={embeddedView?.standard ? embeddedView.view : undefined} />
-            {embeddedView && !embeddedView.standard && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} blocked={queueOpen || sleep || Boolean(menu || historyDelete)} />}
+            {embeddedView && !embeddedView.standard && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} blocked={queueOpen || sleep || Boolean(menu || historyDelete || pendingPlaylistSelection)} />}
           </main>
           {(route.kind !== 'player' || embeddedView) && (
             <footer className="large-dock">
@@ -417,6 +457,17 @@ export function LargeScreenApp() {
             />
           )}
           <LargeDownloadDialogHost />
+          {pendingPlaylistSelection && (
+            <PlaylistPicker
+              selection={pendingPlaylistSelection}
+              onClose={closePlaylistPicker}
+              renderDialog={(body, close) => (
+                <LargeDialog title="收藏到歌单" onClose={close} className="large-linked-picker">
+                  {body}
+                </LargeDialog>
+              )}
+            />
+          )}
           <ExtensionTools />
           <PluginPermissionDialog />
           <LargeKeyboardBar />
@@ -440,14 +491,14 @@ export function LargeScreenApp() {
           ) : (
             (actionError || message) && (
               <button
+                type="button"
                 className="large-toast"
-                aria-live="polite"
                 onClick={() => {
                   setActionError('')
                   setMessage('')
                 }}
               >
-                {actionError || message}
+                <span role={actionError ? 'alert' : 'status'}>{actionError || message}</span>
               </button>
             )
           )}
