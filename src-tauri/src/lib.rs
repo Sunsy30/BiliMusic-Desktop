@@ -63,7 +63,7 @@ pub fn prepare_testbed_process() -> Option<i32> {
     testbed::run_if_requested()
 }
 
-#[cfg(all(desktop, feature = "plugin-testbed"))]
+#[cfg(all(desktop, feature = "plugin-testbed", target_os = "windows"))]
 static TESTBED_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn testbed_mode() -> bool {
@@ -207,7 +207,7 @@ pub fn run() {
                 app_data.clone(),
                 !testbed_minimal(),
             );
-            #[cfg(all(desktop, feature = "plugin-testbed"))]
+            #[cfg(all(desktop, feature = "plugin-testbed", target_os = "windows"))]
             if testbed_minimal() && opened.is_err() {
                 // Setup runs on the native event loop. Fail explicitly before
                 // Ready instead of relying on a panic unwinding through Win32.
@@ -897,7 +897,7 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = (app, event);
     };
-    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    #[cfg(all(desktop, feature = "plugin-testbed", target_os = "windows"))]
     {
         let mut context = tauri::generate_context!();
         testbed::apply_tauri_directories(&mut context);
@@ -942,9 +942,10 @@ pub fn run() {
             }
         }
     }
-    #[cfg(not(all(desktop, feature = "plugin-testbed")))]
+    #[cfg(not(all(desktop, feature = "plugin-testbed", target_os = "windows")))]
     {
-        // Production builds keep the original startup chain unchanged.
+        // Production builds and non-Windows desktop targets keep the original
+        // startup chain unchanged.
         builder
             .build(tauri::generate_context!())
             .expect("failed to build BiliMusic")

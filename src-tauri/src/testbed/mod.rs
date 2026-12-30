@@ -254,14 +254,14 @@ enum SessionMode {
 struct ActiveSession {
     paths: paths::ProfilePaths,
     store: &'static dyn platform::ProfileStore,
+    minimal: bool,
+    requested_exit: std::sync::atomic::AtomicI32,
     #[cfg(target_os = "windows")]
     lock: std::sync::Mutex<Option<profile::ProfileLock>>,
     #[cfg(target_os = "windows")]
     mode: SessionMode,
     #[cfg(target_os = "windows")]
     control: std::sync::Mutex<Option<control::ControlHandle>>,
-    #[cfg(target_os = "windows")]
-    requested_exit: std::sync::atomic::AtomicI32,
 }
 
 #[cfg(feature = "plugin-testbed")]
@@ -306,7 +306,9 @@ fn execute(action: CliAction) -> Option<i32> {
                 }
             }
         }
-        CliAction::Prepare(directory) => open_session(directory, SessionMode::Prepare),
+        CliAction::Prepare(directory) => {
+            platform::windows::open_session(directory, SessionMode::Prepare)
+        }
         CliAction::Minimal(directory) => {
             let config = match parse_minimal_config(|name| std::env::var_os(name)) {
                 Ok(config) => config,
@@ -328,7 +330,7 @@ fn execute(action: CliAction) -> Option<i32> {
                     return Some(error.exit_code);
                 }
             };
-            open_session(
+            platform::windows::open_session(
                 directory,
                 SessionMode::Minimal {
                     parent,
@@ -337,44 +339,6 @@ fn execute(action: CliAction) -> Option<i32> {
             )
         }
     }
-}
-
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-fn open_session(directory: OsString, mode: SessionMode) -> Option<i32> {
-    let context = profile::SecurityContext::from_process();
-    let session = match profile::open_testbed_profile(std::path::Path::new(&directory), &context) {
-        Ok(session) => session,
-        Err(error) => {
-            eprintln!("BiliMusic testbed: {}", error.message);
-            return Some(error.exit_code);
-        }
-    };
-    // ProfileLock releases its own metadata and OS lock on drop, including
-    // every early return before ownership passes to SESSION.
-    if let Err(error) = profile::prepare_webview_data_directory(&session.paths) {
-        eprintln!("BiliMusic testbed: {}", error.message);
-        return Some(error.exit_code);
-    }
-    if matches!(mode, SessionMode::Minimal { .. })
-        && let Err(error) = process::contain_process_tree()
-    {
-        eprintln!("BiliMusic testbed: {}", error.message);
-        return Some(error.exit_code);
-    }
-    let active = ActiveSession {
-        paths: session.paths,
-        store: platform::active_platform(),
-        lock: std::sync::Mutex::new(Some(session.lock)),
-        mode,
-        control: std::sync::Mutex::new(None),
-        requested_exit: std::sync::atomic::AtomicI32::new(0),
-    };
-    if SESSION.set(active).is_err() {
-        eprintln!("BiliMusic testbed: internal initialization error");
-        return Some(profile::EXIT_INTERNAL);
-    }
-    install_panic_hook();
-    None
 }
 
 #[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
@@ -394,11 +358,11 @@ fn execute(action: CliAction) -> Option<i32> {
 }
 
 pub fn is_active() -> bool {
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(feature = "plugin-testbed")]
     {
         SESSION.get().is_some()
     }
-    #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
+    #[cfg(not(feature = "plugin-testbed"))]
     {
         false
     }
@@ -406,13 +370,11 @@ pub fn is_active() -> bool {
 
 #[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
 pub fn is_minimal() -> bool {
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(feature = "plugin-testbed")]
     {
-        SESSION
-            .get()
-            .is_some_and(|session| matches!(session.mode, SessionMode::Minimal { .. }))
+        SESSION.get().is_some_and(|session| session.minimal)
     }
-    #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
+    #[cfg(not(feature = "plugin-testbed"))]
     {
         false
     }
@@ -432,7 +394,7 @@ pub(crate) fn request_exit(code: i32) {
 
 #[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
 pub fn final_exit_code(reported: i32) -> i32 {
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(feature = "plugin-testbed")]
     if let Some(session) = SESSION.get() {
         let requested = session
             .requested_exit
@@ -445,100 +407,24 @@ pub fn final_exit_code(reported: i32) -> i32 {
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
-    let Some(session) = SESSION.get() else {
-        return Ok(());
-    };
-    let SessionMode::Minimal { parent, ready_file } = &session.mode else {
-        return Ok(());
-    };
-    if let Some(parent) = parent
-        && !parent.is_alive().map_err(|error| error.exit_code)?
-    {
-        return Err(process::EXIT_PARENT_GONE);
-    }
-    let host_version = app.package_info().version.to_string();
-    let identifier = app.config().identifier.clone();
-    let fatal_app = app.clone();
-    let shutdown_app = app.clone();
-    let handle = control::start(
-        &session.paths,
-        &host_version,
-        &identifier,
-        control::ControlHost {
-            ready_file: ready_file.clone(),
-            host: Some(host::TestbedHost::app(app.clone())),
-        },
-        move || {
-            request_exit(profile::EXIT_INTERNAL);
-            fatal_app.exit(profile::EXIT_INTERNAL);
-        },
-        move |code| {
-            request_exit(code);
-            shutdown_app.exit(code);
-        },
-    )
-    .map_err(|error| {
-        eprintln!("BiliMusic testbed: {}", error.message);
-        error.exit_code
-    })?;
-    let cancel = handle.cancellation();
-    *session
-        .control
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
-    if let Some(parent) = parent {
-        spawn_parent_monitor(app.clone(), parent, cancel);
-    }
-    Ok(())
-}
-
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-fn spawn_parent_monitor(
-    app: tauri::AppHandle,
-    parent: &'static process::ParentProcess,
-    cancel: tokio_util::sync::CancellationToken,
-) {
-    tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
-        loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                _ = interval.tick() => {}
-            }
-            let code = match parent.is_alive() {
-                Ok(true) => continue,
-                Ok(false) => process::EXIT_PARENT_GONE,
-                Err(error) => {
-                    eprintln!("BiliMusic testbed: {}", error.message);
-                    error.exit_code
-                }
-            };
-            request_exit(code);
-            app.exit(code);
-            break;
-        }
-    });
-}
-
-#[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
-#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
-pub fn start_minimal(_app: &tauri::AppHandle) -> Result<(), i32> {
-    Ok(())
-}
+pub(crate) use platform::windows::{apply_tauri_directories, start_minimal};
 
 #[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
 pub fn mark_ready() -> Result<(), &'static str> {
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(feature = "plugin-testbed")]
     if let Some(session) = SESSION.get() {
-        let guard = session
-            .control
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(handle) = guard.as_ref() {
-            return handle.mark_ready().map_err(|error| error.message);
+        #[cfg(target_os = "windows")]
+        {
+            let guard = session
+                .control
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(handle) = guard.as_ref() {
+                return handle.mark_ready().map_err(|error| error.message);
+            }
         }
+        #[cfg(not(target_os = "windows"))]
+        let _ = session;
     }
     Ok(())
 }
@@ -555,65 +441,39 @@ pub(crate) fn check_file_picker(active: bool) -> Result<(), crate::interface::er
     Ok(())
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(feature = "plugin-testbed")]
 pub fn release_session() {
     if let Some(session) = SESSION.get() {
-        if let Some(handle) = session
-            .control
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
+        #[cfg(target_os = "windows")]
         {
-            handle.stop();
-        }
-        if let Some(mut lock) = session
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
-            lock.release();
-        }
-    }
-}
-
-#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
-pub fn release_session() {}
-
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
-    if let Some(session) = SESSION.get() {
-        use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
-        let paths = &session.paths;
-        let minimal = matches!(session.mode, SessionMode::Minimal { .. });
-        let config = context.config_mut();
-        config.app.app_directories_override =
-            Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
-                config: Some(paths.config.clone()),
-                data: Some(paths.data.clone()),
-                local_data: Some(paths.webview.clone()),
-                cache: Some(paths.cache.clone()),
-                log: Some(paths.logs.clone()),
-            }));
-        if minimal {
-            let blank: tauri::Url = "about:blank".parse().expect("valid about:blank URL");
-            for window in &mut config.app.windows {
-                window.visible = false;
-                window.url = tauri::WebviewUrl::External(blank.clone());
+            if let Some(handle) = session
+                .control
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+            {
+                handle.stop();
+            }
+            if let Some(mut lock) = session
+                .lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+            {
+                lock.release();
             }
         }
+        #[cfg(not(target_os = "windows"))]
+        let _ = session;
     }
 }
 
-#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
-pub fn apply_tauri_directories<R: tauri::Runtime>(_context: &mut tauri::Context<R>) {}
-
 pub fn temp_dir() -> Option<std::path::PathBuf> {
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(feature = "plugin-testbed")]
     {
         SESSION.get().map(|session| session.paths.temp.clone())
     }
-    #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
+    #[cfg(not(feature = "plugin-testbed"))]
     {
         None
     }

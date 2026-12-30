@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "将 Windows testbed 会话装配与启动入口迁入平台适配层，为跨平台宿主解耦做准备。",
+  "detail": "windows/assembly.rs 实现 LaunchEntry 与 HostSurface；open_session/start_minimal/apply_tauri_directories 迁入 Windows 适配器；mod.rs 会话查询改为共享读取；lib.rs 保留非 Windows 桌面生产启动路径，CLI 显式拒绝；Windows 行为与平台原语不变。"
+}
