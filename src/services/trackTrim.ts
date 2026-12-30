@@ -1,4 +1,4 @@
-import {invoke, isTauri} from '@tauri-apps/api/core'
+import * as tauriCore from '@tauri-apps/api/core'
 import {create} from 'zustand'
 import {accountEpoch} from './accountScope'
 
@@ -9,12 +9,12 @@ const MAX_ENTRIES_PER_SCOPE = 1000
 
 function inTauri() {
   try {
-    return typeof isTauri === 'function' && isTauri()
+    return typeof tauriCore.isTauri === 'function' && tauriCore.isTauri()
   } catch {
     return false
   }
 }
-const readListeningScope = () => (inTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(DEFAULT_SCOPE))
+const readListeningScope = () => (inTauri() ? tauriCore.invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(DEFAULT_SCOPE))
 const unknownScope = (epoch: number) => `${UNKNOWN_SCOPE_PREFIX}${epoch}`
 const isUnknownScope = (scope: string) => scope.startsWith(UNKNOWN_SCOPE_PREFIX)
 export const MIN_PLAYABLE_SPAN_SECONDS = 5

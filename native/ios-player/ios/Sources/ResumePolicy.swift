@@ -60,7 +60,8 @@ func resolvePlaybackBounds(
         let clampedEnd = min(rawEnd, duration)
         if rawStart >= clampedEnd { return nil }
         if clampedEnd - rawStart < minPlayableSpanSeconds {
-            return boundsFromTrim(introSeconds: rawStart, outroSeconds: max(0, duration - clampedEnd), duration: duration)
+            let outro = max(0, duration - clampedEnd)
+            return boundsFromTrim(introSeconds: rawStart, outroSeconds: outro, duration: duration)
         }
         let effectiveEnd: Double? = clampedEnd < duration ? clampedEnd : nil
         if rawStart == 0, effectiveEnd == nil { return nil }

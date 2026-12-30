@@ -822,8 +822,10 @@ class PlayerPlugin(
                 .putExtra("resumeEndSeconds", policy.endSeconds)
         }
         args.bounds?.let { bounds ->
-            val startMs = if (bounds.startMs > 0L) bounds.startMs else (bounds.introSeconds.takeIf { it.isFinite() && it > 0 }?.times(1000.0)?.toLong() ?: 0L)
-            val endMs = bounds.endMs?.takeIf { it > 0L } ?: bounds.endSeconds?.takeIf { it.isFinite() && it > 0 }?.times(1000.0)?.toLong()
+            val introMs = bounds.introSeconds.takeIf { it.isFinite() && it > 0 }?.times(1000.0)?.toLong() ?: 0L
+            val startMs = if (bounds.startMs > 0L) bounds.startMs else introMs
+            val endSecMs = bounds.endSeconds?.takeIf { it.isFinite() && it > 0 }?.times(1000.0)?.toLong()
+            val endMs = bounds.endMs?.takeIf { it > 0L } ?: endSecMs
             if (startMs > 0L) intent.putExtra("boundsStartMs", startMs)
             if (endMs != null && endMs > 0L) intent.putExtra("boundsEndMs", endMs)
             bounds.outroMs?.takeIf { it > 0L }?.let { intent.putExtra("boundsOutroMs", it) }

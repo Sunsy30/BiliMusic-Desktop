@@ -27,20 +27,26 @@ private fun secondsToTrimMs(value: Double?): Long? {
     return (value * 1000.0).roundToLong().coerceIn(0L, MAX_TRIM_MS)
 }
 
+private fun optTrimMs(
+    json: JSONObject,
+    msKey: String,
+    secKey: String,
+    cap: Boolean = true,
+): Long? {
+    if (json.has(msKey) && !json.isNull(msKey)) {
+        val raw = json.optLong(msKey, 0L).takeIf { it > 0L } ?: return null
+        return if (cap) raw.coerceAtMost(MAX_TRIM_MS) else raw
+    }
+    if (json.has(secKey) && !json.isNull(secKey)) {
+        return secondsToTrimMs(json.optDouble(secKey, 0.0))
+    }
+    return null
+}
+
 internal fun parsePlaybackBounds(json: JSONObject?): PlaybackBounds? {
     if (json == null) return null
-    val startMs =
-        when {
-            json.has("startMs") && !json.isNull("startMs") -> json.optLong("startMs", 0L).coerceIn(0L, MAX_TRIM_MS)
-            json.has("introSeconds") && !json.isNull("introSeconds") -> secondsToTrimMs(json.optDouble("introSeconds", 0.0)) ?: 0L
-            else -> 0L
-        }
-    val endMs =
-        when {
-            json.has("endMs") && !json.isNull("endMs") -> json.optLong("endMs", 0L).takeIf { it > 0L }
-            json.has("endSeconds") && !json.isNull("endSeconds") -> secondsToTrimMs(json.optDouble("endSeconds", 0.0))
-            else -> null
-        }
+    val startMs = optTrimMs(json, "startMs", "introSeconds") ?: 0L
+    val endMs = optTrimMs(json, "endMs", "endSeconds", cap = false)
     val outroMs =
         if (json.has("outroMs") && !json.isNull("outroMs")) {
             json.optLong("outroMs", 0L).takeIf { it > 0L }?.coerceAtMost(MAX_TRIM_MS)
@@ -59,7 +65,9 @@ internal fun fromTrimMs(
     val rawIntro = introMs.coerceIn(0L, MAX_TRIM_MS)
     val rawOutro = outroMs.coerceIn(0L, MAX_TRIM_MS)
     if (rawIntro == 0L && rawOutro == 0L) return null
-    if (durationMs <= 0L) return PlaybackBounds(startMs = rawIntro, endMs = null, outroMs = rawOutro.takeIf { it > 0L })
+    if (durationMs <= 0L) {
+        return PlaybackBounds(startMs = rawIntro, endMs = null, outroMs = rawOutro.takeIf { it > 0L })
+    }
     val maxTotalSkip = (durationMs - MIN_PLAYABLE_SPAN_MS).coerceAtLeast(0L)
     if (maxTotalSkip == 0L) return null
     val startMs = minOf(rawIntro, maxTotalSkip)
@@ -92,7 +100,8 @@ internal fun resolvePlaybackBounds(
             return fromTrimMs(rawStart, (durationMs - clampedEnd).coerceAtLeast(0L), durationMs)
         }
         val effectiveEnd = clampedEnd.takeIf { it < durationMs }
-        return if (rawStart == 0L && effectiveEnd == null) null else PlaybackBounds(startMs = rawStart, endMs = effectiveEnd)
+        if (rawStart == 0L && effectiveEnd == null) return null
+        return PlaybackBounds(startMs = rawStart, endMs = effectiveEnd)
     }
     return fromTrimMs(rawStart, 0L, durationMs)
 }
@@ -134,5 +143,6 @@ internal fun playbackStartPosition(
         }
     val start = if (resume && position >= 1 && (!end.isFinite() || end <= 0 || position < end - 1)) position else 0.0
     val intro = policy.introSeconds
-    return if (intro.isFinite() && intro > 0 && (!end.isFinite() || end <= 0 || intro < end - 1)) maxOf(start, intro) else start
+    val introValid = intro.isFinite() && intro > 0 && (!end.isFinite() || end <= 0 || intro < end - 1)
+    return if (introValid) maxOf(start, intro) else start
 }

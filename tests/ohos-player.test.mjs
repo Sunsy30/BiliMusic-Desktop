@@ -2407,3 +2407,78 @@ test('Harmony queue mirror updates preserve and refresh imported catalog metadat
     await h.plugin.destroy()
   }
 })
+
+test('Harmony resets didFinishTrack on seek and restarts at intro bound on resume after outro finish (D-09)', async () => {
+  const h = setup()
+  try {
+    const trimmed = {...nativeTracks[0], durationSeconds: 180, bounds: {startMs: 12_000, endMs: 165_000, introSeconds: 12, endSeconds: 165}}
+    await h.command('queue', mirror([trimmed], 'off'))
+    await h.command('play', {...trimmed, url: 'http://127.0.0.1:1234/trimmed', position: 0})
+    assert.equal(h.player.currentTime, 12_000)
+
+    // Finish at endMs on the last track -> pauses with didFinishTrack = true.
+    h.player.currentTime = 165_000
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal((await h.command('snapshot')).value.status, 'paused')
+
+    // Resuming after outro finish must restart cleanly at startMs (12s) and clear didFinishTrack.
+    await h.command('control', {action: 'resume-user'})
+    await drain()
+    assert.equal(h.player.currentTime, 12_000, 'resume after outro finish should seek back to intro startMs')
+    assert.equal((await h.command('snapshot')).value.status, 'playing')
+
+    // Outro finish must trigger again once reaching 165s after restart.
+    h.player.currentTime = 165_000
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal((await h.command('snapshot')).value.status, 'paused')
+
+    // Seeking back before endMs must also clear didFinishTrack so outro skip works again.
+    await h.command('control', {action: 'seek', value: 100})
+    await h.command('control', {action: 'resume-user'})
+    await drain()
+    assert.equal(h.player.currentTime, 100_000)
+    h.player.currentTime = 165_000
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal((await h.command('snapshot')).value.status, 'paused', 'outro skip must fire again after seek + resume')
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('Harmony clears currentBounds when advancing from a trimmed track to an untrimmed track (D-09)', async () => {
+  const h = setup()
+  try {
+    const first = {...nativeTracks[0], durationSeconds: 180, bounds: {startMs: 10_000, endMs: 150_000, introSeconds: 10, endSeconds: 150}}
+    const second = {...nativeTracks[1], durationSeconds: 180}
+    await h.command('queue', mirror([first, second], 'off'))
+    await h.command('play', {...first, url: 'http://127.0.0.1:1234/first', position: 0})
+    assert.equal(h.player.currentTime, 10_000)
+
+    // Advance early at first track's endMs (150s) to untrimmed second track.
+    h.player.currentTime = 150_000
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal(h.mock.resolveRequests.length, 1)
+    assert.equal(h.mock.resolveRequests[0].payload.track.id, second.id)
+    assert.equal(h.plugin.activeBounds(180_000), undefined, 'currentBounds must clear before resolution completes for untrimmed next track')
+
+    await h.command('resolved', {
+      request: h.mock.resolveRequests[0].request,
+      data: JSON.stringify({track: second, url: 'http://127.0.0.1:1234/second', position: 0})
+    })
+    await drain()
+    assert.equal(h.player.currentTime, 0, 'untrimmed next track must start at 0s')
+
+    // Playing past first track's 150s mark must NOT trigger early outro finish on untrimmed second track.
+    h.player.currentTime = 160_000
+    h.plugin.checkPlaybackTick()
+    await drain()
+    assert.equal((await h.command('snapshot')).value.status, 'playing')
+    assert.equal(h.mock.resolveRequests.length, 1)
+  } finally {
+    await h.plugin.destroy()
+  }
+})

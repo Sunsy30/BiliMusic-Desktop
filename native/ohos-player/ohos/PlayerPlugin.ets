@@ -201,7 +201,7 @@ export class PlayerPlugin {
     const request = this.nativeRequest;
     this.queue.select(track);
     this.resolvingSelection = { track, ended };
-    this.currentBounds = track.bounds ?? this.currentBounds;
+    this.currentBounds = refresh ? (track.bounds ?? this.currentBounds) : track.bounds;
     if (!refresh) {
       this.setTrackMetadata(track.id, track.displayTitle || track.title, track.artist, track.album, track.durationSeconds);
     }
@@ -237,7 +237,7 @@ export class PlayerPlugin {
         this.desiredPlaying = false; this.emit(); await this.stopBackground();
         return;
       }
-      const nextBounds = result.bounds ?? result.track.bounds ?? track.bounds;
+      const nextBounds = result.bounds ?? result.track.bounds ?? (refresh ? this.currentBounds : track.bounds);
       if (nextBounds && !result.track.bounds) result.track.bounds = nextBounds;
       this.queue.resolved(result);
       if (result.lyrics?.lines.length) {
@@ -1304,7 +1304,7 @@ export class PlayerPlugin {
       if (this.player === candidate) { this.didSeek(candidate, position); this.emit(); }
     });
     candidate.on('stateChange',async state=>{
-      if(this.player===candidate){if(state==='playing')this.status='playing';else if(state==='paused'){this.accountListening(true, this.status==='playing');this.status='paused';}else if(state==='completed'){this.accountListening(true, true);this.status='paused';this.emit();void this.advance(1,true);return;}this.emit();return;}
+      if(this.player===candidate){if(state==='playing')this.status='playing';else if(state==='paused'){this.accountListening(true, this.status==='playing');this.status='paused';}else if(state==='completed'){if(this.didFinishTrack)return;this.didFinishTrack=true;this.accountListening(true, true);this.status='paused';this.previousPosition=-1;this.emit();void this.advance(1,true);return;}this.emit();return;}
       if(cancelled)return;
       try{if(state==='initialized')await candidate.prepare();else if(state==='prepared')ready?.();else if(state==='error')failed?.(new Error('新音源无法播放，已保留原音质'));}catch(error){failed?.(new Error(String(error)));}
     });
@@ -1398,9 +1398,16 @@ export class PlayerPlugin {
 
   private async resume(userRequested: boolean): Promise<void> {
     const player = this.player;
-    const position = this.restartAfterSleep ? 0 : userRequested && player && this.status === 'paused' && this.pendingSeek < 0 &&
+    const durationMs = player && player.duration > 0 ? player.duration : this.listedDuration;
+    const bounds = this.activeBounds(durationMs);
+    const effectiveEndMs = bounds?.endMs ?? durationMs;
+    const atEffectiveEnd = player !== null && effectiveEndMs > 0 && player.currentTime >= effectiveEndMs - 250;
+    const shouldRestart = this.restartAfterSleep || this.didFinishTrack || atEffectiveEnd;
+    const restartSeconds = (bounds?.startMs ?? 0) / 1000;
+    const position = shouldRestart ? restartSeconds : userRequested && player && this.status === 'paused' && this.pendingSeek < 0 &&
       this.cancelSourceSwitch === null ? this.newerResumePosition(player) : undefined;
     this.restartAfterSleep = false;
+    this.didFinishTrack = false;
     this.desiredPlaying = true;
     this.mediaAdvancedAt = Date.now();
     this.watchdogPosition = -1;
@@ -1492,6 +1499,7 @@ export class PlayerPlugin {
       }
       case 'seek':
         this.restartAfterSleep = false;
+        this.didFinishTrack = false;
         this.seekRevision += 1;
         if (this.finishResumeSeek !== null) this.desiredPlaying = false;
         this.finishResumeSeek?.();

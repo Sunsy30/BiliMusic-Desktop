@@ -264,7 +264,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun currentBounds(durationSeconds: Double = playbackDuration): PlaybackBounds? {
         val raw = parsePlaybackBounds(nativeTrack?.optJSONObject("bounds")) ?: explicitBounds
-        val durationMs = if (durationSeconds.isFinite() && durationSeconds > 0.0) (durationSeconds * 1000.0).toLong() else 0L
+        val hasDuration = durationSeconds.isFinite() && durationSeconds > 0.0
+        val durationMs = if (hasDuration) (durationSeconds * 1000.0).toLong() else 0L
         return resolvePlaybackBounds(raw, durationMs)
     }
 
@@ -300,6 +301,7 @@ class PlaybackService : MediaSessionService() {
         var metadataChanged = false
         queue.find(id)?.let { track ->
             nativeTrack = track
+            explicitBounds = parsePlaybackBounds(track.optJSONObject("bounds"))
             val nextTitle = track.mediaText("title").ifBlank { "BiliMusic" }
             val nextArtist = track.mediaText("artist")
             val nextAlbum = track.mediaText("album")
@@ -446,7 +448,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun seekToStart() {
         samplePlaybackPosition()
-        if (lastPosition > 0) control("seek", 0.0)
+        val startSeconds = (currentBounds()?.startMs ?: 0L) / 1000.0
+        if (lastPosition != startSeconds) control("seek", startSeconds)
     }
 
     // A single queued item still supports restarting from the system media card.
@@ -778,7 +781,8 @@ class PlaybackService : MediaSessionService() {
             val position = runCatching { media.currentPosition / 1000.0 }.getOrNull() ?: return
             val duration = runCatching { media.duration / 1000.0 }.getOrDefault(0.0)
             val effectiveEnd = currentBounds(duration)?.endMs?.div(1000.0) ?: duration
-            observedPosition = if (didFinishTrack || position < 1.0 || (effectiveEnd > 0 && position >= effectiveEnd - 1.0)) 0.0 else position
+            val atEnd = effectiveEnd > 0 && position >= effectiveEnd - 1.0
+            observedPosition = if (didFinishTrack || position < 1.0 || atEnd) 0.0 else position
             positionObservedAt = System.currentTimeMillis()
         }
         if (positionObservedAt == 0L) return
@@ -1524,7 +1528,8 @@ class PlaybackService : MediaSessionService() {
                 fail(it.message ?: "无法读取视频总时长", "duration_unavailable")
                 return false
             }
-        if (effectivePolicy == null && !userPositionSeek && !recoveryAttempted && requestedStartPosition == 0.0 && bounds != null && bounds.startMs > 0L) {
+        val canApplyIntro = effectivePolicy == null && !userPositionSeek && !recoveryAttempted
+        if (canApplyIntro && requestedStartPosition == 0.0 && bounds != null && bounds.startMs > 0L) {
             position = bounds.startMs / 1000.0
         }
         prepared = true
@@ -1994,11 +1999,12 @@ class PlaybackService : MediaSessionService() {
         }
         if (media != null && prepared && !seeking) {
             if (didFinishTrack || media.state == Player.STATE_ENDED) {
+                val startMs = currentBounds()?.startMs ?: 0L
                 didFinishTrack = false
-                lastPosition = 0.0
+                lastPosition = startMs / 1000.0
                 seeking = true
                 status = "buffering"
-                media.seekTo(0)
+                media.seekTo(startMs)
             } else if (!startReadyMedia(media)) {
                 return
             }
