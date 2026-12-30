@@ -60,6 +60,7 @@ export const slotKey = (plugin: string, slot: string) => `${plugin}:${slot}`
 
 const REQUEST_EVENT = 'bilimusic-extension-request'
 const REQUEST_CANCELLED_EVENT = 'bilimusic-extension-request-cancelled'
+const HANDLE_RELEASED_EVENT = 'bilimusic-extension-handle-released'
 const STOPPED_EVENT = 'bilimusic-extension-stopped'
 const BLOB_CHANGED_EVENT = 'plugin-blob-changed'
 const RECOVERED_EVENT = 'bilimusic-extension-recovered'
@@ -661,6 +662,14 @@ export function installExtensionHost() {
         .finally(() => inFlight.delete(payload.request))
     }),
     listen<string>(STOPPED_EVENT, ({payload}) => stopInstance(payload)),
+    listen<{instance: string; handle: string}>(HANDLE_RELEASED_EVENT, ({payload}) => {
+      if (typeof payload?.instance !== 'string' || typeof payload?.handle !== 'string') return
+      try {
+        sessions.get(payload.instance)?.release(payload.handle)
+      } catch {
+        // Handle may already have been released or belong to a stopped session.
+      }
+    }),
     listen<{plugin: string; kind: StorageChange}>(BLOB_CHANGED_EVENT, ({payload}) => {
       for (const session of sessions.values()) if (session.manifest.id === payload.plugin) void notifyStorageChanged(session, payload.kind)
     }),

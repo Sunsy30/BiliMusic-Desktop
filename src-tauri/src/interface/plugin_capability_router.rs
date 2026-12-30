@@ -17,7 +17,7 @@ use super::{
     plugin_settings, plugin_statistics, plugin_storage, plugin_tools,
 };
 use crate::{
-    domain::lyrics::timed_lines,
+    domain::lyrics::parse_timed_lrc,
     infrastructure::{
         database::{Database, account_session},
         plugins::{Grant, PluginRegistry},
@@ -27,7 +27,7 @@ use crate::{
             music_catalog::MusicCatalogProvider,
         },
         repositories::{
-            downloads::DownloadRepository,
+            downloads::{DownloadRecord, DownloadRepository},
             library::{LibraryRepository, TrackRecord},
             lyrics::LyricsRepository,
             playlists::{PlaylistRecord, PlaylistRepository},
@@ -35,16 +35,18 @@ use crate::{
     },
     plugin_runtime::{PluginCall, PluginFailure},
 };
+use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
 const MAX_HANDLES_PER_INSTANCE: usize = 5_000;
 const RUST_HANDLE_PREFIX: &str = "rh_";
+const HANDLE_RELEASED_EVENT: &str = "bilimusic-extension-handle-released";
 const PAGE_SIZE: usize = 50;
 
 /// Routing decision for an incoming plugin SDK capability call.
@@ -344,7 +346,7 @@ impl HostCapabilityRouter {
                     Some(_) => RouteDecision::FrontendRequired,
                 }
             }
-            #[cfg(desktop)]
+            #[cfg(bm_output)]
             "player.getState" | "player.getQueue" => {
                 if crate::desktop_output::active() {
                     RouteDecision::DirectRust
@@ -352,7 +354,7 @@ impl HostCapabilityRouter {
                     RouteDecision::FrontendRequired
                 }
             }
-            #[cfg(desktop)]
+            #[cfg(bm_output)]
             "player.run" => {
                 let kind = call
                     .args
@@ -361,10 +363,7 @@ impl HostCapabilityRouter {
                     .and_then(|obj| obj.get("kind"))
                     .and_then(Value::as_str);
                 if crate::desktop_output::active()
-                    && matches!(
-                        kind,
-                        Some("pause" | "resume" | "next" | "previous" | "seek" | "setVolume")
-                    )
+                    && matches!(kind, Some("pause" | "resume" | "skip" | "seek"))
                 {
                     RouteDecision::DirectRust
                 } else {
@@ -416,11 +415,11 @@ impl HostCapabilityRouter {
             "downloads.list" => Some(self.handle_downloads_list(app, owner, call).await?),
             "catalog.search" => Some(self.handle_catalog_search(app, owner, call).await?),
             "catalog.resolve" => Some(self.handle_catalog_resolve(app, owner, call).await?),
-            #[cfg(desktop)]
+            #[cfg(bm_output)]
             "player.getState" => self.handle_player_state(app, owner).await?,
-            #[cfg(desktop)]
+            #[cfg(bm_output)]
             "player.getQueue" => self.handle_player_queue(app, owner, call).await?,
-            #[cfg(desktop)]
+            #[cfg(bm_output)]
             "player.run" => self.handle_player_run(app, owner, call).await?,
             _ => None,
         };
@@ -557,6 +556,13 @@ impl HostCapabilityRouter {
             .ok_or_else(|| PluginFailure::new("invalid_argument", "文件句柄无效"))?;
         let leases = app.state::<FileLeases>();
         leases.release(lease, &owner.instance, owner.account())?;
+        // Notify main window asynchronously (best-effort) so frontend PluginSession
+        // drops the mirrored FileRef handle without leaking its 5,000-handle budget.
+        let _ = app.emit_to(
+            "main",
+            HANDLE_RELEASED_EVENT,
+            json!({"instance": &owner.instance, "handle": lease}),
+        );
         Ok(Value::Null)
     }
 
@@ -591,26 +597,7 @@ impl HostCapabilityRouter {
         let rows: Vec<(PlaylistRecord, Vec<String>)> =
             tauri::async_runtime::spawn_blocking(move || {
                 let db = app_clone.state::<Database>();
-                let conn =
-                    db.0.lock()
-                        .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?;
-                verify_db_session(&conn, &expected_account)?;
-                let playlists = PlaylistRepository::list(&conn)
-                    .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?;
-                let mut out = Vec::with_capacity(playlists.len());
-                for playlist in playlists {
-                    let ids = if playlist.bili_folder_id.is_some() {
-                        Vec::new()
-                    } else {
-                        PlaylistRepository::tracks(&conn, &playlist.id)
-                            .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?
-                            .into_iter()
-                            .map(|t| t.id)
-                            .collect()
-                    };
-                    out.push((playlist, ids));
-                }
-                Ok::<_, PluginFailure>(out)
+                load_playlists_with_track_ids(&db, &expected_account)
             })
             .await
             .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))??;
@@ -814,7 +801,7 @@ impl HostCapabilityRouter {
             .map(|r| r.title_overridden)
             .or_else(|| stored_track.get("titleOverridden").and_then(Value::as_bool))
             .unwrap_or(false);
-        let rev_payload = json!({"trackId": track_id, "version": revision});
+        let rev_payload = track_revision_payload(&track_id, &revision);
         let rev_handle = self.handles.insert(
             &owner.instance,
             owner.account(),
@@ -892,9 +879,8 @@ impl HostCapabilityRouter {
         let Some(lyrics) = stored else {
             return Ok(Value::Null);
         };
-        let raw_lines = timed_lines(&lyrics.raw_text, &lyrics.parsed_json);
-        let lines: Vec<Value> = raw_lines.into_iter().map(sdk_lyric_line).collect();
-        let rev_payload = json!({"trackId": track_id, "version": revision});
+        let lines = stored_lyrics_sdk_lines(&lyrics.raw_text, &lyrics.parsed_json);
+        let rev_payload = track_revision_payload(&track_id, &revision);
         let rev_handle = self.handles.insert(
             &owner.instance,
             owner.account(),
@@ -952,8 +938,7 @@ impl HostCapabilityRouter {
         let mut items = Vec::with_capacity(slice.len());
         for row in slice {
             let status = map_download_status(&row.status);
-            let dl_val = serde_json::to_value(row)
-                .map_err(|_| PluginFailure::new("internal", "下载记录序列化失败"))?;
+            let dl_val = download_record_to_frontend_value(row);
             let dl_ref = self.handles.insert(
                 &owner.instance,
                 owner.account(),
@@ -1298,7 +1283,7 @@ impl HostCapabilityRouter {
         Ok(Value::Object(response))
     }
 
-    #[cfg(desktop)]
+    #[cfg(bm_output)]
     async fn handle_player_state(
         &self,
         app: &AppHandle,
@@ -1308,15 +1293,25 @@ impl HostCapabilityRouter {
         let Some(snap) = crate::desktop_output::snapshot(app, owner.account()).await else {
             return Ok(None);
         };
+        let rev_token =
+            match queue_token_from_snapshot(&snap.queue_header, &snap.track, &snap.queue_rows) {
+                Some(token) => token,
+                None if app.get_webview_window("main").is_some() => {
+                    // When the live main window is available and desktop_output has no
+                    // queueId/queueRevision (e.g. empty queue), delegate to frontend so
+                    // player.editQueue always sees the exact EntryQueue queueToken.
+                    return Ok(None);
+                }
+                None => format!(
+                    "rust:{}",
+                    snap.queue_header["version"].as_u64().unwrap_or(0)
+                ),
+            };
         let track = if snap.track.is_object() {
             self.track_info_from_value(owner, &snap.track)?
         } else {
             Value::Null
         };
-        let rev_token = format!(
-            "rust:{}",
-            snap.queue_header["version"].as_u64().unwrap_or(0)
-        );
         let rev_handle = self.handles.insert(
             &owner.instance,
             owner.account(),
@@ -1336,7 +1331,7 @@ impl HostCapabilityRouter {
         })))
     }
 
-    #[cfg(desktop)]
+    #[cfg(bm_output)]
     async fn handle_player_queue(
         &self,
         app: &AppHandle,
@@ -1348,10 +1343,15 @@ impl HostCapabilityRouter {
         let Some(snap) = crate::desktop_output::snapshot(app, owner.account()).await else {
             return Ok(None);
         };
-        let rev_token = format!(
-            "rust:{}",
-            snap.queue_header["version"].as_u64().unwrap_or(0)
-        );
+        let rev_token =
+            match queue_token_from_snapshot(&snap.queue_header, &snap.track, &snap.queue_rows) {
+                Some(token) => token,
+                None if app.get_webview_window("main").is_some() => return Ok(None),
+                None => format!(
+                    "rust:{}",
+                    snap.queue_header["version"].as_u64().unwrap_or(0)
+                ),
+            };
         let rev_handle = self.handles.insert(
             &owner.instance,
             owner.account(),
@@ -1391,7 +1391,7 @@ impl HostCapabilityRouter {
         Ok(Some(envelope))
     }
 
-    #[cfg(desktop)]
+    #[cfg(bm_output)]
     async fn handle_player_run(
         &self,
         app: &AppHandle,
@@ -1420,35 +1420,15 @@ impl HostCapabilityRouter {
             .and_then(Value::as_str)
             .ok_or_else(|| PluginFailure::new("invalid_argument", "播放动作无效"))?;
         allow_grant_field(owner.grants(), "player.control", "actions", kind)?;
+        let Some((cmd, value)) = translate_player_run_action(action)? else {
+            return Ok(None);
+        };
         if crate::desktop_output::snapshot(app, owner.account())
             .await
             .is_none()
         {
             return Ok(None);
         }
-        let (cmd, value) = match kind {
-            "pause" => ("pause", 0.0),
-            "resume" => ("play", 0.0),
-            "next" => ("next", 0.0),
-            "previous" => ("previous", 0.0),
-            "seek" => {
-                let pos_ms = action
-                    .get("positionMs")
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .ok_or_else(|| PluginFailure::new("invalid_argument", "跳转时间无效"))?;
-                ("seek", pos_ms / 1000.0)
-            }
-            "setVolume" => {
-                let vol = action
-                    .get("volume")
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-                    .ok_or_else(|| PluginFailure::new("invalid_argument", "音量值无效"))?;
-                ("volume", vol)
-            }
-            _ => return Ok(None),
-        };
         if !crate::desktop_output::command(app, cmd, value) {
             return Ok(None);
         }
@@ -1538,12 +1518,12 @@ pub(super) async fn execute_mcp_builtin(
         "bm.catalog_search" => {
             Some(mcp_catalog_search(app, input, expected_account_session, cancellation).await?)
         }
-        #[cfg(desktop)]
+        #[cfg(bm_output)]
         "bm.player_state" => {
             validate_strict_args(input, &[])?;
             mcp_player_state_desktop(app, expected_account_session).await?
         }
-        #[cfg(desktop)]
+        #[cfg(bm_output)]
         "bm.queue_read" => {
             let args = validate_strict_args(input, &["cursor"])?;
             let offset = parse_offset_cursor(args.get("cursor"))?;
@@ -1756,7 +1736,7 @@ async fn mcp_catalog_search(
     Ok(page_envelope(items, next))
 }
 
-#[cfg(desktop)]
+#[cfg(bm_output)]
 async fn mcp_player_state_desktop(
     app: &AppHandle,
     expected_account_session: &str,
@@ -1769,6 +1749,14 @@ async fn mcp_player_state_desktop(
     } else {
         Value::Null
     };
+    let queue_revision =
+        queue_token_from_snapshot(&snap.queue_header, &snap.track, &snap.queue_rows)
+            .unwrap_or_else(|| {
+                format!(
+                    "rust:{}",
+                    snap.queue_header["version"].as_u64().unwrap_or(0)
+                )
+            });
     Ok(Some(json!({
         "track": track,
         "mode": playback_mode_from_header(&snap.queue_header),
@@ -1778,11 +1766,11 @@ async fn mcp_player_state_desktop(
         "speed": snap.state["rate"].as_f64().unwrap_or(1.0),
         "volume": if snap.muted { 0.0 } else { snap.volume },
         "muted": snap.muted,
-        "queueRevision": format!("rust:{}", snap.queue_header["version"].as_u64().unwrap_or(0)),
+        "queueRevision": queue_revision,
     })))
 }
 
-#[cfg(desktop)]
+#[cfg(bm_output)]
 async fn mcp_queue_read_desktop(
     app: &AppHandle,
     expected_account_session: &str,
@@ -1906,6 +1894,92 @@ pub(super) fn plain_track_from_value(track: &Value) -> Value {
     }
     obj.insert("durationMs".into(), json!(duration_ms));
     obj.insert("source".into(), source);
+    Value::Object(obj)
+}
+
+fn track_revision_payload(track_id: &str, version: &str) -> Value {
+    json!({"id": track_id, "version": version})
+}
+
+fn load_playlists_with_track_ids(
+    db: &Database,
+    expected_account: &str,
+) -> Result<Vec<(PlaylistRecord, Vec<String>)>, PluginFailure> {
+    let conn =
+        db.0.lock()
+            .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?;
+    verify_db_session(&conn, expected_account)?;
+    let mut playlists = PlaylistRepository::list(&conn)
+        .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?;
+    let linked = super::linked_folders::list_as_playlists(&conn)
+        .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?;
+    playlists.extend(linked);
+    playlists.sort_by(|a, b| {
+        b.is_system
+            .cmp(&a.is_system)
+            .then_with(|| b.added_at.total_cmp(&a.added_at))
+    });
+    let mut out = Vec::with_capacity(playlists.len());
+    for playlist in playlists {
+        let ids = if let Some(folder_id) = playlist.bili_folder_id {
+            linked_folder_track_ids(&conn, folder_id)?
+        } else {
+            PlaylistRepository::tracks(&conn, &playlist.id)
+                .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?
+                .into_iter()
+                .map(|t| t.id)
+                .collect()
+        };
+        out.push((playlist, ids));
+    }
+    Ok(out)
+}
+
+fn linked_folder_track_ids(
+    conn: &rusqlite::Connection,
+    folder_id: i64,
+) -> Result<Vec<String>, PluginFailure> {
+    let videos_json: Option<String> = conn
+        .query_row(
+            "SELECT videos_json FROM linked_bili_folders WHERE folder_id = ?1",
+            [folder_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| PluginFailure::new("internal", "音乐库暂时不可用"))?;
+    let Some(raw) = videos_json else {
+        return Ok(Vec::new());
+    };
+    let videos = serde_json::from_str::<Vec<Value>>(&raw).unwrap_or_default();
+    Ok(videos
+        .into_iter()
+        .filter_map(|video| {
+            video
+                .get("bvid")
+                .and_then(Value::as_str)
+                .filter(|bvid| !bvid.is_empty())
+                .map(|bvid| format!("bilibili:{bvid}:0"))
+        })
+        .collect())
+}
+
+fn download_record_to_frontend_value(record: &DownloadRecord) -> Value {
+    let mut obj = Map::new();
+    obj.insert("id".into(), json!(record.id));
+    obj.insert("trackId".into(), json!(record.track_id));
+    obj.insert("targetPath".into(), json!(record.target_path));
+    obj.insert("status".into(), json!(record.status));
+    obj.insert("receivedBytes".into(), json!(record.received_bytes));
+    obj.insert("totalBytes".into(), json!(record.total_bytes));
+    obj.insert("errorMessage".into(), json!(record.error_message));
+    if let Some(track) = &record.track {
+        obj.insert("track".into(), track_record_to_frontend_value(track));
+    }
+    if let Some(options) = &record.options
+        && let Ok(val) = serde_json::to_value(options)
+    {
+        obj.insert("options".into(), val);
+    }
     Value::Object(obj)
 }
 
@@ -2104,14 +2178,175 @@ fn sdk_lyric_line(line: Value) -> Value {
     Value::Object(obj)
 }
 
-fn lyric_candidate_lines(candidate: &LyricCandidate) -> Vec<Value> {
-    if let Some(synced) = candidate.synced_lyrics.as_deref().filter(|s| !s.is_empty()) {
-        return timed_lines(synced, "")
-            .into_iter()
-            .map(sdk_lyric_line)
-            .collect();
+fn stored_lyrics_sdk_lines(raw_text: &str, parsed_json: &str) -> Vec<Value> {
+    if let Ok(lines) = serde_json::from_str::<Vec<Value>>(parsed_json)
+        && !lines.is_empty()
+    {
+        return lines.into_iter().map(sdk_lyric_line).collect();
     }
-    Vec::new()
+    let timed = parse_timed_lrc(raw_text);
+    if !timed.is_empty() {
+        return timed.into_iter().map(sdk_lyric_line).collect();
+    }
+    plain_lyrics_lines(raw_text)
+        .into_iter()
+        .map(sdk_lyric_line)
+        .collect()
+}
+
+fn plain_lyrics_lines(text: &str) -> Vec<Value> {
+    text.lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .filter(|line| !line.is_empty())
+        .enumerate()
+        .map(|(index, line)| json!({"timeMs": (index as u64) * 4_000, "text": line}))
+        .collect()
+}
+
+fn attach_supplemental_lyrics(
+    mut lines: Vec<Value>,
+    translated: Option<&str>,
+    romanized: Option<&str>,
+) -> Vec<Value> {
+    for (field, source) in [("translation", translated), ("romanization", romanized)] {
+        let Some(source) = source.filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        for auxiliary in parse_timed_lrc(source) {
+            let Some(aux_time) = auxiliary["timeMs"].as_u64() else {
+                continue;
+            };
+            let text = auxiliary["text"].as_str().unwrap_or("").trim();
+            if text.is_empty() || text == "//" {
+                continue;
+            }
+            let mut low = 0usize;
+            let mut high = lines.len();
+            while low < high {
+                let mid = (low + high) / 2;
+                if lines[mid]["timeMs"].as_u64().unwrap_or(0) < aux_time {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            let best = [low.checked_sub(1), Some(low)]
+                .into_iter()
+                .flatten()
+                .filter(|&idx| idx < lines.len())
+                .min_by_key(|&idx| {
+                    lines[idx]["timeMs"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .abs_diff(aux_time)
+                });
+            let Some(index) = best else {
+                continue;
+            };
+            if lines[index]["timeMs"]
+                .as_u64()
+                .unwrap_or(0)
+                .abs_diff(aux_time)
+                > 120
+            {
+                continue;
+            }
+            if lines[index]["text"].as_str() == Some(text)
+                || lines[index].get(field).and_then(Value::as_str) == Some(text)
+            {
+                continue;
+            }
+            if let Some(obj) = lines[index].as_object_mut() {
+                let merged = match obj.get(field).and_then(Value::as_str) {
+                    Some(existing) if !existing.is_empty() => format!("{existing} / {text}"),
+                    _ => text.to_owned(),
+                };
+                obj.insert(field.into(), json!(merged));
+            }
+        }
+    }
+    lines
+}
+
+fn lyric_candidate_lines(candidate: &LyricCandidate) -> Vec<Value> {
+    let synced = candidate
+        .synced_lyrics
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(parse_timed_lrc)
+        .unwrap_or_default();
+    let lines = if !synced.is_empty() {
+        attach_supplemental_lyrics(
+            synced,
+            candidate.translated_lyrics.as_deref(),
+            candidate.romanized_lyrics.as_deref(),
+        )
+    } else if let Some(plain) = candidate.plain_lyrics.as_deref().filter(|s| !s.is_empty()) {
+        plain_lyrics_lines(plain)
+    } else {
+        Vec::new()
+    };
+    lines.into_iter().map(sdk_lyric_line).collect()
+}
+
+/// Translates a plugin `player.run` action into a `desktop_output::command` pair.
+/// Returns `Ok(None)` for actions that must stay on the frontend bridge (such as
+/// `setVolume`, which updates `playerStore` + persistence to prevent `L-07` desync).
+#[cfg(any(bm_output, test))]
+fn translate_player_run_action(
+    action: &Map<String, Value>,
+) -> Result<Option<(&'static str, f64)>, PluginFailure> {
+    let kind = action
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| PluginFailure::new("invalid_argument", "播放动作无效"))?;
+    match kind {
+        "pause" => Ok(Some(("pause", 0.0))),
+        "resume" => Ok(Some(("play", 0.0))),
+        "skip" => match action.get("direction").and_then(Value::as_str) {
+            Some("next") => Ok(Some(("next", 0.0))),
+            Some("previous") => Ok(Some(("previous", 0.0))),
+            _ => Err(PluginFailure::new("invalid_argument", "切歌方向无效")),
+        },
+        "seek" => {
+            let pos_ms = action
+                .get("positionMs")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| PluginFailure::new("invalid_argument", "跳转时间无效"))?;
+            Ok(Some(("seek", pos_ms / 1000.0)))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Extracts the frontend-compatible `queueToken` (`"{queueId}/{queueRevision}"`) from a
+/// `desktop_output` snapshot so `player.getState`/`player.getQueue` revision handles match
+/// `music.ts`'s `queueRevision()` without triggering `conflict` in `player.editQueue`.
+#[cfg(any(bm_output, test))]
+fn queue_token_from_snapshot(
+    queue_header: &Value,
+    track: &Value,
+    queue_rows: &[Value],
+) -> Option<String> {
+    if let Some(token) = queue_header
+        .get("queueToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(token.to_owned());
+    }
+    let from_node = |node: &Value| -> Option<String> {
+        let queue_id = node
+            .get("queueId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())?;
+        let revision = node.get("queueRevision").and_then(Value::as_u64)?;
+        Some(format!("{queue_id}/{revision}"))
+    };
+    from_node(queue_header)
+        .or_else(|| from_node(track))
+        .or_else(|| queue_rows.iter().find_map(from_node))
 }
 
 fn valid_bvid(value: &str) -> bool {
@@ -2162,7 +2397,7 @@ fn parse_bvid_url(url: &str) -> Result<(String, Option<i64>, Option<u32>), Plugi
     Ok((bvid, None, page))
 }
 
-#[cfg(desktop)]
+#[cfg(any(bm_output, test))]
 fn playback_mode_from_header(header: &Value) -> &'static str {
     if header["shuffled"].as_bool() == Some(true) {
         "shuffle"
@@ -2175,7 +2410,7 @@ fn playback_mode_from_header(header: &Value) -> &'static str {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(any(bm_output, test))]
 fn normalize_player_status(status: Option<&str>) -> &'static str {
     match status {
         Some("playing") => "playing",
@@ -2529,5 +2764,223 @@ mod tests {
 
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hydrated_handles_match_frontend_plugin_session_shapes() {
+        // metadataRevision & lyricsRevision must store `{id, version}` (matching externalEvidence.ts:19).
+        let rev = track_revision_payload("bilibili:BV1xx411c7mD:101", "v42");
+        assert_eq!(
+            rev,
+            json!({"id": "bilibili:BV1xx411c7mD:101", "version": "v42"})
+        );
+        assert!(rev.get("trackId").is_none());
+
+        // download handle must hydrate nested `track.source` (matching desktopApi.ts:408 & library.ts:555).
+        let dl = DownloadRecord {
+            id: "dl-1".into(),
+            track_id: "bilibili:BV1xx411c7mD:101".into(),
+            target_path: "/tmp/song.m4a".into(),
+            status: "failed".into(),
+            received_bytes: 128,
+            total_bytes: Some(1024),
+            error_message: Some("network".into()),
+            track: Some(TrackRecord {
+                id: "bilibili:BV1xx411c7mD:101".into(),
+                bvid: "BV1xx411c7mD".into(),
+                aid: Some(123),
+                cid: 101,
+                page: 1,
+                title: "Song".into(),
+                source_display_title: "Display Song".into(),
+                source_video_title: "Video Song".into(),
+                title_overridden: false,
+                artist: Some("Artist".into()),
+                album: Some("Album".into()),
+                cover_url: Some("https://example.com/a.jpg".into()),
+                duration_seconds: 180,
+                uploader_id: Some(77),
+                uploader_name: Some("UP".into()),
+                liked: true,
+                source_title_context: None,
+            }),
+            options: None,
+        };
+        let hydrated = download_record_to_frontend_value(&dl);
+        assert_eq!(hydrated["id"], "dl-1");
+        assert_eq!(hydrated["targetPath"], "/tmp/song.m4a");
+        assert_eq!(hydrated["track"]["id"], "bilibili:BV1xx411c7mD:101");
+        assert_eq!(hydrated["track"]["source"]["provider"], "bilibili");
+        assert_eq!(hydrated["track"]["source"]["bvid"], "BV1xx411c7mD");
+        assert_eq!(hydrated["track"]["source"]["cid"], 101);
+        assert_eq!(hydrated["track"]["source"]["page"], 1);
+    }
+
+    #[test]
+    fn linked_folder_playlists_populate_track_ids_for_revision_handles() {
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-router-linked-pl-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open_at(dir.clone()).unwrap();
+        let session = {
+            let conn = db.0.lock().unwrap();
+            let videos = json!([
+                {"bvid": "BV1aa411c7mD", "title": "First", "cover": "https://example.com/1.jpg"},
+                {"bvid": "BV1bb411c7mD", "title": "Second", "cover": "https://example.com/2.jpg"}
+            ])
+            .to_string();
+            conn.execute(
+                "INSERT INTO linked_bili_folders(folder_id, owner_uid, name, refreshed_at, videos_json) VALUES (999, 1001, 'Linked Fav', 1700000000, ?1)",
+                [videos],
+            )
+            .unwrap();
+            account_session(&conn).unwrap()
+        };
+
+        let rows = load_playlists_with_track_ids(&db, &session).unwrap();
+        let linked = rows
+            .iter()
+            .find(|(pl, _)| pl.bili_folder_id == Some(999))
+            .expect("linked folder should appear in playlists");
+        assert_eq!(linked.0.id, "bili-folder:999");
+        assert_eq!(
+            linked.1,
+            vec![
+                "bilibili:BV1aa411c7mD:0".to_owned(),
+                "bilibili:BV1bb411c7mD:0".to_owned()
+            ]
+        );
+
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lyric_candidate_and_stored_lyrics_parse_timed_supplemental_and_plain_lines() {
+        let candidate = LyricCandidate {
+            provider: "netease".into(),
+            id: 42,
+            track_name: "Demo".into(),
+            artist_name: "Singer".into(),
+            album_name: "Album".into(),
+            artwork_url: None,
+            duration: 120.0,
+            instrumental: false,
+            plain_lyrics: Some("Line A\nLine B".into()),
+            synced_lyrics: Some("[00:01.00]Hello\n[00:05.50]World".into()),
+            translated_lyrics: Some("[00:01.05]你好\n[00:05.50]世界".into()),
+            romanized_lyrics: Some("[00:01.00]he-lo".into()),
+        };
+        let lines = lyric_candidate_lines(&candidate);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["startMs"], 1_000);
+        assert_eq!(lines[0]["text"], "Hello");
+        assert_eq!(lines[0]["translation"], "你好");
+        assert_eq!(lines[0]["romanization"], "he-lo");
+        assert_eq!(lines[1]["startMs"], 5_500);
+        assert_eq!(lines[1]["text"], "World");
+        assert_eq!(lines[1]["translation"], "世界");
+
+        // Plain-only candidate falls back to 4s-spaced lines (matching src/domain/lrc.ts:104).
+        let plain_candidate = LyricCandidate {
+            synced_lyrics: None,
+            translated_lyrics: None,
+            romanized_lyrics: None,
+            ..candidate
+        };
+        let plain_lines = lyric_candidate_lines(&plain_candidate);
+        assert_eq!(plain_lines.len(), 2);
+        assert_eq!(plain_lines[0]["startMs"], 0);
+        assert_eq!(plain_lines[0]["text"], "Line A");
+        assert_eq!(plain_lines[1]["startMs"], 4_000);
+        assert_eq!(plain_lines[1]["text"], "Line B");
+
+        // Stored plain/manual lyrics stored in parsed_json must be returned even without LRC stamps.
+        let stored_parsed = json!([
+            {"timeMs": 0, "text": "Plain line 1"},
+            {"timeMs": 4000, "text": "Plain line 2"}
+        ])
+        .to_string();
+        let stored = stored_lyrics_sdk_lines("Plain line 1\nPlain line 2", &stored_parsed);
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[0]["text"], "Plain line 1");
+        assert_eq!(stored[1]["startMs"], 4_000);
+
+        // Legacy row with empty parsed_json falls back to parsing raw_text.
+        let fallback = stored_lyrics_sdk_lines("[00:02.00]Legacy timed", "[]");
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0]["startMs"], 2_000);
+        assert_eq!(fallback[0]["text"], "Legacy timed");
+    }
+
+    #[test]
+    fn player_run_translation_matches_sdk_contract_and_keeps_set_volume_on_frontend() {
+        let map = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(
+            translate_player_run_action(&map(json!({"kind": "pause"}))).unwrap(),
+            Some(("pause", 0.0))
+        );
+        assert_eq!(
+            translate_player_run_action(&map(json!({"kind": "resume"}))).unwrap(),
+            Some(("play", 0.0))
+        );
+        assert_eq!(
+            translate_player_run_action(&map(json!({"kind": "skip", "direction": "next"})))
+                .unwrap(),
+            Some(("next", 0.0))
+        );
+        assert_eq!(
+            translate_player_run_action(&map(json!({"kind": "skip", "direction": "previous"})))
+                .unwrap(),
+            Some(("previous", 0.0))
+        );
+        assert_eq!(
+            translate_player_run_action(&map(json!({"kind": "skip", "direction": "sideways"})))
+                .unwrap_err()
+                .code,
+            "invalid_argument"
+        );
+        assert_eq!(
+            translate_player_run_action(&map(json!({"kind": "seek", "positionMs": 12500})))
+                .unwrap(),
+            Some(("seek", 12.5))
+        );
+        // setVolume must return Ok(None) so it stays on frontend playerStore.setVolume (no L-07 desync).
+        assert_eq!(
+            translate_player_run_action(&map(json!({"kind": "setVolume", "volume": 0.5}))).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn queue_token_from_snapshot_matches_frontend_entry_queue_token() {
+        let rows = vec![json!({
+            "id": "bilibili:BV1xx411c7mD:101",
+            "queueId": "q-abc",
+            "queueRevision": 7,
+            "queueEntryId": "e-1"
+        })];
+        assert_eq!(
+            queue_token_from_snapshot(&json!({"version": 3}), &Value::Null, &rows).as_deref(),
+            Some("q-abc/7")
+        );
+        assert_eq!(
+            queue_token_from_snapshot(
+                &json!({"version": 3}),
+                &json!({"queueId": "q-cur", "queueRevision": 12}),
+                &[]
+            )
+            .as_deref(),
+            Some("q-cur/12")
+        );
+        assert_eq!(
+            queue_token_from_snapshot(&json!({"version": 3}), &Value::Null, &[]),
+            None
+        );
     }
 }

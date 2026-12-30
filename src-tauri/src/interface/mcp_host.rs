@@ -536,6 +536,35 @@ pub async fn mcp_status(
     Ok(host.status(None).await)
 }
 
+async fn start_service_with_rollback(
+    service: &McpService,
+    gateway: &Gateway,
+    port: Option<u16>,
+) -> Result<Option<String>, PluginFailure> {
+    // Restore the active account's persisted MCP token if present (so app
+    // restarts keep external MCP clients working without 401), or mint and
+    // persist a new token once for a fresh start.
+    let ensured = gateway
+        .ensure_persisted()
+        .ok_or_else(account_session_failure)?;
+    let (generated_token, newly_generated) = match ensured {
+        EnsureToken::Restored => (None, false),
+        EnsureToken::Generated(token) => (Some(token), true),
+    };
+    if let Err(err) = service.start(port).await {
+        // Roll back the token if binding fails so a first-time start never
+        // persists an unshown one-time token and a restored start does not
+        // leave an active in-memory token while the service is stopped.
+        if newly_generated {
+            gateway.revoke_persisted();
+        } else {
+            gateway.revoke();
+        }
+        return Err(service_failure(err));
+    }
+    Ok(generated_token)
+}
+
 /// Starts listening and returns the new token once; starting an already
 /// listening service is a no-op that does not repeat the token.
 #[tauri::command]
@@ -557,18 +586,7 @@ pub async fn mcp_start(
     if host.service.state().await == ServiceState::Listening {
         return Ok(host.status(None).await);
     }
-    // Restore the active account's persisted MCP token if present (so app
-    // restarts keep external MCP clients working without 401), or mint and
-    // persist a new token once for a fresh start.
-    let ensured = host
-        .gateway
-        .ensure_persisted()
-        .ok_or_else(account_session_failure)?;
-    let generated_token = match ensured {
-        EnsureToken::Restored => None,
-        EnsureToken::Generated(token) => Some(token),
-    };
-    host.service.start(port).await.map_err(service_failure)?;
+    let generated_token = start_service_with_rollback(&host.service, &host.gateway, port).await?;
     Ok(host.status(generated_token).await)
 }
 
@@ -1082,5 +1100,109 @@ mod tests {
             lock(&events.cancelled).as_slice(),
             &[(id, "expired".to_owned())]
         );
+    }
+
+    struct FixedAccountSession(String);
+
+    impl AccountSessions for FixedAccountSession {
+        fn current(&self) -> Option<String> {
+            Some(self.0.clone())
+        }
+    }
+
+    #[derive(Default)]
+    struct MemoryTokenStore(Mutex<Option<String>>);
+
+    impl TokenStore for MemoryTokenStore {
+        fn load(&self) -> Option<String> {
+            lock(&self.0).clone()
+        }
+
+        fn save(&self, value: &str) -> Result<(), String> {
+            *lock(&self.0) = Some(value.to_owned());
+            Ok(())
+        }
+
+        fn clear(&self) {
+            *lock(&self.0) = None;
+        }
+    }
+
+    #[test]
+    fn start_service_rolls_back_fresh_and_restored_tokens_on_port_conflict() {
+        // Hold a real loopback port to force ServiceError::PortInUse.
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test port");
+        let busy_port = occupied.local_addr().unwrap().port();
+        assert!(busy_port >= MIN_PORT);
+
+        let store = Arc::new(MemoryTokenStore::default());
+        let make_pair = |store: Arc<MemoryTokenStore>| {
+            let tools = Arc::new(ToolRegistry::new());
+            let grants = Arc::new(McpGrants::default());
+            let (confirmer, _) = recording_confirmer();
+            let invoker = Arc::new(PolicyInvoker::new(
+                tools.clone(),
+                grants.clone(),
+                Arc::new(confirmer),
+                Arc::new(OkExecutor),
+            ));
+            let gateway = Gateway::with_store(
+                DEFAULT_RATE_LIMIT,
+                DEFAULT_RATE_WINDOW,
+                Arc::new(FixedAccountSession("account-A".into())),
+                store,
+            );
+            let service = McpService::new(tools, invoker, grants, gateway.clone());
+            (service, gateway)
+        };
+
+        // 1. Fresh start fails on busy_port: must NOT persist the unshown one-time token.
+        let (service, gateway) = make_pair(store.clone());
+        let err = tauri::async_runtime::block_on(start_service_with_rollback(
+            &service,
+            &gateway,
+            Some(busy_port),
+        ))
+        .unwrap_err();
+        assert_eq!(err.code, "port_in_use");
+        assert!(
+            store.load().is_none(),
+            "failed first-time bind must roll back persisted token"
+        );
+        assert_eq!(gateway.token_state(), TokenState::Revoked);
+
+        // 2. Retry with an auto-assigned port succeeds and returns the one-time token.
+        let first_token =
+            tauri::async_runtime::block_on(start_service_with_rollback(&service, &gateway, None))
+                .expect("start on free port")
+                .expect("first-time start should return the newly generated token");
+        assert!(store.load().is_some());
+        tauri::async_runtime::block_on(service.stop());
+
+        // 3. Simulated app restart: bind failure on busy_port must preserve the persisted
+        //    token for later retry while clearing the active in-memory token.
+        let (service2, gateway2) = make_pair(store.clone());
+        let err2 = tauri::async_runtime::block_on(start_service_with_rollback(
+            &service2,
+            &gateway2,
+            Some(busy_port),
+        ))
+        .unwrap_err();
+        assert_eq!(err2.code, "port_in_use");
+        assert!(
+            store.load().is_some(),
+            "failed bind after restore must keep persisted token intact"
+        );
+        assert_eq!(gateway2.token_state(), TokenState::Revoked);
+
+        // 4. Subsequent start on a free port restores the same persisted token (None returned).
+        let restored =
+            tauri::async_runtime::block_on(start_service_with_rollback(&service2, &gateway2, None))
+                .expect("retry on free port");
+        assert!(restored.is_none());
+        assert_eq!(gateway2.token_state(), TokenState::Active);
+        assert_eq!(gateway2.token().as_deref(), Some(first_token.as_str()));
+        tauri::async_runtime::block_on(service2.stop());
+        drop(occupied);
     }
 }
