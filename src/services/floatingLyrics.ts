@@ -23,6 +23,9 @@ export type FloatingFrame = {
   inactiveColor?: string
   alignment?: FloatingPreferences['alignment']
   language?: FloatingPreferences['language']
+  background?: FloatingPreferences['background']
+  backgroundTone?: FloatingPreferences['backgroundTone']
+  backgroundOpacity?: FloatingPreferences['backgroundOpacity']
   capturedAt?: number
   revision?: number
 }

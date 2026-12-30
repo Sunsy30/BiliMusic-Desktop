@@ -28,8 +28,14 @@ html[data-window="lyrics"][data-theme],html[data-window="lyrics"] body,html[data
 .floating-tool-divider { width:1px;height:13px;margin:0 3px;background:currentColor;opacity:.2; }
 .floating-font-controls { display:flex;align-items:center;gap:3px;margin-left:5px; }
 .floating-font-controls output { min-width:22px;text-align:center;font-variant-numeric:tabular-nums; }
-.floating-lyric-lines { display:flex;flex-direction:column;justify-content:center;gap:1px;width:100%;min-width:0;min-height:0;cursor:move;filter:drop-shadow(0 1px 2px #0007); }
+.floating-lyric-lines { display:flex;flex-direction:column;justify-content:center;gap:4px;width:100%;min-width:0;min-height:0;cursor:move;filter:drop-shadow(0 1px 2px #0007); }
 .floating-lyrics-window[data-locked="true"] .floating-lyric-lines { cursor:default; }
+.floating-lyrics-window[data-background="true"][data-background-tone="dark"],
+.floating-preview-stage[data-background="true"][data-background-tone="dark"] { --floating-backdrop-rgb:12 20 29;--floating-backdrop-border:rgb(255 255 255 / .16);--floating-backdrop-shadow:0 8px 24px rgb(0 0 0 / .22); }
+.floating-lyrics-window[data-background="true"][data-background-tone="light"],
+.floating-preview-stage[data-background="true"][data-background-tone="light"] { --floating-backdrop-rgb:255 255 255;--floating-backdrop-border:rgb(31 46 60 / .16);--floating-backdrop-shadow:0 8px 24px rgb(20 38 58 / .18); }
+.floating-lyrics-window[data-background="true"] > .floating-lyric-lines,
+.floating-lyrics-window[data-background="true"] > .floating-layout-surface .floating-layout-lyrics { box-sizing:border-box;padding:10px 14px;border:1px solid var(--floating-backdrop-border);border-radius:18px;background:rgb(var(--floating-backdrop-rgb) / var(--floating-background-opacity,.6));box-shadow:var(--floating-backdrop-shadow); }
 .floating-lyric-line { flex:0 0 auto;display:block;min-width:0;min-height:0;margin:0;padding:0;overflow:clip;white-space:nowrap;line-height:1.06;font-weight:650; }
 .floating-lyric-line,
 .floating-stage,
@@ -74,6 +80,7 @@ html[data-window="lyrics"][data-theme],html[data-window="lyrics"] body,html[data
 .floating-settings-preview { display:flex;flex-direction:column;align-self:stretch;justify-content:space-between;gap:10px;min-width:0;min-height:124px;box-sizing:border-box;padding:12px;border:1px solid #ffffff15;border-radius:12px;background:#182b36; }
 .floating-settings-preview > small { color:#b0c1cd;white-space:normal; }
 .floating-settings-preview > div { min-width:0;margin:auto 0; }
+.floating-preview-stage[data-background="true"] { box-sizing:border-box;padding:10px 12px;border:1px solid var(--floating-backdrop-border);border-radius:14px;background:rgb(var(--floating-backdrop-rgb) / var(--floating-background-opacity,.6));box-shadow:var(--floating-backdrop-shadow); }
 .floating-settings-preview p { margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--preview-inactive);font-size:var(--preview-font-size);font-weight:600;line-height:1.4; }
 .floating-settings-preview p > span { color:var(--preview-active); }
 .floating-preview-lines > .floating-lyric-viewport { overflow:hidden; }
@@ -112,18 +119,27 @@ html[data-window="lyrics"][data-theme],html[data-window="lyrics"] body,html[data
 .floating-settings-content .floating-color-presets > button[aria-pressed=true] > small { color:var(--cyan); }
 .floating-settings-content .floating-color-custom { flex-wrap:wrap;gap:12px 22px; }
 .floating-settings-content .floating-lock-setting { display:flex;align-items:flex-start;gap:10px;padding:16px 0 0;border-top:1px solid var(--line);cursor:pointer; }
-.floating-lock-setting > input[type=checkbox] { flex:none;width:18px;height:18px;margin:2px 0 0;padding:0;accent-color:var(--cyan);cursor:pointer; }
+.floating-lock-setting > input[type=checkbox],
+.floating-backdrop-toggle > input[type=checkbox] { flex:none;width:18px;height:18px;margin:2px 0 0;padding:0;accent-color:var(--cyan);cursor:pointer; }
 .floating-lock-setting > span { display:grid;gap:5px;min-width:0;color:var(--ink);font-size:var(--text-12); }
+.floating-settings-backdrop { display:grid;gap:14px;padding-top:18px;border-top:1px solid var(--line); }
+.floating-backdrop-toggle { display:grid;grid-template-columns:auto 1fr;align-items:start;gap:10px;cursor:pointer; }
+.floating-backdrop-toggle > span { display:grid;gap:5px;min-width:0;color:var(--ink);font-size:var(--text-12); }
+.floating-backdrop-toggle small { margin:0;color:var(--muted);white-space:normal;overflow:visible;font-size:var(--text-11);line-height:1.65; }
+.floating-backdrop-options { display:grid;grid-template-columns:1fr 1fr;align-items:end;gap:14px 20px; }
+.floating-backdrop-options[data-disabled="true"] { opacity:.45; }
+.floating-background-tones { grid-template-columns:repeat(3,1fr); }
 .floating-settings-content .floating-lock-setting small,.floating-settings-note { margin:0;color:var(--muted);white-space:normal;overflow:visible;font-size:var(--text-11);line-height:1.65; }
 .floating-settings-note { margin-top:12px; }
 @media(max-width:620px){
   .floating-settings-row { grid-template-columns:1fr; }
+  .floating-backdrop-options { grid-template-columns:1fr; }
 }
 @media(prefers-reduced-motion:reduce){.floating-lyrics-window .floating-controls{transition:none}}
 
 html[data-window="lyrics-unlock"],html[data-window="lyrics-unlock"] body,html[data-window="lyrics-unlock"] #root { margin:0;min-width:0;width:100%;height:100%;overflow:clip;background:transparent!important; }
-.floating-unlock-window { width:100%;height:100%; }
-.floating-unlock-window > button { display:flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;width:100%;height:100%;padding:0;border:0;border-radius:7px;background:rgb(75 98 118 / .58);color:#f3f8fc;font:inherit;font-size:var(--text-11);cursor:pointer; }
+.floating-unlock-window { display:flex;align-items:flex-start;justify-content:flex-end;width:100%;height:100%; }
+.floating-unlock-window > button { display:flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;width:64px;height:28px;padding:0;border:0;border-radius:7px;background:rgb(75 98 118 / .58);color:#f3f8fc;font:inherit;font-size:var(--text-11);cursor:pointer; }
 :root[data-theme="light"] .floating-unlock-window > button { background:rgb(237 244 250 / .84);color:#304b60; }
 @media (hover: hover) and (pointer: fine) { .floating-unlock-window > button:hover { background:rgb(85 112 133 / .84);color:#fff; } }
 .floating-unlock-window > button:focus-visible { outline:2px solid var(--cyan);outline-offset:-2px; }

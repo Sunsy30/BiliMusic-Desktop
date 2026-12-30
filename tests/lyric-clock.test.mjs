@@ -42,13 +42,37 @@ test('word fill uses fractional frame positions and remains filled after a word 
   assert.equal(wordProgress(1000, 1200, 1300), '100%')
 })
 globalThis.window = {addEventListener() {}}
-const {readFloatingPreferences} = await moduleAt('src/services/floatingLyricsPreferences.ts')
+const {readFloatingPreferences, resolveFloatingBackgroundTone} = await moduleAt('src/services/floatingLyricsPreferences.ts')
 test('existing lyric settings migrate with colors and invalid color input falls back safely', () => {
-  assert.deepEqual(readFloatingPreferences('{"fontSize":32,"locked":true}'), {fontSize: 32, locked: true, showUnlockButton: true, activeColor: '#b4f3e9', inactiveColor: '#91a6b5', alignment: 'edges', language: 'original'})
+  assert.deepEqual(readFloatingPreferences('{"fontSize":32,"locked":true}'), {
+    fontSize: 32,
+    locked: true,
+    showUnlockButton: true,
+    activeColor: '#b4f3e9',
+    inactiveColor: '#91a6b5',
+    alignment: 'edges',
+    language: 'original',
+    background: false,
+    backgroundTone: 'auto',
+    backgroundOpacity: 60
+  })
   const value = readFloatingPreferences('{"fontSize":100,"activeColor":"#AABBCC","inactiveColor":"url(x)"}')
   assert.equal(value.fontSize, 48)
   assert.equal(value.activeColor, '#aabbcc')
   assert.equal(value.inactiveColor, '#91a6b5')
+})
+test('floating lyric backdrop parses bounds and picks its tone from lyric brightness', () => {
+  const value = readFloatingPreferences('{"background":true,"backgroundTone":"light","backgroundOpacity":91}')
+  assert.equal(value.background, true)
+  assert.equal(value.backgroundTone, 'light')
+  assert.equal(value.backgroundOpacity, 85)
+  assert.equal(readFloatingPreferences('{"backgroundOpacity":1}').backgroundOpacity, 20)
+  assert.equal(readFloatingPreferences('{"backgroundTone":"system"}').backgroundTone, 'auto')
+  assert.equal(readFloatingPreferences('{"background":"yes"}').background, false)
+  assert.equal(resolveFloatingBackgroundTone('#b4f3e9', '#91a6b5', 'auto'), 'dark')
+  assert.equal(resolveFloatingBackgroundTone('#1f2e3c', '#8899aa', 'auto'), 'light')
+  assert.equal(resolveFloatingBackgroundTone('#b4f3e9', '#91a6b5', 'light'), 'light')
+  assert.equal(resolveFloatingBackgroundTone('#1f2e3c', '#8899aa', 'dark'), 'dark')
 })
 const {centeredLyricOffset, effectiveFloatingLanguage, floatingDisplaySlots, floatingCenteredSlots, packFloatingCenteredRows, hasLyricTranslation, translatedFloatingLines, bilingualCenteredSlots} = await moduleAt('src/domain/lyricTimeline.ts')
 test('saved bilingual or translation preference keeps original slots when the track has no translation', () => {

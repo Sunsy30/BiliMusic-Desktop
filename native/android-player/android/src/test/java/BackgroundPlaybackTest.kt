@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -366,7 +369,8 @@ class BackgroundPlaybackTest {
         enable(true)
         val row = overlay()
         val initial = position(row)
-        val firstLyric = row.getChildAt(0)
+        val lyricBox = row.getChildAt(0) as LinearLayout
+        val firstLyric = lyricBox.getChildAt(0)
         for ((action, y) in listOf(MotionEvent.ACTION_DOWN to 160f, MotionEvent.ACTION_MOVE to 30f, MotionEvent.ACTION_UP to 30f)) {
             val event = MotionEvent.obtain(0, 10, action, 32f, y, 0)
             try {
@@ -385,6 +389,41 @@ class BackgroundPlaybackTest {
         enable(true)
         assertEquals(moved, position(overlay()))
         enable(false)
+    }
+
+    @Test fun floatingLyricsBackdropWrapsOnlyTheLyricLinesContainer() {
+        ShadowSettings.setCanDrawOverlays(true)
+        try {
+            FloatingLyricsOverlay.command(
+                service,
+                """{"action":"configure","background":true,"backgroundTone":"dark","backgroundOpacity":60}""",
+            )
+            FloatingLyricsOverlay.command(service, """{"action":"enable","enabled":true}""")
+            idle()
+            val manager = service.getSystemService(Context.WINDOW_SERVICE)
+            val row =
+                Shadow
+                    .extract<ShadowWindowManagerImpl>(manager)
+                    .views
+                    .filterIsInstance<LinearLayout>()
+                    .single()
+            assertEquals(2, row.childCount)
+            assertEquals(0, row.paddingLeft)
+            assertEquals(0, row.paddingTop)
+            assertEquals(0, row.paddingRight)
+            assertEquals(0, row.paddingBottom)
+            assertEquals(Color.TRANSPARENT, (row.background as ColorDrawable).color)
+            val lyricBox = row.getChildAt(0) as LinearLayout
+            assertEquals(2, lyricBox.childCount)
+            assertTrue(lyricBox.background is GradientDrawable)
+            assertTrue(row.getChildAt(1) is FloatingLyricsToolbar)
+
+            FloatingLyricsOverlay.command(service, """{"action":"configure","background":false}""")
+            assertNull(lyricBox.background)
+        } finally {
+            FloatingLyricsOverlay.command(service, """{"action":"configure","background":false}""")
+            FloatingLyricsOverlay.command(service, """{"action":"enable","enabled":false}""")
+        }
     }
 
     @Test fun defaultOutputIsFullAndExplicitResumeClearsStaleDucking() {
@@ -1584,7 +1623,8 @@ class BackgroundPlaybackTest {
                     .views
                     .filterIsInstance<LinearLayout>()
                     .single()
-            return row.getChildAt(0).contentDescription.toString()
+            val lyricBox = row.getChildAt(0) as LinearLayout
+            return lyricBox.getChildAt(0).contentDescription.toString()
         }
 
         fun lyricsReply(

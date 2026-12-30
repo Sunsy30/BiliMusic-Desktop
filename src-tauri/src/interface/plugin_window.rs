@@ -921,6 +921,9 @@ struct FrameInput {
     inactive_color: Option<String>,
     alignment: Option<String>,
     language: Option<String>,
+    background: Option<bool>,
+    background_tone: Option<String>,
+    background_opacity: Option<u32>,
     subtitles: Option<bool>,
 }
 
@@ -1106,6 +1109,17 @@ fn normalized_frame(
         Some("bilingual") => "bilingual",
         Some(_) => return Err(invalid("窗口语言无效")),
     };
+    let background_tone = match input.background_tone.as_deref() {
+        None => "auto",
+        Some("auto") => "auto",
+        Some("dark") => "dark",
+        Some("light") => "light",
+        Some(_) => return Err(invalid("窗口歌词背景明暗无效")),
+    };
+    let background_opacity = input.background_opacity.unwrap_or(60);
+    if !(20..=85).contains(&background_opacity) {
+        return Err(invalid("窗口歌词背景不透明度无效"));
+    }
     let id = bounded_text(input.id, 128, "窗口标识无效")?;
     let title = bounded_text(input.title, 200, "窗口标题无效")?;
     let artist = bounded_text(input.artist, 200, "窗口歌手无效")?;
@@ -1180,6 +1194,9 @@ fn normalized_frame(
         "fontSize": font_size,
         "alignment": alignment,
         "language": language,
+        "background": input.background.unwrap_or(false),
+        "backgroundTone": background_tone,
+        "backgroundOpacity": background_opacity,
         "subtitles": input.subtitles.unwrap_or(false),
         "capturedAt": captured_at,
     });
@@ -3172,6 +3189,33 @@ mod tests {
                 "{}",
                 error.code
             );
+        }
+    }
+
+    #[test]
+    fn frame_schema_validates_floating_background_settings() {
+        let (normalized, _) = frame(json!({
+            "lines": [],
+            "position": 0,
+            "background": true,
+            "backgroundTone": "light",
+            "backgroundOpacity": 72
+        }))
+        .unwrap();
+        assert_eq!(normalized["background"], json!(true));
+        assert_eq!(normalized["backgroundTone"], json!("light"));
+        assert_eq!(normalized["backgroundOpacity"], json!(72));
+        let (defaults, _) = frame(json!({"lines": [], "position": 0})).unwrap();
+        assert_eq!(defaults["background"], json!(false));
+        assert_eq!(defaults["backgroundTone"], json!("auto"));
+        assert_eq!(defaults["backgroundOpacity"], json!(60));
+        for rejected in [
+            json!({"lines": [], "position": 0, "backgroundTone": "system"}),
+            json!({"lines": [], "position": 0, "backgroundOpacity": 19}),
+            json!({"lines": [], "position": 0, "backgroundOpacity": 86}),
+        ] {
+            let error = frame(rejected).unwrap_err();
+            assert_eq!(error.code, "invalid_argument");
         }
     }
 

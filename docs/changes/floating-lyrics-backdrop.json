@@ -1,0 +1,5 @@
+{
+  "kind": "added",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "linux-arm64-deb", "linux-arm64-appimage", "android", "android-large", "android-large-armv7"],
+  "summary": "悬浮歌词新增可选圆角半透明背景，支持自动、深色、浅色底板和 20%–85% 不透明度，并在样式预览中同步显示。"
+}

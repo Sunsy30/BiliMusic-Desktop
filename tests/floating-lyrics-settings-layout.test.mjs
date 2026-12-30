@@ -257,3 +257,43 @@ test('centered bilingual settings preview keeps the original above the translati
   assert.equal(rows[0].textContent, '听')
   assert.equal(rows[1].textContent, 'Listen')
 })
+
+test('floating lyric backdrop toggle updates the preview and enables tone and opacity controls', async () => {
+  const view = await open()
+  const toggle = view.getByRole('checkbox', {name: '开启歌词背景'})
+  const slider = view.getByRole('slider', {name: '歌词背景不透明度'})
+  const stage = view.container.querySelector('.floating-preview-stage')
+  assert.equal(toggle.checked, false)
+  assert.equal(slider.disabled, true)
+  assert.equal(stage.getAttribute('data-background'), null)
+  require('@testing-library/react').act(() => toggle.click())
+  assert.equal(toggle.checked, true)
+  assert.equal(slider.disabled, false)
+  assert.equal(slider.value, '60')
+  assert.equal(stage.getAttribute('data-background'), 'true')
+  assert.equal(stage.getAttribute('data-background-tone'), 'dark')
+  require('@testing-library/react').act(() => within(view.container).getByRole('button', {name: '浅色'}).click())
+  assert.equal(stage.getAttribute('data-background-tone'), 'light')
+  assert.equal(within(view.container).getByRole('button', {name: '浅色'}).getAttribute('aria-pressed'), 'true')
+})
+
+test('preview stage omits data-background when backdrop is unsupported on the platform', async () => {
+  localStorage.setItem('bilimusic-floating-lyrics-style-v1', JSON.stringify({fontSize: 32, background: true, backgroundTone: 'dark'}))
+  const {FloatingLyricsSettings: UnsupportedBackdropSettings} = await loadComponent('src/features/settings/FloatingLyricsSettings.tsx', {
+    react: require('react'),
+    '../../services/floatingLyrics': {
+      floatingCapability: async () => ({supported: true, enabled: false}),
+      setFloatingLyrics: async () => {},
+      useFloatingLyrics: () => ({enabled: false, busy: false, error: ''})
+    },
+    '../../services/platform': {isMobile: true, isAndroid: false, isOHOS: false},
+    '../../services/desktopApi': {commandErrorMessage: String}
+  })
+  const view = render(createElement(UnsupportedBackdropSettings))
+  view.container.querySelector('details').open = true
+  await view.findByLabelText('悬浮歌词样式预览')
+  const stage = view.container.querySelector('.floating-preview-stage')
+  assert.equal(stage.getAttribute('data-background'), null)
+  assert.equal(stage.getAttribute('data-background-tone'), null)
+  assert.ok(view.queryByRole('checkbox', {name: '开启歌词背景'}) === null)
+})

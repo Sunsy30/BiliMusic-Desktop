@@ -17,6 +17,17 @@ const LYRICS: &str = "floating-lyrics";
 const UNLOCK: &str = "floating-lyrics-unlock";
 const UNLOCK_WIDTH: f64 = 64.0;
 const UNLOCK_HEIGHT: f64 = 28.0;
+// WebKitGTK clamps extension-less webview windows to its 200x200 minimum.
+// Keep the Linux unlock window at that minimum and align the button in its
+// top-right corner via CSS so the visible control stays 64x28.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+const UNLOCK_WINDOW_WIDTH: f64 = 200.0;
+#[cfg(not(all(target_os = "linux", not(target_env = "ohos"))))]
+const UNLOCK_WINDOW_WIDTH: f64 = UNLOCK_WIDTH;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+const UNLOCK_WINDOW_HEIGHT: f64 = 200.0;
+#[cfg(not(all(target_os = "linux", not(target_env = "ohos"))))]
+const UNLOCK_WINDOW_HEIGHT: f64 = UNLOCK_HEIGHT;
 const PLACEMENT_KEY: &str = "floatingLyricsPlacement";
 
 #[derive(Default)]
@@ -150,6 +161,45 @@ fn unlock_placement(
     })
 }
 
+// `unlock_placement` is the button position; convert it to the auxiliary
+// window rectangle. The button sits in the window's top-right corner.
+#[cfg(any(not(target_os = "macos"), test))]
+fn unlock_window_rect(button_x: f64, button_y: f64, scale: f64) -> (f64, f64, f64, f64) {
+    (
+        button_x - (UNLOCK_WINDOW_WIDTH - UNLOCK_WIDTH) * scale,
+        button_y,
+        UNLOCK_WINDOW_WIDTH,
+        UNLOCK_WINDOW_HEIGHT,
+    )
+}
+
+#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), test))]
+fn unlock_input_shape_rect_for(window_width: f64) -> (i32, i32, i32, i32) {
+    (
+        (window_width - UNLOCK_WIDTH).round() as i32,
+        0,
+        UNLOCK_WIDTH.round() as i32,
+        UNLOCK_HEIGHT.round() as i32,
+    )
+}
+
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+fn apply_linux_unlock_input_shape(button: &WebviewWindow) {
+    let window = button.clone();
+    let _ = button.run_on_main_thread(move || {
+        use gtk::prelude::WidgetExt;
+        if let Ok(gtk_window) = window.gtk_window() {
+            let (x, y, width, height) = unlock_input_shape_rect_for(UNLOCK_WINDOW_WIDTH);
+            let rect = gtk::cairo::RectangleInt::new(x, y, width, height);
+            let region = gtk::cairo::Region::create_rectangle(&rect);
+            gtk_window.input_shape_combine_region(Some(&region));
+            if let Some(gdk_window) = gtk_window.window() {
+                gdk_window.input_shape_combine_region(&region, 0, 0);
+            }
+        }
+    });
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn mac_unlock_placement(
     origin: (f64, f64),
@@ -214,24 +264,61 @@ fn sync_unlock(
         return Ok(());
     }
     let placement = (layout.x, layout.y, scale);
-    if previous.as_ref() != Some(&placement) {
-        #[cfg(target_os = "macos")]
-        button.set_position(tauri::LogicalPosition::new(layout.x, layout.y))?;
-        #[cfg(not(target_os = "macos"))]
-        {
+    let was_visible = button.is_visible()?;
+    #[cfg(target_os = "macos")]
+    {
+        if previous.as_ref() != Some(&placement) {
+            button.set_position(tauri::LogicalPosition::new(layout.x, layout.y))?;
+            *previous = Some(placement);
+        }
+        if !was_visible {
+            button.show()?;
+        }
+    }
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    {
+        // X11 ignores moves for hidden windows; map first, then apply size and
+        // position. Re-apply on every show because the window manager may
+        // center a newly mapped window.
+        if !was_visible {
+            button.show()?;
+        }
+        if previous.as_ref() != Some(&placement) || !was_visible {
+            let (window_x, window_y, window_width, window_height) =
+                unlock_window_rect(layout.x, layout.y, scale);
+            button.set_size(tauri::PhysicalSize::new(
+                (window_width * scale).round() as u32,
+                (window_height * scale).round() as u32,
+            ))?;
             button.set_position(tauri::PhysicalPosition::new(
-                layout.x.round() as i32,
-                layout.y.round() as i32,
+                window_x.round() as i32,
+                window_y.round() as i32,
+            ))?;
+            apply_linux_unlock_input_shape(button);
+            *previous = Some(placement);
+        }
+    }
+    #[cfg(all(
+        not(target_os = "macos"),
+        not(all(target_os = "linux", not(target_env = "ohos")))
+    ))]
+    {
+        if previous.as_ref() != Some(&placement) {
+            let (window_x, window_y, window_width, window_height) =
+                unlock_window_rect(layout.x, layout.y, scale);
+            button.set_position(tauri::PhysicalPosition::new(
+                window_x.round() as i32,
+                window_y.round() as i32,
             ))?;
             button.set_size(tauri::PhysicalSize::new(
-                (UNLOCK_WIDTH * scale).round() as u32,
-                (UNLOCK_HEIGHT * scale).round() as u32,
+                (window_width * scale).round() as u32,
+                (window_height * scale).round() as u32,
             ))?;
+            *previous = Some(placement);
         }
-        *previous = Some(placement);
-    }
-    if !button.is_visible()? {
-        button.show()?
+        if !was_visible {
+            button.show()?;
+        }
     }
     Ok(())
 }
@@ -329,7 +416,7 @@ async fn ensure_unlock(app: &tauri::AppHandle, floating: &WebviewWindow) -> Resu
         WebviewUrl::App("index.html?window=lyrics-unlock".into()),
     )
     .title("解锁悬浮歌词")
-    .inner_size(UNLOCK_WIDTH, UNLOCK_HEIGHT)
+    .inner_size(UNLOCK_WINDOW_WIDTH, UNLOCK_WINDOW_HEIGHT)
     .decorations(false)
     .transparent(true)
     .shadow(false)
@@ -347,6 +434,8 @@ async fn ensure_unlock(app: &tauri::AppHandle, floating: &WebviewWindow) -> Resu
 
     let button =
         crate::interface::drawing_budget::build_auxiliary(button).map_err(|e| e.to_string())?;
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    apply_linux_unlock_input_shape(&button);
     let handle = app.clone();
     let serial = state.button.fetch_add(1, Ordering::AcqRel) + 1;
     button.on_window_event(move |event| {
@@ -709,6 +798,9 @@ fn merge_driver(stored: &mut Value, frame: &Value) -> Result<Option<Value>, Stri
         "alignment",
         "activeColor",
         "inactiveColor",
+        "background",
+        "backgroundTone",
+        "backgroundOpacity",
         "biasMs",
         "subtitles",
     ] {
@@ -739,8 +831,7 @@ fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
     use serde_json::json;
     let mut stored = Value::Null;
     lyric_packet(&mut stored,json!({"driver":"new","binding":"new","id":"same","lines":[{"text":"current"}],"playing":false})).unwrap();
-    let mut page =
-        json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600});
+    let mut page = json!({"driver":"new","binding":"page","id":"same","timelineRevision":2,"biasMs":600,"background":true,"backgroundTone":"dark","backgroundOpacity":70});
     assert!(
         merge_driver(&mut stored, &page)
             .unwrap()
@@ -749,6 +840,9 @@ fn desktop_lyric_deltas_are_bound_and_empty_is_explicit() {
             .is_none()
     );
     assert_eq!(stored["biasMs"], 600);
+    assert_eq!(stored["background"], true);
+    assert_eq!(stored["backgroundTone"], "dark");
+    assert_eq!(stored["backgroundOpacity"], 70);
     page["lines"] = json!([]);
     page["biasMs"] = 0.into();
     page["querying"] = true.into();
@@ -1394,6 +1488,27 @@ mod tests {
         assert!(unlock_placement((0.0, 0.0), (20.0, 10.0), (1.0, 1.0), 1.0).is_none());
         assert!(unlock_placement((0.0, 0.0), (720.0, 176.0), (1.0, 1.0), f64::NAN).is_none());
     }
+
+    #[test]
+    fn unlock_window_keeps_button_at_top_right_for_scaled_sizes() {
+        for scale in [1.0, 1.5, 2.0] {
+            let (button_x, button_y) = (1000.0, 120.0);
+            let (window_x, window_y, window_width, window_height) =
+                unlock_window_rect(button_x, button_y, scale);
+            assert_eq!(window_y, button_y);
+            assert_eq!(window_x + (window_width - UNLOCK_WIDTH) * scale, button_x);
+            assert_eq!(window_width, UNLOCK_WINDOW_WIDTH);
+            assert_eq!(window_height, UNLOCK_WINDOW_HEIGHT);
+            assert!(window_width >= UNLOCK_WIDTH);
+            assert!(window_height >= UNLOCK_HEIGHT);
+        }
+    }
+
+    #[test]
+    fn unlock_input_shape_matches_top_right_button_bounds() {
+        assert_eq!(unlock_input_shape_rect_for(200.0), (136, 0, 64, 28));
+        assert_eq!(unlock_input_shape_rect_for(UNLOCK_WIDTH), (0, 0, 64, 28));
+    }
 }
 
 #[cfg(bm_output)]
@@ -1460,6 +1575,9 @@ pub(crate) fn driver_frame(app: &tauri::AppHandle, v: &Value, timeline: Option<&
             "alignment",
             "activeColor",
             "inactiveColor",
+            "background",
+            "backgroundTone",
+            "backgroundOpacity",
         ] {
             if let Some(t) = stored.get(k) {
                 packet[k] = t.clone()
