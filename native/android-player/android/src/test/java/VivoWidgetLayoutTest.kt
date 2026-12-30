@@ -45,6 +45,15 @@ class VivoWidgetLayoutTest {
         assertEquals(cover.width(), cover.height())
     }
 
+    @Test fun wideMeasureHintStaysAtFourColumnWidth() {
+        val density = context.resources.displayMetrics.density
+        assertEquals(
+            320 * density,
+            context.resources.getDimensionPixelSize(R.dimen.widget_card_width_2x4_vivo).toFloat(),
+            1f,
+        )
+    }
+
     private val context get() = RuntimeEnvironment.getApplication()
 
     private fun checkWide(

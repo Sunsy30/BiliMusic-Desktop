@@ -23,10 +23,10 @@
          internal dp and sp keeps its proportion to the card instead of drifting with the cell. -->
     <dimen name="widget_card_width_2x2">130.2dp</dimen>
     <dimen name="widget_card_width_2x4">276.4dp</dimen>
-    <!-- Measure hint for vivo's host, which sizes the widget from the RemoteViews measure pass;
-         the card is match_parent there, so without it the measure falls back to the declared
-         minWidth and the widget only gets 3 of the 4 columns. vivo layout = design × 1.22. -->
-    <dimen name="widget_card_width_2x4_vivo">337.2dp</dimen>
+    <!-- Measure hint for vivo's host, which sizes the widget from the RemoteViews measure pass.
+         Keep it at the provider's 320dp minWidth: 337.2dp rounded up to a fifth column on a
+         5-column home screen, stretching the 2×4 widget into 2×5. -->
+    <dimen name="widget_card_width_2x4_vivo">320dp</dimen>
 
     <!-- 2×4 封面与 2×2 同尺寸，卡片变宽只多给文字和进度条空间，封面不再放大。 -->
     <dimen name="widget_cover_size">63dp</dimen>
