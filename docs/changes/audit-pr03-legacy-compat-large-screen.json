@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "修复车机 Chrome 66 与 Safari 13 运行时兼容、插件 SDK 低版本引擎降级与大屏播放布局样式兼容问题。",
+  "detail": "移除 stageBackPreview 对 replaceChildren 的直接依赖并在 runtimeCompatibility 补齐 replaceChildren 与 queueMicrotask 降级；清理 @bilimusic/plugin-sdk 对 Array.at、Object.hasOwn、flatMap、matchAll、Object.fromEntries、Promise.allSettled 及裸 globalThis 的依赖；为全部 ResizeObserver 调用补齐存在性守卫；大屏样式补齐 .presentation-boundary、LayoutNavigator 与转盘音量组件规则并保持 Chrome 66 兼容；修复 lyrics.context :focus-visible、满船清梦布局 inset 简写、Flex 布局内联 gap 回退、Safari 13.0 clamp() 回退及预览时钟 MediaQueryList.addListener 降级。关联 #452。"
+}

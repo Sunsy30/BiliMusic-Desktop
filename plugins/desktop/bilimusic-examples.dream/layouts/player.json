@@ -100,7 +100,10 @@
         "part": "decoration",
         "set": {
           "position": "absolute",
-          "inset": "0",
+          "top": "0",
+          "right": "0",
+          "bottom": "0",
+          "left": "0",
           "pointer-events": "none"
         }
       },
@@ -145,7 +148,10 @@
         "part": "background",
         "set": {
           "position": "absolute",
-          "inset": "0",
+          "top": "0",
+          "right": "0",
+          "bottom": "0",
+          "left": "0",
           "z-index": "-1",
           "pointer-events": "none",
           "background": "radial-gradient(circle at 14% 16%, #FFFEDE, #FFBA95 17px, #EF7AAB 20px, #FBB5EF33 21px, transparent 51px), radial-gradient(circle at 81% 73%, #D5FFFB, #6EDDF8 22px, #8880F2 26px, #7ABFFF33 27px, transparent 62px), radial-gradient(circle, currentColor .7px, transparent 1px) 0 0 / 101px 137px"

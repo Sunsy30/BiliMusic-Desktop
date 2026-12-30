@@ -9,7 +9,14 @@ const base64Lookup = (() => {
 })();
 let nativeBase64Mode = 0;
 const nativeCodecBridge = (() => {
-    const root = globalThis;
+    let rawRoot = {};
+    if (typeof globalThis === 'object' && globalThis)
+        rawRoot = globalThis;
+    else if (typeof self === 'object' && self)
+        rawRoot = self;
+    else if (typeof window === 'object' && window)
+        rawRoot = window;
+    const root = rawRoot;
     const bridge = root.__bilimusicPrivateNativeCodec;
     if (!bridge)
         return undefined;
@@ -234,10 +241,10 @@ export function createSdk(transport) {
         }
     };
     function validateCall(method, args) {
-        const options = isCallOptions(args.at(-1)) ? args.pop() : undefined;
+        const options = args.length && isCallOptions(args[args.length - 1]) ? args.pop() : undefined;
         if (options?.signal.aborted)
             throw new PluginError('cancelled', 'Plugin SDK request was cancelled');
-        while (args.length && args.at(-1) === undefined)
+        while (args.length && args[args.length - 1] === undefined)
             args.pop();
         validateArgs(method, args);
         return options;
@@ -346,7 +353,9 @@ export function createSdk(transport) {
             }
             case 'event': {
                 const callbacks = listeners.get(message.event) ?? [];
-                await Promise.allSettled([...callbacks].map(({ handler }) => Promise.resolve().then(() => handler(message.payload))));
+                await Promise.all([...callbacks].map(({ handler }) => Promise.resolve()
+                    .then(() => handler(message.payload))
+                    .catch(() => undefined)));
                 return null;
             }
             case 'tool': {

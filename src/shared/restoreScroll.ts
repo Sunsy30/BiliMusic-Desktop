@@ -85,7 +85,7 @@ export function restoreScroll(host: HTMLElement, top: number) {
   const apply = () => {
     if (!stopped) host.scrollTop = top
   }
-  const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(apply)
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(apply) : undefined
   if (observer) {
     observer.observe(host)
     for (const child of host.children) observer.observe(child)

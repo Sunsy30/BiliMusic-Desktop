@@ -56,12 +56,12 @@ export function CommentsSurface({
       }
     }
     update()
-    const observer = new ResizeObserver(update)
-    if (sheet.parentElement) observer.observe(sheet.parentElement)
-    if (video) observer.observe(video)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : undefined
+    if (sheet.parentElement) observer?.observe(sheet.parentElement)
+    if (video) observer?.observe(video)
     window.addEventListener('resize', update)
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
       window.removeEventListener('resize', update)
     }
   }, [mobile, tablet, video])

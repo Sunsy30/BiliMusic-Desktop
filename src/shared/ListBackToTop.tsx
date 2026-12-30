@@ -20,11 +20,13 @@ export function ListBackToTop() {
       setPosition(previous => (previous?.right === right && previous.bottom === bottom ? previous : {right, bottom}))
     }
     host.addEventListener('scroll', update, {passive: true})
-    const observer = new ResizeObserver(update)
-    observer.observe(host)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : undefined
+    observer?.observe(host)
+    if (!observer) window.addEventListener('resize', update)
     update()
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
+      if (!observer) window.removeEventListener('resize', update)
       host.removeEventListener('scroll', update)
     }
   }, [])

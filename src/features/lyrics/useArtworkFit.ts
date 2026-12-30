@@ -17,11 +17,18 @@ export function useArtworkFit(src: string | undefined, enabled: boolean, compact
     const update = (width: number, height: number) => {
       setSize(previous => (Math.abs(previous.width - width) < 0.5 && Math.abs(previous.height - height) < 0.5 ? previous : {width, height}))
     }
-    const style = getComputedStyle(element)
-    update(element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))
-    const observer = new ResizeObserver(([{contentRect}]) => update(contentRect.width, contentRect.height))
-    observer.observe(element)
-    return () => observer.disconnect()
+    const measure = () => {
+      const style = getComputedStyle(element)
+      update(element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))
+    }
+    measure()
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(([{contentRect}]) => update(contentRect.width, contentRect.height))
+      observer.observe(element)
+      return () => observer.disconnect()
+    }
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
   }, [enabled, src])
   const ratio = image.src === src ? image.ratio : 1
   const fit = enabled ? fitArtwork(size.width, size.height, ratio, compact) : undefined

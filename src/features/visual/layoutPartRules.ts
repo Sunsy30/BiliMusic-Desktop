@@ -107,7 +107,7 @@ const parts: Readonly<Record<string, string>> = {
   'lyrics.translation': '.lyric-secondary',
   'lyrics.body': '.lyric-line-body',
   'lyrics.following': '.lyrics-scroll[data-following] p',
-  'lyrics.context': '.lyrics-scroll[data-following] p:not(.active):not(:focus-visible)',
+  'lyrics.context': '.lyrics-scroll[data-following] p:not(.active):not(:focus)',
   'decoration': '.lyric-stage-decoration',
   'paths': '.lyric-stage-paths',
   'shape': '.lyric-stage-path-line',

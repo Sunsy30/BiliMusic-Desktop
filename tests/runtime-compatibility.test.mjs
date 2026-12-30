@@ -408,3 +408,173 @@ test('only a standard Android build gates its module before old WebViews can loa
     else process.env.TAURI_ENV_PLATFORM = before
   }
 })
+
+test('BUG-4 & R-BUG-1: runtimeCompatibility installs replaceChildren and queueMicrotask and stageBackPreview works without replaceChildren', async () => {
+  const {JSDOM} = await import('jsdom')
+  const dom = new JSDOM('<main><p>alpha</p></main><aside><span>stale</span></aside>')
+  const {window} = dom
+  try {
+    const context = createContext({
+      module: {exports: {}},
+      setTimeout,
+      Element: window.Element,
+      Document: window.Document,
+      DocumentFragment: window.DocumentFragment,
+      Node: window.Node,
+      document: window.document,
+      window
+    })
+    delete window.Element.prototype.replaceChildren
+    delete window.Document.prototype.replaceChildren
+    delete window.DocumentFragment.prototype.replaceChildren
+    runInContext('delete globalThis.queueMicrotask', context)
+    assert.equal(typeof window.Element.prototype.replaceChildren, 'undefined')
+    assert.equal(typeof window.DocumentFragment.prototype.replaceChildren, 'undefined')
+
+    // BUG-4: stageBackPreview works even BEFORE runtimeCompatibility polyfills replaceChildren.
+    const stagePreviewBundle = await bundle('src/app/stageBackPreview.ts')
+    const stageContext = createContext({
+      module: {exports: {}},
+      Element: window.Element,
+      HTMLImageElement: window.HTMLImageElement,
+      document: window.document
+    })
+    runInContext(stagePreviewBundle, stageContext)
+    const {captureStagePreview, mountStagePreview, bindStagePreview} = stageContext.module.exports
+    const source = window.document.querySelector('main')
+    const host = window.document.querySelector('aside')
+    source.getBoundingClientRect = () => ({top: 0, bottom: 500})
+    const picture = captureStagePreview(source)
+    const stop = bindStagePreview(host, picture)
+    host.dispatchEvent(new window.Event('bm-preview-start'))
+    assert.equal(host.textContent, 'alpha')
+    host.dispatchEvent(new window.Event('bm-preview-end'))
+    assert.equal(host.childNodes.length, 0)
+    mountStagePreview(host, picture)
+    assert.equal(host.textContent, 'alpha')
+    stop()
+    assert.equal(host.childNodes.length, 0)
+
+    // R-BUG-1: runtimeCompatibility installs replaceChildren & queueMicrotask fallbacks.
+    runInContext(compatibility, context)
+    assert.equal(typeof window.Element.prototype.replaceChildren, 'function')
+    assert.equal(typeof window.DocumentFragment.prototype.replaceChildren, 'function')
+    assert.equal(typeof window.Document.prototype.replaceChildren, 'function')
+    assert.equal(runInContext('typeof queueMicrotask', context), 'function')
+
+    const keep = window.document.createElement('em')
+    keep.textContent = 'kept'
+    host.appendChild(keep)
+    host.appendChild(window.document.createElement('b'))
+    host.replaceChildren(keep, ' + text')
+    assert.equal(host.childNodes.length, 2)
+    assert.ok(host.firstChild === keep)
+    assert.equal(host.textContent, 'kept + text')
+    host.replaceChildren()
+    assert.equal(host.childNodes.length, 0)
+
+    const frag = window.document.createDocumentFragment()
+    frag.appendChild(window.document.createElement('span'))
+    frag.replaceChildren('hello')
+    assert.equal(frag.textContent, 'hello')
+
+    const order = []
+    context.order = order
+    runInContext('queueMicrotask(() => order.push("micro")); order.push("sync")', context)
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.deepEqual(order, ['sync', 'micro'])
+
+    // Regression: on Chrome 66 (V8 6.6), core-js replaces `Promise` and patches
+    // `NativePromise.prototype.then` to delegate back through `queueMicrotask`.
+    // The polyfill must pin the native `.then` and `constructor` so it never
+    // recurses infinitely into the patched prototype.
+    let patchedThenCalls = 0
+    context.onPatchedThen = () => {
+      patchedThenCalls += 1
+    }
+    runInContext(
+      `
+      const NativePromise = Promise
+      const nativeProto = NativePromise.prototype
+      Object.defineProperty(nativeProto, 'then', {
+        configurable: true,
+        writable: true,
+        value: function patchedThen(onFulfilled) {
+          onPatchedThen()
+          queueMicrotask(() => onFulfilled && onFulfilled())
+          return this
+        }
+      })
+      delete nativeProto.constructor
+      queueMicrotask(() => order.push('after-promise-patch'))
+    `,
+      context
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(patchedThenCalls, 0)
+    assert.deepEqual(order, ['sync', 'micro', 'after-promise-patch'])
+  } finally {
+    dom.window.close()
+  }
+})
+
+test('R-BUG-1: @bilimusic/plugin-sdk runs in an isolated legacy WebView without Array.at, Object.hasOwn, flatMap, matchAll, Object.fromEntries, Promise.allSettled or globalThis', async () => {
+  const sdkBundle = await bundle('packages/plugin-sdk/sdk.mjs')
+  const themeStylesBundle = await bundle('packages/plugin-sdk/theme-styles.mjs')
+  const authoringBundle = await bundle('packages/plugin-sdk/authoring.mjs')
+  const themeBundle = await bundle('packages/plugin-sdk/theme.mjs')
+  const context = createContext({module: {exports: {}}, TextEncoder, TextDecoder, console, window: {}})
+  runInContext(
+    `
+    delete Array.prototype.at
+    delete String.prototype.at
+    delete Array.prototype.flat
+    delete Array.prototype.flatMap
+    delete String.prototype.matchAll
+    delete Object.hasOwn
+    delete Object.fromEntries
+    delete Promise.allSettled
+    delete this.globalThis
+  `,
+    context
+  )
+  runInContext(sdkBundle, context)
+  const sdkExports = context.module.exports
+  const calls = []
+  const host = sdkExports.createSdk({
+    request: async (method, args) => {
+      calls.push({method, args})
+      return null
+    }
+  })
+  await host.sdk.player.getState(undefined)
+  await host.sdk.player.run(runInContext("({kind: 'pause'})", context), undefined)
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    {method: 'player.getState', args: []},
+    {method: 'player.run', args: [{kind: 'pause'}]}
+  ])
+  const received = []
+  host.sdk.player.on('stateChanged', payload => received.push(payload))
+  await host.dispatch('event', runInContext("({event: 'player.stateChanged', payload: {status: 'paused'}})", context))
+  assert.deepEqual(JSON.parse(JSON.stringify(received)), [{status: 'paused'}])
+
+  context.module = {exports: {}}
+  runInContext(themeStylesBundle, context)
+  const rules = context.module.exports.validateThemeStyles(runInContext("[{part: 'button', declarations: {color: 'var(--theme-text)'}}]", context))
+  const css = context.module.exports.renderThemeStyles(rules)
+  assert.match(css, /\[data-theme-part="button"\]/)
+
+  context.module = {exports: {}}
+  runInContext(authoringBundle, context)
+  const converted = context.module.exports.convertCurve(runInContext("({type: 'easing', name: 'ease-out'})", context), runInContext("({property: 'opacity'})", context))
+  assert.equal(converted.track.property, 'opacity')
+
+  context.module = {exports: {}}
+  runInContext(themeBundle, context)
+  const parsed = context.module.exports.parseThemeDocument(JSON.stringify({dark: {textPrimary: '$ink'}, values: {ink: '#ffffff'}}))
+  assert.equal(parsed.dark.textPrimary, '#ffffff')
+  const iconTheme = context.module.exports.validateIconThemeDocument(runInContext("({format: 'vector-v1', defaults: {viewBox: '0 0 24 24'}, icons: {play: ['M0 0 L24 12 L0 24 Z']}})", context))
+  assert.equal(iconTheme.format, 'vector-v1')
+})

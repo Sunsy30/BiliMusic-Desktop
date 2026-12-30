@@ -102,7 +102,10 @@ function fieldCost(name, item) {
 function validatePaint(v) {
     return Object.entries(v).reduce((sum, [key, item]) => sum + fieldCost(key, item), 1);
 }
-const targetList = [...materialRoles, ...['surface', 'row', 'control'].flatMap(role => materialStates.map(state => role + '.' + state))];
+const targetList = [...materialRoles];
+for (const role of ['surface', 'row', 'control'])
+    for (const state of materialStates)
+        targetList.push(role + '.' + state);
 function table(value, limit) {
     if (value === undefined)
         return new Map();
@@ -133,8 +136,12 @@ export function expandValues(value, definitions) {
             fail('nesting');
         if (Array.isArray(v))
             return Array.from(v, x => visit(x, depth + 1));
-        if (record(v))
-            return Object.fromEntries(Object.entries(v).map(([key, x]) => [key, visit(x, depth + 1)]));
+        if (record(v)) {
+            const next = {};
+            for (const [key, x] of Object.entries(v))
+                next[key] = visit(x, depth + 1);
+            return next;
+        }
         return scalar(v);
     }
     return visit(value, 0);

@@ -589,11 +589,13 @@ function CommentRow({
       setOverflow(node.scrollHeight > lineHeight * 6 + 1)
     }
     measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+    observer?.observe(node)
+    if (!observer) window.addEventListener('resize', measure)
     node.addEventListener('load', measure, true)
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
+      if (!observer) window.removeEventListener('resize', measure)
       node.removeEventListener('load', measure, true)
     }
   }, [comment.message, full, timeline?.duration])

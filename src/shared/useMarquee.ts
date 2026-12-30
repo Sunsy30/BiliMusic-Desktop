@@ -29,9 +29,10 @@ export function useMarquee(viewport: RefObject<HTMLElement | null>, track: RefOb
       setScrolling(Boolean(motion))
       if (motion) stop = animateMarquee(content, motion, pauseOnHover ? (heading.closest<HTMLElement>('.mini-player') ?? heading) : undefined)
     }
-    const observer = new ResizeObserver(measure)
-    observer.observe(heading)
-    observer.observe(original)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+    observer?.observe(heading)
+    observer?.observe(original)
+    if (!observer) window.addEventListener('resize', measure)
     const unsubscribe = subscribeMediaQuery(reduced, measure)
     document.addEventListener('visibilitychange', measure)
     window.addEventListener('pageshow', measure)
@@ -41,7 +42,8 @@ export function useMarquee(viewport: RefObject<HTMLElement | null>, track: RefOb
     return () => {
       disposed = true
       stop?.()
-      observer.disconnect()
+      observer?.disconnect()
+      if (!observer) window.removeEventListener('resize', measure)
       unsubscribe()
       document.removeEventListener('visibilitychange', measure)
       window.removeEventListener('pageshow', measure)
