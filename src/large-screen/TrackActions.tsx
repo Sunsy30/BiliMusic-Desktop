@@ -28,7 +28,7 @@ import {executeExtension, hasExtensionHost, useDesktopExtensions} from '../featu
 import {createDownloadRemovalSnapshot, downloadRemovalSnapshotCurrent, selectTrackActions, selectedTrackAction, type DownloadRemovalSnapshot, type TrackAction, type TrackActionCallbacks, type TrackActionInput, type TrackActionRowPrimary} from '../features/library/trackActionModel'
 import {useTrackAutoMatch} from '../features/library/useTrackAutoMatch'
 
-export type LinkedTrackActions = {openParts: () => void; remove?: () => void}
+export type LinkedTrackActions = {folderId: number; openParts: () => void; remove: () => void}
 
 const actionAvailable = () => undefined
 
@@ -240,7 +240,8 @@ export function LargeTrackActions({
     refetchInterval: query => (downloadBatchBusy || query.state.data?.some(item => item.status === 'queued' || item.status === 'downloading') ? 1000 : false)
   })
   const downloads = useMemo(() => visibleDownloadQueue(downloadsQuery.data ?? [], queued, activeDownload), [downloadsQuery.data, queued, activeDownload])
-  const playlists = useQuery({queryKey: accountQueryKey('playlists'), queryFn: listPlaylists, enabled: page === 'playlists'})
+  const playlists = useQuery({queryKey: accountQueryKey('playlists'), queryFn: listPlaylists, enabled: page === 'playlists' || Boolean(linked)})
+  const canRemoveLinked = Boolean(linked && playlists.data?.some(item => item.biliFolderId === linked.folderId && !item.biliReadOnly))
   const detail = useQuery({queryKey: ['video-detail', epoch, track.source.bvid], queryFn: () => getVideoParts(track.source.bvid), enabled: (page === 'playlists' || (Boolean(linked) && !unavailable)) && !track.partCount, retry: false})
   const capabilities = playlistCapabilities({items: [track.resolveParts ? {kind: 'video', bvid: track.source.bvid, title: track.title} : {kind: 'track', track}]}, {[track.source.bvid]: track.partCount || detail.data?.parts.length || 0})
   const refresh = () => {
@@ -304,7 +305,7 @@ export function LargeTrackActions({
     editMetadata: when(canEdit, actionAvailable),
     editLyrics: when(canEdit, actionAvailable),
     hide: when(Boolean(visibilityScope), actionAvailable),
-    removeLinked: when(Boolean(linked?.remove), actionAvailable),
+    removeLinked: when(canRemoveLinked, actionAvailable),
     deleteHistory: when(Boolean(onDeleteHistory), actionAvailable),
     removePlaylist: when(Boolean(playlistId && playlistId !== FAVORITES_PLAYLIST_ID), actionAvailable),
     removeQueue: when(queue, actionAvailable),
@@ -375,9 +376,9 @@ export function LargeTrackActions({
           if (current()) setError(commandErrorMessage(cause))
         }
       }),
-      removeLinked: when(Boolean(linked?.remove), () => {
+      removeLinked: when(canRemoveLinked, () => {
         close()
-        linked?.remove?.()
+        linked?.remove()
       }),
       deleteHistory: when(Boolean(onDeleteHistory), () => {
         close()

@@ -14,7 +14,7 @@ const {afterListMotion, holdListUpdates, listUpdatesHeld} = await load('src/shar
 const {listPlaceholderDelay, listRevealDelay} = await load('src/shared/listLoadingTiming.ts')
 const {animatePage} = await load('src/shared/pageMotion.ts')
 const {slideNavigation} = await load('src/shared/slideNavigation.ts')
-const {captureStagePreview} = await load('src/app/stageBackPreview.ts')
+const {captureStagePreview, mountStagePreview, bindStagePreview} = await load('src/app/stageBackPreview.ts')
 const {suppressBrowserContextMenu} = await load('src/shared/nativeTextEditing.ts')
 const {dispatchBack, installOverlayBack, isTopOverlay, registerOverlay, lockDialogBackground} = await load('src/shared/overlayStack.ts')
 const {installMobileGestures} = await load('src/shared/mobileGestures.ts', [
@@ -222,30 +222,40 @@ test('new navigation interrupts an earlier animation and respects reduced motion
   }
 })
 
-test('an interactive back preview can reuse loaded covers before the drag begins', () => {
-  const original = globalThis.HTMLImageElement
-  class Cover {
-    loading = 'lazy'
-    removeAttribute() {}
+test('interactive previews exclude hidden and offscreen media before copying and release on cancel and commit', async t => {
+  const {JSDOM} = await import('jsdom')
+  const {window} = new JSDOM('<main><section><img loading="lazy"><img loading="lazy"><article data-index="2"><img></article></section><div hidden><img></div></main><aside></aside>')
+  for (const key of ['Element', 'HTMLImageElement', 'document']) {
+    const old = globalThis[key]
+    globalThis[key] = window[key]
+    t.after(() => {
+      globalThis[key] = old
+    })
   }
-  const visible = Object.assign(new Cover(), {complete: true, naturalWidth: 320})
-  const unloaded = Object.assign(new Cover(), {complete: false, naturalWidth: 0})
-  const copies = [new Cover(), new Cover()]
-  const preview = {append() {}}
-  const visibleCopy = {removeAttribute() {}, querySelectorAll: selector => (selector === '*' ? copies : [])}
-  const activeStage = {matches: () => false, cloneNode: () => visibleCopy, querySelectorAll: () => [visible, unloaded]}
-  const hiddenStage = {matches: () => true, cloneNode: () => assert.fail('Hidden pages must not be cloned')}
-  globalThis.HTMLImageElement = Cover
-  try {
-    captureStagePreview({cloneNode: () => preview, children: [activeStage, hiddenStage]})
+  const source = document.querySelector('main'),
+    host = document.querySelector('aside')
+  const visible = source.querySelector('img')
+  Object.defineProperties(visible, {complete: {value: true}, naturalWidth: {value: 320}})
+  source.getBoundingClientRect = () => ({top: 0, bottom: 500})
+  source.querySelector('article').getBoundingClientRect = () => ({top: 600, bottom: 650, height: 50})
+  const picture = captureStagePreview(source)
+  const stop = bindStagePreview(host, picture)
+  for (let i = 0; i < 3; i++) {
+    assert.equal(host.childElementCount, 0)
+    host.dispatchEvent(new window.Event('bm-preview-start'))
+    assert.equal(host.childElementCount, 1)
     assert.deepEqual(
-      copies.map(copy => copy.loading),
+      [...host.querySelectorAll('img')].map(n => n.getAttribute('loading')),
       ['eager', 'lazy']
     )
-    assert.equal(visible.loading, 'lazy')
-  } finally {
-    globalThis.HTMLImageElement = original
+    assert.equal(visible.getAttribute('loading'), 'lazy')
+    host.dispatchEvent(new window.Event('bm-preview-end'))
   }
+  stop()
+  host.dispatchEvent(new window.Event('bm-preview-start'))
+  assert.equal(host.childElementCount, 0)
+  mountStagePreview(host)
+  window.close()
 })
 
 test('interactive navigation holds the release frame until the route is committed', async () => {

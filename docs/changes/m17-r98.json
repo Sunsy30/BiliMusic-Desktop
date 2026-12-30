@@ -1,0 +1,9 @@
+{
+  "kind": "fixed",
+  "platforms": [
+    "mac",
+    "mac-intel"
+  ],
+  "summary": "补充 Mac 解锁按钮的资源和焦点对照。",
+  "detail": "仅用于独立评估，保留支持主题的按需解锁页。"
+}

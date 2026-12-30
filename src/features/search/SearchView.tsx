@@ -1,5 +1,5 @@
 import {PanelTransition} from '../../shared/PanelTransition'
-import {useListRows} from '../../shared/useListRows'
+import {WindowedRows} from '../../shared/WindowedRows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {accountQueryKey} from '../../services/queryKeys'
@@ -28,12 +28,12 @@ import {retryOnceUnlessBiliPaused} from '../../services/biliRequestStatus'
 import {useVisibleVideoPages} from '../../shared/useVisibleVideoPages'
 import {LoadMore} from '../../shared/LoadMore'
 import {Artwork} from '../../shared/Artwork'
+import {stageVisit, type StageRestore} from '../../shared/stageRestore'
 import {VideoPartsList} from '../library/VideoPartsList'
 import {chooseVideoPlaylist} from '../library/trackActionStore'
-import {RowGroup} from '../../shared/Rows'
 import './search-results.css'
 
-type ExpandedState = {open?: boolean; loading?: boolean; detail?: BiliVideoParts; error?: string; request?: number}
+type ExpandedState = {draft?: StageRestore; open?: boolean; loading?: boolean; detail?: BiliVideoParts; error?: string; request?: number}
 const layoutPreferenceKey = 'bilibili-search-results-layout'
 const minimumTwoColumnWidth = isMobile ? 620 : 720
 
@@ -80,14 +80,20 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
   const browsing = useRef(0)
   const activeRef = useRef(active)
   activeRef.current = active
-  useEffect(
-    () => () => {
+  const connection = useRef(0)
+  useLayoutEffect(() => {
+    return () => {
+      connection.current++
       selection.current++
       browsing.current++
       downloadIntent.current++
-    },
-    []
-  )
+      setDownloadResolving(undefined)
+      setExpanded(rows => {
+        if (!Object.values(rows).some(row => row.loading)) return rows
+        return Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, row.loading ? {...row, loading: false, request: undefined} : row]))
+      })
+    }
+  }, [active])
   const result = useInfiniteQuery({
     queryKey: accountQueryKey('bilibili-search', query),
     initialPageParam: 1,
@@ -106,7 +112,6 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
   const loadingResults = result.isLoading || Boolean(result.data && !searchData)
   const items = [...new Map(searchData?.pages.flatMap(page => page.items).map(item => [item.bvid, item]) || []).values()]
   const showingResults = loadingResults || items.length > 0
-  const rendered = useListRows(items, `video-results:${listKey}`, {active})
   useListReveal(resultList, loadingResults, items.length > 0, active)
   useLayoutEffect(() => {
     const section = resultsSection.current
@@ -166,6 +171,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
 
   const selectResult = async (item: BiliSearchItem, partCount?: number) => {
     if (partCount === 1) return
+    const session = connection.current
     const request = ++browsing.current
     const epoch = accountEpoch()
     const inline = !isMobile && !twoColumns
@@ -173,23 +179,23 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     if (twoColumns) setPartsDialog(item)
     if (existing?.detail && (!isMobile || twoColumns)) {
       if (inline || existing.error) {
-        setExpanded(state => ({...state, [item.bvid]: {detail: existing.detail, open: inline ? !existing.open : existing.open}}))
+        setExpanded(state => ({...state, [item.bvid]: {detail: existing.detail, draft: inline ? stageVisit() : existing.draft, open: inline ? !existing.open : existing.open}}))
       }
       return
     }
     setExpanded(state => ({...state, [item.bvid]: {...state[item.bvid], request, loading: true, error: undefined}}))
     try {
       const detail = existing?.detail || (await getVideoParts(item.bvid))
-      if (epoch !== accountEpoch()) return
+      if (session !== connection.current || epoch !== accountEpoch()) return
       const current = request === browsing.current && activeRef.current
       setExpanded(state => {
         const row = state[item.bvid]
         if (row?.request !== request) return state
-        return {...state, [item.bvid]: {detail, open: current && inline ? detail.parts.length > 1 : row.open}}
+        return {...state, [item.bvid]: {detail, draft: stageVisit(), open: current && inline ? detail.parts.length > 1 : row.open}}
       })
       if (current && isMobile && !twoColumns && detail.parts.length > 1) setPartsPage(detail)
     } catch (cause) {
-      if (epoch !== accountEpoch()) return
+      if (session !== connection.current || epoch !== accountEpoch()) return
       setExpanded(state => {
         const row = state[item.bvid]
         if (row?.request !== request) return state
@@ -198,18 +204,19 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     }
   }
   const resultAction = async (item: BiliSearchItem, action: 'playlist' | 'queue' | 'play' | 'download', useSeason = true) => {
+    const session = connection.current
     const request = action === 'play' ? ++selection.current : selection.current
     const downloadRequest = action === 'download' ? ++downloadIntent.current : 0
     if (action === 'download') setDownloadResolving(item.bvid)
     const epoch = accountEpoch()
+    const current = () => session === connection.current && epoch === accountEpoch() && (action !== 'download' || downloadRequest === downloadIntent.current) && (action !== 'play' || request === selection.current)
     const before = playbackIntent()
     try {
       const detail = expanded[item.bvid]?.detail || (await getVideoParts(item.bvid))
-      if (epoch !== accountEpoch()) return
+      if (!current()) return
       setExpanded(state => ({...state, [item.bvid]: {...state[item.bvid], detail}}))
       const tracks = detail.parts.map(part => toTrack(detail, part))
       if (action === 'download') {
-        const current = () => epoch === accountEpoch() && downloadRequest === downloadIntent.current
         const result = await prepareDownloadSelection(tracks, undefined, current)
         if (!result || !current()) return
         if (!result.tracks.length) setActionNotice({kind: 'error', text: downloadSelectionMessage(result.failed, 0)})
@@ -240,9 +247,9 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
         }
       }
     } catch (cause) {
-      if (epoch === accountEpoch() && (action !== 'download' || downloadRequest === downloadIntent.current)) setActionNotice({kind: 'error', text: commandErrorMessage(cause)})
+      if (current()) setActionNotice({kind: 'error', text: commandErrorMessage(cause)})
     } finally {
-      if (epoch === accountEpoch() && action === 'download' && downloadRequest === downloadIntent.current) setDownloadResolving(undefined)
+      if (action === 'download' && current()) setDownloadResolving(undefined)
     }
   }
 
@@ -255,7 +262,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     )
   const errorMessage = commandErrorMessage(result.error)
   const retryResults = () => void (result.isFetchNextPageError ? result.fetchNextPage() : result.refetch())
-  const loadMore = result.hasNextPage && !rendered.more && <LoadMore busy={result.isFetchingNextPage} automatic={active && searchData === result.data && !result.isFetchNextPageError} onLoad={() => void result.fetchNextPage({cancelRefetch: false})} label={result.isFetchNextPageError ? '重试加载' : '加载更多结果'} />
+  const loadMore = result.hasNextPage && <LoadMore busy={result.isFetchingNextPage} automatic={active && searchData === result.data && !result.isFetchNextPageError} onLoad={() => void result.fetchNextPage({cancelRefetch: false})} label={result.isFetchNextPageError ? '重试加载' : '加载更多结果'} />
   if (result.isError && !items.length)
     return (
       <EmptyState
@@ -272,9 +279,11 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     )
   if (!items.length) return <EmptyState icon={SearchX} title="没有找到结果" detail="可以尝试歌曲名、歌手名或 BV 号" />
 
-  const renderParts = (detail: BiliVideoParts) =>
+  const renderParts = (detail: BiliVideoParts, draft?: StageRestore) =>
     detail.parts.length ? (
       <VideoPartsList
+        key={accountEpoch() + ':' + detail.bvid}
+        visit={draft}
         stickyToolbar
         queueSource={{kind: 'video', title: detail.title}}
         tracks={detail.parts.map(part => toTrack(detail, part))}
@@ -302,6 +311,140 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
     </button>
   )
 
+  const renderResult = (item: BiliSearchItem) => {
+    const state = expanded[item.bvid]
+    const open = !twoColumns && Boolean(state?.open)
+    return (
+      <SearchResultCard
+        key={item.bvid}
+        bvid={item.bvid}
+        active={active}
+        detail={state?.detail}
+        open={open}
+        onContextMenu={e => {
+          e.preventDefault()
+          if (!isMobile) setContext({bvid: item.bvid, left: e.clientX, top: e.clientY, nonce: Date.now()})
+        }}
+      >
+        {(partCount, current, access) => (
+          <>
+            <VideoResultRow
+              playback
+              visualKey={item.bvid}
+              title={item.title || item.bvid}
+              coverUrl={item.coverUrl}
+              durationSeconds={item.durationSeconds}
+              count={partCount}
+              uploaderName={item.uploaderName}
+              playCount={item.playCount}
+              publishedAt={item.publishedAt}
+              access={access}
+              currentId={current ? item.bvid : undefined}
+              onContextMenu={event => {
+                if (isMobile) {
+                  event.preventDefault()
+                  void selectResult(item, partCount)
+                }
+              }}
+              onClick={() => void resultAction(item, 'play')}
+              actions={
+                <>
+                  {!isMobile && (partCount ?? 0) > 1 && (
+                    <button
+                      type="button"
+                      className="icon-action"
+                      aria-label={open ? '收起分 P' : '查看分 P'}
+                      title={open ? '收起分 P' : '查看分 P'}
+                      aria-haspopup={twoColumns ? 'dialog' : undefined}
+                      aria-expanded={twoColumns ? undefined : open}
+                      aria-controls={open ? `search-parts-${item.bvid}` : undefined}
+                      disabled={!twoColumns && state?.loading}
+                      onClick={event => {
+                        if (twoColumns) partsTrigger.current = event.currentTarget
+                        void selectResult(item, partCount)
+                      }}
+                    >
+                      {twoColumns ? <ListVideo size={17} /> : state?.loading ? <LoaderCircle className="spin" size={17} /> : <ChevronDown size={17} className={open ? 'rotated' : undefined} />}
+                    </button>
+                  )}
+                  <CollectionBookmark item={item} />
+                  <CollectionMenu
+                    item={item}
+                    onOpen={onCollectionOpen ? () => onCollectionOpen({...item, folderId: ''}) : undefined}
+                    contextPosition={context?.bvid === item.bvid ? context : undefined}
+                    additionalActions={close => (
+                      <>
+                        {isMobile && (partCount ?? 0) > 1 && (
+                          <button
+                            role="menuitem"
+                            onClick={() => {
+                              close()
+                              void selectResult(item, partCount)
+                            }}
+                          >
+                            <ChevronDown size={16} />
+                            查看分 P
+                          </button>
+                        )}
+                        <button
+                          role="menuitem"
+                          disabled={downloadResolving === item.bvid}
+                          onClick={() => {
+                            close()
+                            void resultAction(item, 'download')
+                          }}
+                        >
+                          {downloadResolving === item.bvid ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}
+                          {(partCount ?? 0) > 1 ? '下载全部分 P…' : '下载音频…'}
+                        </button>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            close()
+                            void resultAction(item, 'playlist')
+                          }}
+                        >
+                          <ListPlus size={16} />
+                          收藏到歌单…
+                        </button>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            close()
+                            void resultAction(item, 'queue')
+                          }}
+                        >
+                          <ListPlus size={16} />
+                          下一首播放
+                        </button>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            close()
+                            void resultAction(item, 'play')
+                          }}
+                        >
+                          <Play size={16} />
+                          {open ? '播放全部分 P' : '播放'}
+                        </button>
+                      </>
+                    )}
+                  />
+                </>
+              }
+            />
+            {!twoColumns && state?.error && (
+              <div className="inline-error">
+                <CircleAlert size={14} />
+                {state.error}
+              </div>
+            )}
+            {open && state?.detail && <div id={`search-parts-${item.bvid}`}>{renderParts(state.detail, state.draft)}</div>}
+          </>
+        )}
+      </SearchResultCard>
+    )
+  }
   const showLayout = roomForColumns || !isMobile
   return (
     <section ref={resultsSection} className="search-results video-result-layout" aria-label="视频搜索结果" data-columns={twoColumns || undefined}>
@@ -315,143 +458,13 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
         )}
       </header>
       {!partsDialog && notice}
-      <RowGroup divided={false} className="video-result-list" ref={resultList}>
-        {rendered.rows.map(item => {
-          const state = expanded[item.bvid]
-          const open = !twoColumns && Boolean(state?.open)
-          return (
-            <SearchResultCard
-              key={item.bvid}
-              bvid={item.bvid}
-              active={active}
-              detail={state?.detail}
-              open={open}
-              onContextMenu={e => {
-                e.preventDefault()
-                if (!isMobile) setContext({bvid: item.bvid, left: e.clientX, top: e.clientY, nonce: Date.now()})
-              }}
-            >
-              {(partCount, current, access) => (
-                <>
-                  <VideoResultRow
-                    playback
-                    visualKey={item.bvid}
-                    title={item.title || item.bvid}
-                    coverUrl={item.coverUrl}
-                    durationSeconds={item.durationSeconds}
-                    count={partCount}
-                    uploaderName={item.uploaderName}
-                    playCount={item.playCount}
-                    publishedAt={item.publishedAt}
-                    access={access}
-                    currentId={current ? item.bvid : undefined}
-                    onContextMenu={event => {
-                      if (isMobile) {
-                        event.preventDefault()
-                        void selectResult(item, partCount)
-                      }
-                    }}
-                    onClick={() => void resultAction(item, 'play')}
-                    actions={
-                      <>
-                        {!isMobile && (partCount ?? 0) > 1 && (
-                          <button
-                            type="button"
-                            className="icon-action"
-                            aria-label={open ? '收起分 P' : '查看分 P'}
-                            title={open ? '收起分 P' : '查看分 P'}
-                            aria-haspopup={twoColumns ? 'dialog' : undefined}
-                            aria-expanded={twoColumns ? undefined : open}
-                            aria-controls={open ? `search-parts-${item.bvid}` : undefined}
-                            disabled={!twoColumns && state?.loading}
-                            onClick={event => {
-                              if (twoColumns) partsTrigger.current = event.currentTarget
-                              void selectResult(item, partCount)
-                            }}
-                          >
-                            {twoColumns ? <ListVideo size={17} /> : state?.loading ? <LoaderCircle className="spin" size={17} /> : <ChevronDown size={17} className={open ? 'rotated' : undefined} />}
-                          </button>
-                        )}
-                        <CollectionBookmark item={item} />
-                        <CollectionMenu
-                          item={item}
-                          onOpen={onCollectionOpen ? () => onCollectionOpen({...item, folderId: ''}) : undefined}
-                          contextPosition={context?.bvid === item.bvid ? context : undefined}
-                          additionalActions={close => (
-                            <>
-                              {isMobile && (partCount ?? 0) > 1 && (
-                                <button
-                                  role="menuitem"
-                                  onClick={() => {
-                                    close()
-                                    void selectResult(item, partCount)
-                                  }}
-                                >
-                                  <ChevronDown size={16} />
-                                  查看分 P
-                                </button>
-                              )}
-                              <button
-                                role="menuitem"
-                                disabled={downloadResolving === item.bvid}
-                                onClick={() => {
-                                  close()
-                                  void resultAction(item, 'download')
-                                }}
-                              >
-                                {downloadResolving === item.bvid ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}
-                                {(partCount ?? 0) > 1 ? '下载全部分 P…' : '下载音频…'}
-                              </button>
-                              <button
-                                role="menuitem"
-                                onClick={() => {
-                                  close()
-                                  void resultAction(item, 'playlist')
-                                }}
-                              >
-                                <ListPlus size={16} />
-                                收藏到歌单…
-                              </button>
-                              <button
-                                role="menuitem"
-                                onClick={() => {
-                                  close()
-                                  void resultAction(item, 'queue')
-                                }}
-                              >
-                                <ListPlus size={16} />
-                                下一首播放
-                              </button>
-                              <button
-                                role="menuitem"
-                                onClick={() => {
-                                  close()
-                                  void resultAction(item, 'play')
-                                }}
-                              >
-                                <Play size={16} />
-                                {open ? '播放全部分 P' : '播放'}
-                              </button>
-                            </>
-                          )}
-                        />
-                      </>
-                    }
-                  />
-                  {!twoColumns && state?.error && (
-                    <div className="inline-error">
-                      <CircleAlert size={14} />
-                      {state.error}
-                    </div>
-                  )}
-                  {open && state?.detail && <div id={`search-parts-${item.bvid}`}>{renderParts(state.detail)}</div>}
-                </>
-              )}
-            </SearchResultCard>
-          )
-        })}
-        {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-      </RowGroup>
+      <WindowedRows rowGroup className="video-result-list" container={resultList} rows={twoColumns ? items.filter((_, index) => index % 2 === 0) : items} identity={item => item.bvid} estimate={104}>
+        {(first, index, measure) => (
+          <div {...measure} style={twoColumns ? {gridColumn: '1/-1', display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', columnGap: 'inherit'} : undefined}>
+            {(twoColumns ? items.slice(index * 2, index * 2 + 2) : [first]).map(renderResult)}
+          </div>
+        )}
+      </WindowedRows>
       {active && partsPage && <MobilePartsPage key={partsPage.bvid} detail={partsPage} onBack={() => setPartsPage(null)} />}
       {active && partsDialog && (
         <CollectionDialog title="选集" className="search-parts-dialog" onClose={() => setPartsDialog(null)}>
@@ -538,7 +551,7 @@ export function SearchView(props: {readonly query: string; readonly active?: boo
         idPrefix="search-kind"
         panelId="search-kind-panel"
         label="搜索类型"
-        renderPanel={(kind, paneActive) => (kind === 'video' ? <VideoResultsView {...props} active={Boolean(props.active) && paneActive} /> : <CreatorsView query={props.query} active={Boolean(props.active) && paneActive} onOpen={item => props.onCollectionOpen?.(item)} />)}
+        renderPanel={(kind, paneActive) => (kind === 'video' ? <VideoResultsView key={accountEpoch() + ':' + props.query} {...props} active={Boolean(props.active) && paneActive} /> : <CreatorsView query={props.query} active={Boolean(props.active) && paneActive} onOpen={item => props.onCollectionOpen?.(item)} />)}
       />
     </div>
   )

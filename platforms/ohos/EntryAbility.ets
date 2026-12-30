@@ -37,8 +37,20 @@ export default class EntryAbility extends RustAbility {
     this.player?.onConfigurationUpdate(newConfig);
   }
 
+  onForeground(): void {
+    super.onForeground();
+    this.player?.visibility(true);
+  }
+
+  onBackground(): void {
+    this.player?.visibility(false);
+    native.bilimusicOhosMemoryPressure();
+    super.onBackground();
+  }
+
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
     native.bilimusicOhosMemoryPressure();
+    this.player?.pressure(level);
     super.onMemoryLevel(level);
   }
 

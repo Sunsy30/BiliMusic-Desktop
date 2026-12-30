@@ -6,10 +6,13 @@ export function artworkThumbnail(src?: string, size: 'thumbnail' | 'preview' = '
   } catch {
     return
   }
-  if (url.protocol !== 'https:' || url.search || url.hash) return
+  if (url.protocol !== 'https:' || url.search || url.hash || url.username || url.password || url.port) return
 
   const {hostname, pathname} = url
   const width = size === 'preview' ? 320 : 160
+  if (/^is\d+\.mzstatic\.com$/.test(hostname) && /^\/image\/thumb\/[^?]+\/600x600bb\.jpg$/.test(pathname)) {
+    return url.href.replace(/600x600bb\.jpg$/, `${width}x${width}bb.jpg`)
+  }
   if (/^i\d+\.hdslb\.com$/.test(hostname) && /^\/bfs\/[^@]+\.(?:jpe?g|png|webp)$/i.test(pathname)) {
     return `${url.href}@${width}w.jpg`
   }

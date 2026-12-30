@@ -1,8 +1,6 @@
 import './shared/runtimeCompatibility'
 import {retryOnceUnlessBiliPaused} from './services/biliRequestStatus'
 import './styles/components/content-visibility.css'
-import {FloatingLyricsUnlockWindow} from './features/lyrics/FloatingLyricsUnlockWindow'
-import {FloatingLyricsWindow, PluginLyricsWindow} from './features/lyrics/FloatingLyricsWindow'
 import {installAuxiliaryIconTheme} from './services/extensionIconTheme'
 import {installTextScale} from './services/textScale'
 import {installListDivider} from './services/listDivider'
@@ -18,8 +16,6 @@ import {primeOHOSBundleName} from './services/ohosBundleName'
 import {installOverlayBack} from './shared/overlayStack'
 import {installMobileKeyboard} from './shared/mobileKeyboard'
 import {installMobileGestures} from './shared/mobileGestures'
-import {installNavigationVisualRuntime} from './features/motion/navigationRuntime'
-import {TrayPlayer} from './features/player/TrayPlayer'
 import {ViewportProvider} from './shared/ViewportProvider'
 import './styles/global.css'
 import './styles/theme.css'
@@ -35,8 +31,6 @@ installMobileGestures()
 installListDivider()
 installMobileKeyboard()
 installOverlayBack()
-const visualNavigationRuntime = installNavigationVisualRuntime()
-import.meta.hot?.dispose(visualNavigationRuntime.stop)
 if (isOHOS) primeOHOSBundleName()
 const windowLayoutReady = isOHOS ? installOHOSWindowInsets() : undefined
 
@@ -86,7 +80,7 @@ import.meta.hot?.dispose(() => {
 async function mount() {
   const auxiliaryWindow = floating || pluginLyrics || tray
   const status = auxiliaryWindow ? undefined : await fetchStartupBootStatus()
-  const mode = resolveBootMode({search: location.search, auxiliaryWindow, status})
+  const mode = resolveBootMode({search: auxiliaryWindow ? '' : location.search, auxiliaryWindow, status})
   if (mode === 'recovery' && status) {
     resetExtensionThemeStorage()
     document.getElementById('app-bootstrap')?.remove()
@@ -98,20 +92,32 @@ async function mount() {
     return
   }
   stopAuxiliaryIcons = mode === 'background' ? installAuxiliaryIconTheme() : undefined
-  const [{PageBackdrop}, {PageThemeBackdrop}, {SubtitleController}, {App}, {installMainWindowRuntime}, {installBackgroundRuntime}] = await Promise.all([
-    import('./shared/MobilePage'),
-    import('./features/plugins/ThemeBackdrop'),
-    import('./features/lyrics/useBiliSubtitles'),
-    import('./app/App'),
-    import('./app/mainWindowRuntime'),
-    import('./runtime/bootAssembly')
-  ])
-  stopRuntime = mode === 'background' ? installBackgroundRuntime(queryClient) : installMainWindowRuntime(queryClient)
   let windowContent: ReactNode
-  if (tray) windowContent = <TrayPlayer />
-  else if (pluginLyrics) windowContent = <PluginLyricsWindow />
-  else if (floating) windowContent = floatingMode === 'lyrics-unlock' ? <FloatingLyricsUnlockWindow /> : <FloatingLyricsWindow />
-  else
+  if (mode === 'background') {
+    const {installAccountQueryScope} = await import('./services/queryKeys')
+    stopRuntime = installAccountQueryScope(queryClient)
+    if (tray) {
+      const {TrayPlayer} = await import('./features/player/TrayPlayer')
+      windowContent = <TrayPlayer />
+    } else if (floatingMode === 'lyrics-unlock') {
+      const {FloatingLyricsUnlockWindow} = await import('./features/lyrics/FloatingLyricsUnlockWindow')
+      windowContent = <FloatingLyricsUnlockWindow />
+    } else {
+      const {FloatingLyricsWindow, PluginLyricsWindow} = await import('./features/lyrics/FloatingLyricsWindow')
+      windowContent = pluginLyrics ? <PluginLyricsWindow /> : <FloatingLyricsWindow />
+    }
+  } else {
+    const [{PageBackdrop}, {PageThemeBackdrop}, {SubtitleController}, {App}, {installMainWindowRuntime}, {installNavigationVisualRuntime}] = await Promise.all([
+      import('./shared/MobilePage'),
+      import('./features/plugins/ThemeBackdrop'),
+      import('./features/lyrics/useBiliSubtitles'),
+      import('./app/App'),
+      import('./app/mainWindowRuntime'),
+      import('./features/motion/navigationRuntime')
+    ])
+    const visualNavigationRuntime = installNavigationVisualRuntime()
+    import.meta.hot?.dispose(visualNavigationRuntime.stop)
+    stopRuntime = installMainWindowRuntime(queryClient)
     windowContent = (
       <>
         <SubtitleController />
@@ -121,6 +127,7 @@ async function mount() {
         <DiagnosticBoot />
       </>
     )
+  }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ViewportProvider>

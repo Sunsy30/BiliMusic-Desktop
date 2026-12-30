@@ -228,3 +228,147 @@ test('a failed read does not poison a retry', async () => {
   await tick()
   assert.deepEqual([reads, errors, ready, queue.stats().bytes], [2, 1, 1, 0])
 })
+
+async function filledQueue(hold) {
+  const owner = new AbortController()
+  let accepted = 0,
+    failed = 0,
+    reads = 0,
+    decoded = 0,
+    disposed = 0
+  const queue = createArtworkQueue(async blob => {
+    decoded++
+    if (blob.size === 1025) await hold
+    return {
+      url: 'x',
+      cost: blob.size + 4 * (blob.size === 1024 ? 512 : 160) ** 2,
+      dispose() {
+        disposed++
+      }
+    }
+  })
+  const add = (i, bytes = 1025) =>
+    queue.subscribe(
+      {
+        plugin: 'p',
+        instance: 's',
+        signal: owner.signal,
+        identity: String(i),
+        revision: '1',
+        size: 'thumbnail',
+        check() {},
+        async read() {
+          reads++
+          return new Blob([new Uint8Array(bytes)])
+        }
+      },
+      {
+        visible: true,
+        accept() {
+          accepted++
+        },
+        failure() {
+          failed++
+        }
+      }
+    )
+  for (let i = 0; i < 14; i++) {
+    add(i, 1024)
+    await tick()
+  }
+  return {queue, add, owner, counts: () => ({accepted, failed, reads, decoded, disposed})}
+}
+test('four concurrent small images fit after earlier reservations settle without rereading', async () => {
+  const {queue, owner, counts, add} = await filledQueue()
+  try {
+    for (let i = 14; i < 18; i++) add(i)
+    await tick()
+    assert.deepEqual(counts(), {accepted: 18, failed: 0, reads: 18, decoded: 18, disposed: 0})
+    assert.equal(queue.stats().bytes, 15108100)
+    assert.ok(queue.stats().peak <= 16 * 1024 * 1024)
+    assert.equal(queue.stats().active, 0)
+  } finally {
+    owner.abort()
+  }
+  assert.equal(queue.stats().bytes, 0)
+})
+test('an exhausted instance fails without starting an unbudgeted decode', async () => {
+  const {queue, owner, counts, add} = await filledQueue()
+  try {
+    add(14, 1024)
+    add(15, 1024)
+    await tick()
+    assert.deepEqual(counts(), {accepted: 15, failed: 1, reads: 16, decoded: 15, disposed: 0})
+    assert.equal(queue.stats().active, 0)
+    assert.ok(queue.stats().peak <= 16 * 1024 * 1024)
+  } finally {
+    owner.abort()
+  }
+  assert.equal(queue.stats().bytes, 0)
+})
+test('waiting jobs share a read, detach and revoke without delivering late decodes', async () => {
+  let release
+  const gate = new Promise(resolve => {
+    release = resolve
+  })
+  const {queue, owner, counts, add} = await filledQueue(gate)
+  try {
+    add(14)
+    const one = add(15),
+      two = add(15)
+    add(16)
+    await tick()
+    assert.equal(queue.stats().active, 3)
+    assert.equal(queue.stats().merged, 1)
+    assert.equal(queue.stats().bytes, 14 * (1024 + 512 * 512 * 4) + 3 * 1025 + 512 * 512 * 4)
+    one()
+    assert.equal(queue.stats().active, 3)
+    two()
+    assert.equal(queue.stats().active, 2)
+  } finally {
+    owner.abort()
+    release()
+  }
+  await tick()
+  assert.equal(queue.stats().bytes, 0)
+  assert.equal(queue.stats().active, 0)
+  assert.deepEqual(counts(), {accepted: 14, failed: 0, reads: 17, decoded: 15, disposed: 15})
+})
+
+test('stalled decoder cannot hold the waiting slot indefinitely', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const {queue, owner, counts, add} = await filledQueue(new Promise(() => {}))
+  try {
+    add(14)
+    add(15)
+    await tick()
+    assert.equal(queue.stats().active, 2)
+    t.mock.timers.tick(2001)
+    await tick()
+    assert.equal(queue.stats().active, 1)
+    assert.equal(counts().failed, 1)
+    assert.equal(counts().decoded, 15)
+    assert.equal(queue.stats().bytes, 14 * (1024 + 512 * 512 * 4) + 1025 + 512 * 512 * 4)
+  } finally {
+    owner.abort()
+  }
+  assert.equal(queue.stats().bytes, 0)
+})
+
+test('a 2 GiB large screen admits four simultaneous requests and preserves pending work', async () => {
+  const built = await build({entryPoints: ['src/shared/artworkQueue.ts'], define: {'import.meta.env': JSON.stringify({VITE_BILIMUSIC_EDITION: 'large-screen'})}, write: false, bundle: true, format: 'esm', platform: 'node'})
+  const module = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64'))
+  const queue = module.createArtworkQueue(async () => ({url: 'ok', cost: 1, dispose() {}}))
+  const controller = new AbortController()
+  const releases = []
+  for (let i = 0; i < 12; i++) {
+    const owner = String(i % 2)
+    queue.subscribe({identity: String(i), check() {}, plugin: owner, instance: owner, revision: '1', signal: controller.signal, size: 'thumbnail', read: async () => new Blob(['a'])}, {visible: true, failure: () => assert.fail(), accept: (_, release) => releases.push(release)})
+  }
+  await Promise.resolve()
+  assert.equal(queue.stats().active, 4)
+  await tick()
+  assert.equal(releases.length, 12)
+  controller.abort()
+  assert.equal(queue.stats().bytes, 0)
+})

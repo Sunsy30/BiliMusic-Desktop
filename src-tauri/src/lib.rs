@@ -7,6 +7,8 @@ mod android_playback;
 mod bindings;
 #[cfg(desktop)]
 mod desktop_media;
+#[cfg(bm_output)]
+mod desktop_output;
 mod domain;
 #[cfg(desktop)]
 mod floating_lyrics;
@@ -15,12 +17,22 @@ mod infrastructure;
 mod interface;
 #[cfg(target_os = "ios")]
 mod ios_playback;
+#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), all(test, desktop)))]
+mod linux_memory;
 #[cfg(desktop)]
 mod mini_player;
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos", test))]
 mod native_playback;
 #[cfg(target_env = "ohos")]
 mod ohos_playback;
+#[cfg(any(
+    target_os = "ios",
+    bm_output,
+    target_os = "android",
+    target_env = "ohos",
+    test
+))]
+mod playback_service;
 pub mod plugin_runtime;
 mod sync;
 #[cfg(desktop)]
@@ -28,6 +40,8 @@ mod testbed;
 #[cfg(desktop)]
 mod tray_player;
 mod window_lifecycle;
+#[cfg(any(windows, all(desktop, test)))]
+mod windows_memory;
 #[cfg(target_os = "windows")]
 mod windows_taskbar;
 
@@ -75,6 +89,12 @@ fn show_main_window(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.show();
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        interface::drawing_budget::retry_on_recall(&window);
+        #[cfg(target_os = "macos")]
+        let _ = window.eval("window.dispatchEvent(new Event('bm-main-recall'))");
+        #[cfg(windows)]
+        windows_memory::transition(&window, true);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -83,7 +103,16 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default().on_page_load(|view, payload| {
+        if view.label() == "main" {
+            interface::drawing_budget::page_event(view, None, payload.event());
+        }
+    });
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let builder = builder.on_web_content_process_terminate(interface::drawing_budget::terminated);
+    #[cfg(bm_output)]
+    let builder = desktop_output::install(builder);
+    let builder = builder
         .manage(infrastructure::update_install::UpdateState::default())
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("song-recognition")
@@ -314,9 +343,15 @@ pub fn run() {
                 }
                 #[cfg(desktop)]
                 if !testbed_mode() {
-                    tray_player::initialize(app.handle()).inspect_err(|_| {
+                    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+                    linux_memory::install(app.handle());
+                    if let Err(error) = tray_player::initialize(app.handle()) {
                         diagnostics.startup_step(Step::NativeReady, Outcome::Failed);
-                    })?;
+                        #[cfg(not(target_os = "linux"))]
+                        return Err(error.into());
+                        #[cfg(target_os = "linux")]
+                        eprintln!("Tray unavailable, retaining main window: {error}");
+                    }
                 }
                 diagnostics.startup_step(Step::NativeReady, Outcome::Succeeded);
             }
@@ -340,6 +375,8 @@ pub fn run() {
             interface::storage::storage_clear_cache,
             #[cfg(desktop)]
             desktop_media::desktop_media_update,
+            #[cfg(desktop)]
+            desktop_media::desktop_audio,
             #[cfg(desktop)]
             tray_player::tray_player_snapshot,
             #[cfg(desktop)]
@@ -458,6 +495,7 @@ pub fn run() {
             interface::diagnostics::operation_timeline_snapshot,
             interface::diagnostics::operation_timeline_clear,
             interface::diagnostics::diagnostics_ready,
+            interface::drawing_budget::drawing_document_closed,
             interface::drawing_budget::drawing_budget_lease,
             #[cfg(desktop)]
             interface::diagnostics::diagnostics_save_report,
@@ -474,6 +512,7 @@ pub fn run() {
             interface::commands::library_record_play,
             interface::commands::library_save_track,
             interface::playback::track_playback_url,
+            interface::playback::playback_route_decision,
             interface::playback::track_playback_plan,
             interface::playback::playback_configure_loudness,
             interface::commands::playlist_rename,
@@ -628,6 +667,8 @@ pub fn run() {
             interface::commands::search_history_clear,
             interface::commands::playlists_list,
             interface::commands::playlist_create,
+            interface::commands::download_membership,
+            interface::commands::download_directory_page,
             interface::commands::playlist_tracks,
             interface::commands::playlist_reorder,
             interface::commands::playlist_replace_video,
@@ -657,6 +698,7 @@ pub fn run() {
             interface::commands::bili_playback_source,
             interface::commands::bili_video_source_v2,
             interface::commands::bili_video_source,
+            interface::commands::bili_cancel_warm_playback,
             interface::commands::bili_warm_playback,
             interface::commands::bili_danmaku,
             interface::account::bili_qr_login_generate,
@@ -751,7 +793,10 @@ pub fn run() {
                 {
                     host.cancel_prompts();
                 }
-                interface::drawing_budget::release_window(window.label());
+                // Auxiliary teardown is bound to its native incarnation.
+                if window.label() == "main" {
+                    interface::drawing_budget::release_window(window.label());
+                }
             }
             #[cfg(desktop)]
             if window.label() == "main"

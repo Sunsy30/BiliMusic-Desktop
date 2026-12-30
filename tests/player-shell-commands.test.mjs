@@ -41,7 +41,7 @@ const output = await build({
     `
               : `
       export const inDesktopShell = true;
-      export const recordPlayedTrack = track => globalThis.testApi.record(track);
+      export const preparePlayedTrack = async t => t; export const recordPlayedTrack = track => globalThis.testApi.record(track);
       export const getVideoParts = async () => ({ parts: [] });
       export const getTrackPlaybackUrl = (track, refresh) => globalThis.testApi.resolve(track, refresh);
       export const configureLoudnessMode = async (...args) => globalThis.testApi.configureLoudness?.(...args) ?? {gainDb: 0};

@@ -63,9 +63,35 @@ fn build(db: &Database, expected_epoch: &str) -> Result<files::Bundle, String> {
     Ok(bundle)
 }
 
-fn restore(
+// Above this size the expanded document competes with the safety snapshot.
+// Validate before waiting on the gates. Reparse only the immutable command
+// payload, never the selected directory, while holding the same account lock.
+const STAGE_AT: usize = 8 * 1024 * 1024;
+
+fn prepare_import<'a>(
+    manifest: &'a str,
+    backup: &'a str,
+    expected: &'a str,
+    threshold: usize,
+) -> Result<impl FnOnce() -> Result<library::Library, String> + 'a, String> {
+    let parse = move || {
+        let (metadata, data) = files::parse(manifest, backup)?;
+        if metadata.backup_sha256 != expected {
+            return Err("备份文件已变更，请重新预览".into());
+        }
+        Ok(data)
+    };
+    let data = parse()?;
+    let retained = (backup.len() < threshold).then_some(data);
+    Ok(move || match retained {
+        Some(data) => Ok(data),
+        None => parse(),
+    })
+}
+
+fn restore_with(
     db: &Database,
-    data: library::Library,
+    read: impl FnOnce() -> Result<library::Library, String>,
     mode: ImportMode,
     expected_epoch: &str,
 ) -> Result<ImportResult, String> {
@@ -80,7 +106,9 @@ fn restore(
     let snapshot = files::build(&tx, scope(&uid), &library::capture(&tx, &db.1, &uid)?)?;
     let saved =
         files::write_bundle(&db.1, &snapshot).map_err(|_| "无法保存安全快照，导入已取消")?;
-    library::apply(&tx, &db.1, &uid, data, mode)
+    drop(snapshot);
+    read()
+        .and_then(|data| library::apply(&tx, &db.1, &uid, data, mode))
         .and_then(|_| tx.commit().map_err(|_| "无法提交资料".into()))
         .map_err(|error| {
             format!(
@@ -111,7 +139,7 @@ pub(super) fn restore_payload_for_test(
     expected_epoch: &str,
 ) -> Result<ImportResult, String> {
     let (_, data) = files::parse(manifest_json, backup_json)?;
-    restore(db, data, mode, expected_epoch)
+    restore_with(db, || Ok(data), mode, expected_epoch)
 }
 
 #[tauri::command]
@@ -185,11 +213,8 @@ pub async fn local_data_import_payload(
     expected_epoch: String,
     expected_sha256: String,
 ) -> Result<ImportResult, String> {
-    let (manifest, data) = files::parse(&manifest_json, &backup_json)?;
-    if manifest.backup_sha256 != expected_sha256 {
-        return Err("备份文件已变更，请重新预览".into());
-    }
+    let read = prepare_import(&manifest_json, &backup_json, &expected_sha256, STAGE_AT)?;
     let _gate = state.gate.lock().await;
     let _statistics = state.statistics_gate.lock().await;
-    restore(&database, data, mode, &expected_epoch)
+    restore_with(&database, read, mode, &expected_epoch)
 }

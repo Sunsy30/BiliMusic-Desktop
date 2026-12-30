@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Generated from layout/widget_music_2x4.xml for hosts that draw widgets smaller than nominal
-    (vivo 原子组件, ~0.82). The dimensions point at the *_vivo set in values/dimens.xml, which is the
-    1:1 design multiplied by 1.22. Unlike the base layout, the cover is wrapped so the progress ring
-    can overlay it.
--->
+<!-- Reserve the transport row first. The launcher can give the wide widget less height
+     than the original cover, text and controls would occupy together. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -27,21 +23,35 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <FrameLayout
-                android:layout_width="@dimen/widget_cover_size_vivo"
-                android:layout_height="@dimen/widget_cover_size_vivo"
+            <RelativeLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="@dimen/widget_cover_inset_2x4_vivo"
-                android:layout_marginTop="@dimen/widget_cover_inset_2x4_vivo"
                 android:translationX="@dimen/widget_cover_2x4_shift_x_vivo"
                 android:translationY="@dimen/widget_cover_2x4_shift_y_vivo">
+
+                <!-- Keep the cover and ring square even for non-square artwork or no ring. -->
+                <ImageView
+                    android:id="@+id/widget_cover_bounds"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:adjustViewBounds="true"
+                    android:src="@drawable/widget_cover_vivo"
+                    android:visibility="invisible" />
 
                 <ImageView
                     android:id="@+id/widget_cover"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
+                    android:layout_alignStart="@id/widget_cover_bounds"
+                    android:layout_alignEnd="@id/widget_cover_bounds"
+                    android:layout_alignTop="@id/widget_cover_bounds"
+                    android:layout_alignBottom="@id/widget_cover_bounds"
                     android:background="@drawable/widget_cover_vivo"
                     android:clipToOutline="true"
                     android:contentDescription="@string/widget_cover"
@@ -52,15 +62,18 @@
                     android:id="@+id/widget_cover_ring"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
+                    android:layout_alignStart="@id/widget_cover_bounds"
+                    android:layout_alignEnd="@id/widget_cover_bounds"
+                    android:layout_alignTop="@id/widget_cover_bounds"
+                    android:layout_alignBottom="@id/widget_cover_bounds"
                     android:contentDescription="@null"
                     android:visibility="gone" />
-            </FrameLayout>
+            </RelativeLayout>
 
             <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="@dimen/widget_cover_text_gap_vivo"
-                android:layout_marginTop="@dimen/widget_cover_inset_2x4_vivo"
                 android:translationX="@dimen/widget_text_2x4_shift_x_vivo"
                 android:translationY="@dimen/widget_text_2x4_shift_y_vivo"
                 android:layout_weight="1"
@@ -70,7 +83,14 @@
                 <TextView
                     android:id="@+id/widget_title"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="0dp"
+                    android:layout_weight="1.3"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="14sp"
+                    android:autoSizeMaxTextSize="@dimen/widget_title_2x4_vivo"
+                    android:autoSizeStepGranularity="1sp"
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="@string/widget_idle_title"
@@ -81,8 +101,15 @@
                 <TextView
                     android:id="@+id/widget_artist"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="0dp"
                     android:layout_marginTop="@dimen/widget_artist_margin_top_vivo"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="12sp"
+                    android:autoSizeMaxTextSize="@dimen/widget_artist_vivo"
+                    android:autoSizeStepGranularity="1sp"
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="@string/widget_idle_subtitle"
@@ -92,19 +119,21 @@
                 <TextView
                     android:id="@+id/widget_lyric"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="0dp"
                     android:layout_marginTop="@dimen/widget_lyric_margin_top_2x4_vivo"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="12sp"
+                    android:autoSizeMaxTextSize="@dimen/widget_lyric_2x4_vivo"
+                    android:autoSizeStepGranularity="1sp"
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/widget_subtitle"
                     android:textSize="@dimen/widget_lyric_2x4_vivo" />
             </LinearLayout>
         </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
 
         <LinearLayout
             android:layout_width="match_parent"

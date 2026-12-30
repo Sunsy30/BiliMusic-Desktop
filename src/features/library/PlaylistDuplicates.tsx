@@ -256,7 +256,7 @@ export function PlaylistDuplicateReview({playlistId, hidden, onPreviewLyrics, on
                     <div className="playlist-duplicate-row" key={track.id}>
                       <label>
                         <input type="radio" name={group[0].id} checked={retained[group[0].id] === track.id} disabled={locked} onChange={() => setRetained(previous => ({...previous, [group[0].id]: track.id}))} />
-                        <Artwork src={track.coverUrl} adaptAspect />
+                        <Artwork variant="thumbnail" src={track.coverUrl} adaptAspect />
                         <span>
                           <strong>{playlistTrackTitle(track)}</strong>
                           <small title={comparison?.label}>

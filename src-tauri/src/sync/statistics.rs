@@ -170,6 +170,13 @@ pub fn record(
     observed_at: Option<f64>,
     session: Option<&str>,
 ) -> Result<(), String> {
+    // The IPC path owns an outer transaction. Direct callers get the same
+    // atomicity, including identity migration and the local replay ledger.
+    let tx = if c.is_autocommit() {
+        Some(c.unchecked_transaction().map_err(err)?)
+    } else {
+        None
+    };
     init(c, directory, uid)?;
     super::statistics_v2::ensure_recording_identity(c, directory, uid)?;
     let source = meta(c, "source")?.ok_or("统计来源丢失")?;
@@ -182,8 +189,8 @@ pub fn record(
     if !end.is_finite() || end < 0.0 || !seconds.is_finite() || seconds <= 0.0 || seconds > 300.0 {
         return Err("统计采样无效".into());
     }
-    let mut count_play = false;
-    if let Some(session) = session.filter(|s| s.len() <= 200 && !s.is_empty()) {
+    let session = session.filter(|s| s.len() <= 200 && !s.is_empty());
+    let (elapsed, counted) = if let Some(session) = session {
         let previous: Option<(String, f64, bool)> = c
             .query_row(
                 "SELECT track,seconds,counted FROM listening_sessions WHERE id=?1",
@@ -193,7 +200,59 @@ pub fn record(
             .optional()
             .map_err(err)?;
         let (track, elapsed, counted) = previous.unwrap_or((id.into(), 0.0, false));
-        if track == id {
+        if track != id {
+            return Err("收听会话与歌曲不符".into());
+        }
+        (elapsed, counted)
+    } else {
+        (0.0, false)
+    };
+    let mut spans = vec![(end - seconds, end)];
+    if let (Some(_), Some(key)) = (observed_at, session) {
+        c.execute_batch("CREATE TABLE IF NOT EXISTS listening_ranges(session TEXT NOT NULL REFERENCES listening_sessions(id) ON DELETE CASCADE, first REAL NOT NULL, last REAL NOT NULL, PRIMARY KEY(session,first))").map_err(err)?;
+        let mut q=c.prepare("SELECT first,last FROM listening_ranges WHERE session=?1 AND last>=?2 AND first<=?3 ORDER BY first").map_err(err)?;
+        let mut cursor = end - seconds;
+        let mut merged = (cursor, end);
+        spans.clear();
+        for range in q
+            .query_map(params![key, cursor, end], |r| {
+                Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?))
+            })
+            .map_err(err)?
+        {
+            let (a, b) = range.map_err(err)?;
+            if cursor < a {
+                spans.push((cursor, a))
+            }
+            cursor = cursor.max(b);
+            merged = (merged.0.min(a), merged.1.max(b));
+        }
+        if cursor < end {
+            spans.push((cursor, end))
+        }
+        if spans.is_empty() {
+            return Ok(());
+        }
+        c.execute(
+            "INSERT OR IGNORE INTO listening_sessions VALUES(?1,?2,0,0,?3)",
+            params![key, id, end as i64],
+        )
+        .map_err(err)?;
+        c.execute(
+            "DELETE FROM listening_ranges WHERE session=?1 AND last>=?2 AND first<=?3",
+            params![key, end - seconds, end],
+        )
+        .map_err(err)?;
+        c.execute(
+            "INSERT INTO listening_ranges VALUES(?1,?2,?3)",
+            params![key, merged.0, merged.1],
+        )
+        .map_err(err)?;
+    }
+    let seconds: f64 = spans.iter().map(|(a, b)| b - a).sum();
+    let mut count_play = false;
+    if let Some(session) = session {
+        {
             let duration = c
                 .query_row(
                     "SELECT duration_seconds FROM tracks WHERE id=?1",
@@ -207,49 +266,54 @@ pub fn record(
                 30.0
             };
             count_play = !counted && elapsed + seconds >= threshold;
-            c.execute("INSERT INTO listening_sessions VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET seconds=excluded.seconds,counted=excluded.counted,updated=excluded.updated",params![session,id,elapsed+seconds,counted||count_play,end as i64]).map_err(err)?;
+            c.execute("INSERT INTO listening_sessions VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET seconds=excluded.seconds,counted=excluded.counted,updated=max(updated,excluded.updated)",params![session,id,elapsed+seconds,counted||count_play,end as i64]).map_err(err)?;
             c.execute("DELETE FROM listening_sessions WHERE id NOT IN (SELECT id FROM listening_sessions ORDER BY updated DESC LIMIT 2000)",[]).map_err(err)?;
         }
     }
-    let mut start = end - seconds;
-    while start < end {
-        // Fixed account calendar (UTC+08:00); split elapsed samples at midnight, including month boundaries.
-        let (day,next):(String,f64)=c.query_row("SELECT date(?1,'unixepoch','+8 hours'),unixepoch(date(?1,'unixepoch','+8 hours','+1 day'),'-8 hours')",[start],|r|Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
-        let stop = end.min(next);
-        if stop <= start {
-            return Err("统计日期无效".into());
-        }
-        let month = &day[..7];
-        let count_day = day.clone();
-        let mut b = load(c, &source, month)?.unwrap_or(Bucket {
-            schema: 1,
-            uid: uid.into(),
-            source: source.clone(),
-            month: month.into(),
-            ..Default::default()
-        });
-        let value = stop - start;
-        *b.tracks.entry(id.into()).or_default() += value;
-        *b.days.entry(day.clone()).or_default() += value;
-        *b.daily
-            .entry(day)
-            .or_default()
-            .entry(id.into())
-            .or_default() += value;
-        if count_play && stop == end {
-            *b.plays.entry(id.into()).or_default() += 1.0;
-            *b.day_plays.entry(count_day.clone()).or_default() += 1.0;
-            *b.daily_plays
-                .entry(count_day)
+    let final_end = spans.last().unwrap().1;
+    for (mut start, end) in spans {
+        while start < end {
+            // Fixed account calendar (UTC+08:00); split elapsed samples at midnight, including month boundaries.
+            let (day,next):(String,f64)=c.query_row("SELECT date(?1,'unixepoch','+8 hours'),unixepoch(date(?1,'unixepoch','+8 hours','+1 day'),'-8 hours')",[start],|r|Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
+            let stop = end.min(next);
+            if stop <= start {
+                return Err("统计日期无效".into());
+            }
+            let month = &day[..7];
+            let count_day = day.clone();
+            let mut b = load(c, &source, month)?.unwrap_or(Bucket {
+                schema: 1,
+                uid: uid.into(),
+                source: source.clone(),
+                month: month.into(),
+                ..Default::default()
+            });
+            let value = stop - start;
+            *b.tracks.entry(id.into()).or_default() += value;
+            *b.days.entry(day.clone()).or_default() += value;
+            *b.daily
+                .entry(day)
                 .or_default()
                 .entry(id.into())
-                .or_default() += 1.0;
-        }
-        b.revision += 1;
-        if !b.names.contains_key(id)
+                .or_default() += value;
+            if count_play && stop == final_end {
+                *b.plays.entry(id.into()).or_default() += 1.0;
+                *b.day_plays.entry(count_day.clone()).or_default() += 1.0;
+                *b.daily_plays
+                    .entry(count_day)
+                    .or_default()
+                    .entry(id.into())
+                    .or_default() += 1.0;
+            }
+            b.revision += 1;
+            if !b.names.contains_key(id)
             && let Ok(name)=c.query_row("SELECT COALESCE(m.title,t.title),COALESCE(m.artist,t.artist,'') FROM tracks t LEFT JOIN metadata_overrides m ON m.track_id=t.id WHERE t.id=?1",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))) {b.names.insert(id.into(),name);}
-        save(c, &b, true, true)?;
-        start = stop;
+            save(c, &b, true, true)?;
+            start = stop;
+        }
+    }
+    if let Some(tx) = tx {
+        tx.commit().map_err(err)?
     }
     Ok(())
 }
@@ -1654,6 +1718,46 @@ mod tests {
         let november = load(&c, &source, "2026-11").unwrap().unwrap();
         assert_eq!(october.days["2026-10-31"], 10.0);
         assert_eq!(november.days["2026-11-01"], 5.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn replay_after_restart_and_overlap_bill_only_uncovered_seconds() {
+        let (_, dir) = setup();
+        let open = || Connection::open(dir.join("samples.sqlite")).unwrap();
+        let c = open();
+        c.execute_batch(include_str!("../../migrations/0001_initial.sql"))
+            .unwrap();
+        crate::sync::storage::init(&c).unwrap();
+        let sample =
+            |db: &Connection, end| record(db, &dir, "42", "song", 15., Some(end), Some("session"));
+        sample(&c, 1700000015.).unwrap();
+        drop(c);
+        let c = open();
+        sample(&c, 1700000015.).unwrap();
+        assert_eq!(query(&c, &dir, "42").unwrap()["total"]["seconds"], 15.);
+        assert!(
+            record(
+                &c,
+                &dir,
+                "42",
+                "different",
+                15.,
+                Some(1700000015.),
+                Some("session")
+            )
+            .is_err()
+        );
+        sample(&c, 1700000025.).unwrap();
+        assert_eq!(query(&c, &dir, "42").unwrap()["total"]["seconds"], 25.);
+        c.execute_batch("CREATE TRIGGER fail_stats BEFORE INSERT ON listening_buckets BEGIN SELECT RAISE(ABORT,'fault'); END;").unwrap();
+        assert!(sample(&c, 1700000040.).is_err());
+        c.execute_batch("DROP TRIGGER fail_stats").unwrap();
+        sample(&c, 1700000040.).unwrap();
+        sample(&c, 1700000040.).unwrap();
+        let total = query(&c, &dir, "42").unwrap();
+        assert_eq!(total["total"]["seconds"], 40.);
+        assert_eq!(total["total"]["plays"], 1.);
+        drop(c);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

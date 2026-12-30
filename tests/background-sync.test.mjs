@@ -13,6 +13,8 @@ const output = await build({
     {
       name: 'statistics-boundaries',
       setup(builder) {
+        builder.onResolve({filter: /^\.\/platform$/}, () => ({path: 'platform', namespace: 'sync-platform'}))
+        builder.onLoad({filter: /.*/, namespace: 'sync-platform'}, () => ({contents: 'export const isIOS = globalThis.iosSyncFixture === true'}))
         builder.onResolve({filter: /^@tauri-apps\/api\/core$/}, () => ({path: 'invoke', namespace: 'fixture'}))
         builder.onResolve({filter: /accountScope$/}, () => ({path: 'account', namespace: 'fixture'}))
         builder.onResolve({filter: /playlistImport$/}, () => ({path: 'import-job', namespace: 'fixture'}))
@@ -148,4 +150,42 @@ test('bulk import hints coalesce library work until matching and saving finish',
     await flush()
     assert.equal(f.calls.at(-1)[1].bulkImport, false)
   }
+})
+
+test('a restored iOS document only sends foreground, stale startup cannot retry authentication', async t => {
+  t.after(() => {
+    delete globalThis.iosSyncFixture
+    delete globalThis.__BM_FIRST_DOCUMENT__
+    delete globalThis.__BM_DOCUMENT__
+  })
+  globalThis.iosSyncFixture = true
+  globalThis.__BM_FIRST_DOCUMENT__ = 'initial'
+  globalThis.__BM_DOCUMENT__ = 'replacement'
+  const reconnect = setup(t)
+  await flush()
+  assert.deepEqual(reconnect.calls, [['sync_background', {hint: 'foreground', bulkImport: false}]])
+  reconnect.stop()
+  const switched = setup(t)
+  switched.epoch++
+  await flush()
+  assert.deepEqual(switched.calls, [])
+})
+
+test('a restored Rust document only sends foreground, stale startup cannot retry authentication', async t => {
+  t.after(() => {
+    delete globalThis.__BM_DESKTOP_OUTPUT__
+    delete globalThis.__BM_FIRST_DOCUMENT__
+    delete globalThis.__BM_DOCUMENT__
+  })
+  globalThis.__BM_DESKTOP_OUTPUT__ = true
+  globalThis.__BM_FIRST_DOCUMENT__ = 'initial'
+  globalThis.__BM_DOCUMENT__ = 'replacement'
+  const reconnect = setup(t)
+  await flush()
+  assert.deepEqual(reconnect.calls, [['sync_background', {hint: 'foreground', bulkImport: false}]])
+  reconnect.stop()
+  const switched = setup(t)
+  switched.epoch++
+  await flush()
+  assert.deepEqual(switched.calls, [])
 })

@@ -270,6 +270,8 @@ pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 
 ### 测试与验收
 
+内存、后台回收与桌面输出变更参照[分平台放行核对](memory/RELEASE.md)，分别验证默认路径和显式实验。
+
 应用测试开始从 `node:test` 迁到 Vitest + TypeScript：`tests/**/*.test.ts`/`.test.tsx` 由 `vitest.config.ts` 运行并纳入 `tsconfig.test.json`、`pnpm run typecheck` 与 `pnpm run build`，存量 `tests/*.test.mjs` 仍由 `node --test` 执行；过渡期 `pnpm test` 与 `pnpm run test:app:built` 会依次运行两套入口，也可用 `pnpm run test:vitest` 单独执行已迁移用例。插件工具包的 `.test.mts` 仍由自身 runner 执行，真实 Node/CLI/发布进程测试继续保留原生执行环境。新编写测试一律使用 TypeScript：普通单测用 `.test.ts`，组件用 `.test.tsx`，原生 Node/CLI 用例用 `.test.mts`；`pnpm run lint` 会拒绝新增 `.test.js`/`.test.mjs`/`.test.cjs`，存量 JS 测试白名单在 `scripts/test-language-allowlist.json`（只减不增，迁移或删除测试时同步移除条目）。
 
 - 条件执行使用 `test(..., {skip: ...})`，不要把测试注册包在外层条件里或提前 `return` 造成假通过。平台缺少权限位、符号链接、POSIX shell 等能力时显式跳过并写明平台原因；真实行为差异用分支断言或独立平台测试文件，保持跳过项在输出里可见。
