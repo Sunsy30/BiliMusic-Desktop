@@ -32,19 +32,29 @@ function resolveGlobalObject(): Record<string, unknown> | undefined {
 
 const globalRoot = resolveGlobalObject()
 if (globalRoot && typeof globalRoot.queueMicrotask !== 'function') {
-  const resolved = Promise.resolve()
+  const NativePromise = Promise
+  const resolved = NativePromise.resolve(undefined)
+  // Pin the native constructor and `.then` before downstream polyfills (such as
+  // core-js on Chrome 66 / V8 6.6) replace `Promise` and patch
+  // `NativePromise.prototype.then` to schedule back through `queueMicrotask`.
+  resolved.constructor = NativePromise
+  const scheduleNativeThen = NativePromise.prototype.then.bind(resolved)
   Object.defineProperty(globalRoot, 'queueMicrotask', {
     configurable: true,
     writable: true,
     value: (task: VoidFunction) => {
       if (typeof task !== 'function') throw new TypeError('queueMicrotask requires a callback function')
-      void resolved.then(task).catch(error => {
-        if (typeof setTimeout === 'function') {
-          setTimeout(() => {
+      void scheduleNativeThen(() => {
+        try {
+          task()
+        } catch (error) {
+          if (typeof setTimeout === 'function') {
+            setTimeout(() => {
+              throw error
+            }, 0)
+          } else {
             throw error
-          }, 0)
-        } else {
-          throw error
+          }
         }
       })
     }

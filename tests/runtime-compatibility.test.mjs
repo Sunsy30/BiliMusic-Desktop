@@ -484,6 +484,37 @@ test('BUG-4 & R-BUG-1: runtimeCompatibility installs replaceChildren and queueMi
     await Promise.resolve()
     await Promise.resolve()
     assert.deepEqual(order, ['sync', 'micro'])
+
+    // Regression: on Chrome 66 (V8 6.6), core-js replaces `Promise` and patches
+    // `NativePromise.prototype.then` to delegate back through `queueMicrotask`.
+    // The polyfill must pin the native `.then` and `constructor` so it never
+    // recurses infinitely into the patched prototype.
+    let patchedThenCalls = 0
+    context.onPatchedThen = () => {
+      patchedThenCalls += 1
+    }
+    runInContext(
+      `
+      const NativePromise = Promise
+      const nativeProto = NativePromise.prototype
+      Object.defineProperty(nativeProto, 'then', {
+        configurable: true,
+        writable: true,
+        value: function patchedThen(onFulfilled) {
+          onPatchedThen()
+          queueMicrotask(() => onFulfilled && onFulfilled())
+          return this
+        }
+      })
+      delete nativeProto.constructor
+      queueMicrotask(() => order.push('after-promise-patch'))
+    `,
+      context
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(patchedThenCalls, 0)
+    assert.deepEqual(order, ['sync', 'micro', 'after-promise-patch'])
   } finally {
     dom.window.close()
   }
@@ -518,27 +549,32 @@ test('R-BUG-1: @bilimusic/plugin-sdk runs in an isolated legacy WebView without 
       return null
     }
   })
-  await host.sdk.player.pause(undefined)
-  assert.equal(calls.length, 1)
-  assert.deepEqual(calls[0], {method: 'player.pause', args: []})
+  await host.sdk.player.getState(undefined)
+  await host.sdk.player.run(runInContext("({kind: 'pause'})", context), undefined)
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    {method: 'player.getState', args: []},
+    {method: 'player.run', args: [{kind: 'pause'}]}
+  ])
   const received = []
   host.sdk.player.on('stateChanged', payload => received.push(payload))
-  await host.dispatch('event', {event: 'player.stateChanged', payload: {status: 'paused'}})
-  assert.deepEqual(received, [{status: 'paused'}])
+  await host.dispatch('event', runInContext("({event: 'player.stateChanged', payload: {status: 'paused'}})", context))
+  assert.deepEqual(JSON.parse(JSON.stringify(received)), [{status: 'paused'}])
 
   context.module = {exports: {}}
   runInContext(themeStylesBundle, context)
-  const rules = context.module.exports.validateThemeStyles([{part: 'button', declarations: {color: 'var(--theme-text)'}}])
+  const rules = context.module.exports.validateThemeStyles(runInContext("[{part: 'button', declarations: {color: 'var(--theme-text)'}}]", context))
   const css = context.module.exports.renderThemeStyles(rules)
   assert.match(css, /\[data-theme-part="button"\]/)
 
   context.module = {exports: {}}
   runInContext(authoringBundle, context)
-  const converted = context.module.exports.convertCurve({type: 'easing', value: 'ease-out'}, {property: 'opacity'})
+  const converted = context.module.exports.convertCurve(runInContext("({type: 'easing', name: 'ease-out'})", context), runInContext("({property: 'opacity'})", context))
   assert.equal(converted.track.property, 'opacity')
 
   context.module = {exports: {}}
   runInContext(themeBundle, context)
-  const parsed = context.module.exports.parseThemeDocument(JSON.stringify({schema: 1, name: 'legacy', mode: 'dark', tokens: {ink: '#ffffff'}}))
-  assert.equal(parsed.name, 'legacy')
+  const parsed = context.module.exports.parseThemeDocument(JSON.stringify({dark: {textPrimary: '$ink'}, values: {ink: '#ffffff'}}))
+  assert.equal(parsed.dark.textPrimary, '#ffffff')
+  const iconTheme = context.module.exports.validateIconThemeDocument(runInContext("({format: 'vector-v1', defaults: {viewBox: '0 0 24 24'}, icons: {play: ['M0 0 L24 12 L0 24 Z']}})", context))
+  assert.equal(iconTheme.format, 'vector-v1')
 })
