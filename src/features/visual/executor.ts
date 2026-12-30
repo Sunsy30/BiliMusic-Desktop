@@ -55,6 +55,7 @@ export interface VisualExecutorStats {
   readonly samples: number
   readonly applications: number
   readonly waapiAnimations: number
+  readonly compositorLoopTracks: number
   readonly waapiFallbacks: number
   readonly activeLeases: number
   readonly errors: number
@@ -101,6 +102,36 @@ type WaapiBinding = {
   readonly element: VisualElementLike
   readonly lease: VisualWriterLease
   readonly animation: VisualAnimationLike
+  readonly iterations: number
+  compositorRunning: boolean
+}
+
+type PlayConfig = {
+  readonly durationMs: number
+  readonly from: number
+  readonly to: number
+  readonly loop: boolean
+  readonly rate: number
+}
+
+type HostEventTargetLike = {
+  addEventListener?: (type: string, listener: EventListener) => void
+  removeEventListener?: (type: string, listener: EventListener) => void
+}
+
+const AUDIO_DRIVERS = new Set<string>(['audio.bands', 'audio.energy', 'audio.peak'])
+const COMPOSITOR_LOOP_GROUPS = new Set<string>(['transform', 'opacity'])
+
+function isAudioReactiveEffect(compiled: CompiledEffect): boolean {
+  if (AUDIO_DRIVERS.has(compiled.driver)) return true
+  for (const node of compiled.nodes) {
+    if (node.op === 'input' && typeof node.name === 'string' && AUDIO_DRIVERS.has(node.name)) return true
+  }
+  return false
+}
+
+function isCompositorLoopProperty(property: string): boolean {
+  return COMPOSITOR_LOOP_GROUPS.has(visualPropertyGroup(property))
 }
 
 let nextExecutorId = 1
@@ -172,9 +203,14 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
   const coalesceKey = `${ownerId}:progress`
   const leases = new Map<string, LeaseHolder>()
   const waapiBindings = new Map<string, WaapiBinding>()
+  const compositorTrackIds = new Set<string>()
   const failedTrackReasons = new Map<string, string>()
   const failedGroups = new Set<string>()
   const groupTrackCounts = new Map<string, number>()
+  const audioReactive = isAudioReactiveEffect(compiled)
+  const hostDocument = typeof document !== 'undefined' ? document : undefined
+  const scopeAsTarget = scope as unknown as HostEventTargetLike
+  const hostWindow: HostEventTargetLike | undefined = typeof scopeAsTarget.addEventListener === 'function' && typeof scopeAsTarget.removeEventListener === 'function' ? scopeAsTarget : typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : undefined
   let durationMs = typeof options.durationMs === 'number' && Number.isFinite(options.durationMs) && options.durationMs > 0 ? options.durationMs : 300
   let reducedMotion = false
   try {
@@ -192,6 +228,8 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
   let released = false
   let playing = false
   let paused = false
+  let trayHidden = false
+  let hiddenPaused = false
   let playRate = 1
   let playTo = 1
   let playFrom = 0
@@ -200,7 +238,8 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
   let lastPlayNow: number | undefined
   let schedulerUnsubscribe: (() => void) | undefined
   let mediaUnsubscribe: (() => void) | undefined
-  let pendingPlayConfig: {durationMs: number; to: number; loop: boolean; rate: number} | undefined
+  let lifecycleUnsubscribe: (() => void) | undefined
+  let pendingPlayConfig: PlayConfig | undefined
   let frames = 0
   let samples = 0
   let applications = 0
@@ -210,11 +249,17 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
   let peakSampleMs = 0
   let lastError: VisualRuntimeError | undefined
 
-  for (const track of compiled.tracks) {
-    if (!targets.has(track.target)) continue
-    const key = `${track.target}\u0000${visualPropertyGroup(track.property)}`
-    groupTrackCounts.set(key, (groupTrackCounts.get(key) ?? 0) + 1)
+  const recomputeGroupTrackCounts = () => {
+    groupTrackCounts.clear()
+    for (const track of compiled.tracks) {
+      if (!targets.has(track.target)) continue
+      const key = `${track.target}\u0000${visualPropertyGroup(track.property)}`
+      groupTrackCounts.set(key, (groupTrackCounts.get(key) ?? 0) + 1)
+    }
   }
+  recomputeGroupTrackCounts()
+
+  const isHostHidden = () => trayHidden || (hostDocument !== undefined && hostDocument.visibilityState === 'hidden')
 
   const report = (error: VisualRuntimeError, context: {track?: string; target?: string; group?: string} = {}) => {
     errorCount++
@@ -260,9 +305,15 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     }
   }
 
+  const stopCompositorLoop = () => {
+    for (const binding of waapiBindings.values()) binding.compositorRunning = false
+    compositorTrackIds.clear()
+  }
+
   const clearWaapiBindings = () => {
     for (const binding of waapiBindings.values()) cancelWaapiBinding(binding)
     waapiBindings.clear()
+    compositorTrackIds.clear()
   }
 
   const releaseAllLeases = (restore = true) => {
@@ -281,14 +332,15 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     if (!binding) return
     cancelWaapiBinding(binding)
     waapiBindings.delete(trackId)
+    compositorTrackIds.delete(trackId)
     waapiFallbacks++
   }
 
-  const ensureWaapiBindings = () => {
+  const ensureWaapiBindings = (preferCompositorLoop = false, preserveIterations = false) => {
     if (released || reducedMotion || mode === 'base' || mode === 'none') return
     if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return
     for (const track of compiled.tracks) {
-      if (waapiBindings.has(track.id) || failedTrackReasons.has(track.id)) continue
+      if (failedTrackReasons.has(track.id)) continue
       const binding = targets.get(track.target)
       if (!binding) continue
       const group = visualPropertyGroup(track.property)
@@ -298,6 +350,14 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       if (!element || typeof element.animate !== 'function') continue
       const keyframes = createWaapiKeyframes(track)
       if (!keyframes) continue
+      const desiredIterations = preferCompositorLoop && !audioReactive && isCompositorLoopProperty(track.property) ? Number.POSITIVE_INFINITY : 1
+      const existing = waapiBindings.get(track.id)
+      if (existing) {
+        if (existing.compositorRunning || preserveIterations || existing.iterations === desiredIterations) continue
+        cancelWaapiBinding(existing)
+        waapiBindings.delete(track.id)
+        compositorTrackIds.delete(track.id)
+      }
       const holder = ensureLease(track.target, group, track.id)
       if (!holder) {
         failTrack(track, 'writer_conflict', `Visual writer conflict on ${track.target}.${track.property}`)
@@ -305,13 +365,13 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       }
       let animation: VisualAnimationLike
       try {
-        animation = element.animate(keyframes, {duration: durationMs, fill: 'both', iterations: 1, easing: 'linear'})
+        animation = element.animate(keyframes, {duration: durationMs, fill: 'both', iterations: desiredIterations, easing: 'linear'})
         animation.pause?.()
       } catch {
         waapiFallbacks++
         continue
       }
-      waapiBindings.set(track.id, {track, element, lease: holder.lease, animation})
+      waapiBindings.set(track.id, {track, element, lease: holder.lease, animation, iterations: desiredIterations, compositorRunning: false})
     }
   }
 
@@ -341,22 +401,30 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     }
   }
 
-  const renderAt = (value: number, seekOptions?: VisualSeekOptions): VisualEffectSample => {
+  const renderAt = (value: number, seekOptions?: VisualSeekOptions, renderOptions?: {readonly preserveIterations?: boolean}): VisualEffectSample => {
     const started = safeNow(nowProvider)
     const safeProgress = clamp01(value)
+    const skipTrackIds = compositorTrackIds.size > 0 ? compositorTrackIds : undefined
     let sample: VisualEffectSample
     try {
-      sample = sampleCompiledEffect(compiled, safeProgress, {state, inputs: seekOptions?.inputs, itemIndex: seekOptions?.itemIndex, durationMs})
+      sample = sampleCompiledEffect(compiled, safeProgress, {
+        state,
+        inputs: seekOptions?.inputs,
+        itemIndex: seekOptions?.itemIndex,
+        durationMs,
+        ...(skipTrackIds ? {skipTrackIds} : {})
+      })
     } catch (error) {
       report(new VisualRuntimeError('internal', error instanceof Error ? error.message : 'Visual sampling failed'))
-      sample = lastSample ?? sampleCompiledEffect(compiled, safeProgress, {state})
+      sample = lastSample ?? sampleCompiledEffect(compiled, safeProgress, {state, ...(skipTrackIds ? {skipTrackIds} : {})})
     }
     lastSample = sample
     frames++
     samples++
     if (!released && mode !== 'none') {
-      if (mode !== 'base') ensureWaapiBindings()
+      if (mode !== 'base') ensureWaapiBindings(false, renderOptions?.preserveIterations === true)
       for (const track of compiled.tracks) {
+        if (compositorTrackIds.has(track.id)) continue
         if (failedTrackReasons.has(track.id)) continue
         if (!targets.has(track.target)) continue
         if (reducedMotion && !reducedMotionKeepsProperty(track.property)) continue
@@ -501,16 +569,18 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     )
   }
 
-  const startPlayback = (from: number, config: {durationMs: number; to: number; loop: boolean; rate: number}) => {
+  const startPlayback = (startProgress: number, config: PlayConfig) => {
     durationMs = config.durationMs
-    playFrom = from
+    playFrom = config.from
     playTo = config.to
     playLoop = config.loop
     playRate = config.rate
     paused = false
     playing = true
+    hiddenPaused = false
     pendingPlayConfig = config
     stopSchedulerLoop()
+    stopCompositorLoop()
     if (reducedMotion) {
       playing = false
       progress = playTo
@@ -520,11 +590,56 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       completePlayback()
       return
     }
-    ensureWaapiBindings()
+    if (isHostHidden()) {
+      playing = false
+      paused = true
+      hiddenPaused = true
+      progress = clamp01(startProgress)
+      pauseWaapiAnimations()
+      return
+    }
     const tracksWithTargets = compiled.tracks.filter(track => targets.has(track.target) && !failedTrackReasons.has(track.id))
+    const canLoopOnCompositor = playLoop && playFrom === 0 && playTo === 1 && !audioReactive && mode !== 'base' && mode !== 'none'
+    ensureWaapiBindings(canLoopOnCompositor)
+    if (canLoopOnCompositor && tracksWithTargets.length > 0) {
+      progress = clamp01(startProgress)
+      const initialTimeMs = progress * durationMs
+      for (const track of tracksWithTargets) {
+        const binding = waapiBindings.get(track.id)
+        if (!binding || binding.iterations !== Number.POSITIVE_INFINITY) continue
+        if (typeof binding.animation.play !== 'function') {
+          fallbackWaapiToBase(track.id)
+          continue
+        }
+        try {
+          binding.animation.currentTime = initialTimeMs
+          binding.animation.playbackRate = playRate
+          binding.animation.play()
+          binding.compositorRunning = true
+          compositorTrackIds.add(track.id)
+        } catch {
+          fallbackWaapiToBase(track.id)
+        }
+      }
+      const hasMainThreadTracks = tracksWithTargets.some(track => !compositorTrackIds.has(track.id))
+      if (!hasMainThreadTracks && compositorTrackIds.size > 0) {
+        playToken++
+        return
+      }
+      for (const binding of waapiBindings.values()) {
+        if (binding.compositorRunning) continue
+        try {
+          binding.animation.pause?.()
+        } catch {
+          // Fall through to progress-driven rendering.
+        }
+      }
+      startSchedulerPlayback(progress)
+      return
+    }
     const canRunWaapiOnly = !playLoop && playTo === 1 && waapiBindings.size > 0 && tracksWithTargets.length > 0 && tracksWithTargets.every(track => waapiBindings.has(track.id))
     if (canRunWaapiOnly) {
-      if (startWaapiPlayback(from)) return
+      if (startWaapiPlayback(startProgress)) return
     }
     for (const binding of waapiBindings.values()) {
       try {
@@ -533,7 +648,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         // Fall through to progress-driven rendering.
       }
     }
-    startSchedulerPlayback(from)
+    startSchedulerPlayback(startProgress)
   }
 
   const executor: VisualEffectExecutor = {
@@ -548,9 +663,12 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
     seek(progressValue, seekOptions) {
       if (released) return lastSample ?? sampleCompiledEffect(compiled, clamp01(progressValue), {state})
       if (pendingProgress) cancelPendingInput()
+      hiddenPaused = false
       if (playing) {
         playing = false
         stopSchedulerLoop()
+        stopCompositorLoop()
+        playToken++
       }
       progress = clamp01(progressValue)
       lastSeekOptions = seekOptions
@@ -591,26 +709,42 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         durationMs = nextDuration
       }
       lastSeekOptions = undefined
-      startPlayback(from, {durationMs: nextDuration, to, loop, rate})
+      startPlayback(from, {durationMs: nextDuration, from, to, loop, rate})
     },
     pause() {
       if (released || !playing) return
       if (waapiBindings.size > 0) {
-        const first = waapiBindings.values().next().value
+        let activeBinding: WaapiBinding | undefined
+        for (const binding of waapiBindings.values()) {
+          if (binding.compositorRunning) {
+            activeBinding = binding
+            break
+          }
+        }
+        const first = activeBinding ?? waapiBindings.values().next().value
         const currentTime = first?.animation.currentTime
-        if (typeof currentTime === 'number' && Number.isFinite(currentTime)) progress = clamp01(currentTime / durationMs)
+        if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
+          if (first && first.iterations === Number.POSITIVE_INFINITY) {
+            const wrapped = ((currentTime % durationMs) + durationMs) % durationMs
+            progress = clamp01(wrapped / durationMs)
+          } else {
+            progress = clamp01(currentTime / durationMs)
+          }
+        }
       }
       playing = false
       paused = true
       stopSchedulerLoop()
+      stopCompositorLoop()
       pauseWaapiAnimations()
       playToken++
-      renderAt(progress)
+      renderAt(progress, undefined, {preserveIterations: true})
     },
     resume() {
       if (released || !paused || !pendingPlayConfig) return
       const config = pendingPlayConfig
       paused = false
+      hiddenPaused = false
       startPlayback(progress, config)
     },
     repaint() {
@@ -648,6 +782,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       reducedMotion = next
       if (!next) return
       playing = false
+      hiddenPaused = false
       stopSchedulerLoop()
       clearWaapiBindings()
       releaseAllLeases()
@@ -674,6 +809,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         if (bindingEntry.track.target !== target) continue
         cancelWaapiBinding(bindingEntry)
         waapiBindings.delete(trackId)
+        compositorTrackIds.delete(trackId)
       }
       for (const key of [...failedGroups]) if (key.startsWith(`${target}\u0000`)) failedGroups.delete(key)
       for (const track of compiled.tracks) {
@@ -681,6 +817,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       }
       if (binding) targets.set(target, binding)
       else targets.delete(target)
+      recomputeGroupTrackCounts()
     },
     release(releaseOptions) {
       if (released) return
@@ -688,6 +825,8 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       lastSeekOptions = undefined
       playing = false
       paused = false
+      hiddenPaused = false
+      trayHidden = false
       stopSchedulerLoop()
       playToken++
       clearWaapiBindings()
@@ -697,6 +836,8 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
       targets.clear()
       mediaUnsubscribe?.()
       mediaUnsubscribe = undefined
+      lifecycleUnsubscribe?.()
+      lifecycleUnsubscribe = undefined
       released = true
     },
     stats(): VisualExecutorStats {
@@ -705,6 +846,7 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         samples,
         applications,
         waapiAnimations: waapiBindings.size,
+        compositorLoopTracks: compositorTrackIds.size,
         waapiFallbacks,
         activeLeases: leases.size,
         errors: errorCount,
@@ -719,6 +861,70 @@ export function createVisualEffectExecutor(compiled: CompiledEffect, options: Vi
         scheduler: scheduler.getStats(),
         ...(lastError ? {lastError: Object.freeze({code: lastError.code, message: lastError.message})} : {})
       })
+    }
+  }
+
+  const pauseForHostHide = () => {
+    if (released || !playing) return
+    executor.pause()
+    hiddenPaused = true
+  }
+
+  const resumeFromHostHide = () => {
+    if (released || !hiddenPaused || isHostHidden()) return
+    hiddenPaused = false
+    if (paused) executor.resume()
+  }
+
+  const cleanups: (() => void)[] = []
+  if (hostDocument && typeof hostDocument.addEventListener === 'function') {
+    const onVisibility = () => {
+      if (hostDocument.visibilityState === 'hidden') pauseForHostHide()
+      else {
+        trayHidden = false
+        resumeFromHostHide()
+      }
+    }
+    try {
+      hostDocument.addEventListener('visibilitychange', onVisibility)
+      cleanups.push(() => hostDocument.removeEventListener?.('visibilitychange', onVisibility))
+    } catch {
+      // Non-DOM test scopes may omit document visibility listeners.
+    }
+  }
+  if (hostWindow && typeof hostWindow.addEventListener === 'function') {
+    const onTrayHide: EventListener = () => {
+      trayHidden = true
+      pauseForHostHide()
+    }
+    const onTrayWake: EventListener = () => {
+      trayHidden = false
+      resumeFromHostHide()
+    }
+    try {
+      hostWindow.addEventListener('bm-main-tray', onTrayHide)
+      hostWindow.addEventListener('pagehide', onTrayHide)
+      hostWindow.addEventListener('bm-main-recall', onTrayWake)
+      hostWindow.addEventListener('pageshow', onTrayWake)
+      cleanups.push(() => {
+        hostWindow.removeEventListener?.('bm-main-tray', onTrayHide)
+        hostWindow.removeEventListener?.('pagehide', onTrayHide)
+        hostWindow.removeEventListener?.('bm-main-recall', onTrayWake)
+        hostWindow.removeEventListener?.('pageshow', onTrayWake)
+      })
+    } catch {
+      // Ignore synthetic scopes that reject window event registration.
+    }
+  }
+  if (cleanups.length > 0) {
+    lifecycleUnsubscribe = () => {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup()
+        } catch {
+          // Cleanup errors must not leak on executor teardown.
+        }
+      }
     }
   }
 

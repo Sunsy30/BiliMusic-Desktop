@@ -1,28 +1,96 @@
-import {drawingColorRgba, type DrawingFrame, type DrawingLayerVisual, type DrawingRenderer, type DrawingRendererOptions, type DrawingRendererResizeOptions} from './drawingModel'
+import {BoundedLruCache, DRAWING_STATIC_GEOMETRY_CACHE_MAX, drawingColorRgba, staticDrawingGeometrySignature, type BoundedLruCacheStats, type DrawingFrame, type DrawingLayerVisual, type DrawingRenderer, type DrawingRendererOptions, type DrawingRendererResizeOptions} from './drawingModel'
 
 type DrawContext = CanvasRenderingContext2D
 
-function applyColor(ctx: DrawContext, color: string, opacity: number): void {
+type CanvasCacheState = {
+  readonly paths: BoundedLruCache<Path2D>
+  readonly colors: BoundedLruCache<string>
+}
+
+export type CanvasDrawingRenderer = DrawingRenderer & {
+  cacheStats(): {readonly paths: BoundedLruCacheStats; readonly colors: BoundedLruCacheStats}
+}
+
+function resolveColor(colors: BoundedLruCache<string>, color: string, opacity: number): string {
+  const key = `${color}\u0000${opacity === 1 ? '1' : opacity.toFixed(4)}`
+  const cached = colors.get(key)
+  if (cached !== undefined) return cached
   const rgba = drawingColorRgba(color, opacity)
-  ctx.fillStyle = `rgba(${Math.round(rgba.r)}, ${Math.round(rgba.g)}, ${Math.round(rgba.b)}, ${rgba.a})`
-  ctx.strokeStyle = ctx.fillStyle
+  const resolved = `rgba(${Math.round(rgba.r)}, ${Math.round(rgba.g)}, ${Math.round(rgba.b)}, ${rgba.a})`
+  colors.set(key, resolved)
+  return resolved
 }
 
-function drawStroke(ctx: DrawContext, layer: DrawingLayerVisual, pixelScale: number): void {
+function applyColor(ctx: DrawContext, colors: BoundedLruCache<string>, color: string, opacity: number): void {
+  const resolved = resolveColor(colors, color, opacity)
+  ctx.fillStyle = resolved
+  ctx.strokeStyle = resolved
+}
+
+function drawStroke(ctx: DrawContext, colors: BoundedLruCache<string>, layer: DrawingLayerVisual, pixelScale: number, cachedPath?: Path2D): void {
   if (!layer.stroke) return
-  applyColor(ctx, layer.stroke, 1)
+  applyColor(ctx, colors, layer.stroke, 1)
   ctx.lineWidth = Math.max(0.5, layer.strokeWidth * pixelScale)
-  ctx.stroke()
+  if (cachedPath) ctx.stroke(cachedPath)
+  else ctx.stroke()
 }
 
-function drawPath(ctx: DrawContext, layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number): void {
+function buildPolylinePath2D(layer: DrawingLayerVisual, frame: DrawingFrame): Path2D {
+  const path = new Path2D()
+  const compiledPath = layer.path
+  if (!compiledPath) return path
+  for (let index = 0; index < compiledPath.points.length; index++) {
+    const point = compiledPath.points[index]
+    const px = (point[0] / 100 - 0.5) * frame.width
+    const py = (point[1] / 100 - 0.5) * frame.height
+    if (index === 0) path.moveTo(px, py)
+    else path.lineTo(px, py)
+  }
+  if (compiledPath.closed) path.closePath()
+  return path
+}
+
+function buildStaticPath2D(layer: DrawingLayerVisual, frame: DrawingFrame, width: number, height: number, sx: number): Path2D | undefined {
+  if (typeof Path2D !== 'function') return undefined
+  if (layer.layer.kind === 'path') return buildPolylinePath2D(layer, frame)
+  const path = new Path2D()
+  if (layer.layer.kind === 'rect') {
+    const radius = Math.min(width / 2, height / 2, (layer.layer.radius ?? 0) * sx)
+    if (radius > 0.5 && typeof path.roundRect === 'function') path.roundRect(-width / 2, -height / 2, width, height, radius)
+    else path.rect(-width / 2, -height / 2, width, height)
+    return path
+  }
+  if (layer.layer.kind === 'ellipse' && typeof path.ellipse === 'function') {
+    path.ellipse(0, 0, Math.max(0.1, width / 2), Math.max(0.1, height / 2), 0, 0, Math.PI * 2)
+    return path
+  }
+  return undefined
+}
+
+function getOrBuildStaticPath(cache: BoundedLruCache<Path2D>, layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number, width: number, height: number, sx: number): Path2D | undefined {
+  if (typeof Path2D !== 'function') return undefined
+  const signature = staticDrawingGeometrySignature(layer, frame, pixelScale, {includeStyle: false})
+  if (signature === undefined) return undefined
+  const existing = cache.get(signature)
+  if (existing) return existing
+  const built = buildStaticPath2D(layer, frame, width, height, sx)
+  if (built) cache.set(signature, built)
+  return built
+}
+
+function drawPath(ctx: DrawContext, cache: CanvasCacheState, layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number): void {
   const path = layer.path
   if (!path) return
   ctx.translate(frame.width / 2 + layer.translateX * pixelScale, frame.height / 2 + layer.translateY * pixelScale)
   ctx.rotate((layer.rotate * Math.PI) / 180)
   ctx.scale(layer.scale, layer.scale)
-  applyColor(ctx, layer.stroke ?? layer.color, 1)
+  applyColor(ctx, cache.colors, layer.stroke ?? layer.color, 1)
   ctx.lineWidth = Math.max(0.5, layer.strokeWidth * pixelScale)
+  const cachedPath = getOrBuildStaticPath(cache.paths, layer, frame, pixelScale, 0, 0, 1)
+  if (cachedPath) {
+    ctx.stroke(cachedPath)
+    return
+  }
   ctx.beginPath()
   for (let index = 0; index < path.points.length; index++) {
     const point = path.points[index]
@@ -35,30 +103,42 @@ function drawPath(ctx: DrawContext, layer: DrawingLayerVisual, frame: DrawingFra
   ctx.stroke()
 }
 
-function drawRect(ctx: DrawContext, layer: DrawingLayerVisual, width: number, height: number, sx: number, pixelScale: number): void {
+function drawRect(ctx: DrawContext, cache: CanvasCacheState, layer: DrawingLayerVisual, frame: DrawingFrame, width: number, height: number, sx: number, pixelScale: number): void {
+  applyColor(ctx, cache.colors, layer.color, 1)
+  const cachedPath = getOrBuildStaticPath(cache.paths, layer, frame, pixelScale, width, height, sx)
+  if (cachedPath) {
+    ctx.fill(cachedPath)
+    drawStroke(ctx, cache.colors, layer, pixelScale, cachedPath)
+    return
+  }
   const radius = Math.min(width / 2, height / 2, (layer.layer.radius ?? 0) * sx)
-  applyColor(ctx, layer.color, 1)
   ctx.beginPath()
   if (radius > 0.5 && typeof ctx.roundRect === 'function') ctx.roundRect(-width / 2, -height / 2, width, height, radius)
   else ctx.rect(-width / 2, -height / 2, width, height)
   ctx.fill()
-  drawStroke(ctx, layer, pixelScale)
+  drawStroke(ctx, cache.colors, layer, pixelScale)
 }
 
-function drawEllipse(ctx: DrawContext, layer: DrawingLayerVisual, width: number, height: number, pixelScale: number): void {
-  applyColor(ctx, layer.color, 1)
+function drawEllipse(ctx: DrawContext, cache: CanvasCacheState, layer: DrawingLayerVisual, frame: DrawingFrame, width: number, height: number, sx: number, pixelScale: number): void {
+  applyColor(ctx, cache.colors, layer.color, 1)
+  const cachedPath = getOrBuildStaticPath(cache.paths, layer, frame, pixelScale, width, height, sx)
+  if (cachedPath) {
+    ctx.fill(cachedPath)
+    drawStroke(ctx, cache.colors, layer, pixelScale, cachedPath)
+    return
+  }
   ctx.beginPath()
   ctx.ellipse(0, 0, Math.max(0.1, width / 2), Math.max(0.1, height / 2), 0, 0, Math.PI * 2)
   ctx.fill()
-  drawStroke(ctx, layer, pixelScale)
+  drawStroke(ctx, cache.colors, layer, pixelScale)
 }
 
-function drawBars(ctx: DrawContext, layer: DrawingLayerVisual, width: number, height: number): void {
+function drawBars(ctx: DrawContext, colors: BoundedLruCache<string>, layer: DrawingLayerVisual, width: number, height: number): void {
   const count = Math.max(1, layer.count)
   const gap = Math.max(0, Math.min(0.9, layer.gap))
   const step = width / count
   const barWidth = Math.max(0.5, step * (1 - gap))
-  applyColor(ctx, layer.color, 1)
+  applyColor(ctx, colors, layer.color, 1)
   for (let index = 0; index < count; index++) {
     const value = layer.bars[index] ?? 0
     const barHeight = Math.max(0.5, height * value)
@@ -66,9 +146,9 @@ function drawBars(ctx: DrawContext, layer: DrawingLayerVisual, width: number, he
   }
 }
 
-function drawParticles(ctx: DrawContext, layer: DrawingLayerVisual, sx: number, sy: number, width: number, height: number): void {
+function drawParticles(ctx: DrawContext, colors: BoundedLruCache<string>, layer: DrawingLayerVisual, sx: number, sy: number, width: number, height: number): void {
   for (const particle of layer.particles) {
-    applyColor(ctx, layer.color, particle.opacity)
+    applyColor(ctx, colors, layer.color, particle.opacity)
     const radius = Math.max(0.3, particle.size * sx * 0.5)
     const px = (particle.x - layer.x) * sx - width / 2
     const py = (particle.y - layer.y) * sy - height / 2
@@ -78,12 +158,12 @@ function drawParticles(ctx: DrawContext, layer: DrawingLayerVisual, sx: number, 
   }
 }
 
-function drawLayer(ctx: DrawContext, layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number): void {
+function drawLayer(ctx: DrawContext, cache: CanvasCacheState, layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number): void {
   if (layer.opacity <= 0.001) return
   ctx.save()
   ctx.globalAlpha = layer.opacity
   if (layer.layer.kind === 'path') {
-    drawPath(ctx, layer, frame, pixelScale)
+    drawPath(ctx, cache, layer, frame, pixelScale)
     ctx.restore()
     return
   }
@@ -96,19 +176,24 @@ function drawLayer(ctx: DrawContext, layer: DrawingLayerVisual, frame: DrawingFr
   ctx.translate(x + width / 2 + layer.translateX * pixelScale, y + height / 2 + layer.translateY * pixelScale)
   ctx.rotate((layer.rotate * Math.PI) / 180)
   ctx.scale(layer.scale, layer.scale)
-  if (layer.layer.kind === 'rect') drawRect(ctx, layer, width, height, sx, pixelScale)
-  else if (layer.layer.kind === 'ellipse') drawEllipse(ctx, layer, width, height, pixelScale)
-  else if (layer.layer.kind === 'bars') drawBars(ctx, layer, width, height)
-  else if (layer.layer.kind === 'particles') drawParticles(ctx, layer, sx, sy, width, height)
+  if (layer.layer.kind === 'rect') drawRect(ctx, cache, layer, frame, width, height, sx, pixelScale)
+  else if (layer.layer.kind === 'ellipse') drawEllipse(ctx, cache, layer, frame, width, height, sx, pixelScale)
+  else if (layer.layer.kind === 'bars') drawBars(ctx, cache.colors, layer, width, height)
+  else if (layer.layer.kind === 'particles') drawParticles(ctx, cache.colors, layer, sx, sy, width, height)
   ctx.restore()
 }
 
-export function createCanvasDrawingRenderer(options: DrawingRendererOptions): DrawingRenderer {
+export function createCanvasDrawingRenderer(options: DrawingRendererOptions, config: {readonly maxCacheEntries?: number} = {}): CanvasDrawingRenderer {
   const canvas = options.canvas
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Canvas 2D is unavailable')
   canvas.width = Math.max(1, Math.floor(options.width))
   canvas.height = Math.max(1, Math.floor(options.height))
+  const maxEntries = config.maxCacheEntries ?? DRAWING_STATIC_GEOMETRY_CACHE_MAX
+  const cache: CanvasCacheState = {
+    paths: new BoundedLruCache<Path2D>(maxEntries),
+    colors: new BoundedLruCache<string>(maxEntries)
+  }
   let disposed = false
   return {
     backend: 'canvas2d',
@@ -116,17 +201,28 @@ export function createCanvasDrawingRenderer(options: DrawingRendererOptions): Dr
       if (disposed) return
       canvas.width = Math.max(1, Math.floor(resize.width))
       canvas.height = Math.max(1, Math.floor(resize.height))
+      cache.paths.clear()
     },
     render(frame, layers) {
       if (disposed) return
       context.clearRect(0, 0, frame.width, frame.height)
       const pixelScale = frame.cssWidth > 0 ? frame.width / frame.cssWidth : 1
       const sorted = [...layers].sort((left, right) => left.z - right.z)
-      for (const layer of sorted) drawLayer(context, layer, frame, pixelScale)
+      for (const layer of sorted) drawLayer(context, cache, layer, frame, pixelScale)
+    },
+    trimCache() {
+      if (disposed) return
+      cache.paths.clear()
+      cache.colors.clear()
+    },
+    cacheStats() {
+      return Object.freeze({paths: cache.paths.stats(), colors: cache.colors.stats()})
     },
     dispose() {
       if (disposed) return
       disposed = true
+      cache.paths.clear()
+      cache.colors.clear()
       try {
         context.clearRect(0, 0, canvas.width, canvas.height)
       } catch {

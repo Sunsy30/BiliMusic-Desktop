@@ -186,12 +186,15 @@ export function sampleCompiledEffect(
     readonly itemIndex?: number
     readonly state?: string
     readonly durationMs?: number
+    readonly skipTrackIds?: ReadonlySet<string>
   } = {}
 ): VisualEffectSample {
   const safeProgress = finiteOrZero(progress)
   const itemIndex = options.itemIndex ?? 0
+  const skipTrackIds = options.skipTrackIds
   const values: Record<string, Record<string, number | string>> = {}
   for (const track of compiled.tracks) {
+    if (skipTrackIds?.has(track.id)) continue
     const target = values[track.target] ?? (values[track.target] = {})
     target[track.property] = sampleCompiledTrack(track, safeProgress, itemIndex)
   }

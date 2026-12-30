@@ -108,6 +108,9 @@ export class DrawingStageSession {
   private bytes = 0
   private disposed = false
   private suspended = false
+  private autoSuspended = false
+  private startedOnce = false
+  private trayHidden = false
   private fallbackSent = false
   private starting = false
   private token = 0
@@ -117,6 +120,7 @@ export class DrawingStageSession {
   private hostResizeActive = false
   private hostResizeGeneration = 0
   private hostQualitySerial = 0
+  private lifecycleUnsubscribe: (() => void) | undefined
 
   constructor(options: DrawingStageSessionOptions) {
     this.options = options
@@ -142,6 +146,68 @@ export class DrawingStageSession {
     this.container.style.pointerEvents = 'none'
     this.container.style.overflow = 'hidden'
     options.root.appendChild(this.container)
+    this.attachLifecycleListeners(doc)
+  }
+
+  private attachLifecycleListeners(doc: Document | null | undefined): void {
+    const win = doc?.defaultView ?? (typeof window !== 'undefined' ? window : undefined)
+    const cleanups: (() => void)[] = []
+    const suspendForHide = () => {
+      if (this.disposed || !this.startedOnce || this.suspended) return
+      this.autoSuspended = true
+      this.suspendInternal(true)
+    }
+    const resumeFromHide = () => {
+      if (this.disposed || !this.autoSuspended || this.trayHidden || doc?.visibilityState === 'hidden') return
+      this.autoSuspended = false
+      this.resume()
+    }
+    if (doc && typeof doc.addEventListener === 'function') {
+      const onVisibility = () => {
+        if (doc.visibilityState === 'hidden') suspendForHide()
+        else {
+          this.trayHidden = false
+          resumeFromHide()
+        }
+      }
+      doc.addEventListener('visibilitychange', onVisibility)
+      cleanups.push(() => doc.removeEventListener('visibilitychange', onVisibility))
+    }
+    if (win && typeof win.addEventListener === 'function') {
+      const onTrayHide = () => {
+        this.trayHidden = true
+        suspendForHide()
+      }
+      const onTrayWake = () => {
+        this.trayHidden = false
+        resumeFromHide()
+      }
+      const onMemoryPressure = () => {
+        if (this.disposed) return
+        try {
+          this.renderer?.trimCache?.()
+        } catch {
+          // Ignore cache trim errors on a lost or disposed renderer.
+        }
+      }
+      win.addEventListener('bm-main-tray', onTrayHide)
+      win.addEventListener('pagehide', onTrayHide)
+      win.addEventListener('bm-main-recall', onTrayWake)
+      win.addEventListener('pageshow', onTrayWake)
+      win.addEventListener('memorypressure', onMemoryPressure)
+      cleanups.push(() => {
+        win.removeEventListener('bm-main-tray', onTrayHide)
+        win.removeEventListener('pagehide', onTrayHide)
+        win.removeEventListener('bm-main-recall', onTrayWake)
+        win.removeEventListener('pageshow', onTrayWake)
+        win.removeEventListener('memorypressure', onMemoryPressure)
+      })
+    }
+    if (cleanups.length > 0) {
+      this.lifecycleUnsubscribe = () => {
+        for (const cleanup of cleanups) cleanup()
+      }
+    }
   }
 
   get backend(): DrawingBackendName | undefined {
@@ -195,12 +261,14 @@ export class DrawingStageSession {
 
   async start(): Promise<void> {
     if (this.disposed || this.starting || this.renderer || this.suspended) return
+    this.startedOnce = true
     this.starting = true
     const token = ++this.token
     try {
       const doc = this.options.root.ownerDocument
-      if (doc?.visibilityState === 'hidden') {
+      if (this.trayHidden || doc?.visibilityState === 'hidden') {
         this.suspended = true
+        this.autoSuspended = true
         this.container.style.display = 'none'
         return
       }
@@ -603,18 +671,24 @@ export class DrawingStageSession {
     this.applyQuality()
   }
 
-  suspend(): void {
+  private suspendInternal(automatic: boolean): void {
     if (this.disposed || this.suspended) return
     this.suspended = true
+    if (!automatic) this.autoSuspended = false
     this.starting = false
     this.token++
     this.disposeRenderer()
     this.container.style.display = 'none'
   }
 
+  suspend(): void {
+    this.suspendInternal(false)
+  }
+
   resume(): void {
     if (this.disposed || !this.suspended) return
     this.suspended = false
+    this.autoSuspended = false
     this.fallbackSent = false
     this.container.style.display = ''
     void this.start()
@@ -623,8 +697,11 @@ export class DrawingStageSession {
   destroy(): void {
     if (this.disposed) return
     this.disposed = true
+    this.autoSuspended = false
     this.starting = false
     this.token++
+    this.lifecycleUnsubscribe?.()
+    this.lifecycleUnsubscribe = undefined
     this.disposeRenderer()
     this.container.parentNode?.removeChild(this.container)
   }

@@ -599,6 +599,182 @@ export class DrawingQualityGovernor {
   }
 }
 
+export const DRAWING_STATIC_GEOMETRY_CACHE_MAX = 64
+
+const pathSignatureCache = new WeakMap<CompiledPath, string>()
+
+function sigNumber(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.round(value * 10000) / 10000
+}
+
+function pathPointsSignature(path: CompiledPath): string {
+  const cached = pathSignatureCache.get(path)
+  if (cached !== undefined) return cached
+  const parts: string[] = []
+  for (const point of path.points) parts.push(`${sigNumber(point[0])},${sigNumber(point[1])}`)
+  const serialized = parts.join(';')
+  pathSignatureCache.set(path, serialized)
+  return serialized
+}
+
+function staticPathSignature(layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number, includeStyle: boolean): string {
+  const path = layer.path
+  if (!path) return 'path|empty'
+  const base = `path|${sigNumber(frame.width)}|${sigNumber(frame.height)}|${path.closed ? 1 : 0}|${pathPointsSignature(path)}`
+  if (!includeStyle) return base
+  const strokeColor = layer.stroke ?? layer.color
+  const strokeWidth = sigNumber(Math.max(0.5, layer.strokeWidth * pixelScale))
+  return `${base}|${strokeColor}|${strokeWidth}`
+}
+
+function staticStyleSuffix(layer: DrawingLayerVisual, pixelScale: number, includeStyle: boolean): string {
+  if (!includeStyle) return ''
+  const strokeWidth = layer.stroke ? sigNumber(Math.max(0.5, layer.strokeWidth * pixelScale)) : 0
+  return `|${layer.color}|${layer.stroke ?? ''}|${strokeWidth}`
+}
+
+export function staticDrawingGeometrySignature(layer: DrawingLayerVisual, frame: DrawingFrame, pixelScale: number, options: {readonly includeStyle?: boolean} = {}): string | undefined {
+  const kind = layer.layer.kind
+  if (kind !== 'rect' && kind !== 'ellipse' && kind !== 'path') return undefined
+  const includeStyle = options.includeStyle !== false
+  if (kind === 'path') return staticPathSignature(layer, frame, pixelScale, includeStyle)
+  const sx = frame.width / 100
+  const sy = frame.height / 100
+  const width = Math.max(0, layer.width * sx)
+  const height = Math.max(0, layer.height * sy)
+  const styleSuffix = staticStyleSuffix(layer, pixelScale, includeStyle)
+  if (kind === 'rect') {
+    const radius = Math.min(width / 2, height / 2, (layer.layer.radius ?? 0) * sx)
+    return `rect|${sigNumber(width)}|${sigNumber(height)}|${sigNumber(radius)}${styleSuffix}`
+  }
+  return `ellipse|${sigNumber(width)}|${sigNumber(height)}${styleSuffix}`
+}
+
+export type BoundedLruCacheStats = {
+  readonly size: number
+  readonly maxEntries: number
+  readonly hits: number
+  readonly misses: number
+  readonly evictions: number
+  readonly disposals: number
+}
+
+export class BoundedLruCache<T> {
+  private readonly maxEntries: number
+  private readonly onDispose?: (value: T, key: string) => void
+  private readonly entries = new Map<string, {value: T; refs: number}>()
+  private hits = 0
+  private misses = 0
+  private evictions = 0
+  private disposals = 0
+
+  constructor(maxEntries = DRAWING_STATIC_GEOMETRY_CACHE_MAX, onDispose?: (value: T, key: string) => void) {
+    this.maxEntries = Math.max(1, Math.floor(Number.isFinite(maxEntries) ? maxEntries : DRAWING_STATIC_GEOMETRY_CACHE_MAX))
+    this.onDispose = onDispose
+  }
+
+  get(key: string): T | undefined {
+    const entry = this.entries.get(key)
+    if (!entry) {
+      this.misses++
+      return undefined
+    }
+    this.hits++
+    this.entries.delete(key)
+    this.entries.set(key, entry)
+    return entry.value
+  }
+
+  set(key: string, value: T): void {
+    const existing = this.entries.get(key)
+    if (existing) {
+      this.entries.delete(key)
+      this.disposeValue(existing.value, key)
+    }
+    this.entries.set(key, {value, refs: 0})
+    this.evictIfNeeded()
+  }
+
+  acquire(key: string, create: () => T): T {
+    const existing = this.entries.get(key)
+    if (existing) {
+      this.hits++
+      existing.refs++
+      this.entries.delete(key)
+      this.entries.set(key, existing)
+      return existing.value
+    }
+    this.misses++
+    const value = create()
+    this.entries.set(key, {value, refs: 1})
+    this.evictIfNeeded()
+    return value
+  }
+
+  touch(key: string): void {
+    const existing = this.entries.get(key)
+    if (!existing) return
+    this.hits++
+    this.entries.delete(key)
+    this.entries.set(key, existing)
+  }
+
+  release(key: string): void {
+    const existing = this.entries.get(key)
+    if (!existing) return
+    if (existing.refs > 0) existing.refs--
+    this.evictIfNeeded()
+  }
+
+  evictUnused(): void {
+    for (const [key, entry] of [...this.entries.entries()]) {
+      if (entry.refs > 0) continue
+      this.entries.delete(key)
+      this.evictions++
+      this.disposeValue(entry.value, key)
+    }
+  }
+
+  clear(): void {
+    for (const [key, entry] of [...this.entries.entries()]) {
+      this.entries.delete(key)
+      this.disposeValue(entry.value, key)
+    }
+  }
+
+  stats(): BoundedLruCacheStats {
+    return Object.freeze({
+      size: this.entries.size,
+      maxEntries: this.maxEntries,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      disposals: this.disposals
+    })
+  }
+
+  private evictIfNeeded(): void {
+    if (this.entries.size <= this.maxEntries) return
+    for (const [key, entry] of this.entries) {
+      if (this.entries.size <= this.maxEntries) break
+      if (entry.refs > 0) continue
+      this.entries.delete(key)
+      this.evictions++
+      this.disposeValue(entry.value, key)
+    }
+  }
+
+  private disposeValue(value: T, key: string): void {
+    this.disposals++
+    try {
+      this.onDispose?.(value, key)
+    } catch {
+      // Geometry disposal must never interrupt rendering or teardown.
+    }
+  }
+}
+
 export type DrawingRendererResizeOptions = {
   readonly width: number
   readonly height: number
@@ -609,6 +785,7 @@ export interface DrawingRenderer {
   readonly backend: DrawingBackendName
   resize(options: DrawingRendererResizeOptions): void
   render(frame: DrawingFrame, layers: readonly DrawingLayerVisual[]): void
+  trimCache?(): void
   dispose(): void
 }
 

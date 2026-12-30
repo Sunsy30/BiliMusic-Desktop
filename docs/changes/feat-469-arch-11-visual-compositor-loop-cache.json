@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "视觉循环动效接入合成器线程原生 WAAPI 无限循环直跑，并为 PixiJS 与 Canvas 2D 增加有界静态几何缓存及托盘/隐藏态即时冻结。",
+  "detail": "当全周期循环视觉动效（playFrom=0、playTo=1、loop=true）仅包含非音频驱动的 transform/opacity 等合成器属性时，executor 启用原生 WAAPI iterations: Infinity 并跳过已托管轨道的每帧 JS 采样与 currentTime 覆写，全轨道托管时彻底暂停主线程 rAF 调度并完整保留暂停/恢复/倍速/定位与卸载清理语义；PixiJS 与 Canvas 2D 渲染器按样式与几何签名建立有界 LRU 静态图形缓存并在窗口缩放、内存压力、上下文丢失或卸载时彻底释放；文档隐藏与进入桌面托盘宽限期时即时冻结视觉动效与绘图循环并在召回时恢复。"
+}
