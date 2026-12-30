@@ -12,15 +12,36 @@ type SaveOrder = (expected: string[], ordered: string[]) => Promise<void>
 type Draft = {items: OrganizeItem[]; expected: string[]; epoch: number; scope: string}
 type Drop = ListDrop & {id: string}
 
-function manualOrderChanges(ordered: string[], preferences: ListPreference[], entity?: string) {
-  const changes = rankChanges(ordered, preferences)
+export function manualOrderChanges(beforeItems: readonly OrganizeItem[], afterItems: readonly OrganizeItem[], preferences: ListPreference[], entity?: string, manualSortGroup?: string) {
+  const beforeByGroup = new Map<string | undefined, string[]>()
+  const afterByGroup = new Map<string | undefined, string[]>()
+  for (const item of beforeItems) {
+    const ids = beforeByGroup.get(item.group) ?? []
+    ids.push(item.id)
+    beforeByGroup.set(item.group, ids)
+  }
+  for (const item of afterItems) {
+    const ids = afterByGroup.get(item.group) ?? []
+    ids.push(item.id)
+    afterByGroup.set(item.group, ids)
+  }
+  const changes: ListPreference[] = []
+  const changedGroups = new Set<string | undefined>()
+  for (const [group, afterIds] of afterByGroup) {
+    const beforeIds = beforeByGroup.get(group) ?? []
+    const changed = beforeIds.length !== afterIds.length || beforeIds.some((id, index) => id !== afterIds[index])
+    if (!changed) continue
+    changedGroups.add(group)
+    changes.push(...rankChanges(afterIds, preferences))
+  }
+  const resetRule = manualSortGroup !== undefined ? changedGroups.has(manualSortGroup) : changedGroups.size > 0
   const rule = entity && preferences.find(row => row.entity === entity)?.sortRule
   // Persist the visible order and its rule together even if the old ranks already match.
-  if (entity && rule && rule !== 'source:asc') changes.push({entity, sortRule: 'source:asc'})
+  if (entity && resetRule && rule && rule !== 'source:asc') changes.push({entity, sortRule: 'source:asc'})
   return changes
 }
 
-export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string; manualSortEntity?: string; themeVariant?: 'toolbar'} = {}) {
+export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string; manualSortEntity?: string; manualSortGroup?: string; themeVariant?: 'toolbar'} = {}) {
   const query = useListPreferences(),
     savePreferences = useSaveListPreferences()
   const scope = options.scope ?? ''
@@ -103,7 +124,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
       const ordered = activeDraft.items.map(item => item.id)
       if (options.saveOrder) await options.saveOrder(token.expected, ordered)
       else {
-        const changes = manualOrderChanges(ordered, query.data?.preferences || [], options.manualSortEntity)
+        const changes = manualOrderChanges(token.items, activeDraft.items, query.data?.preferences || [], options.manualSortEntity, options.manualSortGroup)
         if (changes.length) await savePreferences(changes)
       }
       if (current()) cancel()

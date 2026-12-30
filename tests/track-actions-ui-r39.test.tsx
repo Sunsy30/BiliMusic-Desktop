@@ -861,3 +861,60 @@ describe('歌单查看 UP 主', () => {
     expect(mocks.playFromList).not.toHaveBeenCalled()
   })
 })
+
+describe('R-BUG-5 多 P 视频卡片菜单与下载边界', () => {
+  test('普通端多 P 视频卡片隐藏单曲编辑/歌词/喜欢，下载按可见性展开全部分 P', async () => {
+    const part1 = makeTrack({partCount: 3, resolveParts: false})
+    const part2 = makeTrack({id: 'bilibili:BV1test:12', source: {...track.source, cid: 12, page: 2}, title: '第二 P', partCount: 3})
+    mocks.prepareDownloadSelection.mockResolvedValueOnce({tracks: [part1, part2], failed: 0})
+    act(() =>
+      useTrackActions.setState({
+        menu: {
+          track: part1,
+          x: 12,
+          y: 12,
+          visibilityScope: 'season:1:2',
+          editLyrics: true,
+          favorite: vi.fn(),
+          videoCard: {multipart: true}
+        }
+      })
+    )
+    mount(<TrackActionsHost />)
+    expect(screen.queryByRole('menuitem', {name: '编辑歌曲信息'})).toBeNull()
+    expect(screen.queryByRole('menuitem', {name: '匹配或更换歌词'})).toBeNull()
+    expect(screen.queryByRole('menuitem', {name: '喜欢'})).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', {name: '下载歌曲'}))
+    await waitFor(() => expect(mocks.prepareDownloadSelection).toHaveBeenCalledWith([expect.objectContaining({id: part1.id, resolveParts: true})], 'season:1:2'))
+    expect(mocks.chooseDownload).toHaveBeenCalledWith([part1, part2])
+  })
+
+  test('大屏 Season 多 P 视频卡片隐藏单曲编辑/歌词/喜欢并展开全部非隐藏分 P，单 P 分集仍保留单曲操作', async () => {
+    const multiSeasonCard = makeTrack({partCount: 3, resolveParts: false})
+    const part2 = makeTrack({id: 'bilibili:BV1test:12', source: {...track.source, cid: 12, page: 2}, title: '第二 P', partCount: 3})
+    mocks.prepareDownloadSelection.mockResolvedValueOnce({tracks: [multiSeasonCard, part2], failed: 0})
+    const seasonView = mount(<LargeTrackActions track={multiSeasonCard} rowPrimary="detail" visibilityScope="season:1:2" onClose={vi.fn()} onFavorite={vi.fn(async () => {})} />)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByRole('button', {name: '编辑歌曲信息'})).toBeNull()
+    expect(within(dialog).queryByRole('button', {name: '匹配或更换歌词'})).toBeNull()
+    expect(within(dialog).queryByRole('button', {name: '喜欢'})).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', {name: '下载歌曲'}))
+    await waitFor(() => expect(mocks.prepareDownloadSelection).toHaveBeenCalledWith([expect.objectContaining({id: multiSeasonCard.id, resolveParts: true})], 'season:1:2'))
+    expect(mocks.chooseDownload).toHaveBeenCalledWith([multiSeasonCard, part2])
+    seasonView.view.unmount()
+    seasonView.client.clear()
+
+    // Individual part inside a video's parts page still allows editing, lyrics, favorite, and single-part download.
+    mocks.prepareDownloadSelection.mockClear()
+    const singlePartView = mount(<LargeTrackActions track={part2} rowPrimary="play" visibilityScope="video:BV1test" onClose={vi.fn()} onFavorite={vi.fn(async () => {})} />)
+    const partDialog = await screen.findByRole('dialog')
+    expect(within(partDialog).getByRole('button', {name: '编辑歌曲信息'})).toBeTruthy()
+    expect(within(partDialog).getByRole('button', {name: '匹配或更换歌词'})).toBeTruthy()
+    expect(within(partDialog).getByRole('button', {name: '喜欢'})).toBeTruthy()
+    fireEvent.click(within(partDialog).getByRole('button', {name: '下载歌曲'}))
+    await waitFor(() => expect(mocks.prepareDownloadSelection).toHaveBeenCalledWith([part2], 'video:BV1test'))
+    expect(mocks.prepareDownloadSelection.mock.calls[0]?.[0]?.[0]?.resolveParts).toBeUndefined()
+    singlePartView.view.unmount()
+    singlePartView.client.clear()
+  })
+})

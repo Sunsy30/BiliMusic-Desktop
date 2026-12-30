@@ -92,7 +92,9 @@ pub fn write(
 pub(crate) const MAX_MP4_MOVIE: u64 = 16 << 20;
 
 // Lofty's MP4 writer materializes the whole input and rewrites chunk offsets.
-// Give it only the metadata. Never relocate media, even for fast-start files.
+// Give it only the metadata. Never relocate media, even for fast-start files;
+// for DASH fragmented MP4 (`moov(mvex)` preceding fragments with relative
+// `tfhd` offsets), rewrite `moov` in place and stream the trailing fragments.
 fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()> {
     use std::io::{Cursor, Error, ErrorKind, Read};
 
@@ -109,6 +111,87 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
         }
         Ok((size, buf))
     }
+    fn validate_moof(source: &mut File, moof_start: u64, moof_size: u64) -> io::Result<()> {
+        let moof_end = moof_start + moof_size;
+        let mut pos = moof_start + 8;
+        while pos < moof_end {
+            source.seek(SeekFrom::Start(pos))?;
+            let (size, kind) = header(source, moof_end - pos)?;
+            if kind == *b"traf" {
+                let traf_end = pos + size;
+                let mut tpos = pos + 8;
+                let mut saw_tfhd = false;
+                while tpos < traf_end {
+                    source.seek(SeekFrom::Start(tpos))?;
+                    let (tsize, tkind) = header(source, traf_end - tpos)?;
+                    if tkind == *b"tfhd" {
+                        if tsize < 16 {
+                            return Err(invalid());
+                        }
+                        let mut ver_flags = [0u8; 4];
+                        source.read_exact(&mut ver_flags)?;
+                        let flags =
+                            u32::from_be_bytes([0, ver_flags[1], ver_flags[2], ver_flags[3]]);
+                        if (flags & 0x000001) != 0 {
+                            return Err(invalid());
+                        }
+                        saw_tfhd = true;
+                    }
+                    tpos += tsize;
+                }
+                if !saw_tfhd {
+                    return Err(invalid());
+                }
+            }
+            pos += size;
+        }
+        Ok(())
+    }
+    fn has_movie_chunk_offsets(movie: &[u8]) -> io::Result<bool> {
+        fn walk(mut slice: &[u8], path: &[&[u8; 4]]) -> io::Result<bool> {
+            while !slice.is_empty() {
+                let mut reader = slice;
+                let (n, kind) = header(&mut reader, slice.len() as u64)?;
+                let body = &slice[8..n as usize];
+                if path.is_empty() {
+                    if kind == *b"stco" || kind == *b"co64" {
+                        if body.len() < 8 {
+                            return Err(invalid());
+                        }
+                        let count = u32::from_be_bytes([body[4], body[5], body[6], body[7]]);
+                        if count != 0 {
+                            return Ok(true);
+                        }
+                    }
+                } else if kind == *path[0] && walk(body, &path[1..])? {
+                    return Ok(true);
+                }
+                slice = &slice[n as usize..];
+            }
+            Ok(false)
+        }
+        walk(movie, &[b"trak", b"mdia", b"minf", b"stbl"])
+    }
+    fn write_movie(
+        target: &mut File,
+        movie_size: u64,
+        movie: &[u8],
+        rewritten: &[u8],
+    ) -> io::Result<()> {
+        target.write_all(&(movie_size as u32).to_be_bytes())?;
+        target.write_all(b"moov")?;
+        let mut rest = movie;
+        while !rest.is_empty() {
+            let mut reader = rest;
+            let (n, key) = header(&mut reader, rest.len() as u64)?;
+            if key != *b"udta" {
+                target.write_all(&rest[..n as usize])?;
+            }
+            rest = &rest[n as usize..];
+        }
+        target.write_all(rewritten)
+    }
+
     let len = source.metadata()?.len();
     let (prefix, kind) = header(source, len)?;
     if kind != *b"ftyp" || prefix > 65536 {
@@ -116,12 +199,31 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
     }
     let mut pos = prefix;
     let mut movie = None;
+    let mut first_payload = None;
+    let mut has_fragment = false;
+    let mut has_moof = false;
     while pos < len {
         source.seek(SeekFrom::Start(pos))?;
         let (size, kind) = header(source, len - pos)?;
         match &kind {
             b"moov" if movie.is_none() && size <= MAX_MP4_MOVIE => movie = Some((pos, size)),
-            b"mdat" | b"free" | b"skip" | b"wide" => (),
+            b"moof" => {
+                if movie.is_none() {
+                    return Err(invalid());
+                }
+                first_payload.get_or_insert(pos);
+                has_fragment = true;
+                has_moof = true;
+                validate_moof(source, pos, size)?;
+            }
+            b"sidx" | b"styp" => {
+                first_payload.get_or_insert(pos);
+                has_fragment = true;
+            }
+            b"mdat" => {
+                first_payload.get_or_insert(pos);
+            }
+            b"free" | b"skip" | b"wide" => (),
             _ => return Err(invalid()),
         }
         pos += size;
@@ -132,16 +234,26 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
     source.read_exact(&mut movie)?;
     let mut rest = &movie[..];
     let mut user = None;
+    let mut has_mvex = false;
     while !rest.is_empty() {
         let mut reader = rest;
         let (n, key) = header(&mut reader, rest.len() as u64)?;
         if key == *b"mvex" {
-            return Err(invalid());
+            has_mvex = true;
         }
         if key == *b"udta" && user.replace(&rest[..n as usize]).is_some() {
             return Err(invalid());
         }
         rest = &rest[n as usize..];
+    }
+    let fragmented = has_mvex || has_fragment;
+    if fragmented
+        && (!has_mvex
+            || !has_moof
+            || !first_payload.is_some_and(|first| start + size <= first)
+            || has_movie_chunk_offsets(&movie)?)
+    {
+        return Err(invalid());
     }
     let user = user.unwrap_or_default();
     source.rewind()?;
@@ -165,8 +277,20 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
         return Err(invalid());
     }
     source.rewind()?;
+    if fragmented {
+        if io::copy(&mut Read::take(&mut *source, start), target)? != start {
+            return Err(invalid());
+        }
+        write_movie(target, movie_size, &movie, rewritten)?;
+        source.seek(SeekFrom::Start(start + size))?;
+        let tail = len - (start + size);
+        if io::copy(&mut Read::take(&mut *source, tail), target)? != tail {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
     let copy = if start + size == len { start } else { len };
-    if io::copy(&mut source.take(copy), target)? != copy {
+    if io::copy(&mut Read::take(&mut *source, copy), target)? != copy {
         return Err(invalid());
     }
     if copy == len {
@@ -174,18 +298,7 @@ fn stream_mp4(source: &mut File, target: &mut File, tag: &Tag) -> io::Result<()>
         target.write_all(b"free")?;
         target.seek(SeekFrom::Start(copy))?;
     }
-    target.write_all(&(movie_size as u32).to_be_bytes())?;
-    target.write_all(b"moov")?;
-    let mut rest = &movie[..];
-    while !rest.is_empty() {
-        let mut reader = rest;
-        let (n, key) = header(&mut reader, rest.len() as u64)?;
-        if key != *b"udta" {
-            target.write_all(&rest[..n as usize])?
-        }
-        rest = &rest[n as usize..];
-    }
-    target.write_all(rewritten)
+    write_movie(target, movie_size, &movie, rewritten)
 }
 
 /// Reads the rewritten file back so a container the writer damaged is never
@@ -364,6 +477,230 @@ mod tests {
         Cover {
             data: include_bytes!("../../tests/fixtures/tag-cover.png").to_vec(),
         }
+    }
+
+    fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(8 + body.len());
+        out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn mp4_full_box(kind: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(4 + body.len());
+        let f = flags.to_be_bytes();
+        payload.extend_from_slice(&[version, f[1], f[2], f[3]]);
+        payload.extend_from_slice(body);
+        mp4_box(kind, &payload)
+    }
+
+    /// Minimal Bilibili-style DASH Fragmented MP4:
+    /// `[ftyp(iso5/dash)][moov(mvhd, trak(stbl/stco), mvex)][sidx][moof(mfhd, traf/tfhd)][mdat]`
+    fn minimal_dash_fmp4(tfhd_flags: u32, stco_entries: &[u32]) -> (Vec<u8>, Vec<u8>) {
+        // ftyp: major=iso5, minor=512, compat=[iso5, iso6, mp41, dash]
+        let mut ftyp_body = Vec::new();
+        ftyp_body.extend_from_slice(b"iso5");
+        ftyp_body.extend_from_slice(&512u32.to_be_bytes());
+        ftyp_body.extend_from_slice(b"iso5iso6mp41dash");
+        let ftyp = mp4_box(b"ftyp", &ftyp_body);
+
+        // mvhd v0 (96 bytes after version+flags)
+        let mut mvhd_body = vec![0u8; 96];
+        mvhd_body[8..12].copy_from_slice(&44_100u32.to_be_bytes()); // timescale
+        mvhd_body[16..20].copy_from_slice(&0x0001_0000u32.to_be_bytes()); // rate 1.0
+        mvhd_body[20..22].copy_from_slice(&0x0100u16.to_be_bytes()); // volume 1.0
+        mvhd_body[32..36].copy_from_slice(&0x0001_0000u32.to_be_bytes()); // matrix[0]
+        mvhd_body[48..52].copy_from_slice(&0x0001_0000u32.to_be_bytes()); // matrix[4]
+        mvhd_body[64..68].copy_from_slice(&0x4000_0000u32.to_be_bytes()); // matrix[8]
+        mvhd_body[92..96].copy_from_slice(&2u32.to_be_bytes()); // next_track_ID
+        let mvhd = mp4_full_box(b"mvhd", 0, 0, &mvhd_body);
+
+        // trak -> tkhd + mdia(mdhd, hdlr(soun), minf(smhd, stbl(stsd, stts, stsc, stsz, stco)))
+        let mut tkhd_body = vec![0u8; 80];
+        tkhd_body[8..12].copy_from_slice(&1u32.to_be_bytes()); // track_ID = 1
+        tkhd_body[32..34].copy_from_slice(&0x0100u16.to_be_bytes()); // volume
+        let tkhd = mp4_full_box(b"tkhd", 0, 3, &tkhd_body);
+
+        let mut mdhd_body = vec![0u8; 20];
+        mdhd_body[8..12].copy_from_slice(&44_100u32.to_be_bytes()); // timescale
+        let mdhd = mp4_full_box(b"mdhd", 0, 0, &mdhd_body);
+
+        let mut hdlr_body = vec![0u8; 21];
+        hdlr_body[4..8].copy_from_slice(b"soun");
+        let hdlr = mp4_full_box(b"hdlr", 0, 0, &hdlr_body);
+
+        let smhd = mp4_full_box(b"smhd", 0, 0, &[0u8; 4]);
+        let stsd = mp4_full_box(b"stsd", 0, 0, &0u32.to_be_bytes());
+        let stts = mp4_full_box(b"stts", 0, 0, &0u32.to_be_bytes());
+        let stsc = mp4_full_box(b"stsc", 0, 0, &0u32.to_be_bytes());
+        let stsz = mp4_full_box(b"stsz", 0, 0, &[0u8; 8]);
+        let mut stco_body = Vec::new();
+        stco_body.extend_from_slice(&(stco_entries.len() as u32).to_be_bytes());
+        for offset in stco_entries {
+            stco_body.extend_from_slice(&offset.to_be_bytes());
+        }
+        let stco = mp4_full_box(b"stco", 0, 0, &stco_body);
+        let stbl = mp4_box(b"stbl", &[stsd, stts, stsc, stsz, stco].concat());
+        let minf = mp4_box(b"minf", &[smhd, stbl].concat());
+        let mdia = mp4_box(b"mdia", &[mdhd, hdlr, minf].concat());
+        let trak = mp4_box(b"trak", &[tkhd, mdia].concat());
+
+        // mvex -> trex
+        let mut trex_body = Vec::new();
+        trex_body.extend_from_slice(&1u32.to_be_bytes()); // track_ID
+        trex_body.extend_from_slice(&1u32.to_be_bytes()); // default_sample_description_index
+        trex_body.extend_from_slice(&1024u32.to_be_bytes()); // default_sample_duration
+        trex_body.extend_from_slice(&0u32.to_be_bytes()); // default_sample_size
+        trex_body.extend_from_slice(&0u32.to_be_bytes()); // default_sample_flags
+        let trex = mp4_full_box(b"trex", 0, 0, &trex_body);
+        let mvex = mp4_box(b"mvex", &trex);
+
+        let moov = mp4_box(b"moov", &[mvhd, trak, mvex].concat());
+
+        // Fragment: moof(mfhd, traf(tfhd, trun)) + mdat
+        let mfhd = mp4_full_box(b"mfhd", 0, 0, &1u32.to_be_bytes());
+        let mut tfhd_body = Vec::new();
+        tfhd_body.extend_from_slice(&1u32.to_be_bytes()); // track_ID
+        if (tfhd_flags & 0x000001) != 0 {
+            tfhd_body.extend_from_slice(&0u64.to_be_bytes()); // base_data_offset
+        }
+        let tfhd = mp4_full_box(b"tfhd", 0, tfhd_flags, &tfhd_body);
+        let trun = mp4_full_box(b"trun", 0, 0, &0u32.to_be_bytes());
+        let traf = mp4_box(b"traf", &[tfhd, trun].concat());
+        let moof = mp4_box(b"moof", &[mfhd, traf].concat());
+        let mdat = mp4_box(b"mdat", b"dash-aac-audio-payload");
+
+        // sidx referencing [moof][mdat] relative to end of sidx (first_offset = 0)
+        let mut sidx_body = Vec::new();
+        sidx_body.extend_from_slice(&1u32.to_be_bytes()); // reference_ID
+        sidx_body.extend_from_slice(&44_100u32.to_be_bytes()); // timescale
+        sidx_body.extend_from_slice(&0u32.to_be_bytes()); // earliest_presentation_time
+        sidx_body.extend_from_slice(&0u32.to_be_bytes()); // first_offset
+        sidx_body.extend_from_slice(&0u16.to_be_bytes()); // reserved
+        sidx_body.extend_from_slice(&1u16.to_be_bytes()); // reference_count
+        sidx_body.extend_from_slice(&((moof.len() + mdat.len()) as u32).to_be_bytes());
+        sidx_body.extend_from_slice(&1024u32.to_be_bytes()); // subsegment_duration
+        sidx_body.extend_from_slice(&0x8000_0000u32.to_be_bytes()); // starts_with_SAP
+        let sidx = mp4_full_box(b"sidx", 0, 0, &sidx_body);
+
+        let tail = [sidx, moof, mdat].concat();
+        let file = [ftyp, moov, tail.clone()].concat();
+        (file, tail)
+    }
+
+    #[test]
+    fn dash_fmp4_m4a_writes_tags_and_cover_while_preserving_fragments() {
+        use lofty::file::TaggedFileExt;
+        use lofty::probe::Probe;
+
+        let directory =
+            std::env::temp_dir().join(format!("bilimusic-tags-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let source_path = directory.join("dash.m4a");
+        let target_path = directory.join("dash-tagged.m4a");
+        let retagged_path = directory.join("dash-retagged.m4a");
+        let (original, tail) = minimal_dash_fmp4(0x020000, &[]);
+        std::fs::write(&source_path, &original).unwrap();
+        let mut source = File::open(&source_path).unwrap();
+        let mut target = create_target(&target_path);
+
+        let written = write(
+            &mut source,
+            &mut target,
+            "m4a",
+            &TrackTags {
+                title: "  兰亭序  ".into(),
+                artist: Some("周杰伦".into()),
+                album: Some("魔杰座".into()),
+                comment: Some("BiliMusic · BV1dash · cid 42".into()),
+                cover: Some(fixture_cover()),
+            },
+        )
+        .unwrap();
+        assert!(written);
+        assert_eq!(std::fs::read(&source_path).unwrap(), original);
+
+        let tagged_bytes = std::fs::read(&target_path).unwrap();
+        assert!(
+            tagged_bytes.ends_with(&tail),
+            "trailing [sidx][moof][mdat] must be copied verbatim"
+        );
+        assert!(
+            tagged_bytes.windows(4).any(|w| w == b"mvex"),
+            "mvex atom must remain inside rewritten moov"
+        );
+
+        let tagged = Probe::open(&target_path)
+            .unwrap()
+            .guess_file_type()
+            .unwrap()
+            .read()
+            .unwrap();
+        let tag = tagged.primary_tag().expect("mp4 ilst tag");
+        assert_eq!(tag.title().as_deref(), Some("兰亭序"));
+        assert_eq!(tag.artist().as_deref(), Some("周杰伦"));
+        assert_eq!(tag.album().as_deref(), Some("魔杰座"));
+        assert_eq!(
+            tag.comment().as_deref(),
+            Some("BiliMusic · BV1dash · cid 42")
+        );
+        assert_eq!(tag.pictures().len(), 1);
+
+        // Re-tagging a DASH fMP4 that already contains a udta box replaces tags cleanly.
+        let mut second_source = File::open(&target_path).unwrap();
+        let mut second_target = create_target(&retagged_path);
+        assert!(
+            write(
+                &mut second_source,
+                &mut second_target,
+                "m4a",
+                &TrackTags {
+                    title: "稻香".into(),
+                    artist: Some("周杰伦".into()),
+                    album: None,
+                    comment: None,
+                    cover: None,
+                },
+            )
+            .unwrap()
+        );
+        assert!(std::fs::read(&retagged_path).unwrap().ends_with(&tail));
+        let retagged = Probe::open(&retagged_path)
+            .unwrap()
+            .guess_file_type()
+            .unwrap()
+            .read()
+            .unwrap();
+        assert_eq!(
+            retagged.primary_tag().unwrap().title().as_deref(),
+            Some("稻香")
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn dash_fmp4_with_absolute_offsets_or_movie_stco_is_rejected() {
+        let directory =
+            std::env::temp_dir().join(format!("bilimusic-tags-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        for (name, (bytes, _)) in [
+            ("abs-base-offset.m4a", minimal_dash_fmp4(0x000001, &[])),
+            ("hybrid-stco.m4a", minimal_dash_fmp4(0x020000, &[128])),
+        ] {
+            let source_path = directory.join(name);
+            let target_path = directory.join(format!("out-{name}"));
+            std::fs::write(&source_path, &bytes).unwrap();
+            let mut source = File::open(&source_path).unwrap();
+            let mut target = create_target(&target_path);
+            assert!(
+                write(&mut source, &mut target, "m4a", &tags("歌名")).is_err(),
+                "{name} must be rejected"
+            );
+            assert_eq!(target.metadata().unwrap().len(), 0);
+            assert_eq!(std::fs::read(&source_path).unwrap(), bytes);
+        }
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

@@ -139,6 +139,7 @@ export function CollectionsView({
   const organizer = useOrganizer(organizerItems, '整理收藏', {
     layout: sidebar ? 'list' : 'grid',
     manualSortEntity: collectionOrderEntity(folderId),
+    manualSortGroup: 'items',
     scope: `collections:${root ? 'root' : folderId}`,
     themeVariant: 'toolbar'
   })
