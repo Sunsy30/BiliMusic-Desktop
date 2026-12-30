@@ -1,6 +1,122 @@
 {
   "version": 1,
   "files": {
+    "plugins/desktop/bilimusic-examples.dream/layouts/lyrics.json": {
+      "chrome105": {
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      },
+      "chrome66": {
+        "css-math-functions": {
+          "count": 1
+        },
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      },
+      "chrome91": {
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      },
+      "safari13": {
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      }
+    },
+    "plugins/desktop/bilimusic-examples.dream/layouts/player.json": {
+      "chrome105": {
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      },
+      "chrome66": {
+        "css-math-functions": {
+          "count": 1
+        },
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      },
+      "chrome91": {
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      },
+      "safari13": {
+        "css-text-wrap": {
+          "count": 1
+        },
+        "css-unprefixed-mask": {
+          "count": 1
+        }
+      }
+    },
+    "plugins/desktop/bilimusic-examples.pocket/layouts/lyrics.json": {
+      "chrome91": {
+        "css-text-wrap": {
+          "count": 2
+        }
+      },
+      "safari13": {
+        "css-aspect-ratio": {
+          "count": 3
+        },
+        "css-logical-props": {
+          "count": 3
+        },
+        "css-text-wrap": {
+          "count": 2
+        },
+        "flexbox-gap": {
+          "count": 1
+        }
+      }
+    },
+    "plugins/desktop/bilimusic-examples.pocket/layouts/player.json": {
+      "chrome91": {
+        "css-text-wrap": {
+          "count": 2
+        }
+      },
+      "safari13": {
+        "css-aspect-ratio": {
+          "count": 3
+        },
+        "css-logical-props": {
+          "count": 3
+        },
+        "css-text-wrap": {
+          "count": 2
+        },
+        "flexbox-gap": {
+          "count": 1
+        }
+      }
+    },
     "src/features/chapters/chapters.css": {
       "chrome66": {
         "css-env-function": {

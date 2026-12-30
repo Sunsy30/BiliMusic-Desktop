@@ -4,7 +4,7 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 const WINDOW: u64 = 30 * 60 * 1000;
@@ -31,6 +31,7 @@ struct Saved {
 pub struct Budget {
     file: PathBuf,
     key: String,
+    conn: Arc<Mutex<Option<Connection>>>,
     #[cfg(test)]
     test_limit: Option<usize>,
     pace: u64,
@@ -40,6 +41,7 @@ impl Budget {
         Self {
             file: root.join("sync-request-budget.sqlite3"),
             key: super::causal::hash(identity.as_bytes()),
+            conn: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             test_limit: None,
             pace: PACE,
@@ -50,9 +52,14 @@ impl Budget {
         let mut b = Self::new(root, "synthetic-login");
         b.pace = 0;
         b.test_limit = Some(TEST_WINDOW_CAPACITY);
-        let now = super::scheduler::wall();
-        for _ in remaining..TEST_WINDOW_CAPACITY {
-            b.reserve(now).unwrap().unwrap();
+        let used = TEST_WINDOW_CAPACITY.saturating_sub(remaining);
+        if used > 0 {
+            let now = super::scheduler::wall();
+            b.transaction(|s| {
+                s.requests.clear();
+                s.requests.resize(used, now);
+            })
+            .unwrap();
         }
         b
     }
@@ -64,40 +71,66 @@ impl Budget {
         })
         .unwrap();
     }
-    fn transaction<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> Result<T, String> {
-        let mut c = Connection::open(&self.file).map_err(|_| "无法打开同步请求预算")?;
+    fn open_connection(&self) -> Result<Connection, String> {
+        let c = Connection::open(&self.file).map_err(|_| "无法打开同步请求预算")?;
         c.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|_| "同步请求预算正忙")?;
-        c.execute_batch(
-            "CREATE TABLE IF NOT EXISTS budget(identity TEXT PRIMARY KEY,json TEXT NOT NULL);",
-        )
-        .map_err(|_| "无法初始化同步请求预算")?;
+        #[cfg(not(test))]
+        let pragmas = "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;CREATE TABLE IF NOT EXISTS budget(identity TEXT PRIMARY KEY,json TEXT NOT NULL);";
+        #[cfg(test)]
+        let pragmas = "PRAGMA journal_mode=WAL;PRAGMA synchronous=OFF;CREATE TABLE IF NOT EXISTS budget(identity TEXT PRIMARY KEY,json TEXT NOT NULL);";
+        c.execute_batch(pragmas)
+            .map_err(|_| "无法初始化同步请求预算")?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&self.file, std::fs::Permissions::from_mode(0o600))
                 .map_err(|_| "无法保护同步请求预算")?;
         }
-        let tx = c
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|_| "同步请求预算正忙")?;
-        use rusqlite::OptionalExtension;
-        let json: Option<String> = tx
-            .query_row(
-                "SELECT json FROM budget WHERE identity=?1",
-                [&self.key],
-                |r| r.get(0),
+        Ok(c)
+    }
+    fn transaction<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> Result<T, String> {
+        let mut guard = self
+            .conn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = Some(self.open_connection()?);
+        }
+        let outcome = {
+            let c = guard.as_mut().expect("connection initialized");
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|_| "同步请求预算正忙")?;
+            use rusqlite::OptionalExtension;
+            let json: Option<String> = tx
+                .query_row(
+                    "SELECT json FROM budget WHERE identity=?1",
+                    [&self.key],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|_| "无法读取同步请求预算")?;
+            let mut state = match json {
+                Some(s) => serde_json::from_str(&s).map_err(|_| "同步请求预算损坏，已暂停请求")?,
+                None => Saved::default(),
+            };
+            let result = f(&mut state);
+            tx.execute(
+                "INSERT INTO budget VALUES(?1,?2) ON CONFLICT(identity) DO UPDATE SET json=excluded.json",
+                params![
+                    self.key,
+                    serde_json::to_string(&state).map_err(|_| "无法编码同步请求预算")?
+                ],
             )
-            .optional()
-            .map_err(|_| "无法读取同步请求预算")?;
-        let mut state = match json {
-            Some(s) => serde_json::from_str(&s).map_err(|_| "同步请求预算损坏，已暂停请求")?,
-            None => Saved::default(),
+            .map_err(|_| "无法保存同步请求预算")?;
+            tx.commit().map_err(|_| "无法保存同步请求预算")?;
+            Ok(result)
         };
-        let result = f(&mut state);
-        tx.execute("INSERT INTO budget VALUES(?1,?2) ON CONFLICT(identity) DO UPDATE SET json=excluded.json",params![self.key,serde_json::to_string(&state).map_err(|_| "无法编码同步请求预算")?]).map_err(|_| "无法保存同步请求预算")?;
-        tx.commit().map_err(|_| "无法保存同步请求预算")?;
-        Ok(result)
+        if outcome.is_err() {
+            *guard = None;
+        }
+        outcome
     }
     /// No permit is consumed for a denied or paced request. Reserve before sending,
     /// so cancellation/process death can overcount one request but never undercount it.
@@ -231,13 +264,25 @@ pub async fn scoped<T>(budget: Arc<Budget>, future: impl std::future::Future<Out
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(limit: usize) -> (PathBuf, Budget) {
+    struct TestDir(PathBuf);
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    impl std::ops::Deref for TestDir {
+        type Target = Path;
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+    fn fixture(limit: usize) -> (TestDir, Budget) {
         let root = std::env::temp_dir().join(format!("dav-budget-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let mut b = Budget::new(&root, "synthetic-login");
         b.test_limit = Some(limit);
         b.pace = 0;
-        (root, b)
+        (TestDir(root), b)
     }
     #[test]
     fn sliding_window_restart_and_cooldown_are_persistent() {
@@ -256,7 +301,6 @@ mod tests {
         assert_eq!(b.cooldown(WINDOW + 1, None, 0).unwrap(), 300_000);
         assert!(reopened.reserve(WINDOW + 2).unwrap().is_err());
         assert_eq!(b.cooldown(WINDOW + 3, None, 0).unwrap(), 600_000);
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn independent_logins_do_not_share_limits_and_clock_rewind_is_conservative() {
@@ -265,11 +309,10 @@ mod tests {
         assert!(b.reserve(50).unwrap().is_err());
         let other = Budget::new(&dir, "another-login");
         assert!(other.reserve(100).unwrap().is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[tokio::test]
     async fn a_503_without_retry_after_stops_further_http_in_the_same_exchange() {
-        let (dir, b) = fixture(120);
+        let (_dir, b) = fixture(120);
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = calls.clone();
         let router = axum::Router::new().fallback(move || {
@@ -279,9 +322,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/dav", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = super::super::transport::client().unwrap();
         scoped(Arc::new(b), async {
             assert_eq!(
-                super::super::traffic::send(reqwest::Client::new().get(&url))
+                super::super::traffic::send(client.get(&url))
                     .await
                     .unwrap()
                     .status()
@@ -289,17 +333,12 @@ mod tests {
                 503
             );
             for _ in 0..10 {
-                assert!(
-                    super::super::traffic::send(reqwest::Client::new().get(&url))
-                        .await
-                        .is_err()
-                )
+                assert!(super::super::traffic::send(client.get(&url)).await.is_err())
             }
         })
         .await;
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         server.abort();
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn concurrent_reservations_cannot_overspend_and_restart_keeps_denials() {
@@ -324,7 +363,6 @@ mod tests {
         };
         assert!(reopened.reserve(101).unwrap().is_err());
         assert!(reopened.reserve(WINDOW + 100).unwrap().is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn production_has_no_fixed_window_cap_and_learns_from_server_pressure() {
@@ -346,11 +384,10 @@ mod tests {
         // Healthy intervals gradually restore the normal 250 ms pacing.
         assert!(reopened.reserve(361_000).unwrap().is_ok());
         assert_eq!(reopened.reserve(361_001).unwrap(), Err((249, true)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn retry_after_and_pacing_never_spend_a_denied_permit() {
-        let (dir, mut b) = fixture(2);
+        let (_dir, mut b) = fixture(2);
         b.pace = 1500;
         assert!(b.reserve(100).unwrap().is_ok());
         assert_eq!(b.reserve(101).unwrap(), Err((1499, true)));
@@ -358,7 +395,6 @@ mod tests {
         assert_eq!(b.cooldown(2000, Some(900_000), 3000).unwrap(), 903_000);
         assert!(b.reserve(904_999).unwrap().is_err());
         assert!(b.reserve(WINDOW + 1600).unwrap().is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn quota_identity_follows_dav_login_instead_of_profiles_or_paths() {
@@ -379,13 +415,38 @@ mod tests {
                 .is_none()
         );
     }
+    #[test]
+    fn testing_budget_uses_wal_and_seeds_exact_remaining_capacity() {
+        let (dir, _) = fixture(1);
+        let b = Budget::testing(&dir, 3);
+        let mode: String = b
+            .conn
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_lowercase(), "wal");
+        let now = super::super::scheduler::wall();
+        for _ in 0..3 {
+            assert!(b.reserve(now).unwrap().is_ok());
+        }
+        assert!(b.reserve(now).unwrap().is_err());
+        let reopened = Budget {
+            test_limit: Some(TEST_WINDOW_CAPACITY),
+            pace: 0,
+            ..Budget::new(&dir, "synthetic-login")
+        };
+        assert!(reopened.reserve(now).unwrap().is_err());
+    }
     #[tokio::test]
     async fn failed_connection_consumes_one_permit_but_denied_retry_does_not_send() {
-        let (dir, b) = fixture(1);
+        let (_dir, b) = fixture(1);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/dav/", listener.local_addr().unwrap());
         drop(listener);
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = super::super::transport::client().unwrap();
         let (_, usage) = super::super::traffic::capture(scoped(Arc::new(b), async {
             let failed = super::super::traffic::send(client.get(&url))
                 .await
@@ -403,6 +464,5 @@ mod tests {
         assert_eq!(usage.requests, 1);
         assert_eq!(usage.failed_requests, 1);
         assert!(usage.retry_after_ms > 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

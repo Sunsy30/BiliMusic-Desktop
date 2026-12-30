@@ -21,7 +21,9 @@ export function installDom() {
 }
 
 export function removeDom(dom) {
+  const current = globalThis.window === dom.window
   dom.window.close()
+  if (!current) return
   for (const name of GLOBALS) delete globalThis[name]
   delete globalThis.IS_REACT_ACT_ENVIRONMENT
 }

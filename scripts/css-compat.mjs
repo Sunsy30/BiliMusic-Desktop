@@ -11,14 +11,16 @@
 //   chrome105 Windows WebView2 (standard edition)
 //   safari13  Apple WebKit lower bound (standard edition)
 //
-// A CSS file only needs the targets of the editions that can load it. The
+// A CSS or TS file only needs the targets of the editions that can load it. The
 // reachability graph walks the TypeScript imports from both entry points plus
-// CSS `@import`, so a stylesheet shared by the car edition is checked against
-// chrome66 while a desktop-only stylesheet is not.
+// CSS `@import`, so a stylesheet or TS style synthesizer shared by the car
+// edition is checked against chrome66 while a desktop-only file is not.
+// Bundled plugin layout JSON `presentation.rules` are checked against the
+// targets implied by their declared `platforms`.
 //
-// Two sources feed the report:
+// Two sources feed CSS scanning:
 //   * doiuse/caniuse catches most legacy features (gap in flexbox, clamp(),
-//     :has(), dvh, backdrop-filter, env(), …).
+//     :has(), dvh, backdrop-filter, env(), inset, …).
 //   * A small supplement covers features caniuse either marks "partial" or has
 //     no entry for, e.g. color-mix(), aspect-ratio, @layer, scrollbar-width.
 //
@@ -33,13 +35,9 @@ import postcss from 'postcss'
 import DoIUse from 'doiuse/lib/DoIUse.js'
 import ts from 'typescript'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
-const baselinePath = resolve(root, 'scripts/css-compat-baseline.json')
-const args = new Set(process.argv.slice(2))
-const update = args.has('--update')
-const json = args.has('--json')
+const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-const TARGETS = {
+export const TARGETS = {
   chrome66: {browsers: ['chrome 66'], chrome: 66, safari: 0, label: '车机 WebView'},
   chrome91: {browsers: ['chrome 91'], chrome: 91, safari: 0, label: 'Android WebView'},
   chrome105: {browsers: ['chrome 105'], chrome: 105, safari: 0, label: 'Windows WebView2'},
@@ -93,9 +91,16 @@ const SUPPLEMENTS = [
 
 const ENTRIES = {standard: 'src/main.tsx', car: 'src/large-screen/main.tsx'}
 const CSS_IMPORT_RE = /^(?:url\()?['"]([^'"]+)['"]/
+const DYNAMIC_TS_PREFILTER_RE = /(?::focus-visible|\.gap\s*=|\binset\s*:)/
+const NON_PROGRESSIVE_FOCUS_VISIBLE_RE = /(?<!:focus):not\(\s*:focus-visible\s*\)/
+const SYNTHESIZED_INSET_RE = /(?:^|[{;\s])inset\s*:\s*[^;}\n]+/i
 
 function posix(path) {
   return path.split('\\').join('/')
+}
+
+function targetLacks(target, minChrome, minSafari) {
+  return target.chrome ? minChrome > target.chrome : minSafari > target.safari
 }
 
 function importSpecifiers(file) {
@@ -111,12 +116,12 @@ function importSpecifiers(file) {
   return imports
 }
 
-function walk(known, entry) {
+function walkReachable(root, known, entry) {
   const seen = new Set()
   const stack = [resolve(root, entry)]
   while (stack.length) {
     const file = stack.pop()
-    if (seen.has(file)) continue
+    if (seen.has(file) || !known.has(file)) continue
     seen.add(file)
     for (const specifier of importSpecifiers(file)) {
       if (!specifier.startsWith('.')) continue
@@ -126,25 +131,26 @@ function walk(known, entry) {
       if (found) stack.push(found)
     }
   }
-  return new Set([...seen].filter(file => file.endsWith('.css')).map(file => posix(relative(root, file))))
+  return new Set([...seen].map(file => posix(relative(root, file))))
 }
 
-const sources = globSync('src/**/*.{css,ts,tsx,js,jsx,mjs}', {cwd: root})
-const known = new Set(sources.map(file => resolve(root, file)))
-const allCss = sources
-  .filter(file => file.endsWith('.css'))
-  .map(posix)
-  .sort()
-const standardCss = walk(known, ENTRIES.standard)
-const carCss = walk(known, ENTRIES.car)
-
-function targetsFor(file) {
-  const inStandard = standardCss.has(file)
-  const inCar = carCss.has(file)
+function targetsForReachable(file, standardFiles, carFiles) {
+  const inStandard = standardFiles.has(file)
+  const inCar = carFiles.has(file)
   const standard = ['chrome91', 'chrome105', 'safari13']
   if (inCar && !inStandard) return ['chrome66']
   if (inStandard && !inCar) return standard
   return ['chrome66', ...standard]
+}
+
+export function targetsForPluginPlatforms(platforms) {
+  if (!Array.isArray(platforms) || !platforms.length) return ['chrome66', 'chrome91', 'chrome105', 'safari13']
+  const targets = []
+  if (platforms.includes('car')) targets.push('chrome66')
+  if (platforms.includes('android')) targets.push('chrome91')
+  if (platforms.includes('windows')) targets.push('chrome105')
+  if (platforms.includes('ios') || platforms.includes('macos') || platforms.includes('linux')) targets.push('safari13')
+  return targets.length ? targets : ['chrome66', 'chrome91', 'chrome105', 'safari13']
 }
 
 function supplementHits(source) {
@@ -189,8 +195,7 @@ function guardedRanges(source, target) {
   return ranges
 }
 
-async function scanFile(file, targetName) {
-  const source = readFileSync(resolve(root, file), 'utf8')
+export async function scanCssSource(source, file, targetName) {
   const target = TARGETS[targetName]
   const guarded = guardedRanges(source, target)
   const active = hit => !guarded.some(([start, end]) => hit.line >= start && hit.line <= end)
@@ -207,92 +212,206 @@ async function scanFile(file, targetName) {
       })
     }
   })
-  await postcss([plugin]).process(source, {from: resolve(root, file)})
+  await postcss([plugin]).process(source, {from: file})
   for (const hit of supplementHits(source)) {
     const rule = SUPPLEMENTS.find(candidate => candidate.feature === hit.feature)
-    const tooNew = target.chrome ? rule.chrome > target.chrome : rule.safari > target.safari
-    if (tooNew) hits.push(hit)
+    if (targetLacks(target, rule.chrome, rule.safari)) hits.push(hit)
   }
   return hits.filter(active)
 }
 
-const files = {}
-const stale = []
+export function compilePluginPresentationCss(data) {
+  const rules = data?.presentation?.rules
+  if (!Array.isArray(rules) || !rules.length) return ''
+  const lines = []
+  for (let index = 0; index < rules.length; index += 1) {
+    const rule = rules[index]
+    if (!rule || typeof rule !== 'object' || !rule.set || typeof rule.set !== 'object') continue
+    const decls = Object.entries(rule.set)
+      .filter(([, value]) => typeof value === 'string')
+      .map(([prop, value]) => `${prop}: ${value};`)
+      .join(' ')
+    if (!decls) continue
+    const part = typeof rule.part === 'string' ? rule.part.replace(/[^A-Za-z0-9_-]/g, '-') : `rule-${index}`
+    const body = `.presentation-${part} { ${decls} }`
+    const media = [typeof rule.minWidth === 'number' ? `(min-width: ${rule.minWidth}px)` : '', typeof rule.maxHeight === 'number' ? `(max-height: ${rule.maxHeight}px)` : ''].filter(Boolean).join(' and ')
+    lines.push(media ? `@media ${media} { ${body} }` : body)
+  }
+  return lines.join('\n')
+}
 
-for (const file of allCss) {
-  for (const targetName of targetsFor(file)) {
-    let hits
-    try {
-      hits = await scanFile(file, targetName)
-    } catch (error) {
-      console.error(`无法解析 ${file}: ${error.message}`)
-      process.exit(1)
+export async function scanPluginPresentationJson(source, file, targetName) {
+  const data = JSON.parse(source)
+  const css = compilePluginPresentationCss(data)
+  if (!css) return []
+  return scanCssSource(css, file, targetName)
+}
+
+function stringLiteralText(node) {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
+  if (ts.isTemplateExpression(node)) {
+    return [node.head.text, ...node.templateSpans.map(span => span.literal.text)].join(' 0 ')
+  }
+  return undefined
+}
+
+function isStyleGapAssignment(node) {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false
+  if (!ts.isPropertyAccessExpression(node.left) || node.left.name.text !== 'gap') return false
+  const target = node.left.expression
+  if (ts.isIdentifier(target)) return target.text === 'style'
+  if (ts.isPropertyAccessExpression(target)) return target.name.text === 'style'
+  return false
+}
+
+export function scanDynamicTsCss(source, file, targetName) {
+  if (!DYNAMIC_TS_PREFILTER_RE.test(source)) return []
+  const target = TARGETS[targetName]
+  const lacksFocusVisible = targetLacks(target, 86, 15.4)
+  const lacksInset = targetLacks(target, 87, 14.1)
+  const lacksFlexGap = targetLacks(target, 84, 14.1)
+  if (!lacksFocusVisible && !lacksInset && !lacksFlexGap) return []
+
+  const hasFlexGapFallback = /\bsupportsFlexGap\b|\bgridGap\b/.test(source)
+  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind)
+  const hits = []
+  const lineOf = node => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+
+  const visit = node => {
+    const text = stringLiteralText(node)
+    if (text !== undefined) {
+      if (lacksFocusVisible && NON_PROGRESSIVE_FOCUS_VISIBLE_RE.test(text)) {
+        hits.push({feature: 'css-not-focus-visible', line: lineOf(node), text: text.slice(0, 120)})
+      }
+      if (lacksInset && SYNTHESIZED_INSET_RE.test(text)) {
+        hits.push({feature: 'css-logical-props', line: lineOf(node), text: text.slice(0, 120)})
+      }
+    } else if (lacksFlexGap && !hasFlexGapFallback && isStyleGapAssignment(node)) {
+      hits.push({feature: 'flexbox-gap', line: lineOf(node), text: node.getText(sf).slice(0, 120)})
     }
-    if (!hits.length) continue
-    const counts = new Map()
-    const examples = new Map()
-    for (const hit of hits) {
-      counts.set(hit.feature, (counts.get(hit.feature) ?? 0) + 1)
-      if (!examples.has(hit.feature)) examples.set(hit.feature, [])
-      examples.get(hit.feature).push({line: hit.line, text: hit.text})
-    }
-    files[file] ??= {}
-    files[file][targetName] ??= {}
-    for (const feature of [...counts.keys()].sort()) {
-      files[file][targetName][feature] = {count: counts.get(feature), examples: examples.get(feature)}
-    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return hits
+}
+
+function recordHits(files, entry) {
+  const {file, targetName, hits} = entry
+  if (!hits.length) return
+  const counts = new Map()
+  const examples = new Map()
+  for (const hit of hits) {
+    counts.set(hit.feature, (counts.get(hit.feature) ?? 0) + 1)
+    if (!examples.has(hit.feature)) examples.set(hit.feature, [])
+    examples.get(hit.feature).push({line: hit.line, text: hit.text})
+  }
+  files[file] ??= {}
+  files[file][targetName] ??= {}
+  for (const feature of [...counts.keys()].sort()) {
+    files[file][targetName][feature] = {count: counts.get(feature), examples: examples.get(feature)}
   }
 }
 
-let baseline = {version: 1, files: {}}
-try {
-  baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error
-}
-const added = []
-
-for (const [file, targets] of Object.entries(files)) {
-  for (const [targetName, features] of Object.entries(targets)) {
-    for (const [feature, {count, examples}] of Object.entries(features)) {
-      const expected = baseline.files?.[file]?.[targetName]?.[feature]?.count ?? 0
-      if (count > expected) added.push({file, target: targetName, feature, count, expected, examples})
+async function scanCssFiles(root, cssFiles, graph) {
+  for (const file of cssFiles) {
+    const abs = resolve(root, file)
+    const source = readFileSync(abs, 'utf8')
+    for (const targetName of targetsForReachable(file, graph.standardFiles, graph.carFiles)) {
+      const hits = await scanCssSource(source, abs, targetName)
+      recordHits(graph.files, {file, targetName, hits})
     }
   }
+  return cssFiles.length
 }
 
-for (const [file, targets] of Object.entries(baseline.files ?? {})) {
-  for (const [targetName, features] of Object.entries(targets)) {
-    for (const [feature, entry] of Object.entries(features)) {
-      const current = files[file]?.[targetName]?.[feature]?.count ?? 0
-      if (current < entry.count) stale.push({file, target: targetName, feature, current, expected: entry.count})
+function scanTsFiles(root, tsFiles, graph) {
+  let scanned = 0
+  for (const file of tsFiles) {
+    if (!graph.standardFiles.has(file) && !graph.carFiles.has(file)) continue
+    const source = readFileSync(resolve(root, file), 'utf8')
+    if (!DYNAMIC_TS_PREFILTER_RE.test(source)) continue
+    scanned += 1
+    for (const targetName of targetsForReachable(file, graph.standardFiles, graph.carFiles)) {
+      const hits = scanDynamicTsCss(source, file, targetName)
+      recordHits(graph.files, {file, targetName, hits})
     }
   }
+  return scanned
 }
 
-if (json) {
-  console.log(JSON.stringify({added, stale, scanned: allCss.length}, null, 2))
-  process.exit(added.length ? 1 : 0)
-}
-
-if (added.length && !update) {
-  console.error(`CSS 兼容性检查失败：${added.length} 个新增不兼容用法\n`)
-  for (const item of added) {
-    console.error(`${item.file} · ${item.target} · ${item.feature} · ${item.count - item.expected} 处新增`)
-    for (const example of item.examples.slice(item.expected, item.expected + 3)) {
-      console.error(`  ${item.file}:${example.line}  ${example.text}`)
+async function scanPluginJsonFiles(root, pluginJsons, files) {
+  let scanned = 0
+  for (const file of pluginJsons) {
+    const abs = resolve(root, file)
+    const source = readFileSync(abs, 'utf8')
+    if (!source.includes('"presentation"')) continue
+    const data = JSON.parse(source)
+    if (!Array.isArray(data?.presentation?.rules) || !data.presentation.rules.length) continue
+    scanned += 1
+    for (const targetName of targetsForPluginPlatforms(data.platforms)) {
+      const hits = await scanPluginPresentationJson(source, abs, targetName)
+      recordHits(files, {file, targetName, hits})
     }
   }
-  console.error('\n如果确认可以接受，运行 node scripts/css-compat.mjs --update 更新基线。')
-} else if (!update) {
-  console.log(`CSS 兼容性检查通过（${allCss.length} 个文件，4 个目标）`)
+  return scanned
 }
 
-if (stale.length) {
-  console.log(`\n基线中有 ${stale.length} 项已不再出现，运行 node scripts/css-compat.mjs --update 清理。`)
+export async function analyzeCssCompat(root = DEFAULT_ROOT) {
+  const sources = globSync('src/**/*.{css,ts,tsx,js,jsx,mjs}', {cwd: root})
+  const known = new Set(sources.map(file => resolve(root, file)))
+  const allCss = sources
+    .filter(file => file.endsWith('.css'))
+    .map(posix)
+    .sort()
+  const allTs = sources
+    .filter(file => file.endsWith('.ts') || file.endsWith('.tsx'))
+    .map(posix)
+    .sort()
+  const graph = {
+    files: {},
+    standardFiles: walkReachable(root, known, ENTRIES.standard),
+    carFiles: walkReachable(root, known, ENTRIES.car)
+  }
+  const pluginJsons = globSync('plugins/**/*.json', {cwd: root}).map(posix).sort()
+
+  const cssScanned = await scanCssFiles(root, allCss, graph)
+  const tsScanned = scanTsFiles(root, allTs, graph)
+  const jsonScanned = await scanPluginJsonFiles(root, pluginJsons, graph.files)
+  return {files: graph.files, scanned: cssScanned + tsScanned + jsonScanned}
 }
 
-if (update) {
+function collectAdded(files, baseline) {
+  const added = []
+  for (const [file, targets] of Object.entries(files)) {
+    for (const [targetName, features] of Object.entries(targets)) {
+      for (const [feature, {count, examples}] of Object.entries(features)) {
+        const expected = baseline.files?.[file]?.[targetName]?.[feature]?.count ?? 0
+        if (count > expected) added.push({file, target: targetName, feature, count, expected, examples})
+      }
+    }
+  }
+  return added
+}
+
+function collectStale(files, baseline) {
+  const stale = []
+  for (const [file, targets] of Object.entries(baseline.files ?? {})) {
+    for (const [targetName, features] of Object.entries(targets)) {
+      for (const [feature, entry] of Object.entries(features)) {
+        const current = files[file]?.[targetName]?.[feature]?.count ?? 0
+        if (current < entry.count) stale.push({file, target: targetName, feature, current, expected: entry.count})
+      }
+    }
+  }
+  return stale
+}
+
+export function diffBaseline(files, baseline) {
+  return {added: collectAdded(files, baseline), stale: collectStale(files, baseline)}
+}
+
+function writeBaseline(root, baselinePath, files) {
   const generated = {version: 1, files: {}}
   for (const file of Object.keys(files).sort()) {
     generated.files[file] = {}
@@ -305,7 +424,62 @@ if (update) {
   }
   writeFileSync(baselinePath, `${JSON.stringify(generated, null, 2)}\n`)
   console.log(`已写入 ${posix(relative(root, baselinePath))}`)
-  process.exit(0)
 }
 
-if (added.length) process.exit(1)
+function printTextReport(added, stale, scanned) {
+  if (added.length) {
+    console.error(`CSS 兼容性检查失败：${added.length} 个新增不兼容用法\n`)
+    for (const item of added) {
+      console.error(`${item.file} · ${item.target} · ${item.feature} · ${item.count - item.expected} 处新增`)
+      for (const example of item.examples.slice(item.expected, item.expected + 3)) {
+        console.error(`  ${item.file}:${example.line}  ${example.text}`)
+      }
+    }
+    console.error('\n如果确认可以接受，运行 node scripts/css-compat.mjs --update 更新基线。')
+  } else {
+    console.log(`CSS 兼容性检查通过（${scanned} 个文件，4 个目标）`)
+  }
+  if (stale.length) {
+    console.log(`\n基线中有 ${stale.length} 项已不再出现，运行 node scripts/css-compat.mjs --update 清理。`)
+  }
+}
+
+async function main() {
+  const root = DEFAULT_ROOT
+  const baselinePath = resolve(root, 'scripts/css-compat-baseline.json')
+  const args = new Set(process.argv.slice(2))
+  const update = args.has('--update')
+  const json = args.has('--json')
+
+  let result
+  try {
+    result = await analyzeCssCompat(root)
+  } catch (error) {
+    console.error(`CSS 兼容性扫描失败: ${error.message}`)
+    process.exit(1)
+  }
+  const {files, scanned} = result
+
+  let baseline = {version: 1, files: {}}
+  try {
+    baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  const {added, stale} = diffBaseline(files, baseline)
+
+  if (json) {
+    console.log(JSON.stringify({added, stale, scanned}, null, 2))
+    process.exit(added.length ? 1 : 0)
+  }
+  if (update) {
+    writeBaseline(root, baselinePath, files)
+    process.exit(0)
+  }
+  printTextReport(added, stale, scanned)
+  if (added.length) process.exit(1)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await main()
+}

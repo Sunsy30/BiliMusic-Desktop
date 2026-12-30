@@ -61,12 +61,15 @@
   min-height:0;
   max-width:100%;
 }
-.ui-frame-layer > .metadata-dialog,
 .ui-frame-layer > .account-dialog,
 .ui-frame-layer > .playlist-create-dialog,
 .ui-frame-layer > .lyric-chooser {
   max-height:100%;
   overflow-y:auto;
+}
+.ui-frame-layer > .metadata-dialog {
+  max-height:100%;
+  overflow:hidden;
 }
 .ui-frame-layer > .collection-dialog {
   max-height:var(--ui-dialog-limit,100%);

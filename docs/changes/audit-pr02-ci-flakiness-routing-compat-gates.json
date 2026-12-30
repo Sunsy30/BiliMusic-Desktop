@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "消除 CI 偶发测试抖动，补齐构建范围路由与前端产物兼容门禁。",
+  "detail": "修复 .metadata-dialog 的 overflow-y 样式覆写并稳定无头 macOS 截图对比（CI-6）；优化同步测试的 SQLite WAL 连接复用、单事务预算初始化与缓存 no_proxy 客户端并放宽单步超时（CI-7）；补齐 ci-build-scope 的 linux/windows 全量集合与 testbed Windows 路由，并在桌面构建工作流中校验 endpoint-lab 与 plugin-testbed 特性编译（CI-8）；拆分并串行隔离 r51-editor-options 与 jsdom 清理生命周期（R-CI-1）；消除 220 行长按菜单等待超时抖动（R-CI-2）；扩展前端构建与 CSS 兼容门禁覆盖运行时内置 API、插件 presentation.rules 及 TS 动态样式（R-CI-4）。"
+}

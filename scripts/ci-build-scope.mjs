@@ -8,7 +8,7 @@ const installers = {
   windows: {os: 'windows-latest', target: 'x86_64-pc-windows-msvc', bundle: 'nsis', artifact: 'bilimusic-windows', path: 'src-tauri/target/release/bundle/nsis/*.exe'}
 }
 const desktop = Object.keys(installers)
-const all = ['web', 'windowsTests', 'macos', 'android', 'armv7', 'ios', ...desktop.map(os => 'bundle-' + os)]
+const all = ['web', 'windowsTests', ...desktop, 'android', 'armv7', 'ios', ...desktop.map(os => 'bundle-' + os)]
 // Add the union of all affected jobs. A new, unclassified input gets the full build.
 const rules = [
   [/^(?:docs\/changes\/[\w.-]+\.json|docs\/.+\.md|README\.md|CHANGELOG\.md)$/, []],
@@ -26,6 +26,8 @@ const rules = [
   [/^src-tauri\/src.*\/ios[_./]/, ['ios']],
   [/^src-tauri\/src.*\/android[_./]/, ['android', 'armv7']],
   [/^(?:src-tauri\/src.*\/ohos[_./]|native\/ohos-player\/|platforms\/ohos\/|scripts\/(?:tasks\/)?ohos[.-])/, ['linux']],
+  [/^(?:src-tauri\/src\/testbed\/|src-tauri\/src\/infrastructure\/plugins\/testbed_overlay)/, ['linux', 'windows', 'armv7']],
+  [/^src-tauri\/tests\/fixtures\/plugin-testbed\//, ['linux', 'windows']],
   [/^(?:src-tauri\/src|crates\/[^/]+\/src)\/.*\.rs$/, ['linux', 'armv7']],
   [/^(?:src-tauri\/(?:src|tests|migrations|migrations_recommendation|examples)\/|crates\/[^/]+\/(?:src|tests)\/|src-tauri\/(?:deny\.toml|unsafe-allowlist\.json)$)/, ['linux']],
   [/^(?:packages\/plugin-|plugins\/|scripts\/plugins\/|docs\/plugin-platform\/|src\/services\/(?:applicationServiceRoutes\.json|permissionLabels\.generated\.ts|bindings\.gen\.ts)$)/, ['linux', 'windowsTests']],
@@ -50,7 +52,7 @@ export function buildScope({event, files = [], full = false, target = 'all', unc
   if (manual) {
     if (target !== 'all' && !desktop.includes(target)) throw Error('Invalid desktop target')
     jobs = new Set([target, 'bundle-' + target])
-    // Keep the original manual all-desktop native suite on Apple.
+    // Run all desktop native suites and preview installers without mobile.
     if (target === 'all') jobs = new Set(all.filter(job => !['ios', 'android', 'armv7'].includes(job)))
     else if (target === 'windows') jobs.add('windowsTests')
   } else if (nightly) jobs = new Set(unchanged ? [] : all)
