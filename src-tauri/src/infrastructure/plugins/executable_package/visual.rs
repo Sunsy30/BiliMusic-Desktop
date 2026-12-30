@@ -82,22 +82,22 @@ const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 fn integer(value: &Value, min: i64, max: i64) -> Option<i64> {
     let number = if let Some(number) = value.as_i64() {
-        (number >= -MAX_SAFE_INTEGER && number <= MAX_SAFE_INTEGER).then_some(number)?
+        (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER)
+            .contains(&number)
+            .then_some(number)?
     } else if let Some(number) = value.as_u64() {
         let number = i64::try_from(number).ok()?;
         (number <= MAX_SAFE_INTEGER).then_some(number)?
     } else {
         let number = value.as_f64()?;
-        if !number.is_finite()
-            || number.fract() != 0.0
-            || number < -(MAX_SAFE_INTEGER as f64)
-            || number > (MAX_SAFE_INTEGER as f64)
+        let max_safe = MAX_SAFE_INTEGER as f64;
+        if !number.is_finite() || number.fract() != 0.0 || !(-max_safe..=max_safe).contains(&number)
         {
             return None;
         }
         number as i64
     };
-    (number >= min && number <= max).then_some(number)
+    (min..=max).contains(&number).then_some(number)
 }
 
 fn boolean(value: &Value) -> Option<bool> {
