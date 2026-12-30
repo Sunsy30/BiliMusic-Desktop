@@ -1312,6 +1312,7 @@ export class PlayerPlugin {
         await this.resume(args.action === 'resume-user'); break;
       case 'pause':
       case 'interruptionPause':
+        this.awaitingHandoff = false;
         this.desiredPlaying = false;
         this.accountListening(true); this.status = 'paused';
         this.finishResumeSeek?.();

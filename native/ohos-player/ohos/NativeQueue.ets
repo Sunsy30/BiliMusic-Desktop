@@ -147,13 +147,17 @@ export class NativeQueue {
     if (ended && this.repeatMode === 'one' && index>=0) return this.find(id);
     if (ended && !this.shuffled && this.repeatMode === 'off' && index === this.tracks.length - 1) return undefined;
     if (this.shuffled) {
+      const items = this.shuffleItems();
       const requested = direction > 0 ? this.playNext.find(entry => entry.id !== id && this.find(entry.id))?.id : undefined;
       if (requested) {
-        this.proposed = undefined;
+        const draft = new ShuffleDeck(Math.random, this.shuffle.snapshot());
+        draft.observe(items, id);
+        this.proposed = draft;
+        this.proposedId = requested;
         return this.find(requested);
       }
       this.proposed = new ShuffleDeck(Math.random, this.shuffle.snapshot());
-      const target = this.proposed.target(this.shuffleItems(),id,direction);
+      const target = this.proposed.target(items,id,direction);
       this.proposedId = target;
       return this.find(target ?? '');
     }
@@ -174,6 +178,7 @@ export class NativeQueue {
     }
     if (this.proposed && this.proposedId === id) this.shuffle = this.proposed;
     this.proposed = undefined;
+    this.proposedId = undefined;
     if (this.shuffled) this.shuffle.observe(this.shuffleItems(),id);
   }
 
