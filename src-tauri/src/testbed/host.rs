@@ -1,49 +1,18 @@
 //! Registry and host access for the minimal testbed control plane.
 
-use super::contract::{CommandError, overlay_error};
-use crate::infrastructure::plugins::PluginRegistry;
+use super::contract::{BoxFuture, CommandError, overlay_error};
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 use crate::infrastructure::plugins::{
-    InstallPlan, PlanConsent, TestbedOverlayError, TestbedOverlayUndo, TestbedSelectionError,
+    InstallPlan, PlanConsent, TestbedOverlayUndo, TestbedSelectionError,
 };
+use crate::infrastructure::plugins::{PluginError, PluginRegistry, TestbedOverlayError};
 use semver::Version;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 use semver::VersionReq;
 use serde_json::Value;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 use std::collections::BTreeSet;
-#[cfg(test)]
 use std::sync::Arc;
-use tauri::Manager;
-
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-macro_rules! registry_call {
-    ($self:expr, $registry:ident => $body:expr) => {
-        match $self {
-            Self::App(app) => {
-                let $registry = app.state::<PluginRegistry>();
-                $body
-            }
-            #[cfg(test)]
-            Self::Registry($registry)
-            | Self::WithHook {
-                registry: $registry,
-                ..
-            } => $body,
-        }
-    };
-}
-
-#[cfg(test)]
-type CleanupHook = Arc<dyn Fn(CleanupEvent) + Send + Sync>;
-
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum CleanupEvent {
-    Plugin(String),
-    Revoke(String),
-    All,
-}
 
 enum CleanupAction<'a> {
     Plugin(&'a str),
@@ -75,114 +44,185 @@ fn selection_error(error: TestbedSelectionError) -> CommandError {
     }
 }
 
-#[derive(Clone)]
-#[cfg_attr(
-    all(test, not(all(feature = "plugin-testbed", target_os = "windows"))),
-    allow(dead_code)
-)]
-pub(crate) enum TestbedHost {
-    App(tauri::AppHandle),
-    #[cfg(test)]
-    Registry(Arc<PluginRegistry>),
-    #[cfg(test)]
-    WithHook {
-        registry: Arc<PluginRegistry>,
-        on_cleanup: CleanupHook,
-    },
+/// Registry operations the shared host needs from the platform plugin layer (design §2.5).
+/// The Windows adapter resolves the managed `PluginRegistry` per call; tests use the blanket impl.
+pub(crate) trait TestbedRegistry: Send + Sync {
+    fn state_json(&self) -> BoxFuture<'_, Value>;
+    fn set_active<'a>(
+        &'a self,
+        id: &'a str,
+        active: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>>;
+    fn uninstall<'a>(
+        &'a self,
+        id: &'a str,
+        retain_private: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>>;
+    fn expire_catalog(&self) -> BoxFuture<'_, Result<(), TestbedOverlayError>>;
+    fn revoke_package<'a>(
+        &'a self,
+        id: &'a str,
+        version: &'a Version,
+    ) -> BoxFuture<'a, Result<(), TestbedOverlayError>>;
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn select_install_version(
+        &self,
+        id: &str,
+        range: &VersionReq,
+    ) -> Result<Version, TestbedSelectionError>;
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn add_local_package(
+        &self,
+        id: &str,
+        version: &Version,
+        bytes: &[u8],
+    ) -> Result<TestbedOverlayUndo, TestbedOverlayError>;
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>);
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn preview_install<'a>(
+        &'a self,
+        target: &'a str,
+        version: &'a Version,
+        omitted: &'a BTreeSet<String>,
+    ) -> BoxFuture<'a, Result<InstallPlan, PluginError>>;
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn apply_install(
+        &self,
+        consent: PlanConsent,
+    ) -> BoxFuture<'_, Result<Vec<String>, PluginError>>;
 }
 
-#[cfg_attr(
-    all(test, not(all(feature = "plugin-testbed", target_os = "windows"))),
-    allow(dead_code)
-)]
+impl TestbedRegistry for PluginRegistry {
+    fn state_json(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async move { self.testbed_state_json().await })
+    }
+
+    fn set_active<'a>(
+        &'a self,
+        id: &'a str,
+        active: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move { self.testbed_set_active(id, active).await })
+    }
+
+    fn uninstall<'a>(
+        &'a self,
+        id: &'a str,
+        retain_private: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move { self.testbed_uninstall(id, retain_private).await })
+    }
+
+    fn expire_catalog(&self) -> BoxFuture<'_, Result<(), TestbedOverlayError>> {
+        Box::pin(async move { self.testbed_expire_catalog() })
+    }
+
+    fn revoke_package<'a>(
+        &'a self,
+        id: &'a str,
+        version: &'a Version,
+    ) -> BoxFuture<'a, Result<(), TestbedOverlayError>> {
+        Box::pin(async move { self.testbed_revoke_local_package(id, version) })
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn select_install_version(
+        &self,
+        id: &str,
+        range: &VersionReq,
+    ) -> Result<Version, TestbedSelectionError> {
+        self.testbed_select_install_version(id, range)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn add_local_package(
+        &self,
+        id: &str,
+        version: &Version,
+        bytes: &[u8],
+    ) -> Result<TestbedOverlayUndo, TestbedOverlayError> {
+        self.testbed_add_local_package_version(bytes, id, version)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
+        self.testbed_rollback_local_packages(undos);
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn preview_install<'a>(
+        &'a self,
+        target: &'a str,
+        version: &'a Version,
+        omitted: &'a BTreeSet<String>,
+    ) -> BoxFuture<'a, Result<InstallPlan, PluginError>> {
+        Box::pin(async move { self.testbed_preview_install(target, version, omitted).await })
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn apply_install(
+        &self,
+        consent: PlanConsent,
+    ) -> BoxFuture<'_, Result<Vec<String>, PluginError>> {
+        Box::pin(async move { self.testbed_apply_install(consent).await })
+    }
+}
+
+/// Plugin window/worker cleanup and authority reconciliation injected into the shared host (design §2.5).
+pub(crate) trait HostSurface: Send + Sync {
+    fn stop_plugin<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()>;
+    fn stop_all(&self) -> BoxFuture<'_, ()>;
+    fn reconcile_authority(&self) -> BoxFuture<'_, ()>;
+    fn release_plugin_windows<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()>;
+    fn release_all_plugin_windows(&self) -> BoxFuture<'_, ()>;
+    fn recheck_plugin_windows(&self) -> BoxFuture<'_, ()>;
+}
+
+#[derive(Clone)]
+pub(crate) struct TestbedHost {
+    registry: Arc<dyn TestbedRegistry>,
+    surface: Arc<dyn HostSurface>,
+}
+
 impl TestbedHost {
-    pub(crate) fn app(app: tauri::AppHandle) -> Self {
-        Self::App(app)
+    pub(crate) fn new(registry: Arc<dyn TestbedRegistry>, surface: Arc<dyn HostSurface>) -> Self {
+        Self { registry, surface }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn registry(registry: Arc<PluginRegistry>) -> Self {
-        Self::Registry(registry)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_cleanup_hook(
-        registry: Arc<PluginRegistry>,
-        on_cleanup: impl Fn(CleanupEvent) + Send + Sync + 'static,
-    ) -> Self {
-        Self::WithHook {
-            registry,
-            on_cleanup: Arc::new(on_cleanup),
-        }
+        Self::new(registry, Arc::new(NoopHostSurface))
     }
 
     async fn apply_cleanup(&self, action: CleanupAction<'_>) {
-        match self {
-            Self::App(app) => match action {
-                CleanupAction::Plugin(id) => {
-                    if let Some(host) =
-                        app.try_state::<crate::interface::plugin_platform::PluginHost>()
-                    {
-                        host.stop_plugin_for_testbed(app, id, false).await;
-                    }
-                    crate::interface::plugins::release_plugin_windows(app, id);
-                    crate::interface::plugins::recheck_plugin_windows(app).await;
-                }
-                CleanupAction::Revoke(id) => {
-                    if let Some(host) =
-                        app.try_state::<crate::interface::plugin_platform::PluginHost>()
-                    {
-                        host.reconcile_authority_for_testbed(app).await;
-                    }
-                    crate::interface::plugins::release_plugin_windows(app, id);
-                    crate::interface::plugins::recheck_plugin_windows(app).await;
-                }
-                CleanupAction::All => {
-                    if let Some(host) =
-                        app.try_state::<crate::interface::plugin_platform::PluginHost>()
-                    {
-                        host.stop_all_for_testbed(app).await;
-                    }
-                    crate::interface::plugins::release_all_plugin_windows(app);
-                }
-            },
-            #[cfg(test)]
-            Self::Registry(_) => {}
-            #[cfg(test)]
-            Self::WithHook { on_cleanup, .. } => {
-                let event = match action {
-                    CleanupAction::Plugin(id) => CleanupEvent::Plugin(id.to_owned()),
-                    CleanupAction::Revoke(id) => CleanupEvent::Revoke(id.to_owned()),
-                    CleanupAction::All => CleanupEvent::All,
-                };
-                on_cleanup(event);
+        match action {
+            CleanupAction::Plugin(id) => {
+                self.surface.stop_plugin(id).await;
+                self.surface.release_plugin_windows(id).await;
+                self.surface.recheck_plugin_windows().await;
+            }
+            CleanupAction::Revoke(id) => {
+                self.surface.reconcile_authority().await;
+                self.surface.release_plugin_windows(id).await;
+                self.surface.recheck_plugin_windows().await;
+            }
+            CleanupAction::All => {
+                self.surface.stop_all().await;
+                self.surface.release_all_plugin_windows().await;
             }
         }
     }
 
     pub(crate) async fn state(&self) -> Value {
-        match self {
-            Self::App(app) => app.state::<PluginRegistry>().testbed_state_json().await,
-            #[cfg(test)]
-            Self::Registry(registry) | Self::WithHook { registry, .. } => {
-                registry.testbed_state_json().await
-            }
-        }
+        self.registry.state_json().await
     }
 
     pub(crate) async fn set_active(&self, id: &str, active: bool) -> Result<(), CommandError> {
-        let result = match self {
-            Self::App(app) => {
-                app.state::<PluginRegistry>()
-                    .testbed_set_active(id, active)
-                    .await
-            }
-            #[cfg(test)]
-            Self::Registry(registry) | Self::WithHook { registry, .. } => {
-                registry.testbed_set_active(id, active).await
-            }
-        };
-        result.map_err(CommandError::from)?;
+        self.registry
+            .set_active(id, active)
+            .await
+            .map_err(CommandError::from)?;
         if !active {
             self.apply_cleanup(CleanupAction::Plugin(id)).await;
         }
@@ -194,31 +234,19 @@ impl TestbedHost {
         id: &str,
         retain_private: bool,
     ) -> Result<(), CommandError> {
-        let result = match self {
-            Self::App(app) => {
-                app.state::<PluginRegistry>()
-                    .testbed_uninstall(id, retain_private)
-                    .await
-            }
-            #[cfg(test)]
-            Self::Registry(registry) | Self::WithHook { registry, .. } => {
-                registry.testbed_uninstall(id, retain_private).await
-            }
-        };
-        result.map_err(CommandError::from)?;
+        self.registry
+            .uninstall(id, retain_private)
+            .await
+            .map_err(CommandError::from)?;
         self.apply_cleanup(CleanupAction::Plugin(id)).await;
         Ok(())
     }
 
     pub(crate) async fn expire_catalog(&self) -> Result<(), CommandError> {
-        let result = match self {
-            Self::App(app) => app.state::<PluginRegistry>().testbed_expire_catalog(),
-            #[cfg(test)]
-            Self::Registry(registry) | Self::WithHook { registry, .. } => {
-                registry.testbed_expire_catalog()
-            }
-        };
-        result.map_err(overlay_error)?;
+        self.registry
+            .expire_catalog()
+            .await
+            .map_err(overlay_error)?;
         self.apply_cleanup(CleanupAction::All).await;
         Ok(())
     }
@@ -228,16 +256,10 @@ impl TestbedHost {
         id: &str,
         version: &Version,
     ) -> Result<(), CommandError> {
-        let result = match self {
-            Self::App(app) => app
-                .state::<PluginRegistry>()
-                .testbed_revoke_local_package(id, version),
-            #[cfg(test)]
-            Self::Registry(registry) | Self::WithHook { registry, .. } => {
-                registry.testbed_revoke_local_package(id, version)
-            }
-        };
-        result.map_err(overlay_error)?;
+        self.registry
+            .revoke_package(id, version)
+            .await
+            .map_err(overlay_error)?;
         self.apply_cleanup(CleanupAction::Revoke(id)).await;
         Ok(())
     }
@@ -248,9 +270,9 @@ impl TestbedHost {
         id: &str,
         range: &VersionReq,
     ) -> Result<Version, CommandError> {
-        let result =
-            registry_call!(self, registry => registry.testbed_select_install_version(id, range));
-        result.map_err(selection_error)
+        self.registry
+            .select_install_version(id, range)
+            .map_err(selection_error)
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -260,14 +282,14 @@ impl TestbedHost {
         version: &Version,
         bytes: &[u8],
     ) -> Result<TestbedOverlayUndo, CommandError> {
-        let result = registry_call!(self, registry =>
-            registry.testbed_add_local_package_version(bytes, id, version));
-        result.map_err(install_overlay_error)
+        self.registry
+            .add_local_package(id, version, bytes)
+            .map_err(install_overlay_error)
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
-        registry_call!(self, registry => registry.testbed_rollback_local_packages(undos));
+        self.registry.rollback_local_packages(undos);
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -277,21 +299,53 @@ impl TestbedHost {
         version: &Version,
         omitted: &BTreeSet<String>,
     ) -> Result<InstallPlan, CommandError> {
-        let result = registry_call!(self, registry => registry
-            .testbed_preview_install(target, version, omitted)
-            .await);
-        result.map_err(CommandError::from)
+        self.registry
+            .preview_install(target, version, omitted)
+            .await
+            .map_err(CommandError::from)
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) async fn apply_install(&self, consent: PlanConsent) -> Result<(), CommandError> {
-        let result =
-            registry_call!(self, registry => registry.testbed_apply_install(consent).await);
-        let changed = result.map_err(CommandError::from)?;
+        let changed = self
+            .registry
+            .apply_install(consent)
+            .await
+            .map_err(CommandError::from)?;
         for id in &changed {
             self.apply_cleanup(CleanupAction::Plugin(id)).await;
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "plugin-testbed", target_os = "windows"))]
+struct NoopHostSurface;
+
+#[cfg(all(test, feature = "plugin-testbed", target_os = "windows"))]
+impl HostSurface for NoopHostSurface {
+    fn stop_plugin<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    fn stop_all(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn reconcile_authority(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn release_plugin_windows<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    fn release_all_plugin_windows(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn recheck_plugin_windows(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
     }
 }
 
@@ -372,25 +426,18 @@ mod tests {
             .await
             .unwrap();
 
-        let events = Arc::new(Mutex::new(Vec::<CleanupEvent>::new()));
         let active_workers = Arc::new(Mutex::new(BTreeSet::from([id.to_owned()])));
         let open_windows = Arc::new(Mutex::new(BTreeSet::from([id.to_owned()])));
-        let hook_events = events.clone();
-        let hook_workers = active_workers.clone();
-        let hook_windows = open_windows.clone();
-        let host = TestbedHost::with_cleanup_hook(registry.clone(), move |event| {
-            match &event {
-                CleanupEvent::Plugin(target) | CleanupEvent::Revoke(target) => {
-                    hook_workers.lock().unwrap().remove(target);
-                    hook_windows.lock().unwrap().remove(target);
-                }
-                CleanupEvent::All => {
-                    hook_workers.lock().unwrap().clear();
-                    hook_windows.lock().unwrap().clear();
-                }
-            }
-            hook_events.lock().unwrap().push(event);
-        });
+        let surface = RecordingSurface {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            active_workers: active_workers.clone(),
+            open_windows: open_windows.clone(),
+        };
+        let calls = surface.calls.clone();
+        let host = TestbedHost::new(registry.clone(), Arc::new(surface));
+        fn expected(ops: &[&str]) -> Vec<String> {
+            ops.iter().map(|op| (*op).to_owned()).collect()
+        }
 
         let mut authority = registry.desktop_authority_changes();
         assert!(!authority.has_changed().unwrap());
@@ -402,18 +449,22 @@ mod tests {
         assert!(active_workers.lock().unwrap().is_empty());
         assert!(open_windows.lock().unwrap().is_empty());
         assert_eq!(
-            events.lock().unwrap().as_slice(),
-            &[CleanupEvent::Plugin(id.to_owned())]
+            calls.lock().unwrap().as_slice(),
+            expected(&[
+                "stop_plugin:demo.testbed",
+                "release_plugin_windows:demo.testbed",
+                "recheck_plugin_windows",
+            ])
         );
 
         // Reactivating broadcasts authority without tearing down windows.
-        events.lock().unwrap().clear();
+        calls.lock().unwrap().clear();
         active_workers.lock().unwrap().insert(id.to_owned());
         open_windows.lock().unwrap().insert(id.to_owned());
         host.set_active(id, true).await.unwrap();
         assert!(authority.has_changed().unwrap());
         authority.borrow_and_update();
-        assert!(events.lock().unwrap().is_empty());
+        assert!(calls.lock().unwrap().is_empty());
         assert_eq!(active_workers.lock().unwrap().len(), 1);
         assert_eq!(open_windows.lock().unwrap().len(), 1);
 
@@ -424,12 +475,16 @@ mod tests {
         assert!(active_workers.lock().unwrap().is_empty());
         assert!(open_windows.lock().unwrap().is_empty());
         assert_eq!(
-            events.lock().unwrap().as_slice(),
-            &[CleanupEvent::Revoke(id.to_owned())]
+            calls.lock().unwrap().as_slice(),
+            expected(&[
+                "reconcile_authority",
+                "release_plugin_windows:demo.testbed",
+                "recheck_plugin_windows",
+            ])
         );
 
         // 3) uninstall broadcasts authority and clears workers + windows.
-        events.lock().unwrap().clear();
+        calls.lock().unwrap().clear();
         active_workers.lock().unwrap().insert(id.to_owned());
         open_windows.lock().unwrap().insert(id.to_owned());
         host.uninstall(id, true).await.unwrap();
@@ -438,18 +493,201 @@ mod tests {
         assert!(active_workers.lock().unwrap().is_empty());
         assert!(open_windows.lock().unwrap().is_empty());
         assert_eq!(
-            events.lock().unwrap().as_slice(),
-            &[CleanupEvent::Plugin(id.to_owned())]
+            calls.lock().unwrap().as_slice(),
+            expected(&[
+                "stop_plugin:demo.testbed",
+                "release_plugin_windows:demo.testbed",
+                "recheck_plugin_windows",
+            ])
         );
 
         // 4) catalog.expire broadcasts authority and clears all workers + windows.
-        events.lock().unwrap().clear();
+        calls.lock().unwrap().clear();
         active_workers.lock().unwrap().insert(id.to_owned());
         open_windows.lock().unwrap().insert(id.to_owned());
         host.expire_catalog().await.unwrap();
         assert!(authority.has_changed().unwrap());
         assert!(active_workers.lock().unwrap().is_empty());
         assert!(open_windows.lock().unwrap().is_empty());
-        assert_eq!(events.lock().unwrap().as_slice(), &[CleanupEvent::All]);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            expected(&["stop_all", "release_all_plugin_windows"])
+        );
+    }
+
+    struct RecordingSurface {
+        calls: Arc<Mutex<Vec<String>>>,
+        active_workers: Arc<Mutex<BTreeSet<String>>>,
+        open_windows: Arc<Mutex<BTreeSet<String>>>,
+    }
+
+    impl HostSurface for RecordingSurface {
+        fn stop_plugin<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push(format!("stop_plugin:{id}"));
+                self.active_workers.lock().unwrap().remove(id);
+            })
+        }
+
+        fn stop_all(&self) -> BoxFuture<'_, ()> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push("stop_all".to_owned());
+                self.active_workers.lock().unwrap().clear();
+            })
+        }
+
+        fn reconcile_authority(&self) -> BoxFuture<'_, ()> {
+            Box::pin(async move {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push("reconcile_authority".to_owned());
+                self.active_workers.lock().unwrap().clear();
+            })
+        }
+
+        fn release_plugin_windows<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("release_plugin_windows:{id}"));
+                self.open_windows.lock().unwrap().remove(id);
+            })
+        }
+
+        fn release_all_plugin_windows(&self) -> BoxFuture<'_, ()> {
+            Box::pin(async move {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push("release_all_plugin_windows".to_owned());
+                self.open_windows.lock().unwrap().clear();
+            })
+        }
+
+        fn recheck_plugin_windows(&self) -> BoxFuture<'_, ()> {
+            Box::pin(async move {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push("recheck_plugin_windows".to_owned());
+            })
+        }
+    }
+
+    struct FailingRegistry;
+
+    impl TestbedRegistry for FailingRegistry {
+        fn state_json(&self) -> BoxFuture<'_, Value> {
+            Box::pin(async { Value::Null })
+        }
+
+        fn set_active<'a>(
+            &'a self,
+            _id: &'a str,
+            _active: bool,
+        ) -> BoxFuture<'a, Result<(), PluginError>> {
+            Box::pin(async { Err(PluginError::NotInstalled) })
+        }
+
+        fn uninstall<'a>(
+            &'a self,
+            _id: &'a str,
+            _retain_private: bool,
+        ) -> BoxFuture<'a, Result<(), PluginError>> {
+            Box::pin(async { Err(PluginError::NotInstalled) })
+        }
+
+        fn expire_catalog(&self) -> BoxFuture<'_, Result<(), TestbedOverlayError>> {
+            Box::pin(async { Err(TestbedOverlayError::Invalid) })
+        }
+
+        fn revoke_package<'a>(
+            &'a self,
+            _id: &'a str,
+            _version: &'a Version,
+        ) -> BoxFuture<'a, Result<(), TestbedOverlayError>> {
+            Box::pin(async { Err(TestbedOverlayError::Disabled) })
+        }
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn select_install_version(
+            &self,
+            _id: &str,
+            _range: &VersionReq,
+        ) -> Result<Version, TestbedSelectionError> {
+            Err(TestbedSelectionError::PackageNotFound)
+        }
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn add_local_package(
+            &self,
+            _id: &str,
+            _version: &Version,
+            _bytes: &[u8],
+        ) -> Result<TestbedOverlayUndo, TestbedOverlayError> {
+            Err(TestbedOverlayError::Disabled)
+        }
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn rollback_local_packages(&self, _undos: Vec<TestbedOverlayUndo>) {}
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn preview_install<'a>(
+            &'a self,
+            _target: &'a str,
+            _version: &'a Version,
+            _omitted: &'a BTreeSet<String>,
+        ) -> BoxFuture<'a, Result<InstallPlan, PluginError>> {
+            Box::pin(async { Err(PluginError::Unavailable) })
+        }
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn apply_install(
+            &self,
+            _consent: PlanConsent,
+        ) -> BoxFuture<'_, Result<Vec<String>, PluginError>> {
+            Box::pin(async { Err(PluginError::Unavailable) })
+        }
+    }
+
+    #[tokio::test]
+    async fn registry_errors_map_codes_and_skip_surface_cleanup() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let surface = RecordingSurface {
+            calls: calls.clone(),
+            active_workers: Arc::new(Mutex::new(BTreeSet::new())),
+            open_windows: Arc::new(Mutex::new(BTreeSet::new())),
+        };
+        let host = TestbedHost::new(Arc::new(FailingRegistry), Arc::new(surface));
+        let version = Version::new(1, 0, 0);
+        assert!(host.state().await.is_null());
+        for result in [
+            host.set_active("demo.testbed", false).await,
+            host.uninstall("demo.testbed", false).await,
+        ] {
+            assert_eq!(result.unwrap_err().code, "not_installed");
+        }
+        assert_eq!(
+            host.expire_catalog().await.unwrap_err().code,
+            "invalid_request"
+        );
+        assert_eq!(
+            host.revoke_package("demo.testbed", &version)
+                .await
+                .unwrap_err()
+                .code,
+            "unsupported_capability"
+        );
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn host_traits_are_object_safe() {
+        fn accepts_registry(_: Option<Box<dyn TestbedRegistry>>) {}
+        fn accepts_surface(_: Option<Box<dyn HostSurface>>) {}
+        accepts_registry(None);
+        accepts_surface(None);
     }
 }

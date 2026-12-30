@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "将 testbed 宿主对插件注册表与窗口清理的依赖改为注入 trait，由 Windows 适配器接线。",
+  "detail": "host.rs 移除 AppHandle 依赖，定义 TestbedRegistry 与 HostSurface 并经 Arc 注入；Windows 装配新增 AppRegistry 与 WindowsHostSurface。清理顺序、错误映射与 Windows 行为不变，测试覆盖清理扇出与失败跳过清理。"
+}

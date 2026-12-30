@@ -1,15 +1,27 @@
 //! Windows testbed session assembly and host-facing adapter operations.
 
-use super::super::{BoxFuture, HostSurface, LaunchEntry, LaunchRequest};
+use super::super::{LaunchEntry, LaunchRequest};
 use super::WindowsPlatform;
-use crate::testbed::{
-    ActiveSession, SESSION, SessionMode, control, host, paths::ProfilePaths, process, profile,
-    request_exit,
+use crate::infrastructure::plugins::{
+    InstallPlan, PlanConsent, PluginError, PluginRegistry, TestbedOverlayError, TestbedOverlayUndo,
+    TestbedSelectionError,
 };
+use crate::testbed::{
+    ActiveSession, SESSION, SessionMode,
+    contract::BoxFuture,
+    control,
+    host::{HostSurface, TestbedHost, TestbedRegistry},
+    paths::ProfilePaths,
+    process, profile, request_exit,
+};
+use semver::{Version, VersionReq};
+use serde_json::Value;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use tauri::Manager;
 
 /// Windows minimal host entries are spawned without a console window.
@@ -68,14 +80,130 @@ fn launch_command(
     Ok(command)
 }
 
-/// Host cleanup/authority operations wired into shared host.rs in SC4a.
-#[expect(dead_code, reason = "constructed by app host wiring in SC4a")]
+/// Windows adapter for the shared host's registry operations: resolves the
+/// managed `PluginRegistry` from the app handle on every call.
+pub(crate) struct AppRegistry {
+    app: tauri::AppHandle,
+}
+
+impl AppRegistry {
+    pub(crate) fn new(app: tauri::AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl TestbedRegistry for AppRegistry {
+    fn state_json(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_state_json()
+                .await
+        })
+    }
+
+    fn set_active<'a>(
+        &'a self,
+        id: &'a str,
+        active: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_set_active(id, active)
+                .await
+        })
+    }
+
+    fn uninstall<'a>(
+        &'a self,
+        id: &'a str,
+        retain_private: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_uninstall(id, retain_private)
+                .await
+        })
+    }
+
+    fn expire_catalog(&self) -> BoxFuture<'_, Result<(), TestbedOverlayError>> {
+        Box::pin(async move { self.app.state::<PluginRegistry>().testbed_expire_catalog() })
+    }
+
+    fn revoke_package<'a>(
+        &'a self,
+        id: &'a str,
+        version: &'a Version,
+    ) -> BoxFuture<'a, Result<(), TestbedOverlayError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_revoke_local_package(id, version)
+        })
+    }
+
+    fn select_install_version(
+        &self,
+        id: &str,
+        range: &VersionReq,
+    ) -> Result<Version, TestbedSelectionError> {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_select_install_version(id, range)
+    }
+
+    fn add_local_package(
+        &self,
+        id: &str,
+        version: &Version,
+        bytes: &[u8],
+    ) -> Result<TestbedOverlayUndo, TestbedOverlayError> {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_add_local_package_version(bytes, id, version)
+    }
+
+    fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_rollback_local_packages(undos);
+    }
+
+    fn preview_install<'a>(
+        &'a self,
+        target: &'a str,
+        version: &'a Version,
+        omitted: &'a BTreeSet<String>,
+    ) -> BoxFuture<'a, Result<InstallPlan, PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_preview_install(target, version, omitted)
+                .await
+        })
+    }
+
+    fn apply_install(
+        &self,
+        consent: PlanConsent,
+    ) -> BoxFuture<'_, Result<Vec<String>, PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_apply_install(consent)
+                .await
+        })
+    }
+}
+
+/// Host cleanup/authority operations wired into shared host.rs.
 pub(crate) struct WindowsHostSurface {
     app: tauri::AppHandle,
 }
 
 impl WindowsHostSurface {
-    #[expect(dead_code, reason = "constructed by app host wiring in SC4a")]
     pub(crate) fn new(app: tauri::AppHandle) -> Self {
         Self { app }
     }
@@ -187,13 +315,17 @@ pub(crate) fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
     let identifier = app.config().identifier.clone();
     let fatal_app = app.clone();
     let shutdown_app = app.clone();
+    let host = TestbedHost::new(
+        Arc::new(AppRegistry::new(app.clone())),
+        Arc::new(WindowsHostSurface::new(app.clone())),
+    );
     let handle = control::start(
         &session.paths,
         &host_version,
         &identifier,
         control::ControlHost {
             ready_file: ready_file.clone(),
-            host: Some(host::TestbedHost::app(app.clone())),
+            host: Some(host),
         },
         move || {
             request_exit(profile::EXIT_INTERNAL);

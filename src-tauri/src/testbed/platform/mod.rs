@@ -5,18 +5,14 @@
 //! are object safe so callers can hold `Arc<dyn ...>`; async methods use
 //! boxed futures because `async fn` in traits is not dyn compatible.
 
-use super::contract::{self, Capabilities, ProfileMarker};
+use super::contract::{self, BoxFuture, Capabilities, ProfileMarker};
 use super::paths::ProfilePaths;
 use super::profile_rules::DirectoryIdentity;
 use super::records::TestbedError;
 use std::{
     fs::File,
-    future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
 };
-
-pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Launch capabilities per platform (design §3.1). Windows keeps the existing
 /// ready-file launch without launchId/bootstrap/exit-record files.
@@ -111,18 +107,6 @@ pub(crate) trait LaunchEntry: Send + Sync {
     fn exit_code(&self, observed: Option<i32>, recorded: Option<i32>) -> Option<i32>;
 }
 
-/// Plugin window/worker cleanup and authority reconciliation injected into
-/// the shared testbed host (design §2.5).
-#[expect(dead_code, reason = "wired into shared host.rs in SC4a")]
-pub(crate) trait HostSurface: Send + Sync {
-    fn stop_plugin<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()>;
-    fn stop_all(&self) -> BoxFuture<'_, ()>;
-    fn reconcile_authority(&self) -> BoxFuture<'_, ()>;
-    fn release_plugin_windows<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()>;
-    fn release_all_plugin_windows(&self) -> BoxFuture<'_, ()>;
-    fn recheck_plugin_windows(&self) -> BoxFuture<'_, ()>;
-}
-
 #[cfg(target_os = "windows")]
 pub(crate) mod windows;
 #[cfg(target_os = "windows")]
@@ -196,8 +180,6 @@ mod tests {
             entry.start(request).await.expect("start"),
             Some("ready.json".to_owned())
         );
-        fn accepts_host_surface(_: Option<Box<dyn HostSurface>>) {}
-        accepts_host_surface(None);
         assert_eq!(entry.exit_code(Some(0), Some(5)), Some(5));
         assert_eq!(entry.exit_code(Some(0), None), None);
     }

@@ -14,8 +14,6 @@ use crate::testbed::contract::{self, Capabilities, HOST_API_VERSION};
 use crate::testbed::process;
 use crate::testbed::profile::{self, ProfileLock, ProfileMarker, TestbedError};
 use crate::testbed::profile_rules::DirectoryIdentity;
-#[expect(unused_imports, reason = "consumed by app host wiring in SC4a")]
-pub(crate) use assembly::WindowsHostSurface;
 pub(crate) use assembly::{apply_tauri_directories, open_session, start_minimal};
 use std::{
     fs::{self, File, OpenOptions},
