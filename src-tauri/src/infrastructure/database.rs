@@ -706,7 +706,6 @@ impl Database {
 
     /// Monotonic counter incremented whenever a write mutates rows or the active
     /// profile database switches (supports event-driven sync in ARCH-08 without polling).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn write_dirty_version(&self) -> u64 {
         self.0.dirty_version.load(Ordering::Acquire)
     }

@@ -993,7 +993,9 @@ pub async fn listening_sync_configure(
     }
     let _guard = state.statistics_gate.lock().await;
     let _account = state.account_gate.lock().await;
-    pause_account_sync(&database, &uid, !enabled)
+    let result = pause_account_sync(&database, &uid, !enabled);
+    state.reset_caches();
+    result
 }
 
 async fn account_credentials(

@@ -14,7 +14,7 @@ enum Kind {
     History,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[cfg_attr(all(test, desktop), serde(rename = "SyncRepairEntry"))]
 #[serde(rename_all = "camelCase")]
@@ -24,7 +24,7 @@ pub struct Entry {
     label: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[cfg_attr(all(test, desktop), serde(rename = "SyncRepairPreview"))]
 #[serde(rename_all = "camelCase")]
@@ -96,19 +96,33 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn revision(c: &Connection, history: bool, rows: &[Row]) -> Result<String, String> {
-    let session = account_session(c).map_err(err)?;
+fn revision_with_session(session: &str, history: bool, rows: &[Row]) -> Result<String, String> {
     let input = serde_json::to_vec(&(session, history, rows)).map_err(err)?;
     Ok(super::causal::hash(&input))
 }
 
+fn revision(c: &Connection, history: bool, rows: &[Row]) -> Result<String, String> {
+    let session = account_session(c).map_err(err)?;
+    revision_with_session(&session, history, rows)
+}
+
+#[cfg(test)]
 pub fn preview(c: &Connection, history: bool) -> Result<Option<Preview>, String> {
+    let session = account_session(c).map_err(err)?;
+    preview_with_session(c, &session, history)
+}
+
+pub fn preview_with_session(
+    c: &Connection,
+    session: &str,
+    history: bool,
+) -> Result<Option<Preview>, String> {
     let rows = rows(c, history)?;
     if rows.is_empty() {
         return Ok(None);
     }
     Ok(Some(Preview {
-        revision: revision(c, history, &rows)?,
+        revision: revision_with_session(session, history, &rows)?,
         total: rows.len(),
         entries: rows.into_iter().take(50).map(|row| row.entry).collect(),
     }))
