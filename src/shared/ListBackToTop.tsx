@@ -1,6 +1,7 @@
 import {ArrowUp} from './icons'
 import {useEffect, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
+import {cancelStageScrollRestore} from './restoreScroll'
 import {findScrollRoot} from './scrollLayout'
 
 export function ListBackToTop() {
@@ -44,6 +45,7 @@ export function ListBackToTop() {
             onClick={() => {
               const host = findScrollRoot(marker.current)
               if (!host) return
+              cancelStageScrollRestore(host)
               if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) host.scrollTop = 0
               else host.scrollTo({top: 0, behavior: 'smooth'})
             }}

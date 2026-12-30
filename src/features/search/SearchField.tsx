@@ -5,6 +5,7 @@ import {Clock3, Search, X} from '../../shared/icons'
 import {isVideoSearchInput} from '../../domain/bilibili'
 import {getSearchSuggestions} from '../../services/desktopApi'
 import {focusSearch} from '../../shared/focusSearch'
+import {isImeComposing} from '../../shared/ime'
 
 type Props = {
   readonly value: string
@@ -93,10 +94,18 @@ export function SearchField(props: Props) {
           props.onChange(event.target.value)
         }}
         onKeyDown={event => {
-          if (composing || event.nativeEvent.isComposing) return
+          if (composing || isImeComposing(event.nativeEvent)) return
           if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (visible) {
+              setDismissed(true)
+              setActive(-1)
+              return
+            }
             setDismissed(true)
             setActive(-1)
+            event.currentTarget.blur()
             return
           }
           if (!visible) return

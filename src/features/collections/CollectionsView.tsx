@@ -18,6 +18,7 @@ import {parseSeasonReference} from '../../services/mediaSources'
 import {isMobile} from '../../services/platform'
 import {ListSort, useListSort} from '../../shared/ListSort'
 import {useCompactLayout} from '../../shared/useCompactLayout'
+import {isImeComposing} from '../../shared/ime'
 import {useOrganizer} from '../../shared/useOrganizer'
 import {StickyListToolbar} from '../../shared/StickyListToolbar'
 import {LibraryArtworkEntry} from '../library/LibraryArtworkEntry'
@@ -290,6 +291,7 @@ export function CollectionsView({
           readOnly={organizer.editing}
           onChange={event => updateSearch({filter: event.target.value})}
           onKeyDown={event => {
+            if (isImeComposing(event.nativeEvent)) return
             if (event.key === 'Enter') {
               event.preventDefault()
               event.stopPropagation()

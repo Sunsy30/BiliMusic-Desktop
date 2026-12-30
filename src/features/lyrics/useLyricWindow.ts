@@ -28,7 +28,7 @@ function nearestLyricRow(rows: NodeListOf<HTMLElement>, anchor: number) {
   return low
 }
 
-export function useLyricWindow(lines: readonly LyricLine[], followIndex: number, browsing: boolean, scrollRef: RefObject<HTMLDivElement | null>, rowHeight: number, anchorRatio: number, releaseFollowMotion?: () => void) {
+export function useLyricWindow(lines: readonly LyricLine[], followIndex: number, browsing: boolean, scrollRef: RefObject<HTMLDivElement | null>, rowHeight: number, anchorRatio: number, releaseFollowMotion?: () => void, noteProgrammaticScroll?: (top: number) => void) {
   const windowed = lines.length > LYRIC_WINDOW_THRESHOLD
   const [browse, setBrowse] = useState<BrowseAnchor>()
   const pendingAnchor = useRef<BrowseAnchor>(undefined)
@@ -87,11 +87,12 @@ export function useLyricWindow(lines: readonly LyricLine[], followIndex: number,
         if (delta) {
           releaseFollowMotion?.()
           scroll.scrollTop += delta
+          noteProgrammaticScroll?.(scroll.scrollTop)
         }
       }
     }
     const active = rowIn(scroll, Math.max(0, followIndex))
     if (active) previousFollow.current = {lines, start, index: followIndex, top: rowTop(active, scroll)}
-  }, [lines, start, followIndex, browsing, windowed, scrollRef, rowHeight, releaseFollowMotion])
+  }, [lines, start, followIndex, browsing, windowed, scrollRef, rowHeight, releaseFollowMotion, noteProgrammaticScroll])
   return {...range, windowed, browseIndex, updateBrowse}
 }

@@ -4,6 +4,7 @@ import {listenGlobalShortcuts, syncGlobalShortcuts, showMainWindow} from '../ser
 import {setFloatingLyrics, useFloatingLyrics} from '../services/floatingLyrics'
 import {isMobile} from '../services/platform'
 import {useShortcutStore} from '../services/shortcuts'
+import {isImeComposing} from '../shared/ime'
 import {installMouseShortcuts} from '../shared/installMouseShortcuts'
 import {suppressBrowserContextMenu} from '../shared/nativeTextEditing'
 import {dispatchBack} from '../shared/overlayStack'
@@ -25,6 +26,16 @@ const textEditing = (target: HTMLElement) => {
   if (target.isContentEditable) return true
   const field = target.closest('input, textarea')
   return field?.tagName === 'TEXTAREA' || (field?.tagName === 'INPUT' && textInputTypes.has((field as HTMLInputElement).type || 'text'))
+}
+const escapeInputControl = (target: HTMLElement | null) => {
+  if (!target || document.querySelector(modal) || target.closest?.(modal)) return null
+  if (textEditing(target)) return target.closest?.<HTMLElement>('input, textarea') ?? target
+  const control = target.closest?.<HTMLElement>(formControl)
+  if (control) {
+    if (control.tagName === 'INPUT' && !textInputTypes.has((control as HTMLInputElement).type || 'text')) return null
+    return control
+  }
+  return target.closest?.<HTMLElement>('[role="textbox"], [role="searchbox"]') ?? null
 }
 
 function reservedForControl(event: KeyboardEvent, target: HTMLElement | null) {
@@ -69,8 +80,18 @@ export function installWindowShortcuts() {
   }
   const handler = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null
-    if (event.defaultPrevented || event.isComposing || target?.closest?.(shortcutEditor)) return
-    if (event.key === 'Escape' || event.key === 'BrowserBack') {
+    if (event.defaultPrevented || isImeComposing(event) || target?.closest?.(shortcutEditor)) return
+    if (event.key === 'BrowserBack') {
+      if (dispatchBack()) event.preventDefault()
+      return
+    }
+    if (event.key === 'Escape') {
+      const inputControl = escapeInputControl(target)
+      if (inputControl) {
+        event.preventDefault()
+        inputControl.blur?.()
+        return
+      }
       if (dispatchBack()) event.preventDefault()
       return
     }

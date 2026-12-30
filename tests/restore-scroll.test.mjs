@@ -47,3 +47,39 @@ test('return restores after layout grows and user input stops restoration', () =
   assert.equal(host.scrollTop, 200)
   stop()
 })
+
+test('scrollbar drag scroll event cancels active restore without pointerdown', () => {
+  const frames = new Map()
+  let id = 0,
+    resize
+  globalThis.requestAnimationFrame = fn => {
+    frames.set(++id, fn)
+    return id
+  }
+  globalThis.cancelAnimationFrame = i => frames.delete(i)
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      resize = fn
+    }
+    observe() {}
+    disconnect() {}
+  }
+  const host = Object.assign(new EventTarget(), {children: [{}], height: 1000, clientHeight: 400, scrollHeight: 1400, value: 0})
+  Object.defineProperty(host, 'scrollTop', {
+    get() {
+      return this.value
+    },
+    set(n) {
+      this.value = Math.min(n, this.height)
+    }
+  })
+  const stop = restoreScroll(host, 650)
+  assert.equal(host.scrollTop, 650)
+  // Simulate dragging the native scrollbar thumb (scroll event without pointerdown)
+  host.scrollTop = 120
+  host.dispatchEvent(new Event('scroll'))
+  // Subsequent ResizeObserver firing must NOT hijack scrollTop back to 650
+  resize()
+  assert.equal(host.scrollTop, 120)
+  stop()
+})

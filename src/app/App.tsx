@@ -6,7 +6,7 @@ import {OverlayRoot} from '../shared/Frames'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {McpConfirmDialog} from '../features/mcp/McpConfirmDialog'
 import {ThemeControlIcon} from '../shared/ThemeControlIcon'
-import {isTopOverlay} from '../shared/overlayStack'
+import {dismissActiveBackMode, isTopOverlay} from '../shared/overlayStack'
 import {useOverlayDismiss} from '../shared/useOverlayDismiss'
 import {swipeAxis, trackSwipeDirection} from '../shared/gestureRelease'
 import {useVerticalDismiss} from '../shared/useVerticalDismiss'
@@ -659,6 +659,17 @@ export function App() {
   const closeQueue = () => closeQueuePanel()
   const queueDrag = useVerticalDismiss(queuePanel, queueOpen && queueSheet, closeQueue)
   useOverlayDismiss(queuePanel, queueOpen && !miniMode, closeQueue)
+  useEffect(() => {
+    if (!queueOpen || miniMode || !queueSorting) return
+    const exitQueueSorting = (event: Event) => {
+      if (event.defaultPrevented || !isTopOverlay(queuePanel.current)) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setQueueSorting(false)
+    }
+    window.addEventListener('bilimusic-back', exitQueueSorting, true)
+    return () => window.removeEventListener('bilimusic-back', exitQueueSorting, true)
+  }, [queueOpen, miniMode, queueSorting])
   useLayoutEffect(() => {
     if (!queueOpen || !queueSheet || miniMode) return
     const opener = document.activeElement
@@ -939,6 +950,10 @@ export function App() {
         event.preventDefault()
         searchInput.current?.blur()
         setSearchFocused(false)
+        return
+      }
+      if (dismissActiveBackMode()) {
+        event.preventDefault()
         return
       }
       if (selectedCollection && !embeddedActive) {
