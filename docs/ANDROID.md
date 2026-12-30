@@ -15,7 +15,7 @@ Android 8.0（API 26）及以上，提供 ARM64 APK。启动还需要基于 Chro
 
 桌面小组件有 2×2 与 2×4 两种尺寸，显示封面、歌名、歌词与播放控制，播放状态与站内同步。绑定前按宿主选布局：vivo 使用 `*_vivo` 变体（宿主把组件画成约 0.82 倍，尺寸按 1.22 倍预乘），其余宿主按设置 → 我的 → 外观 → 桌面小组件里的密度档位选择紧凑（1:1）、标准（1.2 倍）或舒展（1.46 倍）。
 
-vivo 宽组件单独维护在 `layout/widget_music_2x4_vivo.xml`。它先为底部播放控制栏保留高度，封面和进度环按剩余高度等比缩小，最大边长为 `widget_cover_size_vivo`。调整时用 `VivoWidgetLayoutTest` 检查矮卡片和常规卡片，保留四列测量占位。
+vivo 宽组件单独维护在 `layout/widget_music_2x4_vivo.xml`。它先为底部播放控制栏保留高度，封面和进度环按剩余高度等比缩小，最大边长为 `widget_cover_size_vivo`。调整时用 `VivoWidgetLayoutTest` 检查矮卡片和常规卡片；宽度测量占位保持在与 `minWidth` 一致的 320dp，避免 5 列桌面把 2×4 组件拉成 2×5。
 
 普通布局的尺寸和结构在 `values/dimens.xml`、`layout/widget_music_2x2.xml`、`layout/widget_music_2x4.xml` 中维护。带 `_standard`、`_roomy` 后缀的尺寸与布局由以下命令生成，请勿手改。
 
