@@ -276,3 +276,24 @@ test('floating lyric backdrop toggle updates the preview and enables tone and op
   assert.equal(stage.getAttribute('data-background-tone'), 'light')
   assert.equal(within(view.container).getByRole('button', {name: '浅色'}).getAttribute('aria-pressed'), 'true')
 })
+
+test('preview stage omits data-background when backdrop is unsupported on the platform', async () => {
+  localStorage.setItem('bilimusic-floating-lyrics-style-v1', JSON.stringify({fontSize: 32, background: true, backgroundTone: 'dark'}))
+  const {FloatingLyricsSettings: UnsupportedBackdropSettings} = await loadComponent('src/features/settings/FloatingLyricsSettings.tsx', {
+    react: require('react'),
+    '../../services/floatingLyrics': {
+      floatingCapability: async () => ({supported: true, enabled: false}),
+      setFloatingLyrics: async () => {},
+      useFloatingLyrics: () => ({enabled: false, busy: false, error: ''})
+    },
+    '../../services/platform': {isMobile: true, isAndroid: false, isOHOS: false},
+    '../../services/desktopApi': {commandErrorMessage: String}
+  })
+  const view = render(createElement(UnsupportedBackdropSettings))
+  view.container.querySelector('details').open = true
+  await view.findByLabelText('悬浮歌词样式预览')
+  const stage = view.container.querySelector('.floating-preview-stage')
+  assert.equal(stage.getAttribute('data-background'), null)
+  assert.equal(stage.getAttribute('data-background-tone'), null)
+  assert.ok(view.queryByRole('checkbox', {name: '开启歌词背景'}) === null)
+})

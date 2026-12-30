@@ -115,22 +115,21 @@ function useLyricWindowStream(channel: string, pluginWindow: boolean, onReceive:
   return {frame, timeMs, lyricClock}
 }
 
+function pickDefinedPreferences(value: FloatingFrame): Partial<FloatingPreferences> {
+  const patch: Partial<FloatingPreferences> = {fontSize: value.fontSize, locked: value.locked}
+  const keys = ['activeColor', 'inactiveColor', 'alignment', 'language', 'background', 'backgroundTone', 'backgroundOpacity'] as const
+  for (const key of keys) {
+    if (value[key] !== undefined) Object.assign(patch, {[key]: value[key]})
+  }
+  return patch
+}
+
 export function FloatingLyricsWindow() {
   const {fontSize, locked, activeColor, inactiveColor, alignment, language, background, backgroundTone, backgroundOpacity, update} = useFloatingPreferences()
   const receiveFrame = useCallback((value: FloatingFrame) => {
     document.documentElement.dataset.theme = value.theme
-    if (value.fontSize !== undefined && value.locked !== undefined)
-      applyFloatingPreferencesSnapshot({
-        fontSize: value.fontSize,
-        locked: value.locked,
-        ...(value.activeColor !== undefined ? {activeColor: value.activeColor} : {}),
-        ...(value.inactiveColor !== undefined ? {inactiveColor: value.inactiveColor} : {}),
-        ...(value.alignment !== undefined ? {alignment: value.alignment} : {}),
-        ...(value.language !== undefined ? {language: value.language} : {}),
-        ...(value.background !== undefined ? {background: value.background} : {}),
-        ...(value.backgroundTone !== undefined ? {backgroundTone: value.backgroundTone} : {}),
-        ...(value.backgroundOpacity !== undefined ? {backgroundOpacity: value.backgroundOpacity} : {})
-      })
+    if (value.fontSize === undefined || value.locked === undefined) return
+    applyFloatingPreferencesSnapshot(pickDefinedPreferences(value))
   }, [])
   const {frame, timeMs, lyricClock} = useLyricWindowStream('floating-lyrics-frame', false, receiveFrame)
   return (

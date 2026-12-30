@@ -20,13 +20,13 @@ const UNLOCK_HEIGHT: f64 = 28.0;
 // WebKitGTK clamps extension-less webview windows to its 200x200 minimum.
 // Keep the Linux unlock window at that minimum and align the button in its
 // top-right corner via CSS so the visible control stays 64x28.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 const UNLOCK_WINDOW_WIDTH: f64 = 200.0;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", not(target_env = "ohos"))))]
 const UNLOCK_WINDOW_WIDTH: f64 = UNLOCK_WIDTH;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 const UNLOCK_WINDOW_HEIGHT: f64 = 200.0;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", not(target_env = "ohos"))))]
 const UNLOCK_WINDOW_HEIGHT: f64 = UNLOCK_HEIGHT;
 const PLACEMENT_KEY: &str = "floatingLyricsPlacement";
 
@@ -173,6 +173,33 @@ fn unlock_window_rect(button_x: f64, button_y: f64, scale: f64) -> (f64, f64, f6
     )
 }
 
+#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), test))]
+fn unlock_input_shape_rect_for(window_width: f64) -> (i32, i32, i32, i32) {
+    (
+        (window_width - UNLOCK_WIDTH).round() as i32,
+        0,
+        UNLOCK_WIDTH.round() as i32,
+        UNLOCK_HEIGHT.round() as i32,
+    )
+}
+
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+fn apply_linux_unlock_input_shape(button: &WebviewWindow) {
+    let window = button.clone();
+    let _ = button.run_on_main_thread(move || {
+        use gtk::prelude::WidgetExt;
+        if let Ok(gtk_window) = window.gtk_window() {
+            let (x, y, width, height) = unlock_input_shape_rect_for(UNLOCK_WINDOW_WIDTH);
+            let rect = gtk::cairo::RectangleInt::new(x, y, width, height);
+            let region = gtk::cairo::Region::create_rectangle(&rect);
+            gtk_window.input_shape_combine_region(Some(&region));
+            if let Some(gdk_window) = gtk_window.window() {
+                gdk_window.input_shape_combine_region(&region, 0, 0);
+            }
+        }
+    });
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn mac_unlock_placement(
     origin: (f64, f64),
@@ -248,7 +275,7 @@ fn sync_unlock(
             button.show()?;
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     {
         // X11 ignores moves for hidden windows; map first, then apply size and
         // position. Re-apply on every show because the window manager may
@@ -267,7 +294,30 @@ fn sync_unlock(
                 window_x.round() as i32,
                 window_y.round() as i32,
             ))?;
+            apply_linux_unlock_input_shape(button);
             *previous = Some(placement);
+        }
+    }
+    #[cfg(all(
+        not(target_os = "macos"),
+        not(all(target_os = "linux", not(target_env = "ohos")))
+    ))]
+    {
+        if previous.as_ref() != Some(&placement) {
+            let (window_x, window_y, window_width, window_height) =
+                unlock_window_rect(layout.x, layout.y, scale);
+            button.set_position(tauri::PhysicalPosition::new(
+                window_x.round() as i32,
+                window_y.round() as i32,
+            ))?;
+            button.set_size(tauri::PhysicalSize::new(
+                (window_width * scale).round() as u32,
+                (window_height * scale).round() as u32,
+            ))?;
+            *previous = Some(placement);
+        }
+        if !was_visible {
+            button.show()?;
         }
     }
     Ok(())
@@ -384,6 +434,8 @@ async fn ensure_unlock(app: &tauri::AppHandle, floating: &WebviewWindow) -> Resu
 
     let button =
         crate::interface::drawing_budget::build_auxiliary(button).map_err(|e| e.to_string())?;
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    apply_linux_unlock_input_shape(&button);
     let handle = app.clone();
     let serial = state.button.fetch_add(1, Ordering::AcqRel) + 1;
     button.on_window_event(move |event| {
@@ -1445,10 +1497,17 @@ mod tests {
                 unlock_window_rect(button_x, button_y, scale);
             assert_eq!(window_y, button_y);
             assert_eq!(window_x + (window_width - UNLOCK_WIDTH) * scale, button_x);
+            assert_eq!(window_width, UNLOCK_WINDOW_WIDTH);
             assert_eq!(window_height, UNLOCK_WINDOW_HEIGHT);
             assert!(window_width >= UNLOCK_WIDTH);
             assert!(window_height >= UNLOCK_HEIGHT);
         }
+    }
+
+    #[test]
+    fn unlock_input_shape_matches_top_right_button_bounds() {
+        assert_eq!(unlock_input_shape_rect_for(200.0), (136, 0, 64, 28));
+        assert_eq!(unlock_input_shape_rect_for(UNLOCK_WIDTH), (0, 0, 64, 28));
     }
 }
 

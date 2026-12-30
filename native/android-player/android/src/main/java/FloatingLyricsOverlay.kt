@@ -41,6 +41,7 @@ object FloatingLyricsOverlay {
         private set
     private var owner: PlaybackService? = null
     private var view: LinearLayout? = null
+    private var lyricBox: LinearLayout? = null
     private var text: ScrollingLyricView? = null
     private var nextText: ScrollingLyricView? = null
     var styleRevision = 0L
@@ -286,6 +287,7 @@ object FloatingLyricsOverlay {
             }
         }
         view = null
+        lyricBox = null
         text = null
         nextText = null
         controls = null
@@ -294,12 +296,12 @@ object FloatingLyricsOverlay {
 
     private fun applyBackground(
         context: Context,
-        row: LinearLayout? = view as? LinearLayout,
+        box: LinearLayout? = lyricBox,
     ) {
-        if (row == null) return
+        if (box == null) return
         val density = context.resources.displayMetrics.density
         if (background) {
-            row.background =
+            box.background =
                 GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 18f * density
@@ -311,12 +313,12 @@ object FloatingLyricsOverlay {
                 }
             val horizontal = (14 * density).roundToInt()
             val vertical = (10 * density).roundToInt()
-            row.setPadding(horizontal, vertical, horizontal, vertical)
+            box.setPadding(horizontal, vertical, horizontal, vertical)
         } else {
-            row.background = null
-            row.setPadding((12 * density).toInt(), (8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt())
+            box.background = null
+            box.setPadding((12 * density).toInt(), (8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt())
         }
-        row.requestLayout()
+        box.requestLayout()
     }
 
     private fun show() {
@@ -329,7 +331,14 @@ object FloatingLyricsOverlay {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundColor(Color.TRANSPARENT)
+                setPadding(0, 0, 0, 0)
             }
+        val box =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        lyricBox = box
 
         fun lyricLabel(size: Float) =
             ScrollingLyricView(context).apply {
@@ -342,17 +351,18 @@ object FloatingLyricsOverlay {
             }
         val label = lyricLabel(fontSize)
         text = label
-        row.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        box.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val next =
             lyricLabel(fontSize).apply {
                 gravity = Gravity.END
                 setTextColor(inactiveColor)
             }
         nextText = next
-        row.addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        box.addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         label.centerSlot = 0.takeIf { centerAlignment }
         next.centerSlot = 1.takeIf { centerAlignment }
-        applyBackground(context, row)
+        applyBackground(context, box)
+        row.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val tools =
             FloatingLyricsToolbar(context) { action ->
                 controlVisibility.reveal(android.os.SystemClock.uptimeMillis())
@@ -493,6 +503,7 @@ object FloatingLyricsOverlay {
             }
         label.setOnTouchListener(touch)
         next.setOnTouchListener(touch)
+        box.setOnTouchListener(touch)
         row.setOnTouchListener(touch)
         var firstLayout = true
         row.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->

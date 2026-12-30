@@ -68,7 +68,7 @@ export function FloatingLyricsSettings() {
             <div className="floating-settings-row">
               <div className="floating-settings-preview" aria-label="悬浮歌词样式预览" style={{'--preview-active': activeColor, '--preview-inactive': inactiveColor, '--preview-font-size': `${fontSize}px`, '--floating-background-opacity': String(backgroundOpacity / 100)} as CSSProperties}>
                 <small>样式预览</small>
-                <div className="floating-preview-stage" data-background={background || undefined} data-background-tone={previewBackgroundTone}>
+                <div className="floating-preview-stage" data-background={(backdropSupported && background) || undefined} data-background-tone={previewBackgroundTone}>
                   {alignment === 'center' && language !== 'romanization' ? (
                     <FloatingCenteredLines
                       lines={previewFlowLines}
