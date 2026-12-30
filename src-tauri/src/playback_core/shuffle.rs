@@ -45,6 +45,11 @@ impl LcgRng {
     }
 
     #[must_use]
+    pub const fn from_state(state: u32) -> Self {
+        Self { state }
+    }
+
+    #[must_use]
     pub const fn state(&self) -> u32 {
         self.state
     }
@@ -291,11 +296,14 @@ impl ShuffleDeck {
         }
 
         if direction < 0 {
+            if self.history.is_empty() {
+                self.cursor = -1;
+                return None;
+            }
             self.cursor = (self.cursor - 1).max(0);
             return usize::try_from(self.cursor)
                 .ok()
-                .and_then(|idx| self.history.get(idx).cloned())
-                .or_else(|| (!current.is_empty()).then(|| current.to_owned()));
+                .and_then(|idx| self.history.get(idx).cloned());
         }
 
         let start = usize::try_from(self.cursor + 1).unwrap_or(0);

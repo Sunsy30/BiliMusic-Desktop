@@ -933,3 +933,240 @@ fn expand_parts_empty_removes_placeholder_and_rejects_non_placeholder() {
     assert_eq!(queue.len(), 1);
     assert_eq!(queue.current_entry_id(), None);
 }
+
+#[test]
+fn shuffle_manual_prev_with_empty_or_hidden_history_returns_none_and_valid_snapshot() {
+    // Case A: Shuffle enabled with no current item and no history.
+    let mut queue = PlaybackQueue::with_items(
+        vec![
+            sample_item("e1", "t1", "A", "BV1"),
+            sample_item("e2", "t2", "B", "BV2"),
+        ],
+        None,
+        PlaybackMode::Shuffle,
+        42,
+    );
+    let plan = queue.apply_advance(AdvanceTrigger::ManualPrev);
+    assert_eq!(plan.target_entry_id, None);
+    let snap = queue.shuffle_snapshot().unwrap();
+    assert_eq!(snap.cursor, -1);
+    assert!(snap.history.is_empty());
+    assert!(ShuffleDeck::new().restore(&snap));
+
+    // Case B: Current item is hidden before any visible history exists.
+    let mut hidden_current = sample_item("h1", "th1", "H", "BVh");
+    hidden_current.hidden = true;
+    let mut queue_hidden = PlaybackQueue::with_items(
+        vec![hidden_current, sample_item("v1", "tv1", "V", "BVv")],
+        Some("h1".into()),
+        PlaybackMode::Shuffle,
+        42,
+    );
+    let plan_hidden = queue_hidden.apply_advance(AdvanceTrigger::ManualPrev);
+    assert_eq!(plan_hidden.target_entry_id, None);
+    let snap_hidden = queue_hidden.shuffle_snapshot().unwrap();
+    assert_eq!(snap_hidden.cursor, -1);
+    assert!(snap_hidden.history.is_empty());
+    assert!(ShuffleDeck::new().restore(&snap_hidden));
+}
+
+#[test]
+fn reorder_invalid_permutation_is_atomic_and_preserves_exact_order() {
+    let mut queue = PlaybackQueue::with_items(
+        vec![
+            sample_item("e1", "t1", "A", "BV1"),
+            sample_item("e2", "t2", "B", "BV2"),
+            sample_item("e3", "t3", "C", "BV3"),
+        ],
+        Some("e1".into()),
+        PlaybackMode::Sequential,
+        1,
+    );
+    let rev_before = queue.revision();
+    let expected_order = vec!["e1", "e2", "e3"];
+
+    for invalid in [
+        vec!["e3", "e1", "missing"],
+        vec!["e1", "e1", "e2"],
+        vec!["e1", "e2"],
+    ] {
+        assert_eq!(queue.reorder(&invalid), Err(QueueError::InvalidPermutation));
+        let actual: Vec<&str> = queue
+            .items()
+            .iter()
+            .map(QueueItem::occurrence_key)
+            .collect();
+        assert_eq!(actual, expected_order);
+        assert_eq!(queue.revision(), rev_before);
+    }
+}
+
+#[test]
+fn prepend_play_next_batch_is_bounded_and_handles_large_queue_efficiently() {
+    let mut items: Vec<QueueItem> = (0..MAX_QUEUE_ITEMS)
+        .map(|i| sample_item(&format!("slot-{i}"), &format!("t-{i}"), "A", "BV1"))
+        .collect();
+    items[0].hidden = true;
+    let mut queue =
+        PlaybackQueue::with_items(items, Some("slot-1".into()), PlaybackMode::Sequential, 1);
+
+    let batch_owned: Vec<String> = (0..1_500)
+        .map(|i| format!("slot-{i}"))
+        .chain(std::iter::once("slot-1".to_owned()))
+        .collect();
+    let batch_refs: Vec<&str> = batch_owned.iter().map(String::as_str).collect();
+
+    let inserted = queue.prepend_play_next_batch(&batch_refs);
+    assert_eq!(inserted.len(), MAX_PLAY_NEXT_TICKETS);
+    assert_eq!(queue.play_next_tickets().len(), MAX_PLAY_NEXT_TICKETS);
+    assert_eq!(inserted.as_slice(), queue.play_next_tickets());
+    // Hidden slot-0 skipped; ticket sequence matches actual kept tickets 1..=1000.
+    assert_eq!(inserted[0].queue_entry_id, "slot-1");
+    assert_eq!(inserted[0].ticket, 1);
+    assert_eq!(
+        inserted.last().unwrap().ticket,
+        MAX_PLAY_NEXT_TICKETS as u64
+    );
+}
+
+#[test]
+fn expand_parts_filters_hidden_parts_from_play_next_and_prefers_visible_current() {
+    let mut placeholder = sample_item("ph", "bilibili:BV1x:0", "UP", "BV1x");
+    placeholder.resolve_parts = true;
+    let mut queue = PlaybackQueue::with_items(
+        vec![sample_item("e0", "t0", "A", "BV0"), placeholder],
+        Some("ph".into()),
+        PlaybackMode::Sequential,
+        1,
+    );
+    queue.enqueue_play_next("ph").unwrap();
+
+    let mut p1 = sample_item("p1-hidden", "bilibili:BV1x:1", "UP", "BV1x");
+    p1.hidden = true;
+    let p2 = sample_item("p2-visible", "bilibili:BV1x:2", "UP", "BV1x");
+    let mut p3 = sample_item("p3-hidden", "bilibili:BV1x:3", "UP", "BV1x");
+    p3.hidden = true;
+    let p4 = sample_item("p4-visible", "bilibili:BV1x:4", "UP", "BV1x");
+
+    queue.expand_parts("ph", vec![p1, p2, p3, p4]).unwrap();
+    assert_eq!(queue.current_entry_id(), Some("p2-visible"));
+    let tickets: Vec<&str> = queue
+        .play_next_tickets()
+        .iter()
+        .map(|t| t.queue_entry_id.as_str())
+        .collect();
+    assert_eq!(tickets, vec!["p2-visible", "p4-visible"]);
+}
+
+#[test]
+fn commit_plan_advances_rng_identically_to_apply_advance_and_rejects_hidden_or_mode_drift() {
+    let items: Vec<QueueItem> = (0..8)
+        .map(|i| {
+            sample_item(
+                &format!("s{i}"),
+                &format!("t{i}"),
+                &format!("A{i}"),
+                &format!("BV{i}"),
+            )
+        })
+        .collect();
+    let mut q_plan =
+        PlaybackQueue::with_items(items.clone(), Some("s0".into()), PlaybackMode::Shuffle, 77);
+    let mut q_apply =
+        PlaybackQueue::with_items(items, Some("s0".into()), PlaybackMode::Shuffle, 77);
+
+    // Run across 3 full rounds (24 steps) to cross reshuffles and verify RNG parity.
+    for _ in 0..24 {
+        let planned = q_plan.plan_next(AdvanceTrigger::AutoEnd);
+        assert!(q_plan.commit_plan(&planned));
+        let applied = q_apply.apply_advance(AdvanceTrigger::AutoEnd);
+        assert_eq!(planned.target_entry_id, applied.target_entry_id);
+    }
+    assert_eq!(q_plan.shuffle_snapshot(), q_apply.shuffle_snapshot());
+
+    // Hidden target after planning must be rejected by commit_plan.
+    let stale_plan = q_plan.plan_next(AdvanceTrigger::AutoEnd);
+    let target = stale_plan.target_entry_id.clone().unwrap();
+    let prev_current = q_plan.current_entry_id().unwrap().to_owned();
+    assert!(q_plan.set_hidden(&target, true));
+    assert!(!q_plan.commit_plan(&stale_plan));
+    assert_eq!(q_plan.current_entry_id(), Some(prev_current.as_str()));
+
+    // Switching out of Shuffle before committing a shuffle plan must not pollute deck.
+    let shuffle_plan = q_apply.plan_next(AdvanceTrigger::AutoEnd);
+    q_apply.set_mode(PlaybackMode::Sequential);
+    assert!(q_apply.commit_plan(&shuffle_plan));
+    assert_eq!(q_apply.shuffle_snapshot(), None);
+}
+
+#[test]
+fn merge_audio_binding_pins_legacy_empty_entry_id_and_backfills_empty_optional_fields() {
+    let mut legacy_item = QueueItem {
+        queue_entry_id: String::new(),
+        source_entry_id: "legacy-src".into(),
+        presentation: TrackPresentation {
+            title: String::new(),
+            display_title: Some(String::new()),
+            artist: String::new(),
+            album: Some(String::new()),
+            cover_url: Some(String::new()),
+            imported_catalog: false,
+            title_overridden: false,
+        },
+        binding: AudioBinding {
+            track_id: "bilibili:BV1old:100".into(),
+            provider: "bilibili".into(),
+            bvid: "BV1old".into(),
+            cid: 100,
+            page: 1,
+            part_count: None,
+            resolved_url: None,
+            local_path: None,
+            duration_ms: 180_000,
+            binding_version: 1,
+            status: BindingStatus::Ready,
+        },
+        bounds: None,
+        hidden: false,
+        resolve_parts: false,
+        checkpoint_binding: None,
+    };
+
+    let incoming = AudioBinding {
+        track_id: "bilibili:BV1new:200".into(),
+        provider: "bilibili".into(),
+        bvid: "BV1new".into(),
+        cid: 200,
+        page: 1,
+        part_count: None,
+        resolved_url: Some("http://127.0.0.1:43210/media/new".into()),
+        local_path: None,
+        duration_ms: 181_000,
+        binding_version: 2,
+        status: BindingStatus::Ready,
+    };
+    let fallback = TrackPresentation {
+        title: "七里香".into(),
+        display_title: Some("七里香".into()),
+        artist: "周杰伦".into(),
+        album: Some("七里香".into()),
+        cover_url: Some("https://bili.invalid/qlx.jpg".into()),
+        imported_catalog: false,
+        title_overridden: false,
+    };
+
+    assert!(legacy_item.merge_audio_binding(incoming, Some(&fallback)));
+    assert_eq!(legacy_item.occurrence_key(), "bilibili:BV1old:100");
+    assert_eq!(legacy_item.binding.track_id, "bilibili:BV1new:200");
+    assert_eq!(legacy_item.presentation.title, "七里香");
+    assert_eq!(
+        legacy_item.presentation.display_title.as_deref(),
+        Some("七里香")
+    );
+    assert_eq!(legacy_item.presentation.artist, "周杰伦");
+    assert_eq!(legacy_item.presentation.album.as_deref(), Some("七里香"));
+    assert_eq!(
+        legacy_item.presentation.cover_url.as_deref(),
+        Some("https://bili.invalid/qlx.jpg")
+    );
+}

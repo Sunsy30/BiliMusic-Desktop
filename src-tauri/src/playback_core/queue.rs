@@ -50,6 +50,8 @@ pub struct AdvancePlan {
     pub consumed_play_next: Option<PlayNextTicket>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_snapshot: Option<ShuffleSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_rng_state: Option<u32>,
 }
 
 /// Resolve the next/previous visible entry in source order while retaining the
@@ -317,17 +319,24 @@ impl PlaybackQueue {
 
     /// Prepend a batch of `queue_entry_id`s at the front of `play_next` in their given
     /// order (matching "Play Next" insertion of a multi-selection ahead of older tickets).
+    ///
+    /// Runs in `O(N + M)` time and caps both the returned tickets and `next_ticket_seq`
+    /// increments to [`MAX_PLAY_NEXT_TICKETS`].
     pub fn prepend_play_next_batch(&mut self, queue_entry_ids: &[&str]) -> Vec<PlayNextTicket> {
-        let mut inserted = Vec::new();
-        let mut seen = HashSet::new();
+        let visible_keys: HashSet<&str> = self
+            .items
+            .iter()
+            .filter(|item| item.is_visible())
+            .map(QueueItem::occurrence_key)
+            .collect();
+        let cap = queue_entry_ids.len().min(MAX_PLAY_NEXT_TICKETS);
+        let mut inserted = Vec::with_capacity(cap);
+        let mut seen = HashSet::with_capacity(cap);
         for &id in queue_entry_ids {
-            if !seen.insert(id) {
-                continue;
+            if inserted.len() >= MAX_PLAY_NEXT_TICKETS {
+                break;
             }
-            let Some(item) = self.find_by_entry_id(id) else {
-                continue;
-            };
-            if !item.is_visible() {
+            if !visible_keys.contains(id) || !seen.insert(id) {
                 continue;
             }
             self.next_ticket_seq += 1;
@@ -343,13 +352,13 @@ impl PlaybackQueue {
             inserted.iter().map(|t| t.queue_entry_id.as_str()).collect();
         let mut combined = inserted.clone();
         for existing in &self.play_next {
-            if !inserted_ids.contains(existing.queue_entry_id.as_str())
-                && combined.len() < MAX_PLAY_NEXT_TICKETS
-            {
+            if combined.len() >= MAX_PLAY_NEXT_TICKETS {
+                break;
+            }
+            if !inserted_ids.contains(existing.queue_entry_id.as_str()) {
                 combined.push(existing.clone());
             }
         }
-        combined.truncate(MAX_PLAY_NEXT_TICKETS);
         self.play_next = combined;
         self.revision += 1;
         inserted
@@ -448,14 +457,19 @@ impl PlaybackQueue {
     /// Reorder queue occurrences according to an exact permutation of existing
     /// `queue_entry_id`s.
     ///
+    /// Atomic: validates the full permutation before mutating `self.items` so any
+    /// [`QueueError::InvalidPermutation`] leaves the queue completely untouched.
     /// Preserves the active shuffle round and valid `play_next` tickets.
     pub fn reorder(&mut self, ordered_entry_ids: &[&str]) -> Result<(), QueueError> {
         if ordered_entry_ids.len() != self.items.len() {
             return Err(QueueError::InvalidPermutation);
         }
-        let unique: HashSet<&str> = ordered_entry_ids.iter().copied().collect();
-        if unique.len() != ordered_entry_ids.len() {
-            return Err(QueueError::InvalidPermutation);
+        let existing: HashSet<&str> = self.items.iter().map(QueueItem::occurrence_key).collect();
+        let mut seen = HashSet::with_capacity(ordered_entry_ids.len());
+        for &id in ordered_entry_ids {
+            if !seen.insert(id) || !existing.contains(id) {
+                return Err(QueueError::InvalidPermutation);
+            }
         }
         let mut by_id: HashMap<String, QueueItem> = self
             .items
@@ -464,13 +478,9 @@ impl PlaybackQueue {
             .collect();
         let mut next = Vec::with_capacity(ordered_entry_ids.len());
         for &id in ordered_entry_ids {
-            let Some(item) = by_id.remove(id) else {
-                // Restore items before returning error.
-                self.items = next;
-                self.items.extend(by_id.into_values());
-                return Err(QueueError::InvalidPermutation);
-            };
-            next.push(item);
+            if let Some(item) = by_id.remove(id) {
+                next.push(item);
+            }
         }
         self.items = next;
         if self.mode.is_shuffled() {
@@ -582,6 +592,7 @@ impl PlaybackQueue {
         let max_insert = MAX_QUEUE_ITEMS.saturating_sub(self.items.len() - 1);
         let mut accepted = Vec::new();
         let mut inserted_ids = Vec::new();
+        let mut visible_inserted_ids = Vec::new();
         for mut part in parts {
             if accepted.len() >= max_insert {
                 break;
@@ -591,6 +602,9 @@ impl PlaybackQueue {
             if key.is_empty() || !other_keys.insert(key.clone()) {
                 continue;
             }
+            if part.is_visible() {
+                visible_inserted_ids.push(key.clone());
+            }
             inserted_ids.push(key);
             accepted.push(part);
         }
@@ -598,7 +612,10 @@ impl PlaybackQueue {
         self.items.splice(index..=index, accepted);
 
         if self.current_entry_id.as_deref() == Some(placeholder_entry_id) {
-            self.current_entry_id = inserted_ids.first().cloned();
+            self.current_entry_id = visible_inserted_ids
+                .first()
+                .or_else(|| inserted_ids.first())
+                .cloned();
         }
 
         if let Some(pos) = self
@@ -612,8 +629,12 @@ impl PlaybackQueue {
                 .filter(|ticket| ticket.queue_entry_id != placeholder_entry_id)
                 .map(|ticket| ticket.queue_entry_id.clone())
                 .collect();
+            let remaining_cap = MAX_PLAY_NEXT_TICKETS.saturating_sub(self.play_next.len() - 1);
             let mut replacement_tickets = Vec::new();
-            for id in &inserted_ids {
+            for id in &visible_inserted_ids {
+                if replacement_tickets.len() >= remaining_cap {
+                    break;
+                }
                 if !existing_play_next.contains(id) {
                     self.next_ticket_seq += 1;
                     replacement_tickets.push(PlayNextTicket {
@@ -623,7 +644,6 @@ impl PlaybackQueue {
                 }
             }
             self.play_next.splice(pos..=pos, replacement_tickets);
-            self.play_next.truncate(MAX_PLAY_NEXT_TICKETS);
         }
 
         if self.mode.is_shuffled() {
@@ -665,16 +685,25 @@ impl PlaybackQueue {
 
     /// Commit a previously generated [`AdvancePlan`] after async source resolution succeeds.
     ///
-    /// Returns `false` if the target entry is no longer present in the queue.
+    /// Returns `false` if the target entry is no longer present or was hidden after planning.
+    /// Guards shuffle deck & RNG state restoration with `self.mode.is_shuffled()`.
     pub fn commit_plan(&mut self, plan: &AdvancePlan) -> bool {
         let Some(target_id) = plan.target_entry_id.as_deref() else {
             return false;
         };
-        if self.find_by_entry_id(target_id).is_none() {
+        let Some(target_item) = self.find_by_entry_id(target_id) else {
+            return false;
+        };
+        if !target_item.is_visible() {
             return false;
         }
-        if let Some(snapshot) = &plan.deck_snapshot {
-            self.shuffle_deck.restore(snapshot);
+        if self.mode.is_shuffled() {
+            if let Some(snapshot) = &plan.deck_snapshot {
+                self.shuffle_deck.restore(snapshot);
+            }
+            if let Some(next_state) = plan.next_rng_state {
+                self.rng = LcgRng::from_state(next_state);
+            }
         }
         if let Some(consumed) = &plan.consumed_play_next {
             self.play_next
@@ -702,6 +731,7 @@ impl PlaybackQueue {
                     restart_current: false,
                     consumed_play_next: None,
                     deck_snapshot: None,
+                    next_rng_state: None,
                 },
                 None,
                 self.rng,
@@ -732,6 +762,7 @@ impl PlaybackQueue {
                     restart_current: true,
                     consumed_play_next: None,
                     deck_snapshot: None,
+                    next_rng_state: None,
                 },
                 None,
                 self.rng,
@@ -757,12 +788,14 @@ impl PlaybackQueue {
             } else {
                 (None, None)
             };
+            let next_rng_state = (next_rng != self.rng).then_some(next_rng.state());
             return (
                 AdvancePlan {
                     target_entry_id: Some(ticket.queue_entry_id.clone()),
                     restart_current: false,
                     consumed_play_next: Some(ticket),
                     deck_snapshot,
+                    next_rng_state,
                 },
                 next_deck,
                 next_rng,
@@ -782,12 +815,14 @@ impl PlaybackQueue {
                 .as_deref()
                 .is_some_and(|id| !current.is_empty() && id == current);
             let snap = draft.snapshot();
+            let next_rng_state = (next_rng != self.rng).then_some(next_rng.state());
             return (
                 AdvancePlan {
                     target_entry_id: target,
                     restart_current,
                     consumed_play_next: None,
                     deck_snapshot: Some(snap),
+                    next_rng_state,
                 },
                 Some(draft),
                 next_rng,
@@ -809,6 +844,7 @@ impl PlaybackQueue {
                 restart_current,
                 consumed_play_next: None,
                 deck_snapshot: None,
+                next_rng_state: None,
             },
             None,
             self.rng,

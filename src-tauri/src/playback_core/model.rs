@@ -144,6 +144,11 @@ impl QueueItem {
         if incoming.binding_version < self.binding.binding_version {
             return false;
         }
+        // Pin legacy occurrence identity before replacing `binding.track_id` so
+        // `occurrence_key()` never drifts across audio rebinds.
+        if self.queue_entry_id.is_empty() && !self.binding.track_id.is_empty() {
+            self.queue_entry_id.clone_from(&self.binding.track_id);
+        }
         self.binding = incoming;
         if let Some(candidate) = fallback_presentation
             && !self.presentation.is_protected()
@@ -151,7 +156,11 @@ impl QueueItem {
             if self.presentation.title.is_empty() && !candidate.title.is_empty() {
                 self.presentation.title.clone_from(&candidate.title);
             }
-            if self.presentation.display_title.is_none()
+            if self
+                .presentation
+                .display_title
+                .as_deref()
+                .is_none_or(str::is_empty)
                 && candidate
                     .display_title
                     .as_deref()
@@ -164,12 +173,16 @@ impl QueueItem {
             if self.presentation.artist.is_empty() && !candidate.artist.is_empty() {
                 self.presentation.artist.clone_from(&candidate.artist);
             }
-            if self.presentation.album.is_none()
+            if self.presentation.album.as_deref().is_none_or(str::is_empty)
                 && candidate.album.as_deref().is_some_and(|v| !v.is_empty())
             {
                 self.presentation.album.clone_from(&candidate.album);
             }
-            if self.presentation.cover_url.is_none()
+            if self
+                .presentation
+                .cover_url
+                .as_deref()
+                .is_none_or(str::is_empty)
                 && candidate
                     .cover_url
                     .as_deref()
