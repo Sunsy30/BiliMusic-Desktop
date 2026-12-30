@@ -2,7 +2,7 @@ mod removal;
 use super::library::{LibraryRepository, TrackRecord};
 use crate::infrastructure::file_identity::FileIdentity;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -24,13 +24,28 @@ pub struct DownloadRecord {
 }
 
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadOptions {
     pub directory: String,
     pub audio_id: u32,
     pub export_format: String,
     pub skip_existing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct QueuedDownloadRow {
+    pub id: String,
+    pub track_id: String,
+    pub options: DownloadOptions,
+    pub track: TrackRecord,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DownloadQueueCounts {
+    pub queued: usize,
+    pub downloading_id: Option<String>,
+    pub paused: usize,
 }
 
 pub fn download_file_available(path: impl AsRef<Path>) -> bool {
@@ -120,7 +135,7 @@ impl DownloadRepository {
         let mut options = connection.prepare(
             "SELECT download_id,directory,audio_id,export_format,skip_existing
              FROM download_options JOIN downloads ON downloads.id=download_id
-             WHERE status='paused'",
+             WHERE status IN ('queued','downloading','paused','failed')",
         )?;
         let mut options = options
             .query_map([], |row| {
@@ -158,6 +173,139 @@ impl DownloadRepository {
         Ok(())
     }
 
+    pub fn enqueue(
+        connection: &Connection,
+        id: &str,
+        track_id: &str,
+        options: &DownloadOptions,
+    ) -> rusqlite::Result<bool> {
+        let tx = connection.unchecked_transaction()?;
+        let duplicate: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM downloads WHERE track_id=?1 AND status IN ('queued','downloading','paused'))",
+            [track_id],
+            |row| row.get(0),
+        )?;
+        if duplicate {
+            return Ok(false);
+        }
+        let path = part_path(Path::new(&options.directory), id, false);
+        Self::create(&tx, id, track_id, &path.to_string_lossy())?;
+        tx.execute(
+            "INSERT OR REPLACE INTO download_options(download_id,directory,audio_id,export_format,skip_existing)
+             VALUES (?1,?2,?3,?4,?5)",
+            params![id, options.directory, options.audio_id, options.export_format, options.skip_existing],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn next_queued(connection: &Connection) -> rusqlite::Result<Option<QueuedDownloadRow>> {
+        let mut statement = connection.prepare(
+            "SELECT d.id,d.track_id,o.directory,o.audio_id,o.export_format,o.skip_existing
+             FROM downloads d
+             JOIN download_options o ON o.download_id=d.id
+             WHERE d.status='queued'
+             ORDER BY d.rowid ASC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    DownloadOptions {
+                        directory: row.get(2)?,
+                        audio_id: row.get(3)?,
+                        export_format: row.get(4)?,
+                        skip_existing: row.get(5)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, track_id, options) in rows {
+            if let Some(track) = LibraryRepository::get(connection, &track_id)? {
+                return Ok(Some(QueuedDownloadRow {
+                    id,
+                    track_id,
+                    options,
+                    track,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn resume(connection: &Connection, id: &str) -> rusqlite::Result<bool> {
+        Ok(connection.execute(
+            "UPDATE downloads
+             SET status='queued',received_bytes=0,total_bytes=NULL,error_message=NULL,updated_at=CURRENT_TIMESTAMP
+             WHERE id=?1 AND status='paused'
+               AND EXISTS(SELECT 1 FROM download_options WHERE download_id=downloads.id)",
+            [id],
+        )? > 0)
+    }
+
+    pub fn retry_failed(
+        connection: &Connection,
+        failed_id: &str,
+        new_id: &str,
+    ) -> rusqlite::Result<Option<(String, DownloadOptions)>> {
+        let row = connection
+            .query_row(
+                "SELECT d.track_id,o.directory,o.audio_id,o.export_format,o.skip_existing
+                 FROM downloads d
+                 JOIN download_options o ON o.download_id=d.id
+                 WHERE d.id=?1 AND d.status='failed'",
+                [failed_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        DownloadOptions {
+                            directory: row.get(1)?,
+                            audio_id: row.get(2)?,
+                            export_format: row.get(3)?,
+                            skip_existing: row.get(4)?,
+                        },
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((track_id, options)) = row else {
+            return Ok(None);
+        };
+        if Self::enqueue(connection, new_id, &track_id, &options)? {
+            Ok(Some((track_id, options)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn queue_counts(connection: &Connection) -> rusqlite::Result<DownloadQueueCounts> {
+        let queued: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM downloads d
+             JOIN download_options o ON o.download_id=d.id
+             WHERE d.status='queued'",
+            [],
+            |row| row.get(0),
+        )?;
+        let downloading_id: Option<String> = connection
+            .query_row(
+                "SELECT id FROM downloads WHERE status='downloading' ORDER BY rowid ASC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let paused: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM downloads WHERE status='paused'",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(DownloadQueueCounts {
+            queued: usize::try_from(queued).unwrap_or(0),
+            downloading_id,
+            paused: usize::try_from(paused).unwrap_or(0),
+        })
+    }
+
     pub fn start(
         connection: &Connection,
         id: &str,
@@ -167,7 +315,7 @@ impl DownloadRepository {
         let tx = connection.unchecked_transaction()?;
         let resumed = tx.execute(
             "UPDATE downloads SET status='downloading',received_bytes=0,total_bytes=NULL,error_message=NULL
-             WHERE id=?1 AND track_id=?2 AND status='paused'",
+             WHERE id=?1 AND track_id=?2 AND status IN ('queued','paused')",
             params![id, track_id],
         )?;
         if resumed == 0 {
@@ -246,17 +394,43 @@ impl DownloadRepository {
         )
     }
 
-    /// Mark tasks whose running instance is gone as failed so they can be
-    /// removed or retried. Paused tasks keep their resumable state.
+    /// Recover interrupted downloads after restart or profile re-entry:
+    /// - Resumable `downloading` rows with persisted `download_options` return to
+    ///   `queued` so the persistent Rust scheduler can continue automatically.
+    /// - Resumable `queued` rows with persisted `download_options` remain `queued`.
+    /// - Legacy `queued`/`downloading` rows without `download_options` are marked
+    ///   `failed` so they can be removed or retried manually.
+    /// - `paused` tasks keep their resumable state.
     pub(crate) fn fail_interrupted(
         connection: &Connection,
         message: &str,
     ) -> rusqlite::Result<usize> {
-        connection.execute(
-            "UPDATE downloads SET status='failed',error_message=?1,updated_at=CURRENT_TIMESTAMP
-             WHERE status IN ('queued','downloading')",
-            [message],
-        )
+        let has_options_table: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='download_options')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_options_table {
+            connection.execute(
+                "UPDATE downloads
+                 SET status='queued',received_bytes=0,total_bytes=NULL,error_message=NULL,updated_at=CURRENT_TIMESTAMP
+                 WHERE status='downloading'
+                   AND EXISTS(SELECT 1 FROM download_options WHERE download_id=downloads.id)",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE downloads SET status='failed',error_message=?1,updated_at=CURRENT_TIMESTAMP
+                 WHERE status IN ('queued','downloading')
+                   AND NOT EXISTS(SELECT 1 FROM download_options WHERE download_id=downloads.id)",
+                [message],
+            )
+        } else {
+            connection.execute(
+                "UPDATE downloads SET status='failed',error_message=?1,updated_at=CURRENT_TIMESTAMP
+                 WHERE status IN ('queued','downloading')",
+                [message],
+            )
+        }
     }
 
     pub(crate) fn fail_unfinished(
@@ -294,6 +468,7 @@ impl DownloadRepository {
         if !matches!(status.as_str(), "queued" | "downloading" | "paused") {
             return Ok(false);
         }
+        tx.execute("DELETE FROM download_options WHERE download_id=?1", [id])?;
         tx.execute("DELETE FROM downloads WHERE id=?1", [id])?;
         super::track_cleanup::collect_unreferenced(&tx, &[track_id])?;
         tx.commit()?;
@@ -349,6 +524,7 @@ impl DownloadRepository {
             return Ok(());
         };
         if matches!(status.as_str(), "failed" | "queued" | "paused") {
+            tx.execute("DELETE FROM download_options WHERE download_id=?1", [id])?;
             tx.execute("DELETE FROM downloads WHERE id=?1", [id])?;
             super::track_cleanup::collect_unreferenced(&tx, &[track_id])?;
             tx.commit()?;
@@ -427,10 +603,67 @@ fn complete_row(
         return Ok(false);
     }
     connection.execute(
-        "DELETE FROM downloads WHERE id<>?1 AND status IN ('completed','failed')
+        "DELETE FROM downloads WHERE id<>?1 AND status='completed'
          AND (track_id,target_path)=(SELECT track_id,target_path FROM downloads WHERE id=?1)",
         [id],
     )?;
+    if let Some((track_id, final_target_path)) = connection
+        .query_row(
+            "SELECT track_id,target_path FROM downloads WHERE id=?1",
+            [id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+    {
+        let completed_dir = Path::new(&final_target_path).parent();
+        let mut stale_failed = Vec::new();
+        let failed_rows: Vec<(String, String, Option<String>)> = match connection.prepare(
+            "SELECT d.id,d.target_path,o.directory
+             FROM downloads d
+             LEFT JOIN download_options o ON o.download_id=d.id
+             WHERE d.id<>?1 AND d.track_id=?2 AND d.status='failed'",
+        ) {
+            Ok(mut statement) => statement
+                .query_map(params![id, &track_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+            Err(_) => {
+                let mut statement = connection.prepare(
+                    "SELECT id,target_path FROM downloads
+                     WHERE id<>?1 AND track_id=?2 AND status='failed'",
+                )?;
+                statement
+                    .query_map(params![id, &track_id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, None))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            }
+        };
+        for (failed_id, failed_path, failed_option_dir) in failed_rows {
+            let same_target = failed_path == final_target_path;
+            let same_dir = completed_dir.is_some_and(|dir| {
+                failed_option_dir
+                    .as_deref()
+                    .is_some_and(|option_dir| Path::new(option_dir) == dir)
+                    || Path::new(&failed_path).parent() == Some(dir)
+            });
+            if same_target || same_dir {
+                stale_failed.push(failed_id);
+            }
+        }
+        for failed_id in stale_failed {
+            connection.execute(
+                "DELETE FROM download_options WHERE download_id=?1",
+                [&failed_id],
+            )?;
+            connection.execute("DELETE FROM downloads WHERE id=?1", [&failed_id])?;
+        }
+    }
     connection.execute("DELETE FROM download_options WHERE download_id=?1", [id])?;
     Ok(true)
 }

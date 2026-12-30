@@ -97,7 +97,8 @@ import {toTrack} from '../services/collectionTrack'
 import {accountEpoch} from '../services/accountScope'
 import {AccountControl} from '../features/account/AccountControl'
 import {ImportFavorites} from '../features/library/ImportFavorites'
-import {usePlaylistImport} from '../services/playlistImport'
+import {bootPlaylistImport, usePlaylistImport} from '../services/playlistImport'
+import {bootDownloadQueue} from '../features/downloads/downloadBatch'
 import {ActionMenu} from '../shared/ActionMenu'
 import type {Playlist} from '../domain/library'
 import {PlayingMark} from '../shared/PlayingMark'
@@ -534,6 +535,10 @@ export function App() {
   const extensionsActive = basePageVisible && extensionsSelected
   const detailActive = !embeddedActive && (Boolean(selectedCollection) || libraryDetail)
   const pageAccount = accountEpoch()
+  useEffect(() => {
+    void bootDownloadQueue(queryClient, !offline.offline)
+    void bootPlaylistImport().catch(() => undefined)
+  }, [queryClient, pageAccount, offline.offline])
   const recentHomeActive = homeActive && !compact
   const recentHomeTracks = useListDataDuringNavigation(homeTracks.data, 'home-recent', true, recentHomeActive)
   const loadingRecentHome = homeTracks.isLoading || Boolean(homeTracks.data && !recentHomeTracks)

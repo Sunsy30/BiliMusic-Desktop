@@ -1,7 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {audioCommand, backgroundScope, desktopAvailable} from '../features/player/desktopOutput'
 import {accountEpoch} from '../services/accountScope'
-import {usePlaylistImport} from '../services/playlistImport'
 import {usePluginStore} from '../services/pluginRegistry'
 import {sameOwner, sameViewOwner, saveForeground, type Checkpoint} from '../runtime/backgroundHandoff'
 import {trayGrace} from '../runtime/trayGrace'
@@ -17,7 +16,6 @@ export function useTrayGrace(ready: boolean, route: string, search: string, scro
   useLayoutEffect(() => {
     read.current = () => {
       const scope = backgroundScope()
-      const job = usePlaylistImport.getState().job
       const stage = scroll()
       if (!scope || !ready || !stage) return
       return saveForeground(scope, {
@@ -25,7 +23,10 @@ export function useTrayGrace(ready: boolean, route: string, search: string, scro
         search,
         anchor: stage.scrollTop,
         interactive: !!document.querySelector('[aria-modal="true"]:not([aria-hidden="true"]),dialog[open],[role="menu"],[contenteditable="true"]:focus,textarea:focus,input:focus'),
-        editing: !!job && job.state !== 'done',
+        // External playlist import and batch downloads now execute as Rust
+        // SQLite-backed background jobs, so a collapsed background job does
+        // not require pinning the foreground WebView during tray handoff.
+        editing: false,
         video: !!(document.pictureInPictureElement || document.querySelector('video')),
         plugin: !!usePluginStore.getState().permissionConsent || !!document.querySelector('iframe')
       })

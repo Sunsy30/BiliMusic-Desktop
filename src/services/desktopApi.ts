@@ -421,7 +421,13 @@ export async function removeDownloads(downloadIds: string[]): Promise<{failed: {
 }
 export const DOWNLOAD_ACTIVITY_EVENT = 'bilimusic-download-activity'
 let activeDownloads = 0
-export const hasActiveDownloads = () => activeDownloads > 0
+let rustQueueActive = false
+export const hasActiveDownloads = () => activeDownloads > 0 || rustQueueActive
+export function setExternalDownloadActivity(active: boolean) {
+  if (rustQueueActive === active) return
+  rustQueueActive = active
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(DOWNLOAD_ACTIVITY_EVENT))
+}
 
 export async function downloadTrack(track: Track, targetDirectory: string, skipExisting = false, audioId = 0, exportFormat: 'auto' | 'original' | 'flac' = 'auto') {
   return monitorDownload(

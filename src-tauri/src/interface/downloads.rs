@@ -11,11 +11,32 @@ use crate::infrastructure::storage_governance::{
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 mod publish;
+pub mod queue;
+
+pub use queue::{DOWNLOAD_QUEUE_CHANGED_EVENT, DownloadQueueState};
+
+pub(crate) fn emit_queue_changed(app: &tauri::AppHandle) {
+    let Some(database) = app.try_state::<Database>() else {
+        return;
+    };
+    let Some(queue) = app.try_state::<DownloadQueueState>() else {
+        return;
+    };
+    let snapshot = {
+        let Ok(connection) = database.0.lock() else {
+            return;
+        };
+        queue.snapshot(&connection, Vec::new()).ok()
+    };
+    if let Some(snapshot) = snapshot {
+        let _ = app.emit(DOWNLOAD_QUEUE_CHANGED_EVENT, snapshot);
+    }
+}
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -52,18 +73,23 @@ pub struct DownloadRemovalResult {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_remove_many(
+    app: tauri::AppHandle,
     proxy: State<'_, crate::infrastructure::media_proxy::MediaProxy>,
     database: State<'_, Database>,
     download_ids: Vec<String>,
     expected_account_session: String,
 ) -> Result<DownloadRemovalResult, CommandError> {
-    let connection = database.0.lock().map_err(CommandError::database)?;
-    super::account::check_account_session(&connection, &expected_account_session)?;
-    let result = remove_downloads(&connection, download_ids);
-    let _ = crate::infrastructure::offline_subtitles::prune(
-        &connection,
-        proxy.cache().ok().map(|cache| cache.as_ref()),
-    );
+    let result = {
+        let connection = database.0.lock().map_err(CommandError::database)?;
+        super::account::check_account_session(&connection, &expected_account_session)?;
+        let result = remove_downloads(&connection, download_ids);
+        let _ = crate::infrastructure::offline_subtitles::prune(
+            &connection,
+            proxy.cache().ok().map(|cache| cache.as_ref()),
+        );
+        result
+    };
+    emit_queue_changed(&app);
     Ok(result)
 }
 
@@ -291,6 +317,7 @@ enum DownloadControl {
     Run,
     Pause,
     Cancel,
+    AccountSwitch,
 }
 
 type DownloadKey = (String, String);
@@ -304,6 +331,25 @@ struct ActiveEntry {
 pub struct ActiveDownloads {
     inner: Mutex<HashMap<DownloadKey, ActiveEntry>>,
     next_token: std::sync::atomic::AtomicU64,
+}
+
+impl ActiveDownloads {
+    /// Interrupts every in-flight download when the active account switches or
+    /// logs out, without deleting the previous account's persisted download rows.
+    pub fn cancel_all(&self) {
+        let senders: Vec<_> = self
+            .inner
+            .lock()
+            .unwrap()
+            .values()
+            .map(|entry| entry.sender.clone())
+            .collect();
+        for sender in senders {
+            sender.send_modify(|signal| {
+                *signal = DownloadControl::AccountSwitch;
+            });
+        }
+    }
 }
 
 struct ActiveDownload<'a> {
@@ -363,37 +409,55 @@ pub enum DownloadOutcome {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_pause(
+    app: tauri::AppHandle,
     database: State<'_, Database>,
     active: State<'_, ActiveDownloads>,
     download_id: String,
     expected_account_session: String,
 ) -> Result<bool, CommandError> {
-    control_download(
+    let changed = control_download(
         &database,
         &active,
         download_id,
         expected_account_session,
         DownloadControl::Pause,
     )
-    .await
+    .await?;
+    if changed {
+        emit_queue_changed(&app);
+    }
+    Ok(changed)
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_cancel(
+    app: tauri::AppHandle,
     database: State<'_, Database>,
     active: State<'_, ActiveDownloads>,
+    queue: State<'_, DownloadQueueState>,
     download_id: String,
     expected_account_session: String,
 ) -> Result<bool, CommandError> {
-    control_download(
+    let was_inactive = {
+        let key = (expected_account_session.clone(), download_id.clone());
+        !active.inner.lock().unwrap().contains_key(&key)
+    };
+    let changed = control_download(
         &database,
         &active,
         download_id,
-        expected_account_session,
+        expected_account_session.clone(),
         DownloadControl::Cancel,
     )
-    .await
+    .await?;
+    if changed {
+        if was_inactive {
+            queue.note_cancelled(&expected_account_session);
+        }
+        emit_queue_changed(&app);
+    }
+    Ok(changed)
 }
 
 async fn control_download(
@@ -414,9 +478,12 @@ async fn control_download(
             .get(&key)
             .map(|entry| entry.sender.clone());
         if let Some(sender) = &sender {
-            // Once requested, cancellation takes precedence over pausing.
+            // Once requested, account-switch abort and cancellation take precedence over pausing.
             sender.send_modify(|signal| {
-                if *signal != DownloadControl::Cancel {
+                if !matches!(
+                    *signal,
+                    DownloadControl::Cancel | DownloadControl::AccountSwitch
+                ) {
                     *signal = control;
                 }
             });
@@ -448,7 +515,7 @@ async fn control_download(
     Ok(match control {
         DownloadControl::Pause => status.as_deref() == Some("paused"),
         DownloadControl::Cancel => status.is_none(),
-        DownloadControl::Run => false,
+        DownloadControl::Run | DownloadControl::AccountSwitch => false,
     })
 }
 
@@ -1092,6 +1159,10 @@ fn finish_download_attempt<H: publish::PublishHooks>(
                 outcome: DownloadOutcome::Cancelled,
                 published: None,
             });
+        }
+        DownloadControl::AccountSwitch => {
+            job.retire();
+            return Err(CommandError::validation("ACCOUNT_SESSION_EXPIRED"));
         }
         DownloadControl::Run => {}
     }
