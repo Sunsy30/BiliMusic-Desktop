@@ -44,6 +44,21 @@ use tokio::sync::watch;
 pub const PLAYLIST_IMPORT_JOB_CHANGED_EVENT: &str = "playlist-import-job-changed";
 const DEFAULT_SEARCH_PACING: Duration = Duration::from_millis(1200);
 
+impl From<&CommandError> for ImportJobError {
+    fn from(error: &CommandError) -> Self {
+        Self {
+            code: error.code.to_owned(),
+            message: error.message.clone(),
+            retryable: error.retryable,
+            retry_at: error.retry_at,
+            http_status: error.http_status,
+            upstream_code: error.upstream_code,
+            stage: error.stage.map(str::to_owned),
+            operation: error.operation.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
