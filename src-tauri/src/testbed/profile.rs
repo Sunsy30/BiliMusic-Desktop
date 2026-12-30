@@ -8,17 +8,14 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) const EXIT_INIT: i32 = 3;
-pub(crate) const EXIT_INTERNAL: i32 = 4;
-pub(crate) const EXIT_LOCK_BUSY: i32 = 5;
+pub(crate) use super::contract::{
+    EXIT_INIT, EXIT_INTERNAL, EXIT_LOCK_BUSY, PROFILE_KIND, PROFILE_OWNER, PROFILE_SCHEMA,
+    PROFILE_VERSION, ProfileMarker,
+};
 
 pub(crate) const PROFILE_MARKER: &str = ".bilimusic-profile.json";
 pub(super) const CONTROL_TOKEN_FILE: &str = "control.token";
 pub(crate) const PROFILE_LOCK: &str = ".bilimusic-profile.lock";
-pub(crate) const PROFILE_SCHEMA: &str = "bilimusic.debug-profile";
-pub(crate) const PROFILE_VERSION: u64 = 1;
-pub(crate) const PROFILE_KIND: &str = "testbed";
-pub(crate) const PROFILE_OWNER: &str = "host-testbed";
 const MAX_MARKER_BYTES: u64 = 64 * 1024;
 const MAX_LOCK_BYTES: u64 = 64 * 1024;
 
@@ -80,12 +77,6 @@ impl TestbedError {
     fn internal(message: &'static str) -> Self {
         Self::new(EXIT_INTERNAL, message)
     }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ProfileMarker {
-    pub profile_id: String,
-    pub created_at: String,
 }
 
 pub(crate) struct ProfileLock {
