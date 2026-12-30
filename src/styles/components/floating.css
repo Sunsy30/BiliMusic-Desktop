@@ -119,11 +119,11 @@ html[data-window="lyrics"][data-theme],html[data-window="lyrics"] body,html[data
 .floating-settings-content .floating-color-presets > button[aria-pressed=true] > small { color:var(--cyan); }
 .floating-settings-content .floating-color-custom { flex-wrap:wrap;gap:12px 22px; }
 .floating-settings-content .floating-lock-setting { display:flex;align-items:flex-start;gap:10px;padding:16px 0 0;border-top:1px solid var(--line);cursor:pointer; }
-.floating-lock-setting > input[type=checkbox] { flex:none;width:18px;height:18px;margin:2px 0 0;padding:0;accent-color:var(--cyan);cursor:pointer; }
+.floating-lock-setting > input[type=checkbox],
+.floating-backdrop-toggle > input[type=checkbox] { flex:none;width:18px;height:18px;margin:2px 0 0;padding:0;border:1.5px solid #869eae66;background-color:var(--base);accent-color:var(--cyan);cursor:pointer; }
 .floating-lock-setting > span { display:grid;gap:5px;min-width:0;color:var(--ink);font-size:var(--text-12); }
 .floating-settings-backdrop { display:grid;gap:14px;padding-top:18px;border-top:1px solid var(--line); }
 .floating-backdrop-toggle { display:flex;align-items:flex-start;gap:10px;cursor:pointer; }
-.floating-backdrop-toggle > input[type=checkbox] { flex:none;width:18px;height:18px;margin:2px 0 0;padding:0;accent-color:var(--cyan);cursor:pointer; }
 .floating-backdrop-toggle > span { display:grid;gap:5px;min-width:0;color:var(--ink);font-size:var(--text-12); }
 .floating-backdrop-toggle small { margin:0;color:var(--muted);white-space:normal;overflow:visible;font-size:var(--text-11);line-height:1.65; }
 .floating-backdrop-options { display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end;gap:14px 20px; }
