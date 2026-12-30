@@ -436,7 +436,7 @@ export class EntryPlayer {
     const rows: Occurrence[] = []
     for (const step of steps) {
       const row = q.entries.find(entry => entry.queueEntryId === step.id)
-      if (row && needsOccurrenceResolution(row)) rows.push(row)
+      if (row && needsOccurrenceResolution(row) && !this.sources.get(row.sourceId ?? '')?.hydrate) rows.push(row)
     }
     this.matches.schedule(
       rows,
@@ -456,7 +456,9 @@ export class EntryPlayer {
       return row.track
     }
     if (this.ports.offline()) throw new Error('当前歌曲没有离线资源')
-    const task = this.matches.get(row, cancel => this.match(q, row, cancel), this.providerBinding(row))
+    const source = this.sources.get(row.sourceId ?? '')
+    const reuse = !source?.hydrate && !source?.signal.aborted && (Boolean(source) || Boolean(this.ports.resolve) || isBuiltInResolution(q, row, source))
+    const task = this.matches.get(row, cancel => this.match(q, row, cancel), this.providerBinding(row), reuse)
     const answer = await task.result
     const active = this.queue
     if (signal.aborted || active?.queueId !== q.queueId || active.current !== row.queueEntryId) return
