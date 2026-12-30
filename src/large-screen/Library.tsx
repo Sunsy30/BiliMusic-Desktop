@@ -59,6 +59,7 @@ import {SeasonSections, useSeasonSection} from '../shared/SeasonSections'
 import {hydrateVisibleTracks} from '../features/sync/librarySync'
 import {useListPreferences, playlistEntity} from '../services/listPreferences'
 import {playlistTrackTitle, rankList, sortPlaylistTracks, sortTracks} from '../services/listOrdering'
+import {collectionOrderEntity, orderCollectionItems} from '../features/collections/collectionOrdering'
 import {ListBackToTop} from '../shared/ListBackToTop'
 import {useOrganizer, type Organizer} from '../shared/useOrganizer'
 import {linkedFolderKey} from '../services/linkedFolders'
@@ -241,6 +242,11 @@ function CollectionCard({item, navigate, opener}: {readonly item: Collection; re
     />
   )
 }
+function orderLargeLibraryItems(scope: LibraryTab, items: Collection[], ordering: {sort: ReturnType<typeof useListSort>; preferences: NonNullable<ReturnType<typeof useListPreferences>['data']>['preferences']}) {
+  if (scope === 'collections') return orderCollectionItems(items, ordering.sort.rule, ordering.preferences, {dates: ordering.sort.dates, playCounts: ordering.sort.playCounts})
+  return rankList(items, ordering.preferences, i => `collection:${i.bvid}`)
+}
+
 export function LargeLibrary({tab, setTab, navigate, folder, filterState}: {readonly filterState?: FilterState; readonly tab: LibraryTab; readonly setTab: (tab: LibraryTab) => void; readonly navigate: Navigate; readonly folder?: Extract<Route, {kind: 'folder'}>}) {
   const playlists = useQuery({queryKey: accountQueryKey('playlists'), queryFn: listPlaylists, enabled: tab !== 'local'})
   const collections = useQuery({queryKey: accountQueryKey('collections'), queryFn: listCollections, enabled: tab !== 'local'})
@@ -250,6 +256,7 @@ export function LargeLibrary({tab, setTab, navigate, folder, filterState}: {read
   const [importNotice, setImportNotice] = useState('')
   const [editingFolderIcon, setEditingFolderIcon] = useState(false)
   const scope = folder?.scope || tab
+  const collectionSort = useListSort(collectionOrderEntity(folder?.id))
   const opener = useVideoEntry(navigate, folder?.id || tab)
   const matches = (text: string) => text.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())
   const items = collections.data?.items.filter(i => i.bvid.startsWith('up:') === (scope === 'creators') && (!folder ? !i.folderId : i.folderId === folder.id)) || []
@@ -335,7 +342,7 @@ export function LargeLibrary({tab, setTab, navigate, folder, filterState}: {read
                       onClick={() => navigate({kind: 'folder', id: f.id, title: f.name, scope})}
                     />
                   ))}
-                {rankList(items, preferences, i => `collection:${i.bvid}`)
+                {orderLargeLibraryItems(scope, items, {sort: collectionSort, preferences})
                   .filter(i => matches(i.note || i.title))
                   .map(i => (
                     <CollectionCard key={i.bvid} item={i} navigate={navigate} opener={opener} />

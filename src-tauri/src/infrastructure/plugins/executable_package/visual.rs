@@ -78,11 +78,26 @@ fn number(value: &Value, min: f64, max: f64) -> Option<f64> {
     (number.is_finite() && number >= min && number <= max).then_some(number)
 }
 
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
 fn integer(value: &Value, min: i64, max: i64) -> Option<i64> {
-    let number = value
-        .as_i64()
-        .or_else(|| value.as_u64().and_then(|item| i64::try_from(item).ok()))?;
-    (number >= min && number <= max).then_some(number)
+    let number = if let Some(number) = value.as_i64() {
+        (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER)
+            .contains(&number)
+            .then_some(number)?
+    } else if let Some(number) = value.as_u64() {
+        let number = i64::try_from(number).ok()?;
+        (number <= MAX_SAFE_INTEGER).then_some(number)?
+    } else {
+        let number = value.as_f64()?;
+        let max_safe = MAX_SAFE_INTEGER as f64;
+        if !number.is_finite() || number.fract() != 0.0 || !(-max_safe..=max_safe).contains(&number)
+        {
+            return None;
+        }
+        number as i64
+    };
+    (min..=max).contains(&number).then_some(number)
 }
 
 fn boolean(value: &Value) -> Option<bool> {
@@ -1280,15 +1295,19 @@ fn tree(
         }
     }
     if let (Some(min), Some(max)) = (
-        map.get("minWidth").and_then(Value::as_i64),
-        map.get("maxWidth").and_then(Value::as_i64),
+        map.get("minWidth")
+            .and_then(|value| integer(value, 0, 10000)),
+        map.get("maxWidth")
+            .and_then(|value| integer(value, 0, 10000)),
     ) && min > max
     {
         return None;
     }
     if let (Some(min), Some(max)) = (
-        map.get("minHeight").and_then(Value::as_i64),
-        map.get("maxHeight").and_then(Value::as_i64),
+        map.get("minHeight")
+            .and_then(|value| integer(value, 0, 10000)),
+        map.get("maxHeight")
+            .and_then(|value| integer(value, 0, 10000)),
     ) && min > max
     {
         return None;
@@ -1808,7 +1827,7 @@ pub(super) fn expand_layout_document(
             return None;
         }
     }
-    if map.get("schema").and_then(Value::as_u64) != Some(1) {
+    if map.get("schema").and_then(|value| integer(value, 1, 1)) != Some(1) {
         return None;
     }
     let surface = map.get("surface")?.as_str()?;
@@ -2108,6 +2127,18 @@ fn part_value(value: &str, spec: &Value) -> Option<()> {
     (depth == 0).then_some(())
 }
 
+fn valid_presentation_id(text: &str) -> bool {
+    if region_id_str(text).is_some() {
+        return true;
+    }
+    !text.is_empty()
+        && text.len() <= 64
+        && text.as_bytes()[0].is_ascii_alphabetic()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
 fn validate_presentation(value: &Value) -> Option<()> {
     let spec = &visual()["presentation"];
     let p = closed(value, &["rules"], &["navigation"])?;
@@ -2115,14 +2146,7 @@ fn validate_presentation(value: &Value) -> Option<()> {
     if rules.len() > 96 {
         return None;
     }
-    let id = |v: &Value| {
-        let s = v.as_str()?;
-        (s.len() <= 64
-            && s.as_bytes().first()?.is_ascii_alphabetic()
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
-        .then_some(())
-    };
+    let id = |v: &Value| valid_presentation_id(v.as_str()?).then_some(());
     for rule in rules {
         let r = closed(
             rule,
@@ -2225,13 +2249,7 @@ pub(crate) fn valid_stage_presentation(value: &Value) -> bool {
 
 pub(crate) fn valid_stage_style(node: &str, part: &str, property: &str, value: &str) -> bool {
     let spec = &visual()["presentation"];
-    let valid_node = !node.is_empty()
-        && node.len() <= 64
-        && node.as_bytes()[0].is_ascii_alphabetic()
-        && node
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-    if !valid_node {
+    if !valid_presentation_id(node) {
         return false;
     }
     let listed = |field: &str, entry: &str| {
@@ -2983,9 +3001,6 @@ fn option_index_layout(document: &Value) -> Option<OptionLayoutIndex> {
         let path = segments.join("/");
         if id.is_some() {
             index.nodes.insert(path.clone());
-            if parent.is_empty() && index.root_path.is_none() {
-                index.root_path = Some(path.clone());
-            }
         }
         match node.get("type").and_then(Value::as_str)? {
             "region" => {
@@ -3011,13 +3026,19 @@ fn option_index_layout(document: &Value) -> Option<OptionLayoutIndex> {
         }
         Some(())
     }
+    let root = document.get("root")?;
+    let root_path = object(root)
+        .and_then(|node| node.get("id"))
+        .and_then(Value::as_str)
+        .filter(|text| region_id_str(text).is_some())
+        .map(str::to_owned);
     let mut index = OptionLayoutIndex {
         regions: Vec::new(),
         components: Vec::new(),
         nodes: BTreeSet::new(),
-        root_path: None,
+        root_path,
     };
-    walk(document.get("root")?, &[], &mut index)?;
+    walk(root, &[], &mut index)?;
     if let Some(breakpoints) = document.get("breakpoints").and_then(Value::as_array) {
         for point in breakpoints {
             if let Some(root) = point.get("root") {
@@ -3199,7 +3220,7 @@ fn validate_document(
     };
     optional.extend(base_optional);
     let map = closed(document, &required, &optional)?;
-    if map.get("schema").and_then(Value::as_u64) != Some(1) {
+    if map.get("schema").and_then(|value| integer(value, 1, 1)) != Some(1) {
         return None;
     }
     let platforms = effective_platforms(manifest, document)?;

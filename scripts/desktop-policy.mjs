@@ -29,5 +29,11 @@ globalThis.desktopPolicy = message => {
   if (!p) return JSON.stringify({position: value})
   const duration = p.durationSeconds
   const intro = p.introSeconds > 0 && (!Number.isFinite(duration) || duration <= 0 || p.introSeconds < duration - 1) ? p.introSeconds : 0
-  return JSON.stringify({position: Math.max(intro, automaticResumePosition(value, duration, p))})
+  let start = 0
+  try {
+    start = automaticResumePosition(value, duration, p)
+  } catch {
+    start = 0
+  }
+  return JSON.stringify({position: Math.max(intro, start)})
 }

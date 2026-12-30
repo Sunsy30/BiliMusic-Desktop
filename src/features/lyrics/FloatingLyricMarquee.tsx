@@ -31,10 +31,14 @@ export function FloatingLyricMarquee({
       setSize(previous => (previous.viewport === next.viewport && previous.text === next.text ? previous : next))
     }
     measure()
-    const observer = new ResizeObserver(measure)
-    if (viewport.current) observer.observe(viewport.current)
-    if (text.current) observer.observe(text.current)
-    return () => observer.disconnect()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+    if (viewport.current) observer?.observe(viewport.current)
+    if (text.current) observer?.observe(text.current)
+    if (!observer) window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      if (!observer) window.removeEventListener('resize', measure)
+    }
   }, [identity])
   useEffect(() => {
     let tick = 0

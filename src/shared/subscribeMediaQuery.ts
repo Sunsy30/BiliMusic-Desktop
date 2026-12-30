@@ -4,7 +4,11 @@ export function subscribeMediaQuery(query: MediaQueryList, listener: () => void)
     return () => query.removeEventListener('change', listener)
   }
   // eslint-disable-next-line sonarjs/deprecation -- addListener is the only fallback for WebViews without MediaQueryList.addEventListener.
-  query.addListener(listener)
-  // eslint-disable-next-line sonarjs/deprecation -- removeListener matches the addListener fallback above.
-  return () => query.removeListener(listener)
+  if (typeof query.addListener === 'function') {
+    // eslint-disable-next-line sonarjs/deprecation -- addListener is the only fallback for WebViews without MediaQueryList.addEventListener.
+    query.addListener(listener)
+    // eslint-disable-next-line sonarjs/deprecation -- removeListener matches the addListener fallback above.
+    return () => query.removeListener?.(listener)
+  }
+  return () => undefined
 }

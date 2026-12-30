@@ -2,6 +2,7 @@ import {describe, expect, test} from 'vitest'
 import type {Collection, CollectionFolder} from '../src/services/collections'
 import {rankChanges, type ListPreference} from '../src/services/listOrdering'
 import {collectionFolderEntity, collectionFolderName, collectionItemEntity, collectionOrderEntity, orderCollectionItems, rootCollectionFolderEntity} from '../src/features/collections/collectionOrdering'
+import {manualOrderChanges} from '../src/shared/useOrganizer'
 
 const item = (bvid: string, folderId: string, title = bvid): Collection => ({bvid, folderId, title, coverUrl: '', uploaderName: ''})
 
@@ -97,5 +98,48 @@ describe('R38 collection ordering model', () => {
     expect(synced.find(row => row.entity === collectionFolderEntity('A'))?.sortRule).toBe('name:desc')
     expect(synced.find(row => row.entity === collectionFolderEntity('B'))?.displayRank).toBe(rank(20))
     expect(synced.filter(row => row.entity.startsWith('collection:'))).toHaveLength(6)
+  })
+
+  test('reordering only root folders preserves root collection manual ranks and directory sortRule (R-BUG-16)', () => {
+    const preferences: ListPreference[] = [
+      {entity: rootCollectionFolderEntity, sortRule: 'name:asc'},
+      {entity: collectionFolderEntity('A'), displayRank: rank(10)},
+      {entity: collectionFolderEntity('B'), displayRank: rank(20)},
+      // Stored manual ranks put r2 before r1, while name:asc currently displays r1 before r2.
+      {entity: collectionItemEntity('r1'), displayRank: rank(200)},
+      {entity: collectionItemEntity('r2'), displayRank: rank(100)}
+    ]
+    const before = [
+      {id: collectionFolderEntity('A'), name: 'Folder A', group: 'folders'},
+      {id: collectionFolderEntity('B'), name: 'Folder B', group: 'folders'},
+      {id: collectionItemEntity('r1'), name: 'Alpha', group: 'items'},
+      {id: collectionItemEntity('r2'), name: 'Beta', group: 'items'}
+    ]
+    const afterFolderMove = [
+      {id: collectionFolderEntity('B'), name: 'Folder B', group: 'folders'},
+      {id: collectionFolderEntity('A'), name: 'Folder A', group: 'folders'},
+      {id: collectionItemEntity('r1'), name: 'Alpha', group: 'items'},
+      {id: collectionItemEntity('r2'), name: 'Beta', group: 'items'}
+    ]
+
+    const folderOnly = manualOrderChanges(before, afterFolderMove, preferences, rootCollectionFolderEntity, 'items')
+    expect(folderOnly.length).toBeGreaterThan(0)
+    expect(folderOnly.every(change => change.entity.startsWith('collectionFolder:') && change.entity !== rootCollectionFolderEntity)).toBe(true)
+    expect(folderOnly.some(change => change.entity.startsWith('collection:'))).toBe(false)
+    expect(folderOnly.some(change => change.sortRule !== undefined)).toBe(false)
+
+    // Moving an item back to its original slot emits zero writes.
+    expect(manualOrderChanges(before, [...before], preferences, rootCollectionFolderEntity, 'items')).toEqual([])
+
+    // Reordering root items writes only item ranks and switches the root sortRule back to manual source:asc.
+    const afterItemMove = [
+      {id: collectionFolderEntity('A'), name: 'Folder A', group: 'folders'},
+      {id: collectionFolderEntity('B'), name: 'Folder B', group: 'folders'},
+      {id: collectionItemEntity('r2'), name: 'Beta', group: 'items'},
+      {id: collectionItemEntity('r1'), name: 'Alpha', group: 'items'}
+    ]
+    const itemOnly = manualOrderChanges(before, afterItemMove, preferences, rootCollectionFolderEntity, 'items')
+    expect(itemOnly.some(change => change.entity === collectionFolderEntity('A') || change.entity === collectionFolderEntity('B'))).toBe(false)
+    expect(itemOnly).toContainEqual({entity: rootCollectionFolderEntity, sortRule: 'source:asc'})
   })
 })

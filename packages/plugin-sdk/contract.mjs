@@ -109,7 +109,7 @@ const boundName = (value) => typeof value === 'string' && /^[a-z][a-z0-9._-]{0,1
 const labelCharacters = /^[a-z0-9-]+$/;
 const lowerAlphaCharacter = /^[a-z]$/;
 const lowerAlphaNumericCharacter = /^[a-z0-9]$/;
-const pluginLabel = (value) => typeof value === 'string' && value.length > 0 && value.length <= 48 && labelCharacters.test(value) && lowerAlphaCharacter.test(value[0]) && lowerAlphaNumericCharacter.test(value.at(-1));
+const pluginLabel = (value) => typeof value === 'string' && value.length > 0 && value.length <= 48 && labelCharacters.test(value) && lowerAlphaCharacter.test(value[0]) && lowerAlphaNumericCharacter.test(value[value.length - 1]);
 const pluginId = (value) => {
     if (typeof value !== 'string')
         return false;
@@ -2253,12 +2253,17 @@ export const PARAMETER_LEVEL_PERMISSIONS = Object.freeze(permissionRules);
 function matchesPermission(input, rule) {
     let values = [input];
     for (const key of rule.path?.split('.') ?? []) {
-        values = values.flatMap(value => {
+        const next = [];
+        for (const value of values) {
             if (!plain(value) || !own(value, key))
-                return [];
+                continue;
             const field = value[key];
-            return Array.isArray(field) ? field : [field];
-        });
+            if (Array.isArray(field))
+                next.push(...field);
+            else
+                next.push(field);
+        }
+        values = next;
     }
     return values.some(value => !rule.values || (typeof value === 'string' && rule.values.includes(value)));
 }
@@ -2296,17 +2301,19 @@ export const EVENTS = Object.freeze({
     'tasks.changed': 'tasks.background',
     'extensions.providersChanged': 'extensions.call'
 });
-export const PERMISSIONS = Object.freeze([
-    ...new Set([
-        ...Object.values(METHODS)
-            .map(method => method.permission)
-            .filter(Boolean),
-        ...Object.values(PARAMETER_LEVEL_PERMISSIONS).flatMap(rules => rules.map(rule => rule.permission)),
-        // The host owns the MCP listener, so plugins declare `mcp.serve` without
-        // calling a method of their own.
-        'mcp.serve'
-    ])
-].sort());
+export const PERMISSIONS = Object.freeze((() => {
+    const collected = new Set();
+    for (const method of Object.values(METHODS))
+        if (method.permission)
+            collected.add(method.permission);
+    for (const rules of Object.values(PARAMETER_LEVEL_PERMISSIONS))
+        for (const rule of rules ?? [])
+            collected.add(rule.permission);
+    // The host owns the MCP listener, so plugins declare `mcp.serve` without
+    // calling a method of their own.
+    collected.add('mcp.serve');
+    return [...collected].sort();
+})());
 export function validateArgs(method, args) {
     const definition = own(METHODS, method) ? METHODS[method] : undefined;
     if (!definition)
@@ -3801,28 +3808,43 @@ function validPartValue(value) {
         return false;
     return validPresentationTokens(value);
 }
-function validPresentationTokens(value) {
+function allowedPresentationToken(word) {
     const spec = VISUAL.presentation;
+    const allowed = word.startsWith('--') ? spec.tokens : spec.functions;
+    return allowed.includes(word);
+}
+function validPresentationTokens(value) {
     let depth = 0;
-    for (const match of value.matchAll(/--[a-zA-Z0-9-]+|[a-zA-Z-][a-zA-Z0-9-]* *|[()]/g)) {
+    const pattern = /--[a-zA-Z0-9-]+|[a-zA-Z-][a-zA-Z0-9-]* *|[()]/g;
+    let match;
+    while ((match = pattern.exec(value)) !== null) {
         const word = match[0].trim();
-        if (word !== '(' && word !== ')' && !word.startsWith('--') && value[match.index + match[0].length] !== '(')
+        const isDelimiter = word === '(' || word === ')';
+        if (!isDelimiter && !word.startsWith('--') && value[match.index + match[0].length] !== '(')
             continue;
-        if (word === '(') {
-            if (++depth > 5)
-                return false;
-        }
-        else if (word === ')') {
-            if (--depth < 0)
-                return false;
-        }
-        else if (!(word.startsWith('--') ? spec.tokens : spec.functions).some(v => v === word))
+        if (word === '(')
+            depth++;
+        else if (word === ')')
+            depth--;
+        else if (!allowedPresentationToken(word))
+            return false;
+        if (depth < 0 || depth > 5)
             return false;
     }
     return depth === 0;
 }
+function isPresentationId(v) {
+    if (typeof v !== 'string')
+        return false;
+    if (/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(v))
+        return true;
+    if (v.length > 128)
+        return false;
+    const segments = v.split('.');
+    return segments.length >= 1 && segments.length <= 3 && segments.every(visualRegionSegment);
+}
 function presentationId(v) {
-    if (typeof v !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(v))
+    if (!isPresentationId(v))
         visualInvalid('presentation.id');
 }
 function validatePresentationRule(raw) {
@@ -3967,7 +3989,7 @@ function visualOptionDocument(documents, reference) {
         return undefined;
     if (documents instanceof Map)
         return documents.get(reference);
-    if (Object.hasOwn(documents, reference))
+    if (own(documents, reference))
         return documents[reference];
     return undefined;
 }
@@ -4014,7 +4036,7 @@ function visualOptionNumberAllowed(bounds, value) {
 /** Validate the entire range so dragging cannot emit invalid CSS. */
 export function visualStyleNumberAllowed(property, bounds) {
     const rules = VISUAL.options.styleNumberRules;
-    if (!Object.hasOwn(rules, property))
+    if (!own(rules, property))
         return false;
     const rule = rules[property];
     if (!rule.units.includes(bounds.unit ?? 'none'))
@@ -4026,7 +4048,7 @@ export function visualStyleNumberAllowed(property, bounds) {
     return !rule.integer || (Number.isInteger(bounds.min ?? 0) && Number.isInteger(bounds.step) && (bounds.default === undefined || Number.isInteger(bounds.default)));
 }
 function visualOptionStyleEnumValue(property, value) {
-    if (!Object.hasOwn(visualOptionSpec.styleEnumRules, property))
+    if (!own(visualOptionSpec.styleEnumRules, property))
         return true;
     const rule = visualOptionSpec.styleEnumRules[property];
     return rule.kind === 'values' && rule.values.includes(value);
@@ -4190,7 +4212,7 @@ function visualOptionDeclarationInfo(raw, field, manifest, presetPlatforms, inde
             if (kind === 'enum' && type !== 'enum')
                 visualInvalid(field + '.bindings');
             if (kind === 'enum' && type === 'enum') {
-                if (!Object.hasOwn(visualOptionSpec.styleEnumRules, binding.property))
+                if (!own(visualOptionSpec.styleEnumRules, binding.property))
                     visualInvalid(field + '.bindings');
                 for (const value of values ?? [])
                     if (!validPartValue(value) || !visualOptionStyleEnumValue(binding.property, value))
@@ -4680,7 +4702,7 @@ export function resolveVisualBuiltinLayout(surface, options = {}) {
     };
 }
 export function isVisualDerivedLayoutDocument(value) {
-    return plain(value) && (Object.hasOwn(value, 'base') || Object.hasOwn(value, 'adjustments'));
+    return plain(value) && (own(value, 'base') || own(value, 'adjustments'));
 }
 function derivationFailure(reason, field) {
     return { ok: false, reason, ...(field ? { field } : {}) };
@@ -4987,7 +5009,7 @@ export function expandVisualLayoutDocument(document, options = {}) {
         return derivationFailure('invalid_document', 'layout.schema');
     if (!validBuiltinSurface(document.surface))
         return derivationFailure('invalid_document', 'layout.surface');
-    if (!Object.hasOwn(document, 'base'))
+    if (!own(document, 'base'))
         return derivationFailure('invalid_document', 'layout.base');
     if (options.manifest?.minAppVersion !== undefined && !visualVersionAtLeast(options.manifest.minAppVersion, VISUAL_LAYOUT_DERIVATION_MIN_APP))
         return derivationFailure('invalid_document', 'minAppVersion');
@@ -5013,7 +5035,7 @@ export function expandVisualLayoutDocument(document, options = {}) {
     const capabilityReason = derivationCapabilityReason(document.capabilities, effectivePlatforms, ['visual.layout']);
     if (capabilityReason)
         return derivationFailure(capabilityReason, 'layout.capabilities');
-    if (!Object.hasOwn(document, 'adjustments') || !Array.isArray(document.adjustments))
+    if (!own(document, 'adjustments') || !Array.isArray(document.adjustments))
         return derivationFailure('invalid_document', 'layout.adjustments');
     if (document.adjustments.length > VISUAL.limits.layoutNodes)
         return derivationFailure('unavailable', 'layout.adjustments');
@@ -5027,11 +5049,11 @@ export function expandVisualLayoutDocument(document, options = {}) {
         if (!plain(itemValue))
             return derivationFailure('invalid_document', field);
         const item = itemValue;
-        if (typeof item.op !== 'string' || !Object.hasOwn(layoutDerivation.adjustments, item.op))
+        if (typeof item.op !== 'string' || !own(layoutDerivation.adjustments, item.op))
             return derivationFailure('invalid_document', field + '.op');
         const schema = layoutDerivation.adjustments[item.op];
         for (const key of schema.required)
-            if (!Object.hasOwn(item, key))
+            if (!own(item, key))
                 return derivationFailure('invalid_document', field + '.' + key);
         for (const key of Object.keys(item))
             if (!schema.required.includes(key) && !schema.optional.includes(key))

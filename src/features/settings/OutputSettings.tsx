@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
-import {listen} from '@tauri-apps/api/event'
+import {listen} from '../../shared/documentEvents'
 import {Select, type SelectOption} from '../../shared/Select'
 import {Headphones} from '../../shared/icons'
 import {audioCommand, desktopOutput} from '../player/desktopOutput'
@@ -10,23 +10,31 @@ export function OutputSettings() {
   const [state, setState] = useState<Endpoints>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const generation = useRef(0)
+  const mounted = useRef(true)
+  const refreshGeneration = useRef(0)
+  const selectGeneration = useRef(0)
+  const selecting = useRef(false)
   useEffect(() => {
-    if (!supported) return
+    mounted.current = true
+    if (!supported)
+      return () => {
+        mounted.current = false
+      }
     let active = true
     const refresh = () => {
       if (!active) return
-      const request = ++generation.current
+      const request = ++refreshGeneration.current
+      const duringSelect = selecting.current
       void audioCommand<Endpoints>({action: 'endpoints'})
         .then(value => {
-          if (active && request === generation.current) {
+          if (active && request === refreshGeneration.current) {
             setState(value)
-            setError('')
+            if (!duringSelect && !selecting.current) setError('')
           }
           return value
         })
         .catch(() => {
-          if (active && request === generation.current) setError('暂时无法读取输出设备')
+          if (active && request === refreshGeneration.current && !duringSelect && !selecting.current) setError('暂时无法读取输出设备')
         })
     }
     const subscription = listen('desktop-endpoints-changed', refresh).catch(() => undefined)
@@ -34,9 +42,9 @@ export function OutputSettings() {
     refresh()
     return () => {
       active = false
-
+      mounted.current = false
       window.removeEventListener('focus', refresh)
-      void subscription.then(unlisten => unlisten?.())
+      void subscription.then(unlisten => unlisten?.()).catch(() => undefined)
     }
   }, [])
   if (!supported || !state || (!state.pin && !state.devices.length)) return null
@@ -45,16 +53,24 @@ export function OutputSettings() {
       setError('网页音频正在使用系统输出，请先播放原生支持的曲目')
       return
     }
-    const request = ++generation.current
+    const request = ++selectGeneration.current
+    refreshGeneration.current++
+    selecting.current = true
     setBusy(true)
     setError('')
     try {
       const value = await audioCommand<Endpoints>({action: 'endpoints', pin, webOutput: !desktopOutput})
-      if (request === generation.current) setState(value)
+      if (mounted.current && request === selectGeneration.current) {
+        refreshGeneration.current++
+        setState(value)
+      }
     } catch {
-      if (request === generation.current) setError('切换失败，请检查设备连接')
+      if (mounted.current && request === selectGeneration.current) setError('切换失败，请检查设备连接')
     } finally {
-      setBusy(false)
+      if (mounted.current && request === selectGeneration.current) {
+        selecting.current = false
+        setBusy(false)
+      }
     }
   }
   const options = [{label: '跟随系统', value: ''}, ...state.devices]

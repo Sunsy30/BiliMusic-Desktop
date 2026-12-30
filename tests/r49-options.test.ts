@@ -3,6 +3,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url'
 import {describe, expect, test} from 'vitest'
 import {VISUAL, VISUAL_OPTIONS_MIN_APP, parseLayoutPresentation, parseVisualPresetOptions, validateManifest, validateVisualDocument, visualDocumentMinimumApp} from '../packages/plugin-sdk/contract.mjs'
 import type {PluginManifest} from '../packages/plugin-sdk/sdk.mjs'
+import {normalizeVisualStyleOverride} from '../src/features/visual/layoutPartRules'
 import {buildVisualCatalog} from '../src/features/visual/rules'
 import {pluginReleases, type PluginEntry, type PluginSnapshot} from '../src/services/pluginRegistry'
 
@@ -27,6 +28,7 @@ type Fixture = {
   plugins: Record<string, PluginEntry>
   releaseCases: ReleaseCase[]
   cases: ParityCase[]
+  archivePathCases?: ParityCase[]
 }
 type PluginToolsArchive = {readPluginArchive(input: Uint8Array): {manifest: PluginManifest; files: Map<string, Uint8Array>}}
 
@@ -91,11 +93,19 @@ function fixtureArchive(candidate: ParityCase): Buffer {
   for (const [path, content] of Object.entries(candidate.files)) entries.push([path, Buffer.from(typeof content === 'string' ? content : JSON.stringify(content), 'utf8')])
   return storedZip(entries)
 }
+function parseFixtureDocument(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return raw
+  }
+}
 function documentsFor(candidate: ParityCase): Map<string, unknown> {
   const documents = new Map<string, unknown>()
   for (const category of ['layouts', 'widgets', 'effects', 'presets'] as const) {
     const entries = (candidate.manifest.contributes as Record<string, {id: string}[]> | undefined)?.[category] ?? []
-    for (const entry of entries) documents.set(`${String(candidate.manifest.id)}/${category}/${entry.id}`, candidate.files[`${category}/${entry.id}.json`])
+    for (const entry of entries) documents.set(`${String(candidate.manifest.id)}/${category}/${entry.id}`, parseFixtureDocument(candidate.files[`${category}/${entry.id}.json`]))
   }
   return documents
 }
@@ -106,7 +116,7 @@ function assertSharedAcceptance(id: string): void {
   const expected = candidate.expected.accepted
   let sdkAccepted = true
   try {
-    validateVisualDocument(candidate.manifest as unknown as PluginManifest, 'presets', candidate.files['presets/player.json'], {documents: documentsFor(candidate)})
+    validateVisualDocument(candidate.manifest as unknown as PluginManifest, 'presets', parseFixtureDocument(candidate.files['presets/player.json']), {documents: documentsFor(candidate)})
   } catch {
     sdkAccepted = false
   }
@@ -184,8 +194,48 @@ describe('R49 preset option contract', () => {
     assertSharedAcceptance(id)
   })
 
-  test.each(['options-valid-and-basic-all-types', 'options-rejected-style-surface-nested'])('surface style binding regression sample matches SDK, archive and host acceptance: %s', id => {
+  test.each(['options-valid-and-basic-all-types', 'options-rejected-style-surface-nested', 'options-rejected-style-surface-anonymous-root-named-child', 'options-rejected-style-surface-anonymous-root-breakpoint-root'])('surface style binding regression sample matches SDK, archive and host acceptance: %s', id => {
     assertSharedAcceptance(id)
+  })
+
+  test.each(['options-valid-integral-float-json-numbers', 'options-rejected-integral-float-minwidth-exceeds-maxwidth', 'options-valid-multisegment-node-id-over-64-chars'])('cross-language R-BUG-8 parity sample matches SDK, archive and host acceptance: %s', id => {
+    assertSharedAcceptance(id)
+  })
+
+  test('shared archive path parity cases match TS archive verifier (com0/lpt0, >120-char segments, nested .zip)', () => {
+    const cases = fixture.archivePathCases ?? []
+    expect(cases.length).toBeGreaterThanOrEqual(8)
+    for (const candidate of cases) {
+      let accepted = true
+      try {
+        tools.readPluginArchive(fixtureArchive(candidate))
+      } catch {
+        accepted = false
+      }
+      expect(accepted, candidate.id).toBe(candidate.expected.accepted)
+    }
+  })
+
+  test('runtime style override normalizer accepts 65-128 char multi-segment node IDs and rejects overlong single segments', () => {
+    const valid81 = 'section_alpha_12345678901234567890123456.panel_beta_12345678901234567890123456789'
+    const valid128 = `${'a'.repeat(64)}.${'b'.repeat(63)}`
+    const validThreeSeg128 = `${'a'.repeat(42)}.${'b'.repeat(42)}.${'c'.repeat(42)}`
+    const invalidSingle65 = 'a'.repeat(65)
+    const invalidMulti129 = `${'a'.repeat(64)}.${'b'.repeat(64)}`
+    expect(valid81).toHaveLength(81)
+    expect(valid128).toHaveLength(128)
+    expect(validThreeSeg128).toHaveLength(128)
+    for (const node of [valid81, valid128, validThreeSeg128]) {
+      expect(normalizeVisualStyleOverride({node, part: 'lyrics.currentText', property: 'color', value: '#4fa3a5'})).toEqual({
+        node,
+        part: 'lyrics.currentText',
+        property: 'color',
+        value: '#4fa3a5'
+      })
+    }
+    for (const node of [invalidSingle65, invalidMulti129]) {
+      expect(normalizeVisualStyleOverride({node, part: 'lyrics.currentText', property: 'color', value: '#4fa3a5'})).toBeUndefined()
+    }
   })
 
   test.each([

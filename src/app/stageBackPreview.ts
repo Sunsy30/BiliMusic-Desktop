@@ -38,6 +38,10 @@ function snapshot(node: Element, viewport: DOMRect): Picture {
 export function captureStagePreview(source: HTMLElement | null) {
   if (source) return snapshot(source, source.getBoundingClientRect())
 }
+function clearChildren(host: HTMLElement) {
+  while (host.firstChild) host.removeChild(host.firstChild)
+}
+
 export function mountStagePreview(host: HTMLElement, preview?: Picture) {
   const scroll: [Element, number, number][] = []
   function create(value: Picture | string): Node {
@@ -48,7 +52,8 @@ export function mountStagePreview(host: HTMLElement, preview?: Picture) {
     if (value.left || value.top) scroll.push([element, value.left, value.top])
     return element
   }
-  host.replaceChildren(...(preview ? [create(preview)] : []))
+  clearChildren(host)
+  if (preview) host.appendChild(create(preview))
   for (const [node, x, y] of scroll) {
     node.scrollLeft = x
     node.scrollTop = y
@@ -57,7 +62,7 @@ export function mountStagePreview(host: HTMLElement, preview?: Picture) {
 
 export function bindStagePreview(host: HTMLElement, preview?: Picture) {
   const show = () => mountStagePreview(host, preview)
-  const clear = () => host.replaceChildren()
+  const clear = () => clearChildren(host)
   host.addEventListener('bm-preview-start', show)
   host.addEventListener('bm-preview-end', clear)
   return () => {

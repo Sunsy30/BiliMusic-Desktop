@@ -53,25 +53,50 @@ function normalizeOptionEntries(rawOptions: Record<string, unknown>): Record<str
   return Object.keys(normalized).length ? normalized : undefined
 }
 
-type NormalizedReferences = {readonly references: Record<string, Readonly<Record<string, VisualLayoutValue>>>; readonly total: number}
-type InspectedReferences = {readonly ok: true; readonly references: NormalizedReferences['references']; readonly total: number} | {readonly ok: false; readonly reason: 'unsafe' | 'compositions' | 'options' | 'entries'}
+type ScopeReferenceMap = Map<string, Record<string, VisualLayoutValue>>
 
-function inspectReferences(rawReferences: unknown, remaining: number): InspectedReferences {
-  if (!plain(rawReferences) || hasDangerousKey(rawReferences)) return {ok: true, references: {}, total: 0}
-  if (Object.keys(rawReferences).length > VISUAL_OPTION_PARAM_MAX_COMPOSITIONS_PER_SCOPE) return {ok: false, reason: 'compositions'}
-  const references: Record<string, Readonly<Record<string, VisualLayoutValue>>> = {}
-  let total = 0
+function mergeScopeReferences(target: ScopeReferenceMap, rawReferences: unknown): 'ok' | 'options' {
+  if (!plain(rawReferences) || hasDangerousKey(rawReferences)) return 'ok'
   for (const [rawReference, rawOptions] of Object.entries(rawReferences)) {
     const reference = normalizeReference(rawReference)
     if (!reference || !plain(rawOptions) || hasDangerousKey(rawOptions)) continue
-    if (Object.keys(rawOptions).length > VISUAL_OPTION_PARAM_MAX_OPTIONS_PER_SCOPE) return {ok: false, reason: 'options'}
+    if (Object.keys(rawOptions).length > VISUAL_OPTION_PARAM_MAX_OPTIONS_PER_SCOPE) return 'options'
     const normalized = normalizeOptionEntries(rawOptions)
     if (!normalized) continue
-    total += Object.keys(normalized).length
-    if (total > remaining) return {ok: false, reason: 'entries'}
-    references[reference] = Object.freeze(Object.fromEntries(Object.entries(normalized).sort(([left], [right]) => compareText(left, right))))
+    const existing = target.get(reference)
+    if (!existing) {
+      target.set(reference, normalized)
+      continue
+    }
+    const merged: Record<string, VisualLayoutValue> = {...existing, ...normalized}
+    if (Object.keys(merged).length > VISUAL_OPTION_PARAM_MAX_OPTIONS_PER_SCOPE) return 'options'
+    target.set(reference, merged)
   }
-  return {ok: true, references, total}
+  return 'ok'
+}
+
+function freezeOptionScopes(perScope: ReadonlyMap<string, ScopeReferenceMap>): VisualOptionParamScopes {
+  const result: Record<string, Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>> = {}
+  for (const scope of [...perScope.keys()].sort(compareText)) {
+    const refs = perScope.get(scope)!
+    const frozenRefs: Record<string, Readonly<Record<string, VisualLayoutValue>>> = {}
+    for (const reference of [...refs.keys()].sort(compareText)) {
+      const options = refs.get(reference)!
+      frozenRefs[reference] = Object.freeze(Object.fromEntries(Object.entries(options).sort(([left], [right]) => compareText(left, right))))
+    }
+    result[scope] = Object.freeze(frozenRefs)
+  }
+  return Object.freeze(result)
+}
+
+function checkOptionScopeBudgets(perScope: ReadonlyMap<string, ScopeReferenceMap>): 'ok' | 'scopes' | 'compositions' | 'entries' {
+  if (perScope.size > VISUAL_OPTION_PARAM_MAX_SCOPES) return 'scopes'
+  let totalEntries = 0
+  for (const refs of perScope.values()) {
+    if (refs.size > VISUAL_OPTION_PARAM_MAX_COMPOSITIONS_PER_SCOPE) return 'compositions'
+    for (const options of refs.values()) totalEntries += Object.keys(options).length
+  }
+  return totalEntries > VISUAL_OPTION_PARAM_MAX_ENTRIES ? 'entries' : 'ok'
 }
 
 export type VisualOptionParamScopesInspection = {readonly ok: true; readonly value: VisualOptionParamScopes} | {readonly ok: false; readonly reason: 'unsafe' | 'scopes' | 'compositions' | 'options' | 'entries'}
@@ -82,19 +107,18 @@ export type VisualOptionParamScopesInspection = {readonly ok: true; readonly val
 export function inspectVisualOptionParams(value: unknown): VisualOptionParamScopesInspection {
   if (value === undefined) return {ok: true, value: Object.freeze({})}
   if (!plain(value) || hasDangerousKey(value)) return {ok: false, reason: 'unsafe'}
-  if (Object.keys(value).length > VISUAL_OPTION_PARAM_MAX_SCOPES) return {ok: false, reason: 'scopes'}
-  const result: Record<string, Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>> = {}
-  let remaining = VISUAL_OPTION_PARAM_MAX_ENTRIES
+  const perScope = new Map<string, ScopeReferenceMap>()
   for (const [rawScope, rawReferences] of Object.entries(value)) {
     const scope = normalizeScope(rawScope)
     if (!scope) continue
-    const inspected = inspectReferences(rawReferences, remaining)
-    if (!inspected.ok) return inspected
-    if (!Object.keys(inspected.references).length) continue
-    result[scope] = Object.freeze(Object.fromEntries(Object.entries(inspected.references).sort(([left], [right]) => compareText(left, right))))
-    remaining -= inspected.total
+    const bucket = perScope.get(scope) ?? new Map<string, Record<string, VisualLayoutValue>>()
+    const status = mergeScopeReferences(bucket, rawReferences)
+    if (status !== 'ok') return {ok: false, reason: status}
+    if (bucket.size) perScope.set(scope, bucket)
   }
-  return {ok: true, value: Object.freeze(Object.fromEntries(Object.entries(result).sort(([left], [right]) => compareText(left, right))))}
+  const budgetStatus = checkOptionScopeBudgets(perScope)
+  if (budgetStatus !== 'ok') return {ok: false, reason: budgetStatus}
+  return {ok: true, value: freezeOptionScopes(perScope)}
 }
 
 /** Normalize the option override table. Dangerous keys, unknown references,

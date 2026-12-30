@@ -365,7 +365,7 @@ function curveDraft(...args: [input: CurveInput, options: CurveConversionOptions
 export function convertCurve(input: CurveInput, options: CurveConversionOptions = {}): CurveConversion {
   const bounds = propertyBounds(options.property)
   const property = options.property ?? 'opacity'
-  if (!Object.hasOwn(VISUAL.properties, property) && options.property) throw new RangeError(`Unknown visual property: ${property}`)
+  if (!Object.prototype.hasOwnProperty.call(VISUAL.properties, property) && options.property) throw new RangeError(`Unknown visual property: ${property}`)
   const maxKeyframes = Math.min(VISUAL.limits.keyframes, Math.max(2, Math.floor(options.maxKeyframes ?? 64)))
   const tolerance = finite(options.tolerance ?? 0.005, 'tolerance')
   if (tolerance < 0) throw new RangeError('tolerance must not be negative')

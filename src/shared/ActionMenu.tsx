@@ -102,12 +102,14 @@ function useAnchoredPlacement({
       release = placeMenu({trigger: trigger.current, panel: element, anchor: position, matchWidth: Boolean(matchTriggerWidth)})
     }
     place()
-    const observer = new ResizeObserver(place)
-    observer.observe(element)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
+    observer?.observe(element)
+    if (!observer) window.addEventListener('resize', place)
     window.addEventListener('bilimusic-viewport', place)
     return () => {
       release?.()
-      observer.disconnect()
+      observer?.disconnect()
+      if (!observer) window.removeEventListener('resize', place)
       window.removeEventListener('bilimusic-viewport', place)
     }
   }, [position, isSheet, floating, matchTriggerWidth, menu, trigger])

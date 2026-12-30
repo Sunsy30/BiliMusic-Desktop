@@ -1,5 +1,6 @@
 import {presentationBackdrop} from './layoutPartRules'
 import {LayoutPresentationBoundary} from './LayoutPresentationBoundary'
+import {useNestedPresentationIsolation} from './presentationBoundaryContext'
 import {LayoutNavigator, NavigationSlot, NavigationInput} from './LayoutNavigator'
 import {Component, Fragment, isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
 import {Artwork} from '../../shared/Artwork'
@@ -22,14 +23,14 @@ import {emptyVisualComposition} from './compositionModel'
 import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, visualActiveCompositionRef, visualResolvedInstanceParams, visualStyleOverridesForLayout, type VisualEffectiveAppearance} from './optionBindings'
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
-import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
+import {findVisualComponentEntry, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
 import type {PlaybackChapter} from '../../domain/playbackChapters'
 import {auditLayoutMounts, layoutMountCheckSignature, layoutSurfaceInert, type LayoutMountAudit, type LayoutMountCheck} from './layoutMountAudit'
 import {observeLayoutMounts} from './layoutMountObserver'
 import {previewRegionSelectionProps, useVisualPreviewContext} from './visualPreviewContext'
 import {deriveHostButtonCapabilities, getButtonBindingSurfaceSupport, resolveButtonBindings, type ButtonCapabilitySnapshot, type ResolvedButtonBindings, type ResolvedButtonPosition} from './buttonBindings'
 import {VISUAL_BUTTON_BINDING_WILDCARD_REF, buttonActionHostControlId, makeRegionPositionId, normalizeButtonBindingCompositionRef, normalizeButtonBindingLayoutRef, normalizeButtonBindingSurface, type ButtonActionId, type VisualButtonBindingScopes} from './buttonBindingsModel'
-import {visualAdjustmentScopeChain, type VisualAdjustmentContext} from './layoutAdjustments'
+import {hasVisualLayoutAdjustmentLayers, visualAdjustmentScopeChain, type VisualAdjustmentContext} from './layoutAdjustments'
 import {resolveVisualDeviceContext} from './device'
 import {VisualButtonBoundAction, VisualButtonEmptySlot, VisualButtonPreviewSlot} from './buttonControlRender'
 
@@ -791,9 +792,8 @@ function componentContent(node: VisualLayoutNode, nodeKey: string, context: Rend
     if (!spec) return EMPTY_RESULT
     return controlResult(spec.id, context, context.scopeSource, `${nodeKey}:${spec.id}`, {ref: node.ref, params: node.params})
   }
-  for (const entry of context.snapshot.entries) {
-    if (entry.reference === node.ref && isWidgetEntry(entry)) return widgetContent(entry, node.id ?? node.ref, nodeKey, context, path)
-  }
+  const entry = findVisualComponentEntry(context.snapshot, node.ref)
+  if (entry && isWidgetEntry(entry)) return widgetContent(entry, node.id ?? node.ref, nodeKey, context, path)
   return EMPTY_RESULT
 }
 
@@ -1466,6 +1466,11 @@ function VisualLayoutViewBody({
       const plan = prepareWidgetControls(entry, effectiveSnapshot, surface, EMPTY_PARAMS, previewManifestFor?.(entry))
       if (plan) plans.set(entry, plan)
     }
+    for (const entry of Object.values(effectiveSnapshot.components ?? {})) {
+      if (!isWidgetEntry(entry) || plans.has(entry)) continue
+      const plan = prepareWidgetControls(entry, effectiveSnapshot, surface, EMPTY_PARAMS, previewManifestFor?.(entry))
+      if (plan) plans.set(entry, plan)
+    }
     return plans
   }, [effectiveSnapshot, surface, previewManifestFor])
   const widgetControlsFor = (entry: VisualEffectiveEntry, _path: string): readonly WidgetControl[] | undefined => widgetControls.get(entry)
@@ -1574,6 +1579,7 @@ function VisualLayoutViewBody({
   const [auditState, setAuditState] = useState<LayoutAuditState | null>(null)
   const activeAuditState = auditState?.layoutKey === layoutAuditIdentity ? auditState : null
   const surfaceRef = useRef<HTMLDivElement>(null)
+  useNestedPresentationIsolation(surfaceRef)
   const observerSyncRef = useRef<(() => void) | null>(null)
   const isMountedCheck = (check: LayoutMountCheck): boolean => {
     const audited = activeAuditState?.results.get(check.key)
@@ -1589,10 +1595,28 @@ function VisualLayoutViewBody({
   const layoutCapabilities = [...layoutCapabilitySet].sort(compareText)
   const playerBarHost = surface === 'player-bar' && hostLayout && width > 0 ? {mobile: hostLayout === 'mobile', width} : undefined
   const surfaceCapabilities = requiredCapabilitiesForLayout(root, surface, {hostDisplayToggle, ...(playerBarHost ? {playerBarHost} : {})})
-  // A healthy plugin page owns its controls. Keep the host rail for
-  // recovery and for built-in surfaces with missing or clipped controls.
-  const pluginPage = activePluginManaged && layoutAuthorized && !activeRecovery && (surface === 'player' || surface === 'compact-player' || surface === 'lyrics')
-  const requestedCapabilities = pluginPage ? [] : surfaceCapabilities
+  const activeDerivedLayout = Boolean(activePluginEntry?.base)
+  const hasLayoutOverride = Boolean(override && override.layoutRef === activeLayoutRef)
+  const hasUserAdjustments = Boolean(
+    composition?.adjustments &&
+    hasVisualLayoutAdjustmentLayers(composition.adjustments, {
+      target: layoutTarget,
+      layoutRef: activeLayoutRef,
+      ...(effectivePlatform ? {platform: effectivePlatform} : {}),
+      ...(effectiveDevice ? {device: effectiveDevice} : {}),
+      ...(effectiveWindow ? {window: effectiveWindow} : {})
+    })
+  )
+  // A healthy standalone plugin page owns its optional controls while still
+  // keeping essential back/play escape hatches reachable. Derived layouts and
+  // user-customized/hidden layouts keep the full safety rail and reset entry.
+  const standalonePluginPage = activePluginManaged && !activeDerivedLayout && !hasLayoutOverride && !hasUserAdjustments && layoutAuthorized && !activeRecovery && (surface === 'player' || surface === 'compact-player' || surface === 'lyrics')
+  const essentialPluginCapabilities = surfaceCapabilities.filter(capability => {
+    if (capability === 'back') return Boolean(mergedCallbacks.onBack ?? mergedCallbacks.onExpand)
+    if (capability === 'play') return Boolean(playback.state.current)
+    return false
+  })
+  const requestedCapabilities = standalonePluginPage ? essentialPluginCapabilities : surfaceCapabilities
   const requiredCapabilities = volumeTemplate ? requestedCapabilities.filter(capability => capability !== 'volume') : requestedCapabilities
   const stateUnavailableCapabilities = new Set<LayoutHostCapability>()
   for (const check of layoutChecks) {
@@ -1767,7 +1791,7 @@ function VisualLayoutViewBody({
       ) : (
         content
       )}
-      {!inactive && !pluginPage && (
+      {!inactive && !(standalonePluginPage && !showSafetyControls) && (
         <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
           {safetyContent}
           {activeRecovery && !localPreview && <VisualRecoveryControls surface={surface} callbacks={mergedCallbacks} onRestore={restoreBuiltin} showPlay={false} showBack={false} showRestore />}

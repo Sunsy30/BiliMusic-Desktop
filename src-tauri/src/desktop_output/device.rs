@@ -36,7 +36,71 @@ fn advance_route(route: &AtomicU64, sleeping: bool) {
 pub(super) extern "C" fn bm_endpoint(sleeping: bool) {
     advance_route(&ROUTE, sleeping);
 }
-fn endpoint() -> Option<(cpal::Device, cpal::StreamConfig)> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConfigCandidate {
+    sample_format: cpal::SampleFormat,
+    channels: u16,
+    min_sample_rate: u32,
+    max_sample_rate: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SelectedConfig {
+    sample_format: cpal::SampleFormat,
+    channels: u16,
+    sample_rate: u32,
+}
+
+fn format_rank(format: cpal::SampleFormat) -> Option<u8> {
+    match format {
+        cpal::SampleFormat::F32 => Some(0),
+        cpal::SampleFormat::I32 => Some(1),
+        cpal::SampleFormat::I16 => Some(2),
+        _ => None,
+    }
+}
+
+fn channel_rank(channels: u16) -> Option<(u8, u16)> {
+    match channels {
+        0 => None,
+        2 => Some((0, 0)),
+        n if n > 2 => Some((1, n)),
+        _ => Some((2, 1)),
+    }
+}
+
+fn select_config(candidates: impl IntoIterator<Item = ConfigCandidate>) -> Option<SelectedConfig> {
+    candidates
+        .into_iter()
+        .filter_map(|c| {
+            let fmt_rank = format_rank(c.sample_format)?;
+            let ch_rank = channel_rank(c.channels)?;
+            if c.min_sample_rate == 0 || c.max_sample_rate < c.min_sample_rate {
+                return None;
+            }
+            let sample_rate = HZ.clamp(c.min_sample_rate, c.max_sample_rate);
+            if sample_rate < 8000 {
+                return None;
+            }
+            let rate_rank = (
+                u8::from(sample_rate != HZ),
+                u8::from(sample_rate < 44100),
+                sample_rate.abs_diff(HZ),
+            );
+            Some((
+                (ch_rank, rate_rank, fmt_rank),
+                SelectedConfig {
+                    sample_format: c.sample_format,
+                    channels: c.channels,
+                    sample_rate,
+                },
+            ))
+        })
+        .min_by_key(|(score, _)| *score)
+        .map(|(_, selected)| selected)
+}
+
+fn endpoint() -> Option<(cpal::Device, cpal::SupportedStreamConfig)> {
     #[cfg(not(bm_portable))]
     let device = cpal::default_host().default_output_device()?;
     #[cfg(bm_portable)]
@@ -44,19 +108,31 @@ fn endpoint() -> Option<(cpal::Device, cpal::StreamConfig)> {
     let config = config(&device)?;
     Some((device, config))
 }
-pub(super) fn config(device: &cpal::Device) -> Option<cpal::StreamConfig> {
-    let config = device
-        .supported_output_configs()
-        .ok()?
-        .find(|r| {
-            r.sample_format() == cpal::SampleFormat::F32
-                && r.channels() == 2
-                && r.min_sample_rate() <= HZ
-                && r.max_sample_rate() >= HZ
-        })?
-        .with_sample_rate(HZ)
-        .config();
-    Some(config)
+pub(super) fn config(device: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
+    if let Ok(ranges) = device.supported_output_configs() {
+        let ranges: Vec<_> = ranges.collect();
+        if let Some(selected) = select_config(ranges.iter().map(|r| ConfigCandidate {
+            sample_format: r.sample_format(),
+            channels: r.channels(),
+            min_sample_rate: r.min_sample_rate(),
+            max_sample_rate: r.max_sample_rate(),
+        })) && let Some(matched) = ranges.into_iter().find(|r| {
+            r.sample_format() == selected.sample_format
+                && r.channels() == selected.channels
+                && r.min_sample_rate() <= selected.sample_rate
+                && r.max_sample_rate() >= selected.sample_rate
+        }) {
+            return Some(matched.with_sample_rate(selected.sample_rate));
+        }
+    }
+    let default = device.default_output_config().ok()?;
+    let candidate = ConfigCandidate {
+        sample_format: default.sample_format(),
+        channels: default.channels(),
+        min_sample_rate: default.sample_rate(),
+        max_sample_rate: default.sample_rate(),
+    };
+    select_config([candidate]).map(|_| default)
 }
 pub fn available() -> bool {
     endpoint().is_some()
@@ -142,6 +218,12 @@ struct Render {
     rx: rtrb::Consumer<Frame>,
     c: Arc<Clock>,
     generation: u64,
+    channels: usize,
+    sample_rate: u32,
+    phase: f64,
+    prev: Frame,
+    curr: Frame,
+    primed: bool,
     tail: Option<cpal::StreamInstant>,
     gain: f32,
     target: f32,
@@ -149,12 +231,28 @@ struct Render {
     coeff: [f32; 16],
 }
 impl Render {
+    #[cfg(test)]
     fn new(rx: rtrb::Consumer<Frame>, c: Arc<Clock>, generation: u64) -> Self {
+        Self::with_format(rx, c, generation, 2, HZ)
+    }
+    fn with_format(
+        rx: rtrb::Consumer<Frame>,
+        c: Arc<Clock>,
+        generation: u64,
+        channels: usize,
+        sample_rate: u32,
+    ) -> Self {
         let gain = f32::from_bits(c.level.load(Relaxed) as u32);
         Self {
             rx,
             c,
             generation,
+            channels: channels.max(1),
+            sample_rate: sample_rate.max(8000),
+            phase: 0.,
+            prev: [0.; 2],
+            curr: [0.; 2],
+            primed: false,
             tail: None,
             gain,
             target: gain,
@@ -164,8 +262,16 @@ impl Render {
             }),
         }
     }
-    fn fill(&mut self, out: &mut [f32]) -> usize {
-        out.fill(0.);
+    fn write_frame<T: cpal::Sample + cpal::FromSample<f32>>(dest: &mut [T], l: f32, r: f32) {
+        if dest.len() == 1 {
+            dest[0] = T::from_sample(((l + r) * 0.5).clamp(-1., 1.));
+        } else {
+            dest[0] = T::from_sample(l);
+            dest[1] = T::from_sample(r);
+        }
+    }
+    fn fill<T: cpal::Sample + cpal::FromSample<f32>>(&mut self, out: &mut [T]) -> usize {
+        out.fill(T::EQUILIBRIUM);
         let c = &self.c;
         if !c.enabled.load(Acquire)
             || c.device_error.load(Acquire)
@@ -176,35 +282,82 @@ impl Render {
         let target = f32::from_bits(c.level.load(Relaxed) as u32);
         if target != self.target {
             self.target = target;
-            self.left = HZ as usize * 3 / 10;
+            self.left = (self.sample_rate as usize * 3 / 10).max(1);
         }
-        let mut n = 0;
+        let mut written = 0usize;
+        let mut consumed = 0usize;
+        let mut analyzed = 0usize;
         let analyze = c.analysis.load(Relaxed);
         let (mut a, mut b, mut sum, mut peak) = ([0f32; 16], [0f32; 16], 0f32, 0f32);
-        for dest in out.as_chunks_mut::<2>().0 {
-            let Ok([l, r]) = self.rx.pop() else { break };
-            if self.left > 0 {
-                self.gain += (self.target - self.gain) / self.left as f32;
-                self.left -= 1
-            }
-            dest[0] = (l * self.gain).clamp(-1., 1.);
-            dest[1] = (r * self.gain).clamp(-1., 1.);
-            if analyze && n < 256 {
-                sum += l * l;
-                peak = peak.max(l.abs());
+        let mut observe = |sample: f32| {
+            if analyze && analyzed < 256 {
+                sum += sample * sample;
+                peak = peak.max(sample.abs());
                 for k in 0..16 {
-                    let v = l + self.coeff[k] * a[k] - b[k];
+                    let v = sample + self.coeff[k] * a[k] - b[k];
                     b[k] = a[k];
-                    a[k] = v
+                    a[k] = v;
                 }
+                analyzed += 1;
             }
-            n += 1;
+        };
+        if self.sample_rate == HZ {
+            for dest in out.chunks_exact_mut(self.channels) {
+                let Ok([l, r]) = self.rx.pop() else { break };
+                if self.left > 0 {
+                    self.gain += (self.target - self.gain) / self.left as f32;
+                    self.left -= 1;
+                }
+                let gl = (l * self.gain).clamp(-1., 1.);
+                let gr = (r * self.gain).clamp(-1., 1.);
+                Self::write_frame(dest, gl, gr);
+                observe(l);
+                consumed += 1;
+                written += 1;
+            }
+        } else {
+            let step = HZ as f64 / self.sample_rate as f64;
+            'outer: for dest in out.chunks_exact_mut(self.channels) {
+                if !self.primed {
+                    let Ok(frame) = self.rx.pop() else { break };
+                    self.prev = frame;
+                    self.curr = frame;
+                    self.primed = true;
+                    self.phase = 0.;
+                    observe(frame[0]);
+                    consumed += 1;
+                }
+                while self.phase >= 1. {
+                    let Ok(frame) = self.rx.pop() else {
+                        break 'outer;
+                    };
+                    self.prev = self.curr;
+                    self.curr = frame;
+                    self.phase -= 1.;
+                    observe(frame[0]);
+                    consumed += 1;
+                }
+                let frac = self.phase as f32;
+                let l = self.prev[0] + (self.curr[0] - self.prev[0]) * frac;
+                let r = self.prev[1] + (self.curr[1] - self.prev[1]) * frac;
+                if self.left > 0 {
+                    self.gain += (self.target - self.gain) / self.left as f32;
+                    self.left -= 1;
+                }
+                let gl = (l * self.gain).clamp(-1., 1.);
+                let gr = (r * self.gain).clamp(-1., 1.);
+                Self::write_frame(dest, gl, gr);
+                self.phase += step;
+                written += 1;
+            }
         }
-        if n > 0 {
+        if written > 0 {
             c.mark(&c.first);
-            c.consumed.fetch_add(n as u64, Release);
-            if analyze {
-                let len = n.min(256) as f32;
+        }
+        if consumed > 0 {
+            c.consumed.fetch_add(consumed as u64, Release);
+            if analyze && analyzed > 0 {
+                let len = analyzed as f32;
                 for k in 0..16 {
                     let v = (a[k] * a[k] + b[k] * b[k] - self.coeff[k] * a[k] * b[k])
                         .max(0.)
@@ -217,18 +370,23 @@ impl Render {
                 c.levels[17].store(peak.to_bits() as u64, Relaxed);
             }
         }
-        if n * 2 < out.len() && !c.eof.load(Acquire) && c.consumed.load(Relaxed) > 0 {
-            c.starved.fetch_add((out.len() / 2 - n) as u64, Relaxed);
+        let capacity = out.len() / self.channels;
+        if written < capacity && !c.eof.load(Acquire) && c.consumed.load(Relaxed) > 0 {
+            c.starved.fetch_add((capacity - written) as u64, Relaxed);
         }
-        n
+        written
     }
-    fn render(&mut self, out: &mut [f32], info: &cpal::OutputCallbackInfo) {
+    fn render<T: cpal::Sample + cpal::FromSample<f32>>(
+        &mut self,
+        out: &mut [T],
+        info: &cpal::OutputCallbackInfo,
+    ) {
         let ts = info.timestamp();
         let n = self.fill(out);
         if n > 0 {
             self.tail = ts
                 .playback
-                .add(Duration::from_secs_f64(n as f64 / HZ as f64));
+                .add(Duration::from_secs_f64(n as f64 / self.sample_rate as f64));
         }
         if self.c.eof.load(Acquire)
             && self.rx.is_empty()
@@ -296,21 +454,40 @@ impl Pipe {
         )
     }
     fn connect(&mut self) -> Result<(), String> {
-        let (device, config) = endpoint().ok_or("没有可用输出端点")?;
-        let mut render = Render::new(
+        let (device, supported) = endpoint().ok_or("没有可用输出端点")?;
+        let format = supported.sample_format();
+        let config = supported.config();
+        let mut render = Render::with_format(
             self.consumer.take().ok_or("设备已绑定")?,
             self.clock.clone(),
             self.generation,
+            config.channels as usize,
+            config.sample_rate,
         );
         let c = self.clock.clone();
-        let stream = device
-            .build_output_stream(
+        let err_fn = move |_| c.device_error.store(true, Release);
+        let stream = match format {
+            cpal::SampleFormat::F32 => device.build_output_stream(
                 &config,
                 move |out: &mut [f32], info| render.render(out, info),
-                move |_| c.device_error.store(true, Release),
+                err_fn,
                 None,
-            )
-            .map_err(|e| e.to_string())?;
+            ),
+            cpal::SampleFormat::I32 => device.build_output_stream(
+                &config,
+                move |out: &mut [i32], info| render.render(out, info),
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::I16 => device.build_output_stream(
+                &config,
+                move |out: &mut [i16], info| render.render(out, info),
+                err_fn,
+                None,
+            ),
+            _ => return Err("不支持的音频采样格式".into()),
+        }
+        .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
         self.stream = Some(StreamLease::Native { _handle: stream });
         Ok(())
@@ -946,6 +1123,180 @@ mod tests {
         tx.push([0.5; 2]).unwrap();
         assert_eq!(render.fill(&mut out), 0);
         assert_eq!(render.rx.slots(), 1);
+    }
+
+    #[test]
+    fn negotiates_surround_mono_integer_and_non_48k_endpoints() {
+        let cand = |sample_format, channels, min_sample_rate, max_sample_rate| ConfigCandidate {
+            sample_format,
+            channels,
+            min_sample_rate,
+            max_sample_rate,
+        };
+        // Standard device: prefers F32 stereo 48kHz when available alongside other formats.
+        let picked = select_config([
+            cand(cpal::SampleFormat::I16, 2, 44100, 48000),
+            cand(cpal::SampleFormat::F32, 6, 48000, 48000),
+            cand(cpal::SampleFormat::F32, 2, 44100, 96000),
+        ])
+        .unwrap();
+        assert_eq!(
+            picked,
+            SelectedConfig {
+                sample_format: cpal::SampleFormat::F32,
+                channels: 2,
+                sample_rate: 48000
+            }
+        );
+
+        // Windows WASAPI 5.1 / 7.1 surround or spatial audio endpoint (F32 6ch/8ch only).
+        let surround = select_config([
+            cand(cpal::SampleFormat::F32, 8, 48000, 48000),
+            cand(cpal::SampleFormat::F32, 6, 48000, 48000),
+        ])
+        .unwrap();
+        assert_eq!(surround.channels, 6);
+        assert_eq!(surround.sample_format, cpal::SampleFormat::F32);
+        assert_eq!(surround.sample_rate, 48000);
+
+        // Mono Bluetooth HFP endpoint (16kHz I16 only).
+        let mono_bt = select_config([cand(cpal::SampleFormat::I16, 1, 16000, 16000)]).unwrap();
+        assert_eq!(
+            mono_bt,
+            SelectedConfig {
+                sample_format: cpal::SampleFormat::I16,
+                channels: 1,
+                sample_rate: 16000
+            }
+        );
+
+        // Linux ALSA S16_LE / S32_LE hardware endpoint at 44.1kHz prefers I32 over I16.
+        let alsa = select_config([
+            cand(cpal::SampleFormat::I16, 2, 44100, 44100),
+            cand(cpal::SampleFormat::I32, 2, 44100, 44100),
+        ])
+        .unwrap();
+        assert_eq!(
+            alsa,
+            SelectedConfig {
+                sample_format: cpal::SampleFormat::I32,
+                channels: 2,
+                sample_rate: 44100
+            }
+        );
+
+        // Unsupported formats or invalid channel/rate bounds are rejected cleanly.
+        assert!(
+            select_config([
+                cand(cpal::SampleFormat::U8, 2, 48000, 48000),
+                cand(cpal::SampleFormat::F32, 0, 48000, 48000),
+                cand(cpal::SampleFormat::F32, 2, 4000, 4000),
+            ])
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn renders_mono_surround_integer_samples_and_resampled_rates_safely() {
+        // 1) Mono downmix + I16 conversion
+        let (mut tx, rx) = rtrb::RingBuffer::new(CAPACITY);
+        let clock = Arc::new(Clock::new());
+        clock.enabled.store(true, Release);
+        clock.level.store(1f32.to_bits() as u64, Relaxed);
+        let mut mono = Render::with_format(rx, clock.clone(), ROUTE.load(Acquire), 1, HZ);
+        tx.push([0.8, 0.2]).unwrap();
+        let mut out_i16 = [99i16; 2];
+        assert_eq!(mono.fill(&mut out_i16), 1);
+        assert!((out_i16[0] as f32 / i16::MAX as f32 - 0.5).abs() < 0.01);
+        assert_eq!(out_i16[1], 0);
+
+        // 2) 5.1 surround (6ch) + I32 conversion places stereo on FL/FR and leaves other channels silent.
+        let (mut tx, rx) = rtrb::RingBuffer::new(CAPACITY);
+        let clock = Arc::new(Clock::new());
+        clock.enabled.store(true, Release);
+        clock.level.store(1f32.to_bits() as u64, Relaxed);
+        let mut surround = Render::with_format(rx, clock.clone(), ROUTE.load(Acquire), 6, HZ);
+        tx.push([0.5, -0.25]).unwrap();
+        let mut out_i32 = [123i32; 6];
+        assert_eq!(surround.fill(&mut out_i32), 1);
+        assert!((out_i32[0] as f64 / i32::MAX as f64 - 0.5).abs() < 0.001);
+        assert!((out_i32[1] as f64 / i32::MAX as f64 + 0.25).abs() < 0.001);
+        assert_eq!(&out_i32[2..], &[0, 0, 0, 0]);
+
+        // 3) 44.1kHz downsampling consumes input frames at 48kHz and outputs proportional 44.1kHz frames.
+        let (mut tx, rx) = rtrb::RingBuffer::new(CAPACITY);
+        let clock = Arc::new(Clock::new());
+        clock.enabled.store(true, Release);
+        clock.level.store(1f32.to_bits() as u64, Relaxed);
+        let mut rate441 = Render::with_format(rx, clock.clone(), ROUTE.load(Acquire), 2, 44100);
+        for _ in 0..480 {
+            tx.push([0.5, -0.5]).unwrap();
+        }
+        clock.eof.store(true, Release);
+        let mut out_441 = vec![0f32; 500 * 2];
+        let written = rate441.fill(&mut out_441);
+        assert!(
+            (440..=442).contains(&written),
+            "expected ~441 frames, got {written}"
+        );
+        assert_eq!(clock.consumed.load(Acquire), 480);
+        assert!((out_441[0] - 0.5).abs() < 1e-5);
+        assert!((out_441[1] + 0.5).abs() < 1e-5);
+
+        // 4) 96kHz upsampling doubles output frame count and reaches EOF cleanly.
+        let (mut tx, rx) = rtrb::RingBuffer::new(CAPACITY);
+        let clock = Arc::new(Clock::new());
+        clock.enabled.store(true, Release);
+        clock.level.store(1f32.to_bits() as u64, Relaxed);
+        let mut rate96 = Render::with_format(rx, clock.clone(), ROUTE.load(Acquire), 2, 96000);
+        for _ in 0..10 {
+            tx.push([0.25, 0.75]).unwrap();
+        }
+        clock.eof.store(true, Release);
+        let mut out_96 = vec![0f32; 30 * 2];
+        let written = rate96.fill(&mut out_96);
+        assert_eq!(written, 20);
+        assert_eq!(clock.consumed.load(Acquire), 10);
+    }
+
+    #[cfg(not(bm_portable))]
+    #[test]
+    fn apple_dispatch_handles_unknown_duration_without_hardware_error() {
+        let req = CString::new(
+            json!({
+                "action": "play",
+                "position": 85.0,
+                "automaticResume": {
+                    "enabled": true,
+                    "thresholdSeconds": 600.0,
+                    "collection": false,
+                    "durationSeconds": 0.0
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let res = dispatch(req).expect("durationSeconds == 0 must not return NULL / device error");
+        assert_eq!(res["position"], 0.0);
+
+        let req_intro = CString::new(
+            json!({
+                "action": "play",
+                "position": 85.0,
+                "automaticResume": {
+                    "enabled": true,
+                    "thresholdSeconds": 600.0,
+                    "collection": false,
+                    "durationSeconds": 0.0,
+                    "introSeconds": 5.0
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let res_intro =
+            dispatch(req_intro).expect("intro floor must be preserved when duration == 0");
+        assert_eq!(res_intro["position"], 5.0);
     }
 }
 

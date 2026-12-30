@@ -1360,21 +1360,11 @@ impl PluginHost {
                 if let Some(due) = expires_at
                     && publication_changed
                 {
-                    let mut instances = host.instances.lock().await;
-                    instances.retain(|id, instance| {
-                        let owner = &instance.owner;
-                        let authorized = registry.executable_release_authorized(
-                            id,
-                            &owner.version,
-                            &owner.digest,
-                        );
-                        if !authorized {
-                            host.stop_instance(&app, instance, StopReason::Revoked);
-                        } else {
-                            owner.authority_expires_at.store(due, Ordering::Release);
-                        }
-                        authorized
-                    });
+                    let _ = host
+                        .reconcile_publication_instances(&app, &registry, Some(due))
+                        .await;
+                    #[cfg(desktop)]
+                    super::plugin_window::recheck_authorized(&app).await;
                 }
                 prior_epoch = epoch;
                 prior_usable = expires_at.is_some();
@@ -1716,12 +1706,14 @@ impl PluginHost {
             }
         };
         self.dispatches.invalidate_plugin(&owner.id, failure);
+        // Invalidate `owner.active` before releasing windows so a concurrent
+        // `window.create` acquiring the windows lock afterwards cannot register.
+        self.deactivate_owner(owner);
         #[cfg(desktop)]
         {
             super::plugin_window::release_instance(app, &owner.instance);
             super::plugin_window::release_plugin_effect(app, &owner.id);
         }
-        self.deactivate_owner(owner);
         self.mcp_grants.remove(&owner.id);
         self.pages.close_instance(&owner.instance);
         app.state::<PluginRegistry>().clear_verified_packages();
@@ -1729,6 +1721,66 @@ impl PluginHost {
         let _ = app.emit_to("main", STOPPED_EVENT, &owner.instance);
         let instance = instance.clone();
         tauri::async_runtime::spawn(async move { instance.runtime.finish_deactivation().await })
+    }
+
+    async fn reconcile_publication_instances_with<R>(
+        &self,
+        registry: &PluginRegistry,
+        due: Option<u64>,
+        mut stop: impl FnMut(&Arc<Instance>, StopReason) -> R,
+    ) -> Vec<R> {
+        let candidates: Vec<(String, Arc<Owner>)> = {
+            let instances = self.instances.lock().await;
+            instances
+                .iter()
+                .map(|(id, instance)| (id.clone(), instance.owner.clone()))
+                .collect()
+        };
+        let mut status = HashMap::with_capacity(candidates.len());
+        for (id, owner) in candidates {
+            let release_ok =
+                registry.executable_release_authorized(&id, &owner.version, &owner.digest);
+            let active_ok = release_ok
+                && registry
+                    .is_active_executable(&id, &owner.digest, &owner.grants)
+                    .await;
+            status.insert(owner.instance.clone(), (release_ok, active_ok));
+        }
+        let mut stops = Vec::new();
+        let mut instances = self.instances.lock().await;
+        instances.retain(|id, instance| {
+            let owner = &instance.owner;
+            let (release_ok, active_ok) =
+                status.get(&owner.instance).copied().unwrap_or_else(|| {
+                    let ok =
+                        registry.executable_release_authorized(id, &owner.version, &owner.digest);
+                    (ok, ok)
+                });
+            if !active_ok {
+                let reason = if !release_ok || registry.executable_revoked(id, &owner.version) {
+                    StopReason::Revoked
+                } else {
+                    StopReason::Disabled
+                };
+                stops.push(stop(instance, reason));
+            } else if let Some(due) = due {
+                owner.authority_expires_at.store(due, Ordering::Release);
+            }
+            active_ok
+        });
+        stops
+    }
+
+    async fn reconcile_publication_instances(
+        &self,
+        app: &AppHandle,
+        registry: &PluginRegistry,
+        due: Option<u64>,
+    ) -> Vec<tauri::async_runtime::JoinHandle<()>> {
+        self.reconcile_publication_instances_with(registry, due, |instance, reason| {
+            self.stop_instance(app, instance, reason)
+        })
+        .await
     }
 
     async fn stop_instances(&self, app: &AppHandle, reason: StopReason) {
@@ -1743,7 +1795,41 @@ impl PluginHost {
             .collect::<Vec<_>>();
         futures_util::future::join_all(stops).await;
         #[cfg(desktop)]
-        super::plugin_window::clear_host_presentation(app);
+        super::plugin_window::release_all(app);
+    }
+
+    #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+    pub(crate) async fn stop_plugin_for_testbed(&self, app: &AppHandle, id: &str, revoked: bool) {
+        let removed = self.instances.lock().await.remove(id);
+        if let Some(instance) = removed {
+            let reason = if revoked {
+                StopReason::Revoked
+            } else {
+                StopReason::Disabled
+            };
+            let _ = self.stop_instance(app, &instance, reason).await;
+        }
+    }
+
+    #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+    pub(crate) async fn reconcile_authority_for_testbed(&self, app: &AppHandle) {
+        let registry = app.state::<PluginRegistry>();
+        let due = registry.executable_catalog_expires_at();
+        if due.is_none() {
+            self.stop_instances(app, StopReason::CatalogUnavailable)
+                .await;
+            return;
+        }
+        let stops = self
+            .reconcile_publication_instances(app, &registry, due)
+            .await;
+        futures_util::future::join_all(stops).await;
+    }
+
+    #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+    pub(crate) async fn stop_all_for_testbed(&self, app: &AppHandle) {
+        self.stop_instances(app, StopReason::CatalogUnavailable)
+            .await;
     }
 
     #[cfg(desktop)]
@@ -6168,5 +6254,121 @@ mod tests {
         println!("{}", serde_json::to_string_pretty(&summary).unwrap());
         r22_stop(&instance).await;
         assert_eq!(failures, 0, "R22 benchmark recorded failures");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reconcile_publication_instances_stops_deactivated_and_revoked_workers() {
+        use crate::infrastructure::plugins::PlanConsent;
+        use std::collections::{BTreeMap, BTreeSet};
+        use std::io::{Cursor, Write};
+
+        fn build_package(id: &str, version: &str) -> Vec<u8> {
+            let manifest = json!({
+                "format": "bmplugin/1",
+                "id": id,
+                "version": version,
+                "hostApiVersion": 1,
+                "minAppVersion": "0.4.7",
+                "platforms": ["windows", "macos", "linux"],
+                "permissions": [],
+                "entry": "code/main.js",
+            });
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("manifest.json", options).unwrap();
+            zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+                .unwrap();
+            zip.start_file("code/main.js", options).unwrap();
+            zip.write_all(b"export function activate() {}").unwrap();
+            zip.finish().unwrap().into_inner()
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let registry = PluginRegistry::new(
+            temp.path().to_path_buf(),
+            semver::Version::new(0, 6, 5),
+            "app.bilimusic",
+        )
+        .with_testbed_overlay();
+        let id_disable = "demo.disable";
+        let id_revoke = "demo.revoke";
+        let version = semver::Version::new(1, 0, 0);
+        for id in [id_disable, id_revoke] {
+            registry
+                .testbed_add_local_package(&build_package(id, "1.0.0"), Some(id))
+                .unwrap();
+            let plan = registry
+                .preview_install_plan(id, &version, &BTreeSet::new(), "first", || Ok(()))
+                .await
+                .unwrap();
+            registry
+                .apply_install_plan(
+                    PlanConsent {
+                        id: plan.id,
+                        target: id.into(),
+                        version: version.clone(),
+                        omitted: BTreeSet::new(),
+                        grants: BTreeMap::new(),
+                    },
+                    "first",
+                    |_, _, storage| async move { Ok(storage) },
+                    || Ok(()),
+                )
+                .await
+                .unwrap();
+        }
+        let plugin_disable = registry.active_executable(id_disable).await.unwrap();
+        let plugin_revoke = registry.active_executable(id_revoke).await.unwrap();
+        let epoch = registry.executable_epoch_stamp();
+        let due = registry.executable_catalog_expires_at().unwrap();
+        let inst_disable = r22_running_instance(
+            r22_owner(&plugin_disable, "first", epoch, due),
+            "export function activate() {}",
+        )
+        .await;
+        let inst_revoke = r22_running_instance(
+            r22_owner(&plugin_revoke, "first", epoch, due),
+            "export function activate() {}",
+        )
+        .await;
+
+        let host = PluginHost::default();
+        {
+            let mut instances = host.instances.lock().await;
+            instances.insert(id_disable.into(), inst_disable.clone());
+            instances.insert(id_revoke.into(), inst_revoke.clone());
+        }
+
+        // Deactivate first plugin and revoke second plugin.
+        registry
+            .testbed_set_active(id_disable, false)
+            .await
+            .unwrap();
+        registry
+            .testbed_revoke_local_package(id_revoke, &version)
+            .unwrap();
+
+        let stopped = host
+            .reconcile_publication_instances_with(&registry, Some(due), |instance, reason| {
+                (instance.owner.id.clone(), reason)
+            })
+            .await;
+        assert!(host.instances.lock().await.is_empty());
+        assert_eq!(stopped.len(), 2);
+        assert!(
+            stopped
+                .iter()
+                .any(|(id, r)| id == id_disable && matches!(r, StopReason::Disabled))
+        );
+        assert!(
+            stopped
+                .iter()
+                .any(|(id, r)| id == id_revoke && matches!(r, StopReason::Revoked))
+        );
+
+        r22_stop(&inst_disable).await;
+        r22_stop(&inst_revoke).await;
     }
 }

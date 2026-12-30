@@ -170,12 +170,94 @@ impl Retirement {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct LoadWatchdog {
+    unready: Option<u64>,
+    armed: Option<(u64, u64)>,
+    epoch: u64,
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+#[cfg(target_os = "macos")]
+impl LoadWatchdog {
+    fn abort_task(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+
+    fn created(&mut self, serial: u64) {
+        self.abort_task();
+        self.epoch += 1;
+        self.unready = Some(serial);
+        self.armed = None;
+    }
+
+    fn arm(&mut self, serial: u64) -> Option<u64> {
+        if self.unready != Some(serial) {
+            return None;
+        }
+        self.abort_task();
+        self.epoch += 1;
+        self.armed = Some((serial, self.epoch));
+        Some(self.epoch)
+    }
+
+    fn set_task(&mut self, serial: u64, epoch: u64, task: tauri::async_runtime::JoinHandle<()>) {
+        if self.armed == Some((serial, epoch)) {
+            self.task = Some(task);
+        } else {
+            task.abort();
+        }
+    }
+
+    fn is_loading(&self) -> bool {
+        self.armed.is_some()
+    }
+
+    fn disarm(&mut self) {
+        self.abort_task();
+        self.epoch += 1;
+        self.armed = None;
+    }
+
+    fn mark_ready(&mut self, serial: Option<u64>) {
+        if serial.is_none() || self.unready == serial {
+            self.abort_task();
+            self.epoch += 1;
+            self.unready = None;
+            self.armed = None;
+        }
+    }
+
+    fn fire(&mut self, serial: u64, epoch: u64) -> bool {
+        if self.unready == Some(serial) && self.armed == Some((serial, epoch)) {
+            self.task = None;
+            self.unready = None;
+            self.armed = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn retire(&mut self, serial: u64) {
+        if self.unready == Some(serial) || self.armed.is_some_and(|(s, _)| s == serial) {
+            self.abort_task();
+            self.epoch += 1;
+            self.unready = None;
+            self.armed = None;
+        }
+    }
+}
+
 struct TrayPlayer {
     #[cfg(target_os = "macos")]
     retiring: Mutex<Retirement>,
     visible: AtomicBool,
     #[cfg(target_os = "macos")]
-    loading: std::sync::atomic::AtomicU64,
+    watchdog: Mutex<LoadWatchdog>,
     #[cfg(target_os = "macos")]
     idle: std::sync::atomic::AtomicU64,
     #[cfg(target_os = "macos")]
@@ -203,7 +285,7 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
     app.manage(TrayPlayer {
         visible: AtomicBool::new(false),
         #[cfg(target_os = "macos")]
-        loading: Default::default(),
+        watchdog: Default::default(),
         #[cfg(target_os = "macos")]
         idle: Default::default(),
         #[cfg(target_os = "macos")]
@@ -342,7 +424,7 @@ mod startup_order_tests {
     fn reopening_invalidates_already_queued_idle_release() {
         let state = super::TrayPlayer {
             visible: Default::default(),
-            loading: Default::default(),
+            watchdog: Default::default(),
             #[cfg(target_os = "macos")]
             idle: Default::default(),
             pending: Default::default(),
@@ -353,6 +435,48 @@ mod startup_order_tests {
         let pending = super::invalidate_idle(&state);
         super::invalidate_idle(&state);
         assert_ne!(pending, state.idle.load(super::Ordering::Acquire));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn watchdog_resets_across_focus_loss_and_subsequent_opens() {
+        let mut w = super::LoadWatchdog::default();
+        w.created(1);
+        let first = w.arm(1).expect("first open arms watchdog");
+        assert!(w.is_loading());
+
+        // Focused(false) hides the panel before the webview finishes loading.
+        w.disarm();
+        assert!(!w.is_loading());
+        // The stale watchdog from the first open must not trigger while hidden
+        // or after a subsequent open.
+        assert!(!w.fire(1, first));
+
+        // Reopening an unready panel starts a fresh 4-second watchdog epoch.
+        let second = w.arm(1).expect("subsequent open arms fresh watchdog");
+        assert_ne!(first, second);
+        assert!(w.is_loading());
+        assert!(!w.fire(1, first));
+
+        // Once tray_player_snapshot succeeds, the panel is ready and no longer arms.
+        w.mark_ready(Some(1));
+        assert!(!w.is_loading());
+        assert!(!w.fire(1, second));
+        assert!(w.arm(1).is_none());
+
+        // A genuinely stuck panel times out on its active epoch.
+        w.created(2);
+        let stuck = w.arm(2).expect("new panel generation arms watchdog");
+        assert!(w.fire(2, stuck));
+        assert!(!w.is_loading());
+        assert!(!w.fire(2, stuck));
+
+        // Retiring clears any armed watchdog for that generation.
+        w.created(3);
+        let retired = w.arm(3).expect("panel 3 arms watchdog");
+        w.retire(3);
+        assert!(!w.is_loading());
+        assert!(!w.fire(3, retired));
     }
 
     #[test]
@@ -469,7 +593,11 @@ pub fn tray_player_snapshot(window: WebviewWindow, document: String) -> Result<S
         {
             return Err("Stale tray".into());
         }
-        state.loading.store(0, Ordering::Release);
+        state
+            .watchdog
+            .lock()
+            .unwrap()
+            .mark_ready(crate::interface::drawing_budget::generation(LABEL));
     }
     state
         .snapshot
@@ -541,12 +669,40 @@ fn invalidate_idle(state: &TrayPlayer) -> u64 {
     epoch
 }
 
+#[cfg(target_os = "macos")]
+fn arm_watchdog(app: &AppHandle, serial: u64) {
+    let state = app.state::<TrayPlayer>();
+    let Some(epoch) = state.watchdog.lock().unwrap().arm(serial) else {
+        return;
+    };
+    let handle = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        let a = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let state = a.state::<TrayPlayer>();
+            if crate::interface::drawing_budget::generation(LABEL) == Some(serial)
+                && state.watchdog.lock().unwrap().fire(serial, epoch)
+                && let Some(panel) = a.get_webview_window(LABEL)
+            {
+                let visible = state.visible.swap(false, Ordering::AcqRel);
+                retire_panel(&panel, serial);
+                if visible {
+                    crate::show_main_window(&a);
+                }
+            }
+        });
+    });
+    state.watchdog.lock().unwrap().set_task(serial, epoch, task);
+}
+
 // destroy() submits a native operation. The old label may still resolve
 // until both the Destroyed hook and Tauri's manager cleanup have run.
 #[cfg(target_os = "macos")]
 fn retire_panel(panel: &WebviewWindow, serial: u64) {
     let app = panel.app_handle().clone();
     let state = app.state::<TrayPlayer>();
+    state.watchdog.lock().unwrap().retire(serial);
     if !state.retiring.lock().unwrap().begin(serial) {
         return;
     }
@@ -607,6 +763,12 @@ fn dismiss_panel(panel: &WebviewWindow) -> tauri::Result<()> {
         .store(false, Ordering::Release);
     #[cfg(target_os = "macos")]
     {
+        panel
+            .state::<TrayPlayer>()
+            .watchdog
+            .lock()
+            .unwrap()
+            .disarm();
         use crate::interface::drawing_budget::generation;
         let app = panel.app_handle().clone();
         let state = panel.state::<TrayPlayer>();
@@ -657,29 +819,10 @@ fn create_panel(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     if let Some(serial) = id {
         app.state::<TrayPlayer>()
-            .loading
-            .store(serial, Ordering::Release);
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-            let a = handle.clone();
-            let _ = handle.run_on_main_thread(move || {
-                let state = a.state::<TrayPlayer>();
-                if crate::interface::drawing_budget::generation(LABEL) == Some(serial)
-                    && state
-                        .loading
-                        .compare_exchange(serial, 0, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                    && let Some(panel) = a.get_webview_window(LABEL)
-                {
-                    let visible = state.visible.swap(false, Ordering::AcqRel);
-                    retire_panel(&panel, serial);
-                    if visible {
-                        crate::show_main_window(&a);
-                    }
-                }
-            });
-        });
+            .watchdog
+            .lock()
+            .unwrap()
+            .created(serial);
     }
     window.on_window_event(move |event| {
         if !matches!(
@@ -743,7 +886,13 @@ fn toggle_panel(
     };
     if panel.is_visible()? {
         #[cfg(target_os = "macos")]
-        if app.state::<TrayPlayer>().loading.load(Ordering::Acquire) != 0 {
+        if app
+            .state::<TrayPlayer>()
+            .watchdog
+            .lock()
+            .unwrap()
+            .is_loading()
+        {
             return Ok(());
         }
         return dismiss_panel(&panel);
@@ -779,6 +928,10 @@ fn toggle_panel(
         .state::<TrayPlayer>()
         .visible
         .store(true, Ordering::Release);
+    #[cfg(target_os = "macos")]
+    if let Some(serial) = crate::interface::drawing_budget::generation(LABEL) {
+        arm_watchdog(app, serial);
+    }
     // A cold view requests the latest snapshot after subscribing. A warm view
     // has intentionally missed every update since dismissal.
     let snapshot = app.state::<TrayPlayer>().snapshot.lock().unwrap().clone();

@@ -27,6 +27,12 @@ type PluginLyricsStageProps = {
   readonly onFailure: (revision: number) => void
 }
 
+function stageSupplementMode(language: string): 'off' | 'romanization' | 'translation' {
+  if (language === 'original') return 'off'
+  if (language === 'romanization') return 'romanization'
+  return 'translation'
+}
+
 export function PluginLyricsStage({selection, extensions, id, title, artist, lines, biasMs, subtitles, language, activeIndex, playing, getPlaying, getPositionSeconds, getDurationSeconds, getRate, paintToken, primary, onFailure}: PluginLyricsStageProps) {
   const root = useRef<HTMLDivElement>(null)
   const decoration = useRef<HTMLDivElement>(null)
@@ -47,7 +53,7 @@ export function PluginLyricsStage({selection, extensions, id, title, artist, lin
       }),
     [id, title, artist, lines, biasMs, subtitles, getPlaying, getRate, getPositionSeconds, getDurationSeconds]
   )
-  const supplementMode = language === 'original' ? 'off' : 'translation'
+  const supplementMode = stageSupplementMode(language)
   const model = useMemo(() => createLyricStageModel(timeline, supplementMode, {layout: selection.layout}), [timeline, supplementMode, selection.layout])
   const resolveExtension = useMemo(() => createWindowExtensionResolver(extensions), [extensions])
   const stageActive = selection.effects.length > 0 && !selection.reducedMotion
@@ -108,10 +114,15 @@ export function PluginLyricsStage({selection, extensions, id, title, artist, lin
               return (
                 <p key={index} data-lyric-index={index} className={stageLineClass(active, index, activeIndex)}>
                   <span className="lyric-line-body">
+                    {supplementMode === 'romanization' && stageLine.line.romanization && (
+                      <span className="lyric-secondary lyric-reading" data-stage-translation={index}>
+                        {stageLine.line.romanization}
+                      </span>
+                    )}
                     <span className="lyric-original" data-stage-line={index} data-stage-active={active ? '' : undefined} data-stage-typography={renderedTypography} data-stage-long={stageLine.longLine ? '' : undefined} data-stage-mixed={stageLine.mixed ? '' : undefined}>
                       <StageLineContent line={stageLine} pathMode={pathMode} />
                     </span>
-                    {supplementMode !== 'off' && stageLine.line.translation && (
+                    {supplementMode === 'translation' && stageLine.line.translation && (
                       <span className="lyric-secondary" data-stage-translation={index}>
                         {stageLine.line.translation}
                       </span>

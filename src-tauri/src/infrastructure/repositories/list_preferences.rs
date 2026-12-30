@@ -4,8 +4,28 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub const COLLECTION_ROOT_ENTITY: &str = "collectionFolder:";
-fn valid_local_rule(rule: &str) -> bool {
+pub fn valid_local_rule(rule: &str) -> bool {
     valid_rule(rule) || matches!(rule, "plays:asc" | "plays:desc")
+}
+pub fn valid_local_entity(entity: &str) -> bool {
+    if entity.len() > 256 || entity.contains('\0') {
+        return false;
+    }
+    if entity == COLLECTION_ROOT_ENTITY || matches!(entity, "view:favorites" | "view:saved") {
+        return true;
+    }
+    let Some((kind, id)) = entity.split_once(':') else {
+        return false;
+    };
+    if id.is_empty() {
+        return false;
+    }
+    match kind {
+        "playlist" | "collectionFolder" => true,
+        "linkedFolder" => id.parse::<i64>().is_ok_and(|n| n.to_string() == id),
+        "collection" => crate::infrastructure::repositories::collections::valid_reference(id),
+        _ => false,
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]

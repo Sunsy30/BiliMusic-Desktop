@@ -444,6 +444,7 @@ export function clearVisualLayoutOverride(targetInput: string, deviceInput: stri
     ...(current.instanceParams ? {instanceParams: current.instanceParams} : {}),
     ...(current.legacyParamOwners ? {legacyParamOwners: current.legacyParamOwners} : {}),
     ...(current.optionParams ? {optionParams: current.optionParams} : {}),
+    ...(current.buttonBindings ? {buttonBindings: current.buttonBindings} : {}),
     ...(Object.keys(adjustments).length ? {adjustments} : {})
   })
 }
@@ -1468,7 +1469,6 @@ function mergeImportedInstanceParams(current: VisualComposition, imported: Visua
     source = found
     break
   }
-  if (!source && context.scope === 'device') source = imported.instanceParams?.global
   if (source) instanceParams[context.targetScope] = source
   const inspected = inspectVisualInstanceParamScopes(instanceParams)
   if (!inspected.ok) {
@@ -1499,7 +1499,6 @@ function mergeImportedOptionParams(current: VisualComposition, imported: VisualC
     source = found
     break
   }
-  if (!source && context.scope === 'device') source = imported.optionParams?.global
   if (source) optionParams[context.targetScope] = source
   const inspected = inspectVisualOptionParams(optionParams)
   if (!inspected.ok) {
@@ -1529,7 +1528,7 @@ function mergeImportedLegacyParamOwners(current: VisualComposition, imported: Vi
   const owners = cloneLegacyOwners(current.legacyParamOwners)
   if (context.scope === 'global') return mergeGlobalLegacyOwners(owners, imported.legacyParamOwners?.global)
   for (const key of context.targetKeys) if (key !== context.targetScope) delete owners[key]
-  const source = sourceLegacyOwners(imported.legacyParamOwners, context.sourceKeys) ?? imported.legacyParamOwners?.global
+  const source = sourceLegacyOwners(imported.legacyParamOwners, context.sourceKeys)
   return mergeLegacyOwnersForTarget(owners, context.targetScope, source)
 }
 
@@ -1598,7 +1597,6 @@ function mergeImportedButtonBindings(current: VisualComposition, imported: Visua
     source = found
     break
   }
-  if (!source && context.scope === 'device') source = validatedImported.global
   if (source) buttonBindings[context.targetScope] = source
   return assertValidButtonBindings(buttonBindings)
 }

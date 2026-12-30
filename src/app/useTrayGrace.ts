@@ -1,9 +1,12 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {audioCommand, backgroundScope, desktopAvailable} from '../features/player/desktopOutput'
+import {accountEpoch} from '../services/accountScope'
 import {usePlaylistImport} from '../services/playlistImport'
 import {usePluginStore} from '../services/pluginRegistry'
-import {sameOwner, saveForeground, type Checkpoint} from '../runtime/backgroundHandoff'
+import {sameOwner, sameViewOwner, saveForeground, type Checkpoint} from '../runtime/backgroundHandoff'
 import {trayGrace} from '../runtime/trayGrace'
+
+const currentDocument = () => (window as Window & {__BM_DOCUMENT__?: string}).__BM_DOCUMENT__
 
 export function useTrayGrace(ready: boolean, route: string, search: string, scroll: () => HTMLElement | null | undefined) {
   const [saved, setSaved] = useState<Checkpoint>()
@@ -31,7 +34,7 @@ export function useTrayGrace(ready: boolean, route: string, search: string, scro
     else {
       const prior = last.current
       last.current = undefined
-      if (prior && route === prior.route && sameOwner(prior, backgroundScope())) {
+      if (prior && sameViewOwner(prior, {epoch: accountEpoch(), document: currentDocument(), route})) {
         const stage = scroll()
         if (stage) stage.scrollTop = prior.anchor
       }

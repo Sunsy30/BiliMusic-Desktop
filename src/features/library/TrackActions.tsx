@@ -49,7 +49,7 @@ function actionIcon(action: TrackAction): ReactNode {
     case 'play-next':
       return <ListMusic size={15} />
     case 'favorite':
-      return <Heart size={15} fill="none" />
+      return <Heart size={15} fill={action.label === '取消喜欢' ? 'currentColor' : 'none'} />
     case 'add-to-playlist':
       return <FolderPlus size={15} />
     case 'open-parts':
@@ -154,14 +154,14 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
       panel.style.transformOrigin = popupOrigin(menu.x, menu.y, panel.offsetLeft, panel.offsetTop, panel.offsetWidth, panel.offsetHeight)
     }
     place()
-    const observer = new ResizeObserver(place)
-    observer.observe(panel)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
+    observer?.observe(panel)
     viewport?.addEventListener('resize', place)
     viewport?.addEventListener('scroll', place)
     window.addEventListener('resize', place)
     panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll: true})
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
       viewport?.removeEventListener('resize', place)
       viewport?.removeEventListener('scroll', place)
       window.removeEventListener('resize', place)
@@ -196,9 +196,10 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
     }
     const epoch = accountEpoch()
     try {
-      const result = await prepareDownloadSelection([track], scope)
+      const target = (track.partCount ?? 0) > 1 || track.source.cid <= 0 ? {...track, resolveParts: true} : track
+      const result = await prepareDownloadSelection([target], scope)
       if (!result || epoch !== accountEpoch()) return
-      chooseDownload(result.tracks)
+      if (result.tracks.length) chooseDownload(result.tracks)
       const message = downloadSelectionMessage(result.failed, result.tracks.length)
       if (message) setError(message)
     } catch (cause) {
@@ -208,6 +209,7 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
   const buildAvailability = (menuValue: OpenMenu): TrackActionCallbacks => {
     const track = menuValue.track
     const linked = menuValue.linkedVideo
+    const multipartCard = Boolean(linked?.multipart || menuValue.videoCard?.multipart)
     return {
       play: actionAvailable,
       playNext: actionAvailable,
@@ -216,8 +218,8 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
       removeDownload: actionAvailable,
       retryDownload: actionAvailable,
       cancelDownload: actionAvailable,
-      editMetadata: !linked?.multipart ? actionAvailable : undefined,
-      editLyrics: menuValue.editLyrics && !linked?.multipart ? actionAvailable : undefined,
+      editMetadata: !multipartCard ? actionAvailable : undefined,
+      editLyrics: menuValue.editLyrics && !multipartCard ? actionAvailable : undefined,
       hide: menuValue.visibilityScope ? actionAvailable : undefined,
       openUploader,
       openParts: menuValue.openParts ? actionAvailable : undefined,
@@ -225,7 +227,7 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
       removeLinked: linked?.onRemove ? actionAvailable : undefined,
       deleteHistory: menuValue.recentHistory ? actionAvailable : undefined,
       removePlaylist: menuValue.playlistId && menuValue.playlistId !== FAVORITES_PLAYLIST_ID ? actionAvailable : undefined,
-      favorite: menuValue.favorite ? actionAvailable : undefined,
+      favorite: menuValue.favorite && !multipartCard ? actionAvailable : undefined,
       extension: actionAvailable,
       manageDownloads: onOpenDownloads && !menuValue.removeDownload ? actionAvailable : undefined
     }
@@ -233,6 +235,8 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
   const buildCallbacks = (menuValue: OpenMenu): TrackActionCallbacks => {
     const track = menuValue.track
     const linked = menuValue.linkedVideo
+    const videoCard = Boolean(linked || menuValue.videoCard)
+    const multipartCard = Boolean(linked?.multipart || menuValue.videoCard?.multipart)
     const callbacks: TrackActionCallbacks = {
       play: () => {
         if (menuValue.play) menuValue.play()
@@ -246,7 +250,7 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
         useTrackActions.setState({menu: null})
       },
       addToPlaylist: () => chooseTrackPlaylist([track]),
-      download: track.source.provider === 'bilibili' ? () => void download(track, menuValue.visibilityScope, Boolean(menuValue.linkedVideo)) : undefined,
+      download: track.source.provider === 'bilibili' ? () => void download(track, menuValue.visibilityScope, videoCard) : undefined,
       removeDownload: records => {
         if (menuValue.removeDownload) {
           if (menuValue.epoch !== undefined && menuValue.epoch !== accountEpoch()) return
@@ -278,8 +282,8 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
         else void cancelDownload(target, client).catch(cause => (epoch === accountEpoch() ? setError(commandErrorMessage(cause)) : undefined))
         closeMenu()
       },
-      editMetadata: !linked?.multipart ? () => void edit(track, false, Boolean(linked)) : undefined,
-      editLyrics: menuValue.editLyrics && !linked?.multipart ? () => void edit(track, true, Boolean(linked)) : undefined,
+      editMetadata: !multipartCard ? () => void edit(track, false, videoCard) : undefined,
+      editLyrics: menuValue.editLyrics && !multipartCard ? () => void edit(track, true, videoCard) : undefined,
       hide: menuValue.visibilityScope
         ? async () => {
             const scope = menuValue.visibilityScope!
@@ -326,12 +330,13 @@ export function TrackActionsHost({onOpenDownloads, onOpenUploader}: {readonly on
               closeMenu()
             }
           : undefined,
-      favorite: menuValue.favorite
-        ? () => {
-            closeMenu()
-            return menuValue.favorite?.()
-          }
-        : undefined,
+      favorite:
+        menuValue.favorite && !multipartCard
+          ? () => {
+              closeMenu()
+              return menuValue.favorite?.()
+            }
+          : undefined,
       extension: (plugin, command) => {
         if (menuValue.epoch !== undefined && menuValue.epoch !== accountEpoch()) return
         closeMenu()

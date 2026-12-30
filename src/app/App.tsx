@@ -34,7 +34,7 @@ import {offlineUnavailable, useOfflinePlayback} from '../features/player/offline
 import {useUpdateStore} from '../services/updates'
 import {trackSubtitle} from '../domain/sourceTitle'
 import {accountQueryKey} from '../services/queryKeys'
-import {restoreScroll} from '../shared/restoreScroll'
+import {cancelStageScrollRestore, readStageScroll, restoreScroll} from '../shared/restoreScroll'
 import {useOrganizer} from '../shared/useOrganizer'
 import {useListPreferences, playlistEntity} from '../services/listPreferences'
 import {rankList} from '../services/listOrdering'
@@ -161,15 +161,19 @@ function normalizeNormalSurface(resolved: ResolvedVisualSurfaceLayout | undefine
   return {...resolved, surface: targetSurface}
 }
 
-function RetainedStagePage({active, parked, className = '', swipe, children}: {readonly active: boolean; readonly parked?: boolean; readonly className?: string; readonly swipe?: boolean; readonly children: ReactNode}) {
+function RetainedStagePage({active, visible = active, parked, className = '', swipe, children}: {readonly active: boolean; readonly visible?: boolean; readonly parked?: boolean; readonly className?: string; readonly swipe?: boolean; readonly children: ReactNode}) {
   const visited = useRef(false)
   useLayoutEffect(() => {
     if (active) visited.current = true
   }, [active])
   if (parked) return null
   return (
-    <div className={`stage-scroll ${className}`} hidden={!active} data-main-swipe={(active && swipe) || undefined}>
-      {(active || visited.current) && <StageContent active={active}>{children}</StageContent>}
+    <div className={`stage-scroll ${className}`} hidden={!active} data-main-swipe={(active && visible && swipe) || undefined}>
+      {(active || visited.current) && (
+        <StageContent active={active && visible} visible={visible}>
+          {children}
+        </StageContent>
+      )}
     </div>
   )
 }
@@ -222,6 +226,7 @@ export function App() {
     if (top === undefined || !scroller) return
     pendingCollectionScroll.current = undefined
     cancelCollectionScroll.current?.()
+    cancelStageScrollRestore(scroller)
     if (top === 0) scroller.scrollTop = 0
     cancelCollectionScroll.current = top > 0 ? restoreScroll(scroller, top) : undefined
   })
@@ -248,14 +253,14 @@ export function App() {
     setCollectionSearch('')
   }
   const openCollection = (item: Collection, origin?: 'lyrics' | 'collection', resume?: CollectionResumeRequest) => {
-    const scroll = activeStageScroll()?.scrollTop || 0
+    const scroll = readStageScroll(activeStageScroll())
     if (origin) {
       const focused = document.activeElement
       const focus = focused && contentScroll.current?.contains(focused) ? (focused.getAttribute('data-focus') ?? focused.getAttribute('aria-label') ?? undefined) : undefined
       visit.save({focus})
-      collectionHistory.current.push({visit, item: selectedCollection, scroll, lyrics: origin === 'lyrics', search: collectionSearch, preview: stagePreview()})
+      collectionHistory.current.push({visit, item: selectedCollection, scroll, lyrics: origin === 'lyrics', search: selectedCollection ? collectionSearch : '', preview: stagePreview()})
     } else {
-      collectionHistory.current = [{item: null, scroll: collectionHistory.current[0]?.scroll ?? scroll, lyrics: false, search: collectionSearch, preview: collectionHistory.current[0]?.preview ?? stagePreview()}]
+      collectionHistory.current = [{item: null, scroll: collectionHistory.current[0]?.scroll ?? scroll, lyrics: false, search: '', preview: collectionHistory.current[0]?.preview ?? stagePreview()}]
     }
     navigateStage('push', () => {
       if (origin === 'lyrics') setLyricsOpen(false)
@@ -336,7 +341,10 @@ export function App() {
   const [submittedQuery, setSubmittedQuery] = useState('')
   const searchScroll = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (searchScroll.current) searchScroll.current.scrollTop = 0
+    if (searchScroll.current) {
+      cancelStageScrollRestore(searchScroll.current)
+      searchScroll.current.scrollTop = 0
+    }
   }, [submittedQuery])
   const [duplicatePreview, setDuplicatePreview] = useState(false)
   const [miniMode, setMiniMode] = useState(false)
@@ -542,6 +550,7 @@ export function App() {
   useLayoutEffect(() => {
     const settings = settingsScroll.current
     if (!settingsActive || !settings || !extensionsReturn.current) return
+    cancelStageScrollRestore(settings)
     settings.scrollTop = extensionsReturn.current.scroll
     extensionsReturn.current = undefined
     settings.querySelector<HTMLButtonElement>('.extension-settings-entry')?.focus({preventScroll: true})
@@ -550,6 +559,7 @@ export function App() {
     const scroller = pluginScroll.current
     if (!extensionsActive || !scroller) return
     if (pluginId) {
+      cancelStageScrollRestore(scroller)
       scroller.scrollTop = 0
       document.getElementById('plugin-detail-title')?.focus({preventScroll: true})
       return
@@ -557,6 +567,7 @@ export function App() {
     const previous = pluginListReturn.current
     if (!previous) return
     pluginListReturn.current = undefined
+    cancelStageScrollRestore(scroller)
     scroller.scrollTop = previous.scroll
     const target = document.getElementById(previous.focusId) ?? scroller.querySelector<HTMLElement>('.plugin-tabs button[aria-pressed="true"]')
     target?.focus({preventScroll: true})
@@ -977,16 +988,17 @@ export function App() {
   }, [lyricsOpen, importOpen, searchFocused, libraryDetail, selectedCollection, submittedQuery, activeNav, settingsActive, extensionsActive, pluginId, miniMode, embeddedActive])
 
   const browseInert = lyricsPresent
-  // Leave the outgoing surface in place throughout the opening animation.
+  // Leave the outgoing surface in place throughout opening and swipe-down gestures.
+  const [lyricsDragging, setLyricsDragging] = useState(false)
   const [covered, setCovered] = useState(false)
   useLayoutEffect(() => {
-    if (!lyricsOpen) {
+    if (!lyricsOpen || lyricsDragging) {
       setCovered(false)
       return
     }
     const timer = setTimeout(() => setCovered(true), 320)
     return () => clearTimeout(timer)
-  }, [lyricsOpen])
+  }, [lyricsOpen, lyricsDragging])
   const parked = useTrayGrace(
     homeActive && !detailActive && !miniMode && !lyricsOpen && !lyricsPresent && !queueOpen && !queueSorting && !importOpen && !compositionEditorOpen && !sleepTimerOpen && !searchFocused && !!current && isLocalTrack(current) && isBuiltinLayoutSurface(visualSurfaces.bar),
     activeNav,
@@ -1169,6 +1181,7 @@ export function App() {
         fullscreenRequested={fullscreenLayout !== null}
         setVideoFullscreen={setVideoFullscreen}
         motionSurface={compactPlayer ? mobilePlayer.ref : undefined}
+        onSwipeChange={isMobile ? setLyricsDragging : undefined}
         onSwipeRelease={compactPlayer ? (offset, dismissed) => mobilePlayer.releaseDismiss(offset, dismissed) : undefined}
         inert={queueSheet && queueOpen}
         onMiniPlayer={miniPlayerSupported ? () => void changeMiniMode(true) : undefined}
@@ -1605,7 +1618,7 @@ export function App() {
                 </div>
               )}
               <div hidden={Boolean(selectedCollection)}>
-                <StageContent active={stageVisible && detailActive && !selectedCollection}>
+                <StageContent key={activeNav} active={stageVisible && detailActive && !selectedCollection}>
                   {activeCreatorFolder !== undefined ? (
                     <CreatorsView key={activeCreatorFolder} followed folderId={activeCreatorFolder} onOpen={openCollection} onOpenFolder={openCreatorFolder} onFolderRemoved={closeLibraryPage} />
                   ) : activeFolder !== undefined ? (
@@ -1635,7 +1648,7 @@ export function App() {
                 </StageContent>
               </div>
             </div>
-            <RetainedStagePage parked={parked} key={`home:${pageAccount}`} active={stageVisible && homeActive} swipe>
+            <RetainedStagePage parked={parked} key={`home:${pageAccount}`} active={homeActive} visible={stageVisible && homeActive} swipe>
               <section className="hero" data-material-role="surface" data-surface="featured" data-theme-part="card" data-theme-variant="featured">
                 {currentCover && (
                   <div className="hero-ambient" aria-hidden="true">
@@ -1800,14 +1813,14 @@ export function App() {
               )}
             </RetainedStagePage>
             {!compact && (
-              <RetainedStagePage key={`hub:${pageAccount}`} active={stageVisible && hubActive} swipe>
+              <RetainedStagePage key={`hub:${pageAccount}`} active={hubActive} visible={stageVisible && hubActive} swipe>
                 {hub}
               </RetainedStagePage>
             )}
-            <RetainedStagePage key={`music:${pageAccount}`} active={stageVisible && musicActive} className={isMobile ? 'library-stage-pager' : undefined}>
+            <RetainedStagePage key={`music:${pageAccount}`} active={musicActive} visible={stageVisible && musicActive} className={isMobile ? 'library-stage-pager' : undefined}>
               <MusicLibraryView tab={libraryTab} onTabChange={setLibraryTab} fill={isMobile} active={musicActive} />
             </RetainedStagePage>
-            <RetainedStagePage key={`creators:${pageAccount}`} active={stageVisible && creatorsActive}>
+            <RetainedStagePage key={`creators:${pageAccount}`} active={creatorsActive} visible={stageVisible && creatorsActive}>
               <CreatorsView followed onOpen={openCollection} onOpenFolder={openCreatorFolder} />
             </RetainedStagePage>
             <div className="stage-scroll" ref={settingsScroll} hidden={!settingsActive}>
