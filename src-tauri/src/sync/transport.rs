@@ -20,7 +20,7 @@ pub fn client() -> Result<Client, String> {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| "无法初始化同步连接".to_string())?;
-        return Ok(HTTP.get_or_init(|| built).clone());
+        Ok(HTTP.get_or_init(|| built).clone())
     }
     #[cfg(test)]
     {
