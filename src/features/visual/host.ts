@@ -253,6 +253,17 @@ function selectionKey(snapshot: VisualSelectionSnapshot) {
       route: entry.route,
       document: entry.document
     })),
+    components: snapshot.components
+      ? Object.values(snapshot.components).map(entry => ({
+          reference: entry.reference,
+          source: entry.source,
+          plugin: entry.plugin,
+          id: entry.id,
+          title: entry.title,
+          digest: entry.digest,
+          document: entry.document
+        }))
+      : undefined,
     conflicts: snapshot.conflicts
   })
 }

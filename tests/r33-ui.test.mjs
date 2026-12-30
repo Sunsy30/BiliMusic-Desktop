@@ -404,14 +404,14 @@ function gestureLayout({action, controls = ['mode'], status = 'playing', widget 
   })
 }
 
-test('plugin mode does not imply play/pause and a declared toggle is not duplicated', () => {
+test('mode alone cannot suppress play/pause and a declared toggle is not duplicated', () => {
   for (const status of ['playing', 'paused']) {
     for (const controls of [['mode'], ['mode', 'playPause']]) {
       const view = render(gestureLayout({status, controls, widget: false}))
-      const toggle = view.queryByRole('button', {name: status === 'playing' ? '暂停' : '播放'})
-      assert.equal(Boolean(toggle), controls.includes('playPause'))
-      if (toggle) fireEvent.click(toggle)
-      assert.deepEqual(globalThis.__r33Player.state.calls, toggle ? [['toggle']] : [])
+      const toggles = view.getAllByRole('button', {name: status === 'playing' ? '暂停' : '播放'})
+      assert.equal(toggles.length, 1)
+      fireEvent.click(toggles[0])
+      assert.deepEqual(globalThis.__r33Player.state.calls, [['toggle']])
       view.unmount()
     }
   }
@@ -455,14 +455,14 @@ test('seek previews updates, cancels without a write, and commits exactly once o
   assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 135]])
 })
 
-test('gesture shape and action are independent, invalid bindings do not inject controls', () => {
+test('gesture shape and action are independent, invalid bindings do not inject extra sliders while keeping playback reachable', () => {
   const view = render(gestureLayout({action: 'player.seek', dial: true}))
   const dial = view.getByRole('slider', {name: '播放进度'})
   assert.ok(dial.matches('.visual-volume-dial'))
   fireEvent.keyDown(dial, {key: 'End'})
   assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 180]])
   view.rerender(gestureLayout({action: 'invalid.action'}))
-  assert.ok(view.container.querySelector('.visual-layout-safety') === null)
+  assert.ok(view.getByRole('button', {name: '暂停'}).closest('.visual-layout-safety'))
   assert.equal(view.queryAllByRole('slider').length, 0)
 })
 

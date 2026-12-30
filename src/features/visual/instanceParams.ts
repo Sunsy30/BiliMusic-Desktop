@@ -3,7 +3,7 @@ import {isValidVisualDeviceKey, resolveVisualDeviceContext, visualDeviceLookupKe
 import {resolveVisualLayoutRuntime, visualAdjustmentScopeChain, type VisualAdjustmentContext} from './layoutAdjustments'
 import {normalizeVisualComposition, visualCompositionLayoutKey, type VisualComposition} from './compositionModel'
 import {normalizeVisualInstanceParamIdentity, normalizeVisualStableReference, visualInstanceParamEntryKey, type VisualInstanceParamIdentity, type VisualInstanceParamScopes} from './instanceParamsModel'
-import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
+import {findVisualComponentEntry, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
 
 export {
   countVisualInstanceParamValues,
@@ -282,10 +282,7 @@ function collectLayoutOccurrences(layout: {readonly root: VisualLayoutNode; read
 }
 
 function componentEntry(snapshot: VisualSelectionSnapshot, reference: string): VisualEffectiveEntry | undefined {
-  for (const entry of snapshot.entries) {
-    if (entry.kind === 'plugin' && entry.category === 'widgets' && entry.document && entry.reference === reference) return entry
-  }
-  return undefined
+  return findVisualComponentEntry(snapshot, reference)
 }
 
 type RawInstance = {

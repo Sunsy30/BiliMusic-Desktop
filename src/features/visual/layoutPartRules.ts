@@ -137,32 +137,42 @@ export function presentationBackdrop(presentation?: LayoutPresentation) {
 
 // Stage word spans reset the platform shadow. Forward only an explicitly
 // authored line shadow, keeping it inside this presentation and its media rule.
-function wordShadow(target: string, part: string, declared: boolean) {
-  return part === 'lyrics.text' && declared ? target + ' [data-stage-word]{text-shadow:inherit}' : ''
+function wordShadow(target: string, part: string, declared: boolean, nestedExclusion = '') {
+  return part === 'lyrics.text' && declared ? target + ' [data-stage-word]' + nestedExclusion + '{text-shadow:inherit}' : ''
+}
+
+function appendNestedExclusion(selector: string, nestedExclusion: string) {
+  if (!nestedExclusion) return selector
+  const pseudo = selector.indexOf('::')
+  if (pseudo >= 0) return selector.slice(0, pseudo) + nestedExclusion + selector.slice(pseudo)
+  return selector + nestedExclusion
 }
 
 // Scope rules to the real host boundary ID instead of repeating :root.
 // Repeating the same boundary ID for user overrides raises specificity by one
 // ID level so overrides win across different parts on the same instance.
-function partTarget(root: string, node: string | undefined, part: string, shape?: string) {
+function partTarget(root: string, node: string | undefined, part: string, shape?: string, nestedExclusion = '') {
   const nodeScope = node ? ' [data-layout-id="' + node + '"]' : ''
   const suffix = (parts[part] && part !== 'background' ? ' ' : '') + parts[part] + (shape ? '[data-stage-path="' + shape + '"]' : '')
-  return root + nodeScope + suffix
+  const target = root + nodeScope + suffix
+  if (!nestedExclusion || part === 'surface' || (!node && part === 'background')) return target
+  return appendNestedExclusion(target, nestedExclusion)
 }
 
 const SLOT_BOUND_PARTS = new Set(['playPause', 'previous', 'next', 'favorite'])
 
 // Scope slot rules only to swapped positions so unbound and unswapped controls
 // keep the exact pre-binding selector specificity on all engines (including Chromium 66).
-function slotPartTarget(root: string, node: string | undefined, part: string, suffix = '') {
+function slotPartTarget(root: string, node: string | undefined, part: string, suffix = '', nestedExclusion = '') {
   const nodeScope = node ? ' [data-layout-id="' + node + '"]' : ''
   const slot = '[data-visual-slot="' + part + '"]'
-  return root + nodeScope + ' .visual-button-swapped ' + slot + suffix + ',' + root + nodeScope + ' ' + slot + '[data-button-swapped="true"]' + suffix
+  const tail = suffix + nestedExclusion
+  return root + nodeScope + ' .visual-button-swapped ' + slot + tail + ',' + root + nodeScope + ' ' + slot + '[data-button-swapped="true"]' + tail
 }
 
-function compileSlotPartRule(root: string, node: string | undefined, part: string, entries: readonly (readonly [string, string])[], media?: string) {
+function compileSlotPartRule(root: string, node: string | undefined, part: string, entries: readonly (readonly [string, string])[], media?: string, nestedExclusion = '') {
   if (!SLOT_BOUND_PARTS.has(part) || !entries.length) return ''
-  const target = slotPartTarget(root, node, part)
+  const target = slotPartTarget(root, node, part, '', nestedExclusion)
   const wrap = (body: string) => (media ? '@media ' + media + '{' + body + '}' : body)
   if (part === 'favorite') {
     return wrap(target + '{' + entries.map(([k, v]) => k + ':' + v).join(';') + '}')
@@ -177,41 +187,50 @@ function compileSlotPartRule(root: string, node: string | undefined, part: strin
   if (rest.length) lines.push(wrap(target + '{' + rest.join(';') + '}'))
   // Keep functional state colors (liked heart / active toggle) following the
   // mounted action while position rules continue to own shape and background.
-  if (color.length) lines.push(wrap(slotPartTarget(root, node, part, ':not(.visual-host-liked):not(.visual-host-active)') + '{' + color.join(';') + '}'))
+  if (color.length) lines.push(wrap(slotPartTarget(root, node, part, ':not(.visual-host-liked):not(.visual-host-active)', nestedExclusion) + '{' + color.join(';') + '}'))
   return lines.join('\n')
 }
 
-export function compilePartRules(presentation: LayoutPresentation | undefined, scope: string, overrides: readonly VisualStyleOverride[] = []) {
+export type CompilePartRulesOptions = {
+  readonly depth?: number
+  readonly isolateNested?: boolean
+}
+
+export function compilePartRules(presentation: LayoutPresentation | undefined, scope: string, overrides: readonly VisualStyleOverride[] = [], options: CompilePartRulesOptions = {}) {
   const parsed = presentation ? parseLayoutPresentation(presentation) : {rules: []}
   const {rules, navigation} = parsed
+  const depth = Math.max(0, Math.floor(options.depth ?? 0))
+  const nestedExclusion = options.isolateNested ? ':not([data-presentation-isolated~="' + scope + '"])' : ''
   const boundaryId = '#visual-layout-' + scope
   const root = '[data-presentation="' + scope + '"]'
-  const baseRoot = boundaryId + root
-  const overrideRoot = boundaryId + boundaryId + root
+  const baseRoot = boundaryId.repeat(1 + depth * 2) + root
+  const overrideRoot = boundaryId.repeat(2 + depth * 2) + root
   const baseSlotRules: string[] = []
   const overrideSlotRules: string[] = []
   const base = rules
     .map(({node, part, shape, set, minWidth, maxHeight}) => {
       if (part === 'surface' && !minWidth && !maxHeight) return set.color ? baseRoot + '{color:' + set.color + '}' : ''
-      const target = partTarget(baseRoot, node, part, shape)
+      const target = partTarget(baseRoot, node, part, shape, nestedExclusion)
       const label = part === 'queue.label' && navigation?.label ? 'content:"' + navigation.label + '";' : ''
       const content = part === 'background' ? 'content:"";pointer-events:none;' : label
       const media = [minWidth && '(min-width:' + minWidth + 'px)', maxHeight && '(max-height:' + maxHeight + 'px)'].filter(Boolean).join(' and ')
       const entries = Object.entries(set)
-      const slotRule = compileSlotPartRule(baseRoot, node, part, entries, media || undefined)
+      const slotRule = compileSlotPartRule(baseRoot, node, part, entries, media || undefined, nestedExclusion)
       if (slotRule) baseSlotRules.push(slotRule)
-      const body = target + '{' + content + entries.map(([k, v]) => k + ':' + v).join(';') + '}' + wordShadow(target, part, 'text-shadow' in set)
+      const body = target + '{' + content + entries.map(([k, v]) => k + ':' + v).join(';') + '}' + wordShadow(target, part, 'text-shadow' in set, nestedExclusion)
       return media ? '@media ' + media + '{' + body + '}' : body
     })
     .join('\n')
   const overrideRules = overrides
     .map(({node, part, property, value}) => {
-      if (part === 'surface') return overrideRoot + '{' + property + ':' + value + '}'
-      const target = partTarget(overrideRoot, node, part)
+      // Align with static surface rules: outer .visual-layout-surface paints
+      // surface.background so semi-transparent backdrops never double-alpha.
+      if (part === 'surface') return property === 'color' ? overrideRoot + '{color:' + value + '}' : ''
+      const target = partTarget(overrideRoot, node, part, undefined, nestedExclusion)
       const content = part === 'background' ? 'content:"";pointer-events:none;' : ''
-      const slotRule = compileSlotPartRule(overrideRoot, node, part, [[property, value]])
+      const slotRule = compileSlotPartRule(overrideRoot, node, part, [[property, value]], undefined, nestedExclusion)
       if (slotRule) overrideSlotRules.push(slotRule)
-      return target + '{' + content + property + ':' + value + '}' + wordShadow(target, part, property === 'text-shadow')
+      return target + '{' + content + property + ':' + value + '}' + wordShadow(target, part, property === 'text-shadow', nestedExclusion)
     })
     .join('\n')
   return [base, overrideRules, baseSlotRules.join('\n'), overrideSlotRules.join('\n')].filter(Boolean).join('\n')

@@ -399,13 +399,18 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     return visualEffectiveTargetParams(appearance, entry.target) ?? appearance.params
   }
 
+  function entrySignature(snapshot: VisualSelectionSnapshot, entry: VisualEffectiveEntry, params: Readonly<Record<string, unknown>> | undefined): string {
+    const reference = entry.reference ?? entry.target
+    return JSON.stringify([reference, entry.digest ?? '', entry.category, entry.plugin ?? '', params ?? null, snapshot.platform])
+  }
+
   function compileSnapshot(snapshot: VisualSelectionSnapshot) {
     const result = new Map<string, Precompiled>()
     for (const entry of snapshot.entries) {
       if (entry.kind !== 'plugin' || (entry.category !== 'effects' && entry.category !== 'widgets')) continue
       const reference = entry.reference ?? entry.target
       const params = entryCompileParams(snapshot, entry, currentAppearance)
-      const signature = JSON.stringify([reference, entry.digest ?? '', entry.category, entry.plugin ?? '', params ?? null, snapshot.platform])
+      const signature = entrySignature(snapshot, entry, params)
       const started = nowMs()
       compileCount++
       let item: Precompiled
@@ -737,12 +742,27 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
       if (!mount.entry || !mount.compiled) continue
       const params = entryCompileParams(currentSnapshot, mount.entry, currentAppearance)
       syncCompiledParamResolutions(mount.compiled, params)
+      const nextSignature = entrySignature(currentSnapshot, mount.entry, params)
+      const changed = mount.signature !== nextSignature
+      mount.signature = nextSignature
+      if (changed && mount.executor && !mount.executor.released) {
+        const stats = mount.executor.stats()
+        if (!stats.playing && (stats.paused || stats.samples > 0)) {
+          try {
+            mount.executor.repaint()
+          } catch {
+            // Ignore repaint failures on detached targets.
+          }
+        }
+      }
     }
     for (const [target, result] of precompiled) {
       if (!result.ok) continue
       const entry = currentSnapshot.byTarget[target]
       if (!entry) continue
-      syncCompiledParamResolutions(result.compiled, entryCompileParams(currentSnapshot, entry, currentAppearance))
+      const params = entryCompileParams(currentSnapshot, entry, currentAppearance)
+      syncCompiledParamResolutions(result.compiled, params)
+      precompiled.set(target, {...result, signature: entrySignature(currentSnapshot, entry, params)})
     }
   }
 
