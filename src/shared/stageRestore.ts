@@ -1,4 +1,4 @@
-import {useLayoutEffect, useState} from 'react'
+import {useCallback, useLayoutEffect, useRef, useState, type SetStateAction} from 'react'
 import type {Track} from '../domain/track'
 
 // Each visit owns one record. No global store, DOM nodes, promises or commands.
@@ -26,9 +26,30 @@ export function stageVisit(): StageRestore {
   return visit
 }
 export function useStageState<K extends keyof Snapshot>(visit: StageRestore | undefined, key: K, initial: () => NonNullable<StageRestore[K]>) {
-  const [value, setValue] = useState<NonNullable<StageRestore[K]>>(() => visit?.[key] ?? initial())
+  const initialRef = useRef(initial)
+  const [state, setState] = useState<{visit: StageRestore | undefined; key: K; value: NonNullable<StageRestore[K]>}>(() => ({
+    visit,
+    key,
+    value: visit?.[key] ?? initial()
+  }))
+  const matches = state.visit === visit && state.key === key
+  const value = matches ? state.value : (visit?.[key] ?? initial())
+  if (!matches) setState({visit, key, value})
   useLayoutEffect(() => {
-    visit?.save({[key]: value})
-  }, [visit, key, value])
+    initialRef.current = initial
+  })
+  const setValue = useCallback(
+    (next: SetStateAction<NonNullable<StageRestore[K]>>) => {
+      setState(previous => {
+        const current = previous.visit === visit && previous.key === key ? previous.value : (visit?.[key] ?? initialRef.current())
+        const resolved = typeof next === 'function' ? next(current) : next
+        return {visit, key, value: resolved}
+      })
+    },
+    [visit, key]
+  )
+  useLayoutEffect(() => {
+    if (state.visit === visit && state.key === key) visit?.save({[key]: state.value})
+  }, [visit, key, state])
   return [value, setValue] as const
 }

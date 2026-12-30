@@ -131,6 +131,7 @@ type Props = {
   readonly inert?: boolean
   readonly motionSurface?: RefObject<HTMLElement | null>
   readonly volumeAccessory?: ComponentType<import('../player/VisualVolumeControl').PlayerVolumeProps>
+  readonly onSwipeChange?: (dragging: boolean) => void
   readonly onSwipeRelease?: (offset: number, dismissed: boolean) => void
   readonly onMiniPlayer?: () => void
   readonly onOpenSleepTimer: () => void
@@ -189,6 +190,7 @@ export function LyricsView({
   inert = false,
   motionSurface,
   volumeAccessory: Accessory,
+  onSwipeChange,
   onSwipeRelease,
   onMiniPlayer,
   onOpenSleepTimer,
@@ -217,7 +219,7 @@ export function LyricsView({
   const hostInteractionLayer = useRef<HTMLElement>(null)
   usePanelReveal(panel, isMobile ? open : undefined)
   usePanelReveal(hostInteractionLayer, Boolean(layoutSurface) && open)
-  const closeDrag = useVerticalDismiss(motionSurface ?? panel, open && isMobile, onClose, {settle: onSwipeRelease})
+  const closeDrag = useVerticalDismiss(motionSurface ?? panel, open && isMobile, onClose, {settle: onSwipeRelease, onDragChange: onSwipeChange})
   useEffect(() => {
     if (open) panel.current?.querySelector<HTMLButtonElement>('.lyrics-close')?.focus({preventScroll: true})
   }, [open])
@@ -333,7 +335,7 @@ export function LyricsView({
   }, [controlsShown, controlsTouched, status, videoSettingsOpen, rateOpen, videoSeeking, chapters.directoryOpen])
   const videoFullscreen = open && mediaMode === 'video' && fullscreenRequested
   const swipeCover = isMobile && mediaMode === 'cover' && !videoFullscreen
-  const coverDrag = useVerticalDismiss<HTMLDivElement>(motionSurface ?? panel, swipeCover && open, onClose, {settle: onSwipeRelease})
+  const coverDrag = useVerticalDismiss<HTMLDivElement>(motionSurface ?? panel, swipeCover && open, onClose, {settle: onSwipeRelease, onDragChange: onSwipeChange})
   useLayoutEffect(() => {
     if (!isMobile || !videoFullscreen) return
     const root = document.documentElement
