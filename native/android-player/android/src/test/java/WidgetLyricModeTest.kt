@@ -165,14 +165,14 @@ class WidgetProgressRingTest {
         assertTrue(bitmap.getPixel(size / 2, size / 2) == Color.TRANSPARENT)
     }
 
-    @Test fun drawStandardUsesTheStandardProgressColorAndTouchesTheCoverEdge() {
+    @Test fun drawStandardUsesTheGreenRingColorAndTouchesTheCoverEdge() {
         val context = RuntimeEnvironment.getApplication()
         val density = context.resources.displayMetrics.density
         val size = (63f * density).toInt()
         val radius = 14f * density
         val stroke = 2.5f * density
         val bitmap = WidgetProgressRing.drawStandard(context, size, radius, stroke, 50.0, 100.0)!!
-        val expected = context.getColor(R.color.widget_progress) and 0x00FFFFFF
+        val expected = context.getColor(R.color.widget_progress_ring) and 0x00FFFFFF
         val frameCenter = (stroke / 2f).toInt()
         val top = bitmap.getPixel(size / 2, frameCenter)
         assertEquals(expected, top and 0x00FFFFFF)
