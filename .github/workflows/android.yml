@@ -83,12 +83,24 @@ jobs:
           actual_badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           [[ "$actual_badging" == *"versionCode='$expected_code'"* ]] || { echo 'APK upgrade versionCode mismatch'; exit 1; }
           python3 - "$APK" <<'PYAPK'
-          import sys, zipfile, os
+          import glob, os, subprocess, sys, tempfile, zipfile
           path=sys.argv[1]
+          ndk=os.environ.get('NDK_HOME') or os.path.join(os.environ['ANDROID_HOME'], 'ndk', '27.2.12479018')
+          readelfs=glob.glob(os.path.join(ndk, 'toolchains', 'llvm', 'prebuilt', '*', 'bin', 'llvm-readelf'))
+          assert len(readelfs) == 1, f'Expected one NDK llvm-readelf, found: {readelfs}'
+          readelf=readelfs[0]
           with zipfile.ZipFile(path) as z:
             libraries=[f for f in z.infolist() if f.filename.endswith('.so')]
+            assert libraries, 'No native libraries found in APK'
             for f in libraries: print(f.filename, f.file_size, 'bytes')
-            assert all(f.file_size < 30*1024*1024 for f in libraries), 'Unstripped native library in APK'
+            assert all(f.file_size < 36*1024*1024 for f in libraries), 'Native library exceeds 36 MiB ceiling in APK'
+            with tempfile.TemporaryDirectory() as tmp:
+              so_path=os.path.join(tmp, 'library.so')
+              for f in libraries:
+                with open(so_path, 'wb') as out:
+                  out.write(z.read(f.filename))
+                sections=subprocess.check_output([readelf, '--sections', so_path], stderr=subprocess.DEVNULL, text=True)
+                assert '.symtab' not in sections and '.debug_' not in sections, 'Unstripped native library in APK: ' + f.filename
             dex=b''.join(z.read(f.filename) for f in z.infolist() if f.filename.endswith('.dex'))
             for cls in ['PlayerPlugin','PlayArgs','ControlArgs','SecretArgs']:
               assert ('Lapp/bilimusic/player/'+cls+';').encode() in dex, 'Native bridge removed by shrinker: '+cls

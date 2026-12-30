@@ -16,7 +16,7 @@ from unittest.mock import Mock, MagicMock, call, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from publish_release import ApiError, GiteeUploadRejected, Publisher, deploy_site, stage_website_apks, public_download, publication_lock, release_content_type, fingerprint, cached_downloads_valid, local_main, parse_args, remote_main
 from release_patch import publisher_args, parse_args as patch_args
-from release_packages import validate_bundle, verify_android_bridge, verify_android_libraries, verify_android_size
+from release_packages import ANDROID_LIBRARY_MAX_BYTES, validate_bundle, verify_android_bridge, verify_android_libraries, verify_android_size
 from prepare_release import prepare
 
 
@@ -112,6 +112,21 @@ class ReleaseWorkflowTests(unittest.TestCase):
             verify_android_size(limit * mib - 1, arch)
             with self.assertRaisesRegex(ValueError, f'{limit} MiB'):
                 verify_android_size(limit * mib, arch)
+
+    def test_android_library_size_cap_allows_31_mib_and_rejects_36_mib(self):
+        arm64 = b'\x7fELF\x02\x01' + bytes(12) + (183).to_bytes(2, 'little')
+        mib = 1024 * 1024
+        self.assertEqual(ANDROID_LIBRARY_MAX_BYTES, 36 * mib)
+        with zipfile.ZipFile(io.BytesIO(), 'w') as archive:
+            archive.writestr('lib/arm64-v8a/libbilimusic_lib.so', arm64)
+            info = archive.getinfo('lib/arm64-v8a/libbilimusic_lib.so')
+            info.file_size = 31 * mib
+            verify_android_libraries(archive, 'arm64')
+            info.file_size = ANDROID_LIBRARY_MAX_BYTES - 1
+            verify_android_libraries(archive, 'arm64')
+            info.file_size = ANDROID_LIBRARY_MAX_BYTES
+            with self.assertRaisesRegex(ValueError, 'Unexpected Android native library'):
+                verify_android_libraries(archive, 'arm64')
 
     def test_android_release_keeps_tauri_plugin_manager_for_jni(self):
         player_bridge = b'\0'.join(

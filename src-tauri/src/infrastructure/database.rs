@@ -1295,6 +1295,14 @@ mod tests {
         );
 
         // Part 2: Latency regression test while background threads run batched writes.
+        // Disable disk fsync on this temporary test database so the QoS preemption benchmark
+        // measures WriteGate lock scheduling and SQLite WAL batch transactions without
+        // shared-CI VM NTFS FlushFileBuffers disk-sync stalls.
+        db.write_high(|conn| {
+            conn.execute_batch("PRAGMA synchronous = OFF").unwrap();
+        })
+        .unwrap();
+
         let stop = Arc::new(AtomicBool::new(false));
         let bg_batches = Arc::new(AtomicUsize::new(0));
         let mut workers = Vec::new();
@@ -1330,6 +1338,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
 
+        let batches_before_high = bg_batches.load(AtomicOrdering::Acquire);
         let mut wait_samples = Vec::with_capacity(20);
         for i in 0..20 {
             let started = Instant::now();
@@ -1347,6 +1356,9 @@ mod tests {
             wait_samples.push(acquired);
             std::thread::sleep(Duration::from_millis(2));
         }
+        let batches_during_high = bg_batches
+            .load(AtomicOrdering::Acquire)
+            .saturating_sub(batches_before_high);
 
         stop.store(true, AtomicOrdering::Release);
         for w in workers {
@@ -1355,6 +1367,10 @@ mod tests {
         assert!(
             bg_batches.load(AtomicOrdering::Acquire) > 0,
             "expected background workers to run batched writes during contention"
+        );
+        assert!(
+            batches_during_high > 0,
+            "expected background workers to keep making progress alongside high-priority writes"
         );
 
         let p95_wait = p95(&mut wait_samples);
