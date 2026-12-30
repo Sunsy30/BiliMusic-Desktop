@@ -15,7 +15,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {Heart, Library, ListChecks, ListPlus, Play} from '../../shared/icons'
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import type {Track} from '../../domain/track'
-import {commandErrorMessage, FAVORITES_PLAYLIST_ID, listLibraryTracks, listPlaylistTracks, listRecentTracks, removeTracksFromPlaylist, reorderPlaylist, toggleStoredFavorite} from '../../services/desktopApi'
+import {commandErrorMessage, FAVORITES_PLAYLIST_ID, listLibraryTracks, listPlaylistTracks, listRecentTracks, removeTrackFromPlaylist, removeTracksFromPlaylist, reorderPlaylist, toggleStoredFavorite} from '../../services/desktopApi'
 import {createPortal} from 'react-dom'
 import type {Playlist} from '../../domain/library'
 import {playlistTrackTitle, sortPlaylistTracks, sortTracks} from '../../services/listOrdering'
@@ -252,25 +252,32 @@ export function LibraryView({
   }
   const toggleFavorite = async (track: Track) => {
     if (favoritePending.has(track.id)) return
+    const epoch = accountEpoch()
     const previous = favoriteOverrides[track.id] ?? track.liked
     setFavoriteOverrides(value => ({...value, [track.id]: !previous}))
     setFavoritePending(value => new Set(value).add(track.id))
     setFavoriteError('')
     try {
-      const liked = await toggleStoredFavorite(track.id)
+      let liked = false
+      if (isFavorites && previous) await removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, track.id)
+      else liked = await toggleStoredFavorite(track.id)
+      if (epoch !== accountEpoch()) return
       setFavoriteOverrides(value => ({...value, [track.id]: liked}))
       updatePlayerTrack({...track, liked})
       await refresh()
+      if (epoch !== accountEpoch()) return
       setFavoriteOverrides(value => {
         const copy = {...value}
         delete copy[track.id]
         return copy
       })
     } catch (cause) {
+      if (epoch !== accountEpoch()) return
       setFavoriteOverrides(value => ({...value, [track.id]: previous}))
       setFavoriteError(`收藏失败，已恢复原状态：${commandErrorMessage(cause)}`)
     } finally {
       setFavoritePending(value => {
+        if (epoch !== accountEpoch()) return value
         const copy = new Set(value)
         copy.delete(track.id)
         return copy
@@ -283,7 +290,7 @@ export function LibraryView({
         <div>
           <span className="eyebrow">YOUR COLLECTION</span>
           <h2>{playlist?.name || (recent ? '最近播放' : '已收藏')}</h2>
-          <p>{playlist ? `${playlist.trackCount} 首歌曲 · ${playlist.isSystem ? '默认歌单，点击红心即可收藏或取消喜欢。' : '本地歌单'}` : recent ? '按最近一次播放整理，播放历史不会自动加入收藏。' : '收藏喜欢的歌曲，或将歌曲加入歌单，统一整理在这里。'}</p>
+          <p>{playlist ? `${playlist.trackCount} 首歌曲 · ${playlist.isSystem ? '默认歌单，可在歌曲的更多操作中取消喜欢。' : '本地歌单'}` : recent ? '按最近一次播放整理，播放历史不会自动加入收藏。' : '收藏喜欢的歌曲，或将歌曲加入歌单，统一整理在这里。'}</p>
         </div>
       </header>
 
@@ -426,6 +433,8 @@ export function LibraryView({
               const originalSong = track.titleOverridden ? undefined : entry?.song
               const rowActions = {
                 recentHistory: recent,
+                favorite: isFavorites && track.liked ? () => toggleFavorite(track) : undefined,
+                favoritePending: favoritePending.has(track.id),
                 replaceVideo: editable ? () => (entry ? setReplacement(entry) : setReplaceTrack(track)) : undefined
               }
               return (
