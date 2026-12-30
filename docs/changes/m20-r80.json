@@ -1,0 +1,9 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "mac",
+    "mac-intel"
+  ],
+  "summary": "接入进程内桌面音频和设备时钟。",
+  "detail": "Mac 仅在 BILIMUSIC_RUST_AUDIO=1 且默认设备支持 48 kHz 双声道浮点时注册实验驱动。Rust 经受限代理按范围取流，Symphonia 分包解码，CPAL 向 Core Audio 输出。单源 PCM 环固定 24,000 帧，时钟只按实际取走的帧推进，欠载补零不计时。末帧播放时间已过且环为空才允许结束。BILIMUSIC_HTML_AUDIO 可强制保留原路径。解码池最多两个任务执行或退出，另有两个待处理位置。取消会移除尚未启动的任务并打断响应头与正文等待。"
+}

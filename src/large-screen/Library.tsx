@@ -439,7 +439,8 @@ export function TrackRows({
       rows={tracks}
       identity={trackIdentity}
       estimate={89}
-      enabled={tracks.length > (source?.origin === 'linked-favorite' ? linkedWindowThreshold : 60) && !organizer?.editing}
+      enabled={tracks.length > (source?.origin === 'linked-favorite' ? linkedWindowThreshold : 60)}
+      pinnedKey={organizer?.pinnedKey}
       className="large-tracks"
       container={listRef}
       attributes={{...organizer?.listProps, ...(selection && selection.ids.size > 0 ? {'data-track-selecting': true} : {})}}
@@ -587,6 +588,7 @@ export function LargePlaylist({
     return matchesTrackSearch(t, filter) || Boolean(entry && `${entry.song.title} ${entry.song.artists.join(' ')} ${entry.song.album || ''}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   })
   const organizer = useOrganizer(editable && !filter.trim() ? tracks.map(track => ({id: track.id, name: playlistTrackTitle(track)})) : [], '整理曲目', {
+    scope: accountEpoch() + ':' + playlist.id,
     expected: raw.map(track => track.id),
     saveOrder: async (expected, ordered) => {
       const epoch = accountEpoch()
@@ -597,7 +599,6 @@ export function LargePlaylist({
   })
   const duplicates = usePlaylistDuplicateNotice(editable ? playlist.id : undefined, raw)
   useEffect(() => {
-    organizer.cancel()
     setReplaceTrack(undefined)
   }, [playlist.id])
   const source = playlistContext(playlist.name, Boolean(linked), entity)

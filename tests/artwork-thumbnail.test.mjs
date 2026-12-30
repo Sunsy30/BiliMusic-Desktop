@@ -23,3 +23,10 @@ test('custom, resized and signed artwork keeps its original URL', () => {
   ])
     assert.equal(artworkThumbnail(cover), undefined)
 })
+
+test('catalog tiles request a smaller rendition without changing the selected cover or credentials', () => {
+  const cover = 'https://is1.mzstatic.com/image/thumb/Music/album/600x600bb.jpg'
+  assert.equal(artworkThumbnail(cover), cover.replace('600x600', '160x160'))
+  assert.equal(artworkThumbnail(cover, 'preview'), cover.replace('600x600', '320x320'))
+  for (const url of [cover + '?signature=secret', cover + '#region', cover.replace('is1', 'login@is1'), cover.replace('600x600', '200x200')]) assert.equal(artworkThumbnail(url), undefined)
+})

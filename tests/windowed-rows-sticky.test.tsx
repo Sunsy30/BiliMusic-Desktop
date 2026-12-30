@@ -2,15 +2,16 @@
 import {act, cleanup, render} from '@testing-library/react'
 import {afterEach, expect, test, vi} from 'vitest'
 
+const jumpTo = vi.hoisted(() => vi.fn())
 let virtualizerOptions: {scrollMargin?: number; count: number} | undefined
 
 vi.mock('@tanstack/react-virtual', () => ({
   defaultRangeExtractor: (range: {startIndex: number; endIndex: number}) => Array.from({length: range.endIndex - range.startIndex + 1}, (_, index) => range.startIndex + index),
-  useVirtualizer: (options: {count: number; estimateSize: () => number; getItemKey: (index: number) => string; scrollMargin?: number}) => {
+  useVirtualizer: (options: {rangeExtractor: (range: {count: number; startIndex: number; endIndex: number; overscan: number}) => number[]; count: number; estimateSize: () => number; getItemKey: (index: number) => string; scrollMargin?: number}) => {
     virtualizerOptions = options
     const margin = options.scrollMargin ?? 0
     const estimate = options.estimateSize()
-    const items = Array.from({length: Math.min(options.count, 4)}, (_, index) => {
+    const items = options.rangeExtractor({count: options.count, startIndex: 0, endIndex: Math.min(options.count, 4) - 1, overscan: 0}).map(index => {
       const start = margin + index * estimate
       return {index, key: options.getItemKey(index), start, end: start + estimate, size: estimate}
     })
@@ -19,7 +20,7 @@ vi.mock('@tanstack/react-virtual', () => ({
       getTotalSize: () => margin + options.count * estimate,
       measurementsCache: items.map(item => ({start: item.start})),
       range: {startIndex: 0, endIndex: Math.max(0, items.length - 1)},
-      scrollToIndex: vi.fn(),
+      scrollToIndex: jumpTo,
       measureElement: () => {},
       getVirtualItemForOffset: () => items[0],
       shouldAdjustScrollPositionOnItemSizeChange: undefined
@@ -83,4 +84,48 @@ test('virtual list margin follows the measured sticky toolbar height instead of 
     for (const callback of callbacks) callback()
   })
   expect(virtualizerOptions?.scrollMargin).toBe(96)
+})
+
+test('locating an unmounted track uses the full logical index without rendering its prefix', () => {
+  const rows = Array.from({length: 10000}, (_, i) => 'id-' + i)
+  const {container} = render(
+    <div data-virtual-scroll="">
+      <WindowedRows className="records" rows={rows} identity={id => id}>
+        {(row, _i, measure) => <div {...measure}>{row}</div>}
+      </WindowedRows>
+    </div>
+  )
+  const host = container.querySelector('.records')!
+  expect(virtualizerOptions?.count).toBe(10000)
+  for (const index of [9998, 0]) {
+    jumpTo.mockClear()
+    const event = new CustomEvent('locate-row', {detail: rows[index], cancelable: true})
+    expect(host.dispatchEvent(event)).toBe(false)
+    expect(jumpTo).toHaveBeenCalledWith(index, {align: 'center'})
+    expect(host.querySelectorAll('[data-index]').length).toBeLessThan(64)
+  }
+  expect(host.dispatchEvent(new CustomEvent('locate-row', {detail: 'absent', cancelable: true}))).toBe(true)
+})
+
+test('a drag pins one stable id beyond the window and releases it on cancellation or reopening', () => {
+  const rows = Array.from({length: 10000}, (_, i) => String(i))
+  const list = (key: string, pinnedKey?: string) => (
+    <div data-virtual-scroll="">
+      <WindowedRows key={key} rows={rows} identity={id => id} pinnedKey={pinnedKey}>
+        {(id, _i, measure) => <div {...measure}>{id}</div>}
+      </WindowedRows>
+    </div>
+  )
+  const {container, rerender} = render(list('first', '9998'))
+  const mounted = () => Array.from(container.querySelectorAll('[data-index]'), el => el.textContent)
+  expect(mounted()).toEqual(['0', '1', '2', '3', '9998'])
+  rows.reverse()
+  rerender(list('first', '9998'))
+  expect(mounted()).toEqual(rows.slice(0, 4))
+  rerender(list('first', '0'))
+  expect(mounted()).toHaveLength(5)
+  rerender(list('first'))
+  expect(mounted()).toHaveLength(4)
+  rerender(list('second'))
+  expect(mounted()).toHaveLength(4)
 })

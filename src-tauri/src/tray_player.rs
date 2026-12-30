@@ -129,7 +129,57 @@ fn build_menu(app: &AppHandle, snapshot: Option<&Snapshot>) -> tauri::Result<Men
     )
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Retirement {
+    overdue: bool,
+    serial: Option<u64>,
+    reopen: Option<(tauri::PhysicalPosition<f64>, tauri::Rect)>,
+}
+
+#[cfg(target_os = "macos")]
+impl Retirement {
+    fn begin(&mut self, serial: u64) -> bool {
+        if self.serial.is_some() {
+            return false;
+        }
+        self.serial = Some(serial);
+        true
+    }
+    fn defer(&mut self, cursor: tauri::PhysicalPosition<f64>, rect: tauri::Rect) -> bool {
+        if self.serial.is_none() {
+            return false;
+        }
+        self.reopen = Some((cursor, rect));
+        true
+    }
+    fn timeout(&mut self, serial: u64) -> bool {
+        if self.serial != Some(serial) {
+            return false;
+        }
+        self.overdue = true;
+        self.reopen.take().is_some()
+    }
+    fn finish(&mut self, serial: u64) -> Option<(tauri::PhysicalPosition<f64>, tauri::Rect)> {
+        if self.serial != Some(serial) {
+            return None;
+        }
+        self.overdue = false;
+        self.serial = None;
+        self.reopen.take()
+    }
+}
+
 struct TrayPlayer {
+    #[cfg(target_os = "macos")]
+    retiring: Mutex<Retirement>,
+    visible: AtomicBool,
+    #[cfg(target_os = "macos")]
+    loading: std::sync::atomic::AtomicU64,
+    #[cfg(target_os = "macos")]
+    idle: std::sync::atomic::AtomicU64,
+    #[cfg(target_os = "macos")]
+    pending: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     snapshot: Mutex<Snapshot>,
     menu_enabled: AtomicBool,
 }
@@ -151,10 +201,21 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
     // Register the state before the tray webview or tray icon can deliver commands
     // or lifecycle callbacks; the tray page can call snapshot/update before setup ends.
     app.manage(TrayPlayer {
+        visible: AtomicBool::new(false),
+        #[cfg(target_os = "macos")]
+        loading: Default::default(),
+        #[cfg(target_os = "macos")]
+        idle: Default::default(),
+        #[cfg(target_os = "macos")]
+        pending: Mutex::new(None),
+        #[cfg(target_os = "macos")]
+        retiring: Default::default(),
         snapshot: Mutex::new(Snapshot::default()),
         menu_enabled: AtomicBool::new(!cfg!(target_os = "macos")),
     });
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    let panel_available = true;
+    #[cfg(target_os = "windows")]
     let panel_available = create_panel(app)
         .inspect_err(|error| {
             eprintln!("Unable to create tray player: {error}");
@@ -225,6 +286,7 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
                         && let Err(error) = toggle_panel(tray.app_handle(), position, rect)
                     {
                         eprintln!("Unable to display tray player: {error}");
+                        crate::show_main_window(tray.app_handle());
                     }
                 }
             });
@@ -244,7 +306,54 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod startup_order_tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reopen_coalesces_only_during_the_matching_retirement() {
+        let mut r = super::Retirement::default();
+        let pos = |x| tauri::PhysicalPosition::new(x, 1.);
+        assert!(!r.defer(pos(1.), Default::default()));
+        assert!(r.begin(7));
+        assert!(!r.begin(7));
+        assert!(r.defer(pos(2.), Default::default()));
+        assert!(r.defer(pos(3.), Default::default()));
+        assert!(r.finish(6).is_none());
+        assert_eq!(r.finish(7).unwrap().0.x, 3.);
+        assert!(r.finish(7).is_none());
+        assert!(!r.defer(pos(4.), Default::default()));
+        assert!(r.begin(8));
+        assert!(r.finish(8).is_none()); // destroy rejected, retry possible
+        assert!(r.begin(8));
+        assert!(r.finish(7).is_none());
+        assert_eq!(r.serial, Some(8));
+        assert!(r.defer(pos(5.), Default::default()));
+        assert!(!r.timeout(7));
+        assert!(!r.overdue);
+        assert!(r.timeout(8));
+        assert!(r.overdue);
+        assert!(!r.begin(9));
+        assert!(r.finish(8).is_none());
+        assert!(r.begin(9));
+    }
+
     const INITIALIZE: &str = "pub fn initialize(app: &AppHandle) -> tauri::Result<()> {";
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reopening_invalidates_already_queued_idle_release() {
+        let state = super::TrayPlayer {
+            visible: Default::default(),
+            loading: Default::default(),
+            #[cfg(target_os = "macos")]
+            idle: Default::default(),
+            pending: Default::default(),
+            retiring: Default::default(),
+            snapshot: Default::default(),
+            menu_enabled: Default::default(),
+        };
+        let pending = super::invalidate_idle(&state);
+        super::invalidate_idle(&state);
+        assert_ne!(pending, state.idle.load(super::Ordering::Acquire));
+    }
 
     #[test]
     fn tray_player_state_is_registered_before_panel_and_tray_creation() {
@@ -256,12 +365,14 @@ mod startup_order_tests {
         let manage = initialize
             .find("app.manage(TrayPlayer")
             .expect("initialize must register TrayPlayer");
+        #[cfg(target_os = "windows")]
         let panel = initialize
             .find("create_panel(app)")
             .expect("initialize must create the tray panel");
         let tray = initialize
             .find("tray.build(app)?")
             .expect("initialize must build the tray icon");
+        #[cfg(target_os = "windows")]
         assert!(
             manage < panel,
             "TrayPlayer must be managed before create_panel can load the tray webview"
@@ -317,18 +428,49 @@ pub fn update(app: &AppHandle, snapshot: &Snapshot) {
     if menu_changed {
         let _ = state.update_menu(app, snapshot);
     }
-    if let Some(window) = app.get_webview_window(LABEL) {
+    if state.visible.load(Ordering::Acquire)
+        && let Some(window) = app.get_webview_window(LABEL)
+    {
         let _ = window.emit_to(LABEL, "tray-player-state", snapshot);
     }
 }
 
+fn live_document(window: &WebviewWindow, document: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    if window
+        .state::<TrayPlayer>()
+        .retiring
+        .lock()
+        .unwrap()
+        .serial
+        .is_some()
+    {
+        return false;
+    }
+    window.label() == LABEL && crate::interface::drawing_budget::document_matches(LABEL, document)
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub fn tray_player_snapshot(window: WebviewWindow) -> Result<Snapshot, String> {
-    if window.label() != LABEL {
+pub fn tray_player_snapshot(window: WebviewWindow, document: String) -> Result<Snapshot, String> {
+    if !live_document(&window, &document) {
         return Err("Invalid tray player window".into());
     }
     let state = window.state::<TrayPlayer>();
+    #[cfg(target_os = "macos")]
+    {
+        // The page requests this after installing its event listener.
+        let live = window
+            .app_handle()
+            .get_webview_window(LABEL)
+            .ok_or("Closed tray")?;
+        if live.ns_window().map_err(|e| e.to_string())?
+            != window.ns_window().map_err(|e| e.to_string())?
+        {
+            return Err("Stale tray".into());
+        }
+        state.loading.store(0, Ordering::Release);
+    }
     state
         .snapshot
         .lock()
@@ -350,13 +492,20 @@ pub enum Action {
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
-pub async fn tray_player_action(window: WebviewWindow, action: Action) -> Result<(), String> {
-    if window.label() != LABEL {
+pub async fn tray_player_action(
+    window: WebviewWindow,
+    action: Action,
+    document: String,
+) -> Result<(), String> {
+    if !live_document(&window, &document) {
         return Err("Invalid tray player window".into());
     }
     let app = window.app_handle().clone();
     let handle = app.clone();
     app.run_on_main_thread(move || {
+        if !live_document(&window, &document) {
+            return;
+        }
         let _ = perform(&handle, action);
     })
     .map_err(|e| e.to_string())
@@ -366,7 +515,7 @@ fn perform(app: &AppHandle, action: Action) -> tauri::Result<()> {
     match action {
         Action::Dismiss | Action::Show => {
             if let Some(window) = app.get_webview_window(LABEL) {
-                window.hide()?;
+                dismiss_panel(&window)?;
             }
             if matches!(action, Action::Show) {
                 crate::show_main_window(app);
@@ -383,10 +532,110 @@ fn perform(app: &AppHandle, action: Action) -> tauri::Result<()> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn invalidate_idle(state: &TrayPlayer) -> u64 {
+    let epoch = state.idle.fetch_add(1, Ordering::AcqRel) + 1;
+    if let Some(task) = state.pending.lock().unwrap().take() {
+        task.abort();
+    }
+    epoch
+}
+
+// destroy() submits a native operation. The old label may still resolve
+// until both the Destroyed hook and Tauri's manager cleanup have run.
+#[cfg(target_os = "macos")]
+fn retire_panel(panel: &WebviewWindow, serial: u64) {
+    let app = panel.app_handle().clone();
+    let state = app.state::<TrayPlayer>();
+    if !state.retiring.lock().unwrap().begin(serial) {
+        return;
+    }
+    if panel.destroy().is_err() {
+        state.retiring.lock().unwrap().finish(serial);
+        crate::show_main_window(&app);
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            if app.get_webview_window(LABEL).is_none()
+                && crate::interface::drawing_budget::generation(LABEL) != Some(serial)
+            {
+                break;
+            }
+        }
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let state = a.state::<TrayPlayer>();
+            if a.get_webview_window(LABEL).is_some()
+                || crate::interface::drawing_budget::generation(LABEL).is_some()
+            {
+                if state.retiring.lock().unwrap().timeout(serial) {
+                    crate::show_main_window(&a);
+                }
+                return;
+            }
+            let intent = state.retiring.lock().unwrap().finish(serial);
+            if let Some((cursor, rect)) = intent
+                && toggle_panel(&a, cursor, rect).is_err()
+            {
+                crate::show_main_window(&a);
+            }
+        });
+    });
+}
+
+fn dismiss_panel(panel: &WebviewWindow) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    if panel
+        .state::<TrayPlayer>()
+        .retiring
+        .lock()
+        .unwrap()
+        .serial
+        .is_some()
+    {
+        return Ok(());
+    }
+    panel.hide()?;
+    let _ = panel.eval(
+        "window.__BM_PANEL_HIDDEN__=true;window.dispatchEvent(new Event('bm-panel-visibility'))",
+    );
+    panel
+        .state::<TrayPlayer>()
+        .visible
+        .store(false, Ordering::Release);
+    #[cfg(target_os = "macos")]
+    {
+        use crate::interface::drawing_budget::generation;
+        let app = panel.app_handle().clone();
+        let state = panel.state::<TrayPlayer>();
+        let Some(id) = generation(LABEL) else {
+            return Ok(());
+        };
+        let epoch = invalidate_idle(&state);
+        *state.pending.lock().unwrap() = Some(tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let state = handle.state::<TrayPlayer>();
+                if state.idle.load(Ordering::Acquire) == epoch
+                    && generation(LABEL) == Some(id)
+                    && let Some(panel) = handle.get_webview_window(LABEL)
+                    && matches!(panel.is_visible(), Ok(false))
+                {
+                    retire_panel(&panel, id);
+                }
+            });
+        }));
+    }
+    Ok(())
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn create_panel(app: &AppHandle) -> tauri::Result<()> {
     use tauri::{WebviewUrl, WebviewWindowBuilder, WindowEvent};
-    let window =
+    let window = crate::interface::drawing_budget::build_auxiliary(
         WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?window=tray".into()))
             .title("BiliMusic")
             .decorations(false)
@@ -398,20 +647,64 @@ fn create_panel(app: &AppHandle) -> tauri::Result<()> {
             .shadow(true)
             .visible(false)
             .focused(false)
-            .inner_size(PANEL_SIZE.0, PANEL_SIZE.1)
-            .build()?;
+            .inner_size(PANEL_SIZE.0, PANEL_SIZE.1),
+    )?;
     #[cfg(target_os = "macos")]
     crate::window_lifecycle::set_corner_radius(&window, Some(14.))?;
-    let handle = window.clone();
-    window.on_window_event(move |event| match event {
-        WindowEvent::Focused(false) => {
-            let _ = handle.hide();
+    let app = app.clone();
+    #[cfg(target_os = "macos")]
+    let id = crate::interface::drawing_budget::generation(LABEL);
+    #[cfg(target_os = "macos")]
+    if let Some(serial) = id {
+        app.state::<TrayPlayer>()
+            .loading
+            .store(serial, Ordering::Release);
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            let a = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let state = a.state::<TrayPlayer>();
+                if crate::interface::drawing_budget::generation(LABEL) == Some(serial)
+                    && state
+                        .loading
+                        .compare_exchange(serial, 0, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    && let Some(panel) = a.get_webview_window(LABEL)
+                {
+                    let visible = state.visible.swap(false, Ordering::AcqRel);
+                    retire_panel(&panel, serial);
+                    if visible {
+                        crate::show_main_window(&a);
+                    }
+                }
+            });
+        });
+    }
+    window.on_window_event(move |event| {
+        if !matches!(
+            event,
+            WindowEvent::Focused(false) | WindowEvent::CloseRequested { .. }
+        ) {
+            return;
         }
-        WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            let _ = handle.hide();
+        #[cfg(target_os = "macos")]
+        if id != crate::interface::drawing_budget::generation(LABEL) {
+            return;
         }
-        _ => {}
+        let Some(handle) = app.get_webview_window(LABEL) else {
+            return;
+        };
+        match event {
+            WindowEvent::Focused(false) => {
+                let _ = dismiss_panel(&handle);
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = dismiss_panel(&handle);
+            }
+            _ => {}
+        }
     });
     Ok(())
 }
@@ -423,11 +716,37 @@ fn toggle_panel(
     rect: tauri::Rect,
 ) -> tauri::Result<()> {
     use tauri::{LogicalSize, PhysicalPosition};
+    #[cfg(target_os = "macos")]
+    {
+        let state = app.state::<TrayPlayer>();
+        let overdue = state.retiring.lock().unwrap().overdue;
+        if overdue {
+            // Do not revive a native object whose destroy was accepted but
+            // still has not completed. The main window remains accessible.
+            if app.get_webview_window(LABEL).is_some()
+                || crate::interface::drawing_budget::generation(LABEL).is_some()
+            {
+                crate::show_main_window(app);
+                return Ok(());
+            }
+            *state.retiring.lock().unwrap() = Retirement::default();
+        } else if state.retiring.lock().unwrap().defer(cursor, rect) {
+            return Ok(());
+        }
+        invalidate_idle(&state);
+        if app.get_webview_window(LABEL).is_none() {
+            create_panel(app)?;
+        }
+    }
     let Some(panel) = app.get_webview_window(LABEL) else {
         return Ok(());
     };
     if panel.is_visible()? {
-        return panel.hide();
+        #[cfg(target_os = "macos")]
+        if app.state::<TrayPlayer>().loading.load(Ordering::Acquire) != 0 {
+            return Ok(());
+        }
+        return dismiss_panel(&panel);
     }
     let Some(monitor) = app
         .monitor_from_point(cursor.x, cursor.y)?
@@ -453,6 +772,17 @@ fn toggle_panel(
     panel.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))?;
     panel.set_size(LogicalSize::new(PANEL_SIZE.0, PANEL_SIZE.1))?;
     panel.show()?;
+    let _ = panel.eval(
+        "window.__BM_PANEL_HIDDEN__=false;window.dispatchEvent(new Event('bm-panel-visibility'))",
+    );
+    panel
+        .state::<TrayPlayer>()
+        .visible
+        .store(true, Ordering::Release);
+    // A cold view requests the latest snapshot after subscribing. A warm view
+    // has intentionally missed every update since dismissal.
+    let snapshot = app.state::<TrayPlayer>().snapshot.lock().unwrap().clone();
+    let _ = panel.emit_to(LABEL, "tray-player-state", snapshot);
     panel.set_focus()
 }
 

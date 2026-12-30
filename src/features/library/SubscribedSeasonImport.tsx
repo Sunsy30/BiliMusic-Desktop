@@ -125,7 +125,7 @@ export function SubscribedSeasonImport({busy, onBusyChange, onViewCollections, o
                       })
                     }
                   >
-                    <Artwork src={item.coverUrl} className="import-season-artwork" fallback={<Layers size={20} />} />
+                    <Artwork variant="thumbnail" src={item.coverUrl} className="import-season-artwork" fallback={<Layers size={20} />} />
                     <span>
                       <strong>{item.title || '未命名合集'}</strong>
                       <small className="import-season-meta">

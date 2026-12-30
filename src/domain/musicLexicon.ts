@@ -74,6 +74,18 @@ function addTrieEntry<T>(node: TrieNode<T>, spelling: string, terminal: T) {
   node.terminal ??= terminal
 }
 
+// A title visits only a small subset of initial characters. Retain each
+// spelling once until its branch is visited, then reuse that branch.
+type SongBranches = Map<string, string[] | TrieNode<SongTerminal>>
+function songBranch(branches: SongBranches, initial: string) {
+  const branch = branches.get(initial)
+  if (!Array.isArray(branch)) return branch
+  const root: TrieNode<SongTerminal> = {}
+  for (const norm of branch) addSong(root, norm)
+  branches.set(initial, root)
+  return root
+}
+
 function addSong(root: TrieNode<SongTerminal>, norm: string) {
   const length = [...norm].length
   const latin = ascii.test(norm)
@@ -81,21 +93,40 @@ function addSong(root: TrieNode<SongTerminal>, norm: string) {
   addTrieEntry(root, norm, {norm, ascii: latin, short: length === 2, generic: songStopwords.has(norm)})
 }
 
-function index(lexicon: MusicLexicon, source: LexiconSource, version: string) {
+function describe(lexicon: MusicLexicon, source: LexiconSource, version: string): MusicLexiconStatus {
+  return {version, source, artistCount: lexicon.artists.length, aliasCount: Object.keys(lexicon.aliases).length, hotSongCount: Object.keys(lexicon.hotSongs).length}
+}
+
+function spellingKey(spelling: string) {
+  const normalized = normalize(spelling).trim()
+  return normalized.length > 120 ? '' : compact(normalized)
+}
+
+// Normalize the wire data once, without creating lookup tables or tree nodes.
+function prepare(lexicon: MusicLexicon) {
+  const names = lexicon.artists.map(spellingKey)
+  const aliases = Object.entries(lexicon.aliases).map(([alias, name]) => [spellingKey(alias), name] as const)
+  const hits = Object.entries(lexicon.hotSongs).map(([song, artist]) => [hotSongKey(song), key(artist), artist] as const)
+  const catalog = Object.entries(lexicon.artistSongs ?? {}).flatMap(([position, songs]) => {
+    const name = lexicon.artists[Number(position)]
+    return name ? [{name, identity: key(name), songs, keys: songs.map(key)}] : []
+  })
+  return {artists: lexicon.artists, names, aliases, hits, catalog}
+}
+
+function index(lexicon: ReturnType<typeof prepare>) {
   const root: TrieNode<ArtistTerminal> = {}
-  const songRoot: TrieNode<SongTerminal> = {}
+  const songRoot = new Map<string, string[]>()
   const artists = new Map<string, string>()
-  const add = (spelling: string, artist: string) => {
-    const normalized = normalize(spelling).trim()
-    const compacted = compact(normalized)
-    if (!compacted || normalized.length > 120) return
+  const add = (compacted: string, artist: string) => {
+    if (!compacted) return
     if (!artists.has(compacted)) artists.set(compacted, artist)
     addTrieEntry(root, compacted, {artist, ascii: ascii.test(compacted)})
   }
-  for (const artist of lexicon.artists) add(artist, artist)
-  for (const [alias, artist] of Object.entries(lexicon.aliases)) add(alias, artist)
-  for (const artist of userArtists.values()) add(artist, artist)
-  const hotSongs = new Map(Object.entries(lexicon.hotSongs).map(([song, artist]) => [hotSongKey(song), artists.get(key(artist)) || artist]))
+  lexicon.artists.forEach((artist, i) => add(lexicon.names[i], artist))
+  for (const [alias, artist] of lexicon.aliases) add(alias, artist)
+  for (const artist of userArtists.values()) add(spellingKey(artist), artist)
+  const hotSongs = new Map(lexicon.hits.map(([song, identity, artist]) => [song, artists.get(identity) || artist]))
   const songToArtists = new Map<string, Set<string>>()
   const artistToSongs = new Map<string, Map<string, string>>()
   const addEdge = (artist: string, norm: string, title?: string) => {
@@ -104,7 +135,9 @@ function index(lexicon: MusicLexicon, source: LexiconSource, version: string) {
     if (!credits) {
       credits = new Set<string>()
       songToArtists.set(norm, credits)
-      addSong(songRoot, norm)
+      const group = songRoot.get(norm[0])
+      if (group) group.push(norm)
+      else songRoot.set(norm[0], [norm])
     }
     credits.add(artist)
     if (title) {
@@ -116,21 +149,22 @@ function index(lexicon: MusicLexicon, source: LexiconSource, version: string) {
       if (!songs.has(norm)) songs.set(norm, title)
     }
   }
-  for (const [position, songs] of Object.entries(lexicon.artistSongs ?? {})) {
-    const name = lexicon.artists[Number(position)]
-    if (name) for (const song of songs) addEdge(artists.get(key(name)) || name, key(song), song)
+  for (const {name, identity, songs, keys} of lexicon.catalog) {
+    const artist = artists.get(identity) || name
+    songs.forEach((song, i) => addEdge(artist, keys[i], song))
   }
   for (const [song, artist] of hotSongs) addEdge(artist, song)
-  const status: MusicLexiconStatus = {version, source, artistCount: lexicon.artists.length, aliasCount: Object.keys(lexicon.aliases).length, hotSongCount: Object.keys(lexicon.hotSongs).length}
-  return {root, songRoot, artists, hotSongs, songToArtists, artistToSongs, status}
+  return {root, songRoot, artists, hotSongs, songToArtists, artistToSongs}
 }
 
 const userArtists = new Map<string, string>()
-let payload: MusicLexicon = seed
+let status = describe(seed, 'seed', seed.version || '离线种子')
+let payload: ReturnType<typeof prepare> | undefined
 let active: ReturnType<typeof index> | undefined
 
 function currentIndex() {
-  active ??= index(payload, 'seed', payload.version || '离线种子')
+  payload ??= prepare(seed)
+  active ??= index(payload)
   return active
 }
 
@@ -138,8 +172,10 @@ export function loadMusicLexiconPayload(json: string, source: LexiconSource = 'u
   const lexicon = JSON.parse(json) as MusicLexicon
   if (lexicon.schemaVersion !== 1) return
   const revision = version || lexicon.version || '未知'
-  active = index(lexicon, source, revision)
-  payload = lexicon
+  const next = describe(lexicon, source, revision)
+  payload = prepare(lexicon)
+  status = next
+  active = undefined
 }
 
 export function registerUserLexiconArtists(artists: string[], replace = false) {
@@ -155,12 +191,12 @@ export function registerUserLexiconArtists(artists: string[], replace = false) {
   if (changes.size === userArtists.size && [...changes].every(([identity, name]) => userArtists.get(identity) === name)) return
   userArtists.clear()
   for (const [identity, name] of changes) userArtists.set(identity, name)
-  if (active) active = index(payload, active.status.source, active.status.version)
+  active = undefined
 }
 
 export const matchLexiconArtist = (text: string) => currentIndex().artists.get(key(text)) || ''
 
-export const getMusicLexiconStatus = () => currentIndex().status
+export const getMusicLexiconStatus = () => status
 
 export function lookupHotSongArtist(songTitle: string): string {
   const song = hotSongKey(songTitle)
@@ -297,16 +333,17 @@ const overlaps = (left: Span, right: Span) => left.start < right.end && right.st
 const word = /[\p{L}\p{N}]/u
 const inside = (hit: Span, quote: TitleQuote) => hit.start > quote.start && hit.end < quote.end
 
-function songScan(root: TrieNode<SongTerminal>, text: string) {
+function songScan(root: SongBranches, text: string) {
   const hits: SongSpan[] = []
   for (let start = 0; start < text.length; start++) {
-    let node = root
+    let node = songBranch(root, text[start])
+
     // Catalog keys omit soft punctuation. Hard title separators and quote
     // delimiters break the walk, and skipped characters still count toward its cap.
-    for (let end = start; end < text.length && end - start < 180; end++) {
+    for (let end = start; node && end < text.length && end - start < 180; end++) {
       const letter = text[end]
       if (end > start && /[ '’·・-]/u.test(letter)) continue
-      const next = node.children?.get(letter)
+      const next: TrieNode<SongTerminal> | undefined = node.children?.get(letter)
       if (!next) break
       node = next
       const hit = node.terminal

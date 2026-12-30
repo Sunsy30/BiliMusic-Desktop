@@ -1,7 +1,7 @@
 import {playbackClick} from '../../shared/playbackClick'
 import {useQueryClient} from '@tanstack/react-query'
 import {applyLinkedTrackOverrides, refreshVideoTrackOverrides, useLinkedMatchedCovers} from '../../services/linkedMatchedCovers'
-import {useListRows} from '../../shared/useListRows'
+import {WindowedRows} from '../../shared/WindowedRows'
 import {useListReveal} from '../../shared/useListMotion'
 import {offlineEntries, offlineUnavailable, useOfflinePlayback} from '../player/offlinePlayback'
 import {projectSeasonRows, trackHidden, videoScope, visibilityChange} from '../../domain/contentVisibility'
@@ -9,9 +9,8 @@ import {saveVisibility, useVisibilityRules} from '../../services/contentVisibili
 import {VisibilityControls} from '../../shared/VisibilityControls'
 import {useManagedVisibilityScope} from '../../shared/useManagedVisibilityScope'
 import {VideoResultRow} from '../../shared/VideoResultRow'
-import {RowGroup} from '../../shared/Rows'
 import {isMobile} from '../../services/platform'
-import {Fragment, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode} from 'react'
+import {useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode} from 'react'
 import {Eye, ListChecks, Play} from '../../shared/icons'
 import type {Track} from '../../domain/track'
 import {formatDuration} from '../../shared/time'
@@ -29,6 +28,7 @@ import {TrackSelectionSlot, TrackSelectionToolbar} from './TrackSelectionToolbar
 
 export function VideoPartsList({
   tracks,
+  visit,
   visibleTracks = tracks,
   renderActions,
   renderDetails,
@@ -73,6 +73,7 @@ export function VideoPartsList({
   readonly onStartSelection?: () => void
   readonly queueSource?: QueueSource
   readonly playbackTracks?: Track[]
+  readonly visit?: import('../../shared/stageRestore').StageRestore
   readonly tracks: Track[]
   readonly visibleTracks?: Track[]
   readonly renderActions?: (track: Track) => ReactNode
@@ -82,7 +83,10 @@ export function VideoPartsList({
   const ids = useMemo(() => (linkedFolderId ? [] : tracks.map(track => track.source.bvid)), [tracks, linkedFolderId])
   const overrides = useLinkedMatchedCovers(ids)
   const withOverrides = (track: Track) => applyLinkedTrackOverrides(track, track.resolveParts ? overrides.byVideo.get(track.source.bvid) : overrides.byPart.get(track.id))
-  const [expandedVideo, setExpandedVideo] = useState<string>()
+  const [expandedVideo, setExpandedVideo] = useState<string | undefined>(visit?.expanded)
+  useLayoutEffect(() => {
+    visit?.save({expanded: expandedVideo})
+  }, [visit, expandedVideo])
   const rules = useVisibilityRules()
   const [shownScope, setShownScope] = useState<string>(),
     [visibilityError, setVisibilityError] = useState('')
@@ -117,9 +121,8 @@ export function VideoPartsList({
     onCurrentPart(true)
     return () => onCurrentPart(false)
   }, [onCurrentPart, hasCurrentPart])
-  const playingIndex = locateCurrent && activeTrack ? visibleTracks.indexOf(activeTrack) : -1
-  const rendered = useListRows(visibleTracks, `video-parts:${queueSource?.collectionRef || tracks[0]?.source.bvid || ''}`, {through: playingIndex})
-  useLocateCurrentRow(root, locateCurrent, activeTrack?.id)
+  const positionVisit = videoCollection && queueSource?.creatorMid ? visit : undefined
+  useLocateCurrentRow(rows, locateCurrent && !positionVisit?.videoPosition, activeTrack?.id)
   const byId = useMemo(() => new Map(playbackTracks.map(track => [track.id, track])), [playbackTracks])
   const include = (part: Track) => !scope || manage || !trackHidden(part, scope, rules)
   const groups = useMemo(() => (videoCollection ? groupVideoParts(playbackTracks) : undefined), [videoCollection, playbackTracks])
@@ -139,8 +142,8 @@ export function VideoPartsList({
       else if (parts && count === parts.length) known.set(bvid, parts.filter(include).map(withOverrides))
     }
   }
-  const standaloneSelection = useTrackSelection(videoCollection ? [] : visibleTracks.map(withOverrides))
-  const multipart = useMultipartSelection(videoCollection ? visibleTracks.map(track => (known.has(track.source.bvid) || track.partCount === 1 ? withOverrides(track) : {...withOverrides(track), resolveParts: true})) : [], known)
+  const standaloneSelection = useTrackSelection(videoCollection ? [] : visibleTracks.map(withOverrides), visit)
+  const multipart = useMultipartSelection(videoCollection ? visibleTracks.map(track => (known.has(track.source.bvid) || track.partCount === 1 ? withOverrides(track) : {...withOverrides(track), resolveParts: true})) : [], known, visit)
   const selection = videoCollection ? multipart : standaloneSelection
   const startSelection = () => {
     onStartSelection?.()
@@ -219,9 +222,18 @@ export function VideoPartsList({
       </TrackSelectionToolbar>
       {listHeader}
       {tracks.length > 0 && !visibleTracks.length && <p className="batch-message">{scope && rawVisible.length ? '内容已隐藏，可在管理隐藏中恢复。' : '没有匹配的内容'}</p>}
-      <RowGroup divided={false} plain={videoCollection} ref={rows} className={videoCollection ? 'video-result-list' : 'parts-rows'}>
-        {rendered.rows.map(track => (
-          <Fragment key={track.id}>
+      <WindowedRows
+        initialPosition={positionVisit?.videoPosition}
+        onPositionChange={positionVisit ? videoPosition => positionVisit.save({videoPosition}) : undefined}
+        rows={visibleTracks}
+        identity={track => track.id}
+        container={rows}
+        rowGroup={!videoCollection}
+        className={videoCollection ? 'video-result-list' : 'parts-rows'}
+        estimate={videoCollection ? 100 : 60}
+      >
+        {(track, _index, measure) => (
+          <div {...measure}>
             <VideoPartsRow
               track={withOverrides(track)}
               hidden={rowHidden(track)}
@@ -248,11 +260,10 @@ export function VideoPartsList({
               editLyrics={Boolean(linkedFolderId)}
             />
             {!selection.selecting && renderDetails?.(track)}
-          </Fragment>
-        ))}
-        {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-      </RowGroup>
-      {!rendered.more && footer}
+          </div>
+        )}
+      </WindowedRows>
+      {footer}
     </div>
   )
 }

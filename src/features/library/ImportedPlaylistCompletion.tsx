@@ -144,7 +144,7 @@ export function ImportedPlaylistCompletionContent({playlist, onClose, renderRepl
         {rows.slice(0, limit).map(entry => (
           <article className="import-completion-row" key={entry.entryId}>
             <span className="import-completion-position">{entry.order + 1}</span>
-            <Artwork src={entry.song.coverUrl} fallback={<Music2 />} />
+            <Artwork variant="thumbnail" src={entry.song.coverUrl} fallback={<Music2 />} />
             <div className="import-completion-copy">
               <strong>{entry.song.title}</strong>
               <span>

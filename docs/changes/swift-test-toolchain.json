@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["mac", "mac-intel", "ios"],
+  "summary": "修复四项 iOS 播放逻辑测试在仅安装 Command Line Tools 或使用非默认路径 Xcode 的 Mac 上找不到 Swift 工具链的问题。"
+}

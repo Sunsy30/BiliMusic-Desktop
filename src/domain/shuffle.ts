@@ -27,6 +27,15 @@ export class ShuffleDeck {
       this.cursor = Math.max(-1, saved.cursor - (saved.history.length - this.history.length))
     }
   }
+  // An unconfirmed transport request can move a cursor without committing history.
+  fork(): ShuffleDeck {
+    const draft = new ShuffleDeck(this.random)
+    draft.remaining = this.remaining.slice()
+    draft.played = new Set(this.played)
+    draft.history = this.history.slice()
+    draft.cursor = this.cursor
+    return draft
+  }
   reset(): void {
     this.remaining = []
     this.played.clear()
@@ -119,23 +128,28 @@ export class ShuffleDeck {
       this.cursor -= extra
     }
   }
-  target(items: ShuffleItem[], current: string, direction: number): string | undefined {
+  target(items: ShuffleItem[], current: string, direction: number, skipped?: Set<string>): string | undefined {
     this.observe(items, current)
     if (!this.items.length) return undefined
     if (direction < 0) {
       this.cursor = Math.max(0, this.cursor - 1)
       return this.history[this.cursor] ?? current
     }
-    if (this.cursor + 1 < this.history.length) return this.history[++this.cursor]
-    if (!this.remaining.length) {
+    for (let i = this.cursor + 1; i < this.history.length; i++) {
+      if (skipped?.has(this.history[i])) continue
+      this.cursor = i
+      return this.history[i]
+    }
+    if (!this.remaining.length || (skipped?.size && this.remaining.every(id => skipped.has(id)))) {
       this.played.clear()
       this.remaining = this.order(
         this.items.map(item => item.id),
         current
       )
     }
-    const next = this.remaining.shift()
-    if (next === undefined) return undefined
+    const index = skipped?.size ? this.remaining.findIndex(id => !skipped.has(id)) : 0
+    if (index < 0) return undefined
+    const next = this.remaining.splice(index, 1)[0]
     this.played.add(next)
     this.history = this.history.slice(0, this.cursor + 1)
     this.history.push(next)

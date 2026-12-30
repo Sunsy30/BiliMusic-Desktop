@@ -166,7 +166,9 @@ unsafe extern "C" fn callback(_next: *mut c_void, event: *mut c_void, _data: *mu
                 crate::show_main_window(app);
                 return 0;
             }
-            let _ = app.emit_to("main", "global-shortcut", action);
+            if !crate::desktop_output::command(app, &action, 0.) {
+                let _ = app.emit_to("main", "global-shortcut", action);
+            }
         }
         WAKE.notify_one();
     }
@@ -192,7 +194,9 @@ fn repeat_worker() {
             continue;
         }
         for action in state.pressed.due(now) {
-            if let Some(app) = APP.get() {
+            if let Some(app) = APP.get()
+                && !crate::desktop_output::command(app, &action, 0.)
+            {
                 let _ = app.emit_to("main", "global-shortcut", action);
             }
         }

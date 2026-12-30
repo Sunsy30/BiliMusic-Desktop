@@ -59,6 +59,38 @@ pub fn initialize(
     .map_err(err)?;
     Ok(())
 }
+/// Called inside the account/target transaction. Exact bytes cover the complete
+/// frontier (including hashes), registers, tombstones, scope and protocol version.
+pub(super) fn merge_confirmed(
+    tx: &rusqlite::Transaction<'_>,
+    target: &str,
+    doc: &Document,
+) -> Result<bool, String> {
+    let d = doc.scope.domain;
+    if !doc.valid() {
+        return Err("检查点格式无效".into());
+    }
+    let equal = {
+        let encoded = serde_json::to_string(doc).map_err(err)?;
+        tx.query_row("SELECT confirmed = ?3 COLLATE BINARY FROM sync_v2_documents WHERE target=?1 AND domain=?2",params![target,domain(d),encoded],|r|r.get::<_,bool>(0)).map_err(err)?
+    };
+    if equal {
+        return Ok(false);
+    }
+    let mut current = confirmed(tx, target, d)?;
+    current.join(doc)?;
+    tx.execute(
+        "UPDATE sync_v2_documents SET confirmed=?3 WHERE target=?1 AND domain=?2",
+        params![
+            target,
+            domain(d),
+            serde_json::to_string(&current).map_err(err)?
+        ],
+    )
+    .map_err(err)?;
+    Ok(true)
+}
+
 pub fn confirmed(c: &Connection, target: &str, d: Domain) -> Result<Document, String> {
     let raw: String = c
         .query_row(
@@ -312,6 +344,25 @@ mod tests {
                 .0["playlist:x"]["name"],
             json!("one")
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn exact_confirmation_skips_only_identical_valid_documents() {
+        let (c, mut lease, dir) = fixture();
+        edit(&c, &mut lease, "offline");
+        let original = confirmed(&c, "t", Domain::Library).unwrap();
+        let changed = overlay(&c, "t", Domain::Library).unwrap();
+        let tx = c.unchecked_transaction().unwrap();
+        assert!(!merge_confirmed(&tx, "t", &original).unwrap());
+        assert!(merge_confirmed(&tx, "other", &original).is_err());
+        assert!(merge_confirmed(&tx, "t", &changed).unwrap());
+        assert!(!merge_confirmed(&tx, "t", &changed).unwrap());
+        let mut fork = changed.clone();
+        fork.frontier.values_mut().next().unwrap().hash = "b".repeat(64);
+        assert!(merge_confirmed(&tx, "t", &fork).is_err());
+        tx.rollback().unwrap();
+        assert_eq!(confirmed(&c, "t", Domain::Library).unwrap(), original);
+        assert_eq!(pending(&c, "t", Domain::Library).unwrap().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

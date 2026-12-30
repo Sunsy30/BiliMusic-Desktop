@@ -13,6 +13,9 @@ export type DownloadDirectory = {
   reference?: string
   folder?: string
   records: DownloadRecord[]
+  total?: number
+  covered?: number
+  searchHit?: boolean
   tracks?: Track[]
 }
 
@@ -27,7 +30,7 @@ function addToIndex<T>(index: Map<string, T[]>, key: string, value: T) {
   else index.set(key, [value])
 }
 
-function recordVideo(record: DownloadRecord) {
+export function recordVideo(record: DownloadRecord) {
   return record.track?.source.bvid || /^bilibili:(BV[a-zA-Z0-9]+):\d+$/.exec(record.trackId)?.[1] || ''
 }
 
@@ -47,7 +50,7 @@ function indexDownloads(records: DownloadRecord[]) {
     }
     return [...unique.values()]
   }
-  return {byVideo, forTracks}
+  return {byVideo, byTrack, forTracks}
 }
 
 function appendOther(groups: DownloadDirectory[], records: DownloadRecord[], id: string, title: string) {
@@ -100,6 +103,20 @@ export function collectionDownloadDirectories(records: DownloadRecord[], collect
   return appendOther(groups, records, 'other-tracks', '其他单曲')
 }
 
+export function groupedHits(records: DownloadRecord[], playlists: Playlist[], hits: [string, string, boolean][], found: string[], selected?: string, detail?: Track[]) {
+  const {byVideo, byTrack, forTracks} = indexDownloads(records)
+  const {matches, covered} = groupCoverage(hits, byVideo, byTrack)
+  const searchMatches = new Set(found)
+  const groups: DownloadDirectory[] = []
+  for (const list of playlists) {
+    const group = matches.get(list.id)
+    if (!group) continue
+    const tracks = selected === list.id ? detail : undefined
+    groups.push({id: list.id, title: list.name, coverUrl: list.coverUrl, type: list.biliFolderId ? '关联收藏夹' : '歌单', records: tracks ? forTracks(tracks) : [...group.values()], total: list.trackCount, covered: covered.get(list.id) ?? 0, searchHit: searchMatches.has(list.id), tracks})
+  }
+  return appendOther(groups, records, 'no-playlist', '未加入歌单')
+}
+
 export function playlistDownloadDirectories(records: DownloadRecord[], playlists: LocalPlaylist[]) {
   const {forTracks} = indexDownloads(records)
   const groups: DownloadDirectory[] = []
@@ -142,6 +159,7 @@ export function directoryRows(group: DownloadDirectory, allTracks: boolean): Dir
 
 export function downloadCount(group: DownloadDirectory) {
   const completed = group.records.filter(record => record.status === 'completed')
+  if (group.total !== undefined) return `已下载 ${group.covered} / ${group.total} 首`
   if (!group.tracks) return `已下载 ${new Set(completed.map(record => record.trackId)).size} 首`
   const {forTracks} = indexDownloads(completed)
   const covered = group.tracks.filter(track => forTracks([track]).length).length
@@ -163,10 +181,24 @@ export function matchesDownload(record: DownloadRecord, query: string) {
 }
 
 export function matchesDownloadDirectory(group: DownloadDirectory, query: string) {
-  return matchesDirectoryName(group, query) || group.records.some(record => matchesDownload(record, query)) || Boolean(group.tracks?.some(track => matchesDownloadTrack(track, query)))
+  return group.searchHit || matchesDirectoryName(group, query) || group.records.some(record => matchesDownload(record, query)) || Boolean(group.tracks?.some(track => matchesDownloadTrack(track, query)))
 }
 
 export function downloadQueueSource(group: DownloadDirectory | undefined) {
   if (!group?.reference) return undefined
   return {kind: group.type === '合集' ? ('season' as const) : ('video' as const), title: group.title, collectionRef: group.reference}
+}
+
+function groupCoverage(hits: [string, string, boolean][], byVideo: Map<string, DownloadRecord[]>, byTrack: Map<string, DownloadRecord[]>) {
+  const matches = new Map<string, Map<string, DownloadRecord>>()
+  const covered = new Map<string, number>()
+  for (const [id, key, video] of hits) {
+    const items = (video ? byVideo : byTrack).get(key)
+    if (!items?.length) continue
+    const group = matches.get(id) ?? new Map<string, DownloadRecord>()
+    for (const record of items) group.set(record.id, record)
+    matches.set(id, group)
+    if (items.some(r => r.status === 'completed')) covered.set(id, (covered.get(id) ?? 0) + 1)
+  }
+  return {matches, covered}
 }

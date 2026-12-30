@@ -417,6 +417,12 @@ pub struct PlaybackLoudnessOptions {
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
+pub fn playback_route_decision(media_proxy: State<'_, MediaProxy>, url: String, accepted: bool) {
+    media_proxy.decide_playback(&url, accepted);
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn track_playback_plan(
     app: tauri::AppHandle,
     track_id: String,
@@ -455,7 +461,13 @@ pub async fn track_playback_plan(
 }
 
 // Native autoplay resolves against the same session as frontend playback.
-#[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
+#[cfg(any(
+    test,
+    target_os = "android",
+    target_os = "ios",
+    target_env = "ohos",
+    bm_output
+))]
 pub(crate) async fn native_playback_plan(
     app: &tauri::AppHandle,
     track_id: String,
@@ -545,6 +557,7 @@ async fn playback_plan_with_loudness(
         };
         (track, paths, account, operation)
     };
+    super::commands::bili_cancel_warm_playback();
     let mut plan = source_plan(&request, &track, paths, &account).await?;
     let fresh = if matches!(
         plan.source,
@@ -578,15 +591,22 @@ async fn playback_plan_with_loudness(
             .flatten()
     });
     plan.loudness_gain_db = global_gain(descriptor.as_ref());
+    let mut reserve = true;
     if let Some(options) = loudness {
         let mut state = options.session.0.lock().map_err(CommandError::database)?;
         if operation == Some((state.operation, state.context_version)) && state.account == account {
             plan.loudness_gain_db = state.gain(&track.id, descriptor.as_ref(), Instant::now());
         } else if state.account == account {
+            reserve = false;
             // Return a usable gain without advancing the session for a superseded plan.
             let mut detached = state.clone();
             plan.loudness_gain_db = detached.gain(&track.id, descriptor.as_ref(), Instant::now());
         }
+    }
+    if reserve {
+        request
+            .media_proxy
+            .reserve_playback(&plan.url, plan.upgrade_url.as_deref());
     }
     Ok(plan)
 }

@@ -19,7 +19,7 @@ async function buildPlayer(platform) {
           return {
             contents: `
       export const inDesktopShell = true;
-      export const recordPlayedTrack = async t => t;
+      export const preparePlayedTrack = async t => t; export const recordPlayedTrack = async t => t;
       export const getVideoParts = async () => ({ parts: [] });
       export const getTrackPlaybackUrl = t => globalThis.timelinePlayer.resolve(t);
       export const configureLoudnessMode = async () => ({gainDb: 0});
