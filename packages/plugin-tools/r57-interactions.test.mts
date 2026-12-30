@@ -299,6 +299,92 @@ test('rejects conflicting duplicate tap commands in one gesture widget', async (
   })
 })
 
+test('rejects distinct conflicting tap commands on one gesture widget across build, preview, and vite', async () => {
+  const cases: {name: string; gestures: unknown[]; expected: RegExp}[] = [
+    {
+      name: 'different tap actions across two gestures',
+      gestures: [
+        {
+          id: 'dial',
+          kind: 'rotation',
+          bindings: [
+            {event: 'end', action: 'player.seek', mapping: makeRatioMapping('angle')},
+            {event: 'tap', action: 'player.toggle'}
+          ]
+        },
+        {
+          id: 'bar',
+          kind: 'drag',
+          axis: 'x',
+          bindings: [
+            {event: 'end', action: 'player.seek', mapping: makeRatioMapping('progress')},
+            {event: 'tap', action: 'player.next'}
+          ]
+        }
+      ],
+      expected: /conflicting tap commands "player\.toggle" and "player\.next"/u
+    },
+    {
+      name: 'different tap actions on the same gesture',
+      gestures: [
+        {
+          id: 'dial',
+          kind: 'rotation',
+          bindings: [
+            {event: 'end', action: 'player.seek', mapping: makeRatioMapping('angle')},
+            {event: 'tap', action: 'player.toggle'},
+            {event: 'tap', action: 'player.previous'}
+          ]
+        }
+      ],
+      expected: /conflicting tap commands "player\.toggle" and "player\.previous"/u
+    },
+    {
+      name: 'same tap action with distinct values',
+      gestures: [
+        {
+          id: 'dial',
+          kind: 'rotation',
+          bindings: [
+            {event: 'end', action: 'player.seek', mapping: makeRatioMapping('angle')},
+            {event: 'tap', action: 'player.seek', value: 0},
+            {event: 'tap', action: 'player.seek', value: 0.5}
+          ]
+        }
+      ],
+      expected: /conflicting tap commands "player\.seek" and "player\.seek"/u
+    }
+  ]
+
+  for (const item of cases) {
+    await withTempProject(async dir => {
+      const manifest = makeManifest()
+      const widget = validSeekWidget({gestures: item.gestures})
+      const layout = fragmentLayoutWithWidget('r57.interactions/widgets/seek_control')
+      await writeFiles(dir, {
+        'manifest.json': manifest,
+        'widgets/seek_control.json': widget,
+        'layouts/player_frag.json': layout,
+        'src/widgets/seek_control.mjs': `export default ${JSON.stringify(widget)}\n`,
+        'src/layouts/player_frag.mjs': `export default ${JSON.stringify(layout)}\n`
+      })
+
+      await rejects(() => buildProject(dir, {write: false}), item.expected, item.name)
+
+      const preview = await createVisualPreviewServer(dir)
+      try {
+        const doc = await preview.readDocument('r57.interactions/layouts/player_frag')
+        ok(doc?.error, item.name)
+        match(doc.error.message, item.expected)
+      } finally {
+        preview.server.close()
+      }
+
+      await rejects(() => compileVisualSources({root: dir}), item.expected, item.name)
+    })
+  }
+})
+
 test('rejects gesture widget missing focusable:true with widget ref and layout node path', async () => {
   await withTempProject(async dir => {
     const manifest = makeManifest()

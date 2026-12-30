@@ -23,7 +23,7 @@ export interface CompiledVisualSource {
   warnings: string[]
 }
 
-type ViteContext = {warn?: (message: string) => void}
+type ViteContext = {warn?: (message: string) => void; addWatchFile?: (id: string) => void}
 type ViteServer = {
   config: {root?: string}
   watcher: {
@@ -58,7 +58,18 @@ async function readManifest(root: string): Promise<PluginManifest | undefined> {
   }
 }
 
-async function evaluateVisualModule(root: string, source: string): Promise<unknown> {
+function collectMetafileDependencies(root: string, metafile: {inputs?: Record<string, unknown>} | undefined): string[] {
+  if (!metafile?.inputs) return []
+  const dependencies: string[] = []
+  for (const input of Object.keys(metafile.inputs)) {
+    if (!input || input.includes('\0') || /^[a-z][a-z0-9+.-]+:/iu.test(input)) continue
+    if (/(?:^|[\\/])node_modules(?:[\\/]|$)/u.test(input)) continue
+    dependencies.push(resolve(root, input))
+  }
+  return dependencies
+}
+
+async function evaluateVisualModule(root: string, source: string): Promise<{value: unknown; dependencies: string[]}> {
   const result = await build({
     absWorkingDir: root,
     entryPoints: [source],
@@ -67,17 +78,19 @@ async function evaluateVisualModule(root: string, source: string): Promise<unkno
     platform: 'neutral',
     target: 'es2022',
     write: false,
+    metafile: true,
     logLevel: 'silent',
     minifyWhitespace: false
   })
+  const dependencies = collectMetafileDependencies(root, result.metafile)
   const js = result.outputFiles.find(file => file.path.endsWith('.js')) ?? result.outputFiles[0]
   if (!js || !js.text) throw new Error(`Visual source produced no JavaScript: ${source}`)
   const encoded = Buffer.from(js.text).toString('base64')
   const module = (await import(`data:text/javascript;base64,${encoded}`)) as {default?: unknown; document?: unknown}
   const value = module.default ?? module.document
-  if (typeof value === 'function') return await (value as () => unknown)()
+  if (typeof value === 'function') return {value: await (value as () => unknown)(), dependencies}
   if (value === undefined) throw new Error(`Visual source must export a document as default: ${source}`)
-  return value
+  return {value, dependencies}
 }
 
 async function writeIfChanged(path: string, contents: string): Promise<boolean> {
@@ -98,6 +111,7 @@ interface PendingVisualSource {
   reference?: string
   document: unknown
   expanded: boolean
+  dependencies: string[]
 }
 
 interface StaticVisualDocument {
@@ -112,7 +126,14 @@ function sourceFallbackId(category: VisualCategory, relativeSource: string): str
   return base.replaceAll(/[\\/]+/g, '-').toLowerCase()
 }
 
-async function collectPendingSources(root: string, sourceRoot: string, manifest?: PluginManifest): Promise<PendingVisualSource[]> {
+interface CollectPendingOptions {
+  root: string
+  sourceRoot: string
+  manifest?: PluginManifest
+  onDependencies?: (dependencies: readonly string[]) => void
+}
+
+async function collectPendingSources({root, sourceRoot, manifest, onDependencies}: CollectPendingOptions): Promise<PendingVisualSource[]> {
   const byEntry = new Map<string, VisualContribution>()
   if (manifest) {
     for (const item of listVisualContributions(manifest)) byEntry.set(item.entry, item)
@@ -131,7 +152,8 @@ async function collectPendingSources(root: string, sourceRoot: string, manifest?
       seenOutputs.set(relativeOutput, relativeSource)
       const matched = byEntry.get(relativeOutput)
       const id = matched?.id ?? sourceFallbackId(category, relativeSource)
-      const evaluated = await evaluateVisualModule(root, source)
+      const {value: evaluated, dependencies} = await evaluateVisualModule(root, source)
+      onDependencies?.(dependencies)
       const document = category === 'layouts' ? expandLayoutFragments(evaluated, relativeSource) : evaluated
       const expanded = category === 'layouts' && document !== evaluated
       pending.push({
@@ -143,7 +165,8 @@ async function collectPendingSources(root: string, sourceRoot: string, manifest?
         id,
         reference: matched?.reference,
         document,
-        expanded
+        expanded,
+        dependencies
       })
     }
   }
@@ -213,12 +236,20 @@ async function validateVisualCompilation(root: string, manifest: PluginManifest,
   }
 }
 
-/** Compile TypeScript or JavaScript visual sources into validated package JSON documents. */
-export async function compileVisualSources(options: VisualAuthoringOptions = {}): Promise<CompiledVisualSource[]> {
+async function compileVisualSourcesWithDependencies(options: VisualAuthoringOptions = {}, onDependencies?: (dependencies: readonly string[]) => void): Promise<{compiled: CompiledVisualSource[]; dependencies: Set<string>}> {
   const root = resolve(options.root ?? process.cwd())
   const sourceRoot = resolve(root, options.sourceDir ?? 'src')
   const manifest = await readManifest(root)
-  const pending = await collectPendingSources(root, sourceRoot, manifest)
+  const dependencies = new Set<string>()
+  const pending = await collectPendingSources({
+    root,
+    sourceRoot,
+    manifest,
+    onDependencies: items => {
+      for (const item of items) dependencies.add(item)
+      onDependencies?.(items)
+    }
+  })
   if (manifest) {
     await validateVisualCompilation(root, manifest, pending)
   }
@@ -229,30 +260,59 @@ export async function compileVisualSources(options: VisualAuthoringOptions = {})
     await writeIfChanged(item.output, contents)
     compiled.push({category: item.category, source: item.source, output: item.output, id: item.id, warnings: report.hints.map(hint => hint.message)})
   }
+  return {compiled, dependencies}
+}
+
+/** Compile TypeScript or JavaScript visual sources into validated package JSON documents. */
+export async function compileVisualSources(options: VisualAuthoringOptions = {}): Promise<CompiledVisualSource[]> {
+  const {compiled} = await compileVisualSourcesWithDependencies(options)
   return compiled
 }
 
-async function compileWithReporting(options: VisualAuthoringOptions, context?: ViteContext): Promise<void> {
-  const items = await compileVisualSources(options)
+async function compileWithReporting(options: VisualAuthoringOptions, context?: ViteContext, onDependencies?: (dependencies: readonly string[]) => void): Promise<Set<string>> {
+  const {compiled: items, dependencies} = await compileVisualSourcesWithDependencies(options, onDependencies)
   for (const item of items) {
     for (const warning of item.warnings) {
       if (context?.warn) context.warn(`[bilimusic-visual] ${relative(process.cwd(), item.output)}: ${warning}`)
       else console.warn(`[bilimusic-visual] ${relative(process.cwd(), item.output)}: ${warning}`)
     }
   }
+  return dependencies
 }
 
 /** Vite plugin that compiles src/{effects,widgets,layouts,presets} sources into package JSON. */
 export function visualAuthoring(options: VisualAuthoringOptions = {}) {
   let root = resolve(options.root ?? process.cwd())
   let queue: Promise<void> = Promise.resolve()
+  let trackedDependencies = new Set<string>()
+  const watchedDependencies = new Set<string>()
+  let activeServer: ViteServer | undefined
+
+  const registerDependencies = (dependencies: Iterable<string>, context?: ViteContext) => {
+    for (const dependency of dependencies) {
+      trackedDependencies.add(dependency)
+      context?.addWatchFile?.(dependency)
+      if (activeServer && !watchedDependencies.has(dependency)) {
+        watchedDependencies.add(dependency)
+        activeServer.watcher.add(dependency)
+      }
+    }
+  }
+
   const run = (context?: ViteContext) => {
-    const pending = queue.then(() => compileWithReporting({...options, root}, context))
+    const pending = queue.then(async () => {
+      const dependencies = await compileWithReporting({...options, root}, context, discovered => registerDependencies(discovered, context))
+      trackedDependencies = new Set(dependencies)
+      registerDependencies(trackedDependencies, context)
+      return undefined
+    })
     queue = pending.catch(() => {})
     return pending
   }
   const matchesSource = (file: string) => {
-    const relativeFile = relative(resolve(root, options.sourceDir ?? 'src'), resolve(file)).replaceAll('\\', '/')
+    const resolvedFile = resolve(file)
+    if (trackedDependencies.has(resolvedFile)) return true
+    const relativeFile = relative(resolve(root, options.sourceDir ?? 'src'), resolvedFile).replaceAll('\\', '/')
     if (relativeFile.startsWith('../') || relativeFile.startsWith('..\\')) return false
     const category = relativeFile.split('/')[0]
     return (VISUAL_CATEGORIES as readonly string[]).includes(category) && sourceExtensions.some(extension => file.endsWith(extension))
@@ -266,9 +326,11 @@ export function visualAuthoring(options: VisualAuthoringOptions = {}) {
       await run(this)
     },
     configureServer(server: ViteServer) {
+      activeServer = server
       if (options.root === undefined && server.config.root) root = resolve(server.config.root)
       const sourceRoot = resolve(root, options.sourceDir ?? 'src')
       server.watcher.add(sourceRoot)
+      registerDependencies(trackedDependencies)
       const onChange = (file: string) => {
         if (!matchesSource(file)) return
         void run().catch(error => console.error(error instanceof Error ? error.message : String(error)))

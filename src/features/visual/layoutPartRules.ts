@@ -11,6 +11,14 @@ const STYLE_PART_SET = new Set<string>(VISUAL.presentation.parts)
 const STYLE_PROPERTY_SET = new Set<string>(VISUAL.presentation.properties)
 const STYLE_PROPERTY_KINDS = VISUAL.options.styleKinds as Readonly<Record<string, string>>
 const PRESENTATION_NODE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
+const VISUAL_NODE_SEGMENT = /^[a-z][a-z0-9_-]{0,63}$/
+
+function isPresentationNodeId(value: string): boolean {
+  if (PRESENTATION_NODE.test(value)) return true
+  if (value.length > 128) return false
+  const segments = value.split('.')
+  return segments.length >= 1 && segments.length <= 3 && segments.every(segment => VISUAL_NODE_SEGMENT.test(segment))
+}
 const STYLE_VALUE = /^[a-zA-Z0-9 #.,%()+*/-]+$/
 const STYLE_FORBIDDEN = /\b(fixed|sticky|revert|inherit|unset|initial)\b/i
 const STYLE_TOKEN = /--[a-zA-Z0-9-]+|[a-zA-Z-][a-zA-Z0-9-]* *|[()]/g
@@ -58,7 +66,7 @@ export function normalizeVisualStyleOverride(value: unknown): VisualStyleOverrid
   const part = raw.part
   const property = raw.property
   const text = raw.value
-  if (typeof node !== 'string' || !PRESENTATION_NODE.test(node)) return undefined
+  if (typeof node !== 'string' || !isPresentationNodeId(node)) return undefined
   if (typeof part !== 'string' || !STYLE_PART_SET.has(part)) return undefined
   if (typeof property !== 'string' || !STYLE_PROPERTY_SET.has(property)) return undefined
   if (!isSafeVisualStyleValue(text)) return undefined
