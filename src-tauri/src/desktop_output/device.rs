@@ -22,13 +22,19 @@ use std::ffi::{CStr, CString, c_char};
 unsafe extern "C" {
     fn bm_output_dispatch(request: *const c_char) -> *mut c_char;
 }
+fn advance_route(route: &AtomicU64, sleeping: bool) {
+    let mut old = route.load(Acquire);
+    loop {
+        let next = (old | 1).wrapping_add(1) | sleeping as u64;
+        match route.compare_exchange_weak(old, next, AcqRel, Acquire) {
+            Ok(_) => break,
+            Err(current) => old = current,
+        }
+    }
+}
 #[unsafe(no_mangle)]
 pub(super) extern "C" fn bm_endpoint(sleeping: bool) {
-    ROUTE
-        .fetch_update(AcqRel, Acquire, |old| {
-            Some((old | 1).wrapping_add(1) | sleeping as u64)
-        })
-        .ok();
+    advance_route(&ROUTE, sleeping);
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConfigCandidate {
@@ -1411,5 +1417,21 @@ mod cancellation {
         timeout(Duration::from_secs(5), scenario)
             .await
             .expect("decoder cancellation timed out");
+    }
+    #[test]
+    fn route_epoch_advances_without_deprecated_fetch_update() {
+        let route = AtomicU64::new(0);
+        advance_route(&route, false);
+        assert_eq!(route.load(Acquire), 2);
+        advance_route(&route, true);
+        assert_eq!(route.load(Acquire), 5);
+        advance_route(&route, false);
+        assert_eq!(route.load(Acquire), 6);
+        route.store(u64::MAX, Release);
+        advance_route(&route, false);
+        assert_eq!(route.load(Acquire), 0);
+        route.store(u64::MAX - 1, Release);
+        advance_route(&route, true);
+        assert_eq!(route.load(Acquire), 1);
     }
 }
