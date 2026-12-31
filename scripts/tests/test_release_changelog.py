@@ -17,9 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from prepare_release import prepare
 import release_changelog
 from publish_release import ApiError, Publisher, release_description, release_downloads, stage_website_apks
-from release_changelog import (GIT_REPOSITORY_VARIABLES, MAX_NOTE_GROUPS, app_note_groups,
-                               bound_notes, collect_changes, generate_changelog, git as read_git,
-                               git_environment, parse_fragment, validate_note_history)
+from release_changelog import (GIT_REPOSITORY_VARIABLES, MAX_NOTE_CHANGES, MAX_NOTE_GROUPS, SLUG,
+                               app_note_groups, bound_notes, collect_changes, generate_changelog,
+                               git as read_git, git_environment, headline, parse_fragment,
+                               release_note_baseline, validate_note_history)
 from release_packages import apple_build, digest, validate_bundle, validate_release_scope
 from release_build import TARGETS, package_target, target_package_ids
 from release_patch import collect_artifacts
@@ -83,6 +84,128 @@ class ReleaseChangelogTests(unittest.TestCase):
             self.assertEqual([change['text'] for change in candidate['updateNotes'][0]['changes']], highlights)
             self.assertEqual(len(candidate['updateNotes']), 1)
             self.assertEqual(previous['history'][0]['changes'], ['旧版重复说明。'])
+
+    def test_070_patch_carries_reviewed_baseline_through_prepare_and_validate_bundle(self):
+        old_group = note_group('0.7.0', {'android': 1}, 'old-jargon')
+        previous = {
+            'version': '0.7.0',
+            'releaseNotes': 'https://github.com/licpp/BiliMusic-Desktop/releases/tag/v0.7.0',
+            'platforms': [{
+                'id': 'android',
+                'build': 1,
+                'version': '0.7.0',
+                'file': 'BiliMusic_0.7.0_build1-all_Android_arm64.apk',
+                'channels': [{'id': 'github', 'name': 'GitHub', 'url': 'https://example.test/old.apk'}],
+                'status': 'available',
+                'sha256': 'a' * 64,
+                'sourceCommit': self.base,
+            }],
+            'history': [
+                {'version': '0.7.0', 'publishedAt': '2026-12-31T04:21:58+08:00', 'kind': 'release', 'changes': ['旧的工程术语日志。']},
+                {'version': '0.6.6', 'publishedAt': '2026-12-29T16:18:36+08:00', 'kind': 'release', 'changes': ['旧版日志。']},
+            ],
+            'updateNotes': [old_group],
+        }
+        reviewed_group = note_group('0.7.0', {'android': 1}, 'memory-overhaul')
+        reviewed_group['changes'][0]['text'] = '全端大幅降低内存占用。'
+        reviewed = {
+            **previous,
+            'history': [
+                {'version': '0.7.0', 'publishedAt': '2026-12-31T04:21:58+08:00', 'kind': 'release', 'changes': ['全端大幅降低内存占用。']},
+                {'version': '0.6.6', 'publishedAt': '2026-12-29T16:18:36+08:00', 'kind': 'release', 'changes': ['校订后的旧版日志。']},
+            ],
+            'updateNotes': [reviewed_group],
+        }
+        current_manifest = self.repo / 'website/current/releases.json'
+        current_manifest.parent.mkdir(parents=True)
+        current_manifest.write_text(json.dumps(reviewed, ensure_ascii=False), encoding='utf-8')
+        self.fragment('editorial-rewrite', note_change('校订官网更新日志。', ['all'], kind='internal'))
+        self.fragment('cover-grid-fix', note_change('修复封面缩略图比例异常。', ['all']))
+        source = self.commit('reviewed 0.7.0 notes and build 2 fix')
+
+        work = self.repo / 'build-output-070-b2'
+        work.mkdir()
+        name = 'BiliMusic_0.7.0_Android_arm64.apk'
+        data = b'test android build 2'
+        (work / name).write_bytes(data)
+        package = dict(platform='Android', architecture='arm64', file=name, source=source,
+                       version='0.7.0', build=2, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        for filename in ['THIRD_PARTY_NOTICES.md', 'qrc-codec-MIT.txt']:
+            (work / filename).write_text('fixture', encoding='utf-8')
+        (work / 'THIRD_PARTY_LICENSES-Android.json').write_text(
+            json.dumps(dict(version='0.7.0', sourceCommit=source)), encoding='utf-8')
+        (work / 'build-info.json').write_text(
+            json.dumps(dict(version='0.7.0', source=source, validation={}, platforms=[package])), encoding='utf-8')
+
+        prior_notes = {key: previous[key] for key in ('history', 'updateNotes')}
+        matched_digest = hashlib.sha256(json.dumps(prior_notes, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+        with patch.object(release_changelog, 'ROOT', self.repo), \
+                patch.object(release_changelog, 'REVIEWED_070_BUILD1_NOTES_DIGEST', matched_digest):
+            bundle = prepare(work, {}, None, self.repo / 'staged-070-b2', 'build2-android', previous,
+                             dict(version='0.7.0', platforms={}), changelog_repo=self.repo)
+            plan = validate_bundle(bundle, Mock())
+            self.assertTrue(plan['appendChangelog'])
+            self.assertEqual(plan['manifest']['history'][0]['changes'], ['修复封面缩略图比例异常。', '全端大幅降低内存占用。'])
+            self.assertEqual(plan['manifest']['history'][1:], reviewed['history'][1:])
+            self.assertEqual(plan['manifest']['updateNotes'][0]['builds'], {'android': 2})
+            self.assertEqual(plan['manifest']['updateNotes'][0]['changes'], [
+                {'id': 'cover-grid-fix', 'text': '修复封面缩略图比例异常。'},
+            ])
+            self.assertEqual(plan['manifest']['updateNotes'][1:], reviewed['updateNotes'])
+            self.assertIn('校订官网更新日志。', plan['notes'])
+            self.assertEqual(previous['history'][0]['changes'], ['旧的工程术语日志。'])
+            self.assertEqual(plan['previous'], previous)
+
+            # Non-matching digest (e.g., build 2 -> build 3 or concurrent change) falls back to live previous.
+            mutated = copy.deepcopy(previous)
+            mutated['history'][0]['changes'] = ['线上已变更的日志。']
+            self.assertIs(release_note_baseline(mutated, '0.7.0', source), mutated)
+
+            # Internal-only build 2 still passes validate_bundle with the reviewed baseline intact.
+            internal_only_work = self.repo / 'build-output-070-b2-internal'
+            internal_only_work.mkdir()
+            (self.fragment_dir / 'cover-grid-fix.json').unlink()
+            internal_source = self.commit('internal only build 2')
+            (internal_only_work / name).write_bytes(data)
+            internal_pkg = dict(package, source=internal_source)
+            for filename in ['THIRD_PARTY_NOTICES.md', 'qrc-codec-MIT.txt']:
+                (internal_only_work / filename).write_text('fixture', encoding='utf-8')
+            (internal_only_work / 'THIRD_PARTY_LICENSES-Android.json').write_text(
+                json.dumps(dict(version='0.7.0', sourceCommit=internal_source)), encoding='utf-8')
+            (internal_only_work / 'build-info.json').write_text(
+                json.dumps(dict(version='0.7.0', source=internal_source, validation={}, platforms=[internal_pkg])), encoding='utf-8')
+            internal_bundle = prepare(internal_only_work, {}, None, self.repo / 'staged-070-b2-internal', 'build2-internal',
+                                      previous, dict(version='0.7.0', platforms={}), changelog_repo=self.repo)
+            internal_plan = validate_bundle(internal_bundle, Mock())
+            self.assertEqual(internal_plan['manifest']['history'], reviewed['history'])
+            self.assertEqual(internal_plan['manifest']['updateNotes'], reviewed['updateNotes'])
+
+    def test_checked_in_current_releases_notes_satisfy_headline_and_budget_invariants(self):
+        import re
+        manifest_path = Path(__file__).resolve().parents[2] / 'website/current/releases.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        self.assertTrue(re.fullmatch(r'[a-f0-9]{64}', release_changelog.REVIEWED_070_BUILD1_NOTES_DIGEST))
+        for entry in manifest['history']:
+            self.assertIsInstance(entry.get('changes'), list)
+            self.assertTrue(entry['changes'], f"Empty history changes for {entry.get('version')}")
+            for change in entry['changes']:
+                self.assertTrue(headline(change), f"Invalid history headline in {entry.get('version')}: {change}")
+        notes = manifest.get('updateNotes', [])
+        self.assertLessEqual(len(notes), MAX_NOTE_GROUPS)
+        self.assertEqual(notes, bound_notes(notes))
+        for group in notes:
+            self.assertEqual(set(group), {'version', 'builds', 'changes'})
+            self.assertTrue(group['builds'])
+            changes = group['changes']
+            self.assertTrue(0 < len(changes) <= MAX_NOTE_CHANGES)
+            seen = set()
+            for change in changes:
+                self.assertEqual(set(change), {'id', 'text'})
+                self.assertRegex(change['id'], f'^{SLUG}$')
+                self.assertNotIn(change['id'], seen)
+                seen.add(change['id'])
+                self.assertTrue(headline(change['text']), f"Invalid updateNotes headline: {change}")
 
     def decoy_repository(self):
         """A repository a leaked hook environment would redirect writes to."""
