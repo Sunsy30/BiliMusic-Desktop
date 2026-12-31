@@ -33,7 +33,7 @@ test('touch WebViews reporting hover without a fine pointer keep their panel mat
 })
 
 const whiteExceptions = new Map([
-  ['src/styles/global.css', ['.qr-login>svg|qr quiet zone']],
+  ['src/styles/global.css', ['.qr-login>svg|qr quiet zone', '.sync-transfer-qr>svg|qr quiet zone']],
   ['src/styles/controls.css', ['.qr-frame|qr quiet zone']],
   ['src/styles/recommendations.css', ['.recommendation-qr-frame|qr quiet zone']],
   ['src/styles/components/imports.css', ['.bili-copy-switch>span|switch thumb']],

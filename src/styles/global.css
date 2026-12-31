@@ -568,22 +568,24 @@ button:disabled{cursor:default;opacity:.45}
 }
 
 .sync-transfer-toolbar { margin-top:12px; }
-.collection-dialog.sync-config-transfer { width:min(520px,100%); margin-top:0; }
+.collection-dialog.sync-config-transfer { width:520px; max-width:100%; margin-top:0; }
 .sync-config-transfer textarea { width:100%; min-height:112px; resize:vertical; padding:10px 12px; background:var(--base); color:var(--ink); border:1px solid var(--line); border-radius:var(--radius-item); font-family:monospace; font-size:var(--text-12); line-height:1.6; }
 .sync-settings .sync-transfer-input { margin-top:14px; }
 .sync-settings .sync-transfer-actions { margin-top:12px; }
-.sync-settings .sync-transfer-summary { margin:12px 0 0; grid-template-columns:72px minmax(0,1fr); overflow-wrap:anywhere; }
+.sync-settings .sync-transfer-summary { margin:12px 0 0; overflow-wrap:anywhere; }
 .sync-transfer-qr { display:grid; justify-items:center; max-width:100%; margin:14px 0 0; overflow:auto; }
 .sync-transfer-qr>svg { flex:none; padding:8px; background:#fff /* theme-white: qr quiet zone */; border-radius:var(--radius-card); }
-.sync-settings .sync-transfer-hint { margin:12px 0 0; padding:8px 10px; border:1px solid color-mix(in srgb,var(--coral) 35%,var(--line)); border-radius:var(--radius-item); color:var(--coral); }
+.sync-settings .sync-transfer-hint { margin:12px 0 0; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--coral); border-radius:var(--radius-item); background:var(--panel-raised); color:var(--coral); }
 .sync-settings .sync-transfer-error { margin:12px 0 0; color:var(--coral); overflow-wrap:anywhere; }
 .sync-settings .sync-transfer-countdown { margin:10px 0 0; font-variant-numeric:tabular-nums; }
-.sync-settings .sync-transfer-status { display:flex; align-items:center; gap:8px; margin:12px 0 0; }
+.sync-settings .sync-transfer-status { display:flex; align-items:center; margin:12px 0 0; }
+.sync-settings .sync-transfer-status>svg { margin-right:8px; }
 .sync-transfer-preview { margin-top:14px; padding-top:14px; border-top:1px solid var(--line); }
 .sync-transfer-preview strong { font-size:var(--text-12); }
 .sync-settings .sync-transfer-overwrite { margin-top:12px; }
 .sync-transfer-expired { display:grid; justify-items:start; gap:10px; margin-top:14px; }
-.sync-config-transfer footer { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+.sync-config-transfer footer { display:flex; justify-content:flex-end; margin-top:16px; }
+.sync-config-transfer footer>button+button { margin-left:8px; }
 .sync-config-transfer button:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
 @media(max-width:600px) {
   .collection-dialog.sync-config-transfer { width:100%; }
