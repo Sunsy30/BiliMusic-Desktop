@@ -1,0 +1,8 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "ohos"
+  ],
+  "summary": "修复 HarmonyOS HAP 打包时的 ArkTS 编译报错并补齐导入改写回归测试。",
+  "detail": "修复 scripts/ohos.py prepare_hap 与 scripts/ohos-lint.mjs 漏改写 PlayerPlugin.ets 中的 Shuffle 导入路径，使 ResolvedPlaybackBounds 显式继承 PlaybackBounds 满足 ArkTS 名义类型约束，并在 PlayerPlugin.play 回调前收窄 trackId 避免可选字符串传参报错。"
+}

@@ -1,9 +1,11 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
 import {build} from 'esbuild'
 import {createRequire} from 'node:module'
 import {webcrypto} from 'node:crypto'
 import {readFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
 import {mockIPC, clearMocks} from '@tauri-apps/api/mocks'
 
 const require = createRequire(import.meta.url)
@@ -218,5 +220,63 @@ test('OHOS playback and theme channels are registered and granted to the main wi
     assert.ok(commands?.includes('"' + name + '"'), 'missing permission generation: ' + name)
     const permission = 'allow-' + name.replaceAll('_', '-')
     assert.ok(grants?.includes('"' + permission + '"'), 'missing default permission: ' + permission)
+  }
+})
+
+test('OHOS Cargo manifest overlay strips target-only feature dependencies such as endpoint-lab', t => {
+  const candidates = process.env.BILIMUSIC_PYTHON ? [process.env.BILIMUSIC_PYTHON] : ['python3', 'python3.14', 'python3.13', 'python3.12', 'python']
+  const python = candidates.find(command => spawnSync(command, ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3,12) else 1)']).status === 0)
+  if (!python) {
+    t.skip('Python 3.12+ is not installed in this environment')
+    return
+  }
+  const scriptsDir = fileURLToPath(new URL('../scripts', import.meta.url))
+  const cargoTomlPath = fileURLToPath(new URL('../src-tauri/Cargo.toml', import.meta.url))
+  const probe = `
+import json, pathlib, sys, tomllib
+sys.path.insert(0, sys.argv[1])
+import ohos
+manifest = pathlib.Path(sys.argv[2]).read_text(encoding='utf-8')
+rendered = ohos.render_overlay_manifest(manifest, root=pathlib.Path('/repo'), sources=pathlib.Path('/sources'))
+data = tomllib.loads(rendered)
+dep_tables = [data.get('dependencies', {}), data.get('build-dependencies', {})]
+for target in data.get('target', {}).values():
+  dep_tables.append(target.get('dependencies', {}))
+  dep_tables.append(target.get('build-dependencies', {}))
+print(json.dumps({
+  'features': data.get('features', {}),
+  'deps': sorted({name for table in dep_tables for name in table}),
+  'optionalDeps': sorted({
+    name
+    for table in dep_tables
+    for name, spec in table.items()
+    if isinstance(spec, dict) and spec.get('optional')
+  }),
+}))
+`
+  const result = spawnSync(python, ['-c', probe, scriptsDir, cargoTomlPath], {encoding: 'utf8'})
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  const parsed = JSON.parse(result.stdout)
+  assert.deepEqual(parsed.features['endpoint-lab'], [])
+  assert.deepEqual(parsed.features['plugin-testbed'], ['axum/ws'])
+  const deps = new Set(parsed.deps)
+  const optionalDeps = new Set(parsed.optionalDeps)
+  const features = new Set(Object.keys(parsed.features))
+  for (const [feature, entries] of Object.entries(parsed.features)) {
+    for (const entry of entries) {
+      if (entry.startsWith('dep:')) {
+        assert.ok(optionalDeps.has(entry.slice(4)), `OHOS overlay feature ${feature} references missing optional dep ${entry}`)
+      } else if (entry.includes('/')) {
+        const prefix = entry.split('/')[0]
+        if (prefix.endsWith('?')) {
+          const base = prefix.slice(0, -1)
+          assert.ok(optionalDeps.has(base), `OHOS overlay feature ${feature} references missing or non-optional dep ${entry}`)
+        } else {
+          assert.ok(deps.has(prefix), `OHOS overlay feature ${feature} references missing dep ${entry}`)
+        }
+      } else {
+        assert.ok(features.has(entry) || optionalDeps.has(entry), `OHOS overlay feature ${feature} references unknown feature ${entry}`)
+      }
+    }
   }
 })

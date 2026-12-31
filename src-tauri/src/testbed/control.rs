@@ -13,9 +13,14 @@
 
 use super::{
     CONTRACT,
+    contract::{
+        CONTROL_VERSION, Capabilities, EnvironmentDescriptor, FrontendDescriptor, HOST_API_VERSION,
+        HelloRecord, ReadyRecord, error_envelope, result_envelope,
+    },
     host::TestbedHost,
     paths::ProfilePaths,
     profile::{self, CONTROL_TOKEN_FILE, EXIT_INIT, EXIT_INTERNAL, TestbedError},
+    records::{AtomicWriteError, consume_file, random_hex, write_atomic},
     resolve::{PackageResolver, RESOLVE_TIMEOUT},
 };
 use crate::plugin_runtime::protocol::FRAME_LIMIT;
@@ -47,7 +52,6 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_FAILED_AUTH: u32 = 5;
 const CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
-const HOST_API_VERSION: u64 = 2;
 
 pub(crate) struct ControlHandle {
     state: Arc<Inner>,
@@ -154,50 +158,59 @@ fn start_with_registration(
     // Profile preparation removed stale credentials under lock. Never replace
     // another entry that appeared after that preflight.
     let token_file = paths.run.join(CONTROL_TOKEN_FILE);
-    let instance_id = profile::random_hex(16)?;
-    let token = profile::random_hex(16)?;
+    let instance_id = random_hex(16)?;
+    let token = random_hex(16)?;
     write_private_token(&token_file, &token)?;
-    let capabilities = json!({
-        "executablePlugins": false,
-        "blob": false,
-        "mcp": false,
-        "eval": false,
-        "audit": false,
-        "frontendCdp": false
-    });
-    let frontend = json!({"kind": "none", "capabilities": []});
-    let environment = json!({
-        "offline": true,
-        "capabilities": [],
-        "cacheDir": paths.cache,
-        "cacheMaxBytes": CACHE_MAX_BYTES
-    });
-    let hello = json!({
-        "type": "hello",
-        "contract": CONTRACT,
-        "hostVersion": host_version,
-        "capabilities": capabilities,
-        "frontend": frontend,
-        "environment": environment
-    });
-    let ready = json!({
-        "contract": CONTRACT,
-        "instanceId": instance_id,
-        "pid": std::process::id(),
-        "port": port,
-        "url": format!("http://127.0.0.1:{port}"),
-        "ws": format!("ws://127.0.0.1:{port}/session"),
-        "tokenFile": &token_file,
-        "identifier": identifier,
-        "dataDir": &paths.root,
-        "hostVersion": host_version,
-        "hostApiVersion": HOST_API_VERSION,
-        "platform": std::env::consts::OS,
-        "frontend": &frontend,
-        "capabilities": &capabilities,
-        "environment": &environment
-    })
-    .to_string();
+    let frontend = FrontendDescriptor {
+        kind: "none".into(),
+        url: None,
+        transport: None,
+        capabilities: Vec::new(),
+    };
+    let environment = EnvironmentDescriptor {
+        offline: true,
+        capabilities: Vec::new(),
+        cache_dir: paths.cache.to_string_lossy().into_owned(),
+        cache_max_bytes: CACHE_MAX_BYTES,
+    };
+    let ready_record = ReadyRecord {
+        contract: CONTRACT.to_owned(),
+        instance_id,
+        pid: std::process::id(),
+        port,
+        url: format!("http://127.0.0.1:{port}"),
+        ws: format!("ws://127.0.0.1:{port}/session"),
+        token_file: token_file.to_string_lossy().into_owned(),
+        identifier: identifier.to_owned(),
+        data_dir: paths.root.to_string_lossy().into_owned(),
+        host_version: host_version.to_owned(),
+        host_api_version: HOST_API_VERSION,
+        platform: std::env::consts::OS.to_owned(),
+        frontend: frontend.clone(),
+        capabilities: Capabilities::default(),
+        environment: environment.clone(),
+        launch_id: None,
+    };
+    ready_record
+        .validate()
+        .map_err(|message| TestbedError::new(EXIT_INTERNAL, message))?;
+    let hello_record = HelloRecord {
+        kind: "hello".to_owned(),
+        contract: CONTRACT.to_owned(),
+        host_version: host_version.to_owned(),
+        platform: None,
+        session_id: None,
+        capabilities: ready_record.capabilities.clone(),
+        frontend,
+        environment,
+    };
+    hello_record
+        .validate()
+        .map_err(|message| TestbedError::new(EXIT_INTERNAL, message))?;
+    let hello = serde_json::to_value(&hello_record)
+        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to encode testbed hello"))?;
+    let ready = serde_json::to_string(&ready_record)
+        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to encode testbed ready"))?;
     let cancel = CancellationToken::new();
     let state = Arc::new(Inner {
         auth: Mutex::new(Auth {
@@ -253,16 +266,20 @@ fn write_ready_file(path: &Path, ready: &str) -> Result<(), TestbedError> {
     {
         return Err(invalid());
     }
-    let parent = path.parent().ok_or_else(invalid)?;
-    let failed = |_| TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file");
-    // Only clean up a file we created. Keep it on the destination filesystem.
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
-    writeln!(temp, "{ready}")
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(failed)?;
-    temp.persist(path)
-        .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to publish testbed ready file"))?;
-    Ok(())
+    if path.parent().is_none() {
+        return Err(invalid());
+    }
+    let mut line = String::with_capacity(ready.len() + 1);
+    line.push_str(ready);
+    line.push('\n');
+    write_atomic(path, line.as_bytes()).map_err(|error| match error {
+        AtomicWriteError::Write => {
+            TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file")
+        }
+        AtomicWriteError::Publish => {
+            TestbedError::new(EXIT_INTERNAL, "unable to publish testbed ready file")
+        }
+    })
 }
 
 fn write_private_token(path: &Path, token: &str) -> Result<(), TestbedError> {
@@ -382,7 +399,7 @@ fn is_port(port: &str) -> bool {
 }
 
 fn error_response(status: StatusCode, code: &str, message: &str) -> Response {
-    let body = json!({"v": 1, "error": {"code": code, "message": message}});
+    let body = json!({"v": CONTROL_VERSION, "error": {"code": code, "message": message}});
     let mut response = (status, Json(body)).into_response();
     response
         .headers_mut()
@@ -494,26 +511,6 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     difference == 0
 }
 
-fn error_envelope(id: Value, code: &str, message: &str) -> String {
-    const FALLBACK_MESSAGE: &str = "control response exceeds the frame limit";
-    let text = json!({"v": 1, "id": &id, "error": {"code": code, "message": message}}).to_string();
-    if text.len() <= FRAME_LIMIT {
-        return text;
-    }
-    let with_id =
-        json!({"v": 1, "id": id, "error": {"code": code, "message": FALLBACK_MESSAGE}}).to_string();
-    if with_id.len() <= FRAME_LIMIT {
-        return with_id;
-    }
-    let fallback =
-        json!({"v": 1, "error": {"code": code, "message": FALLBACK_MESSAGE}}).to_string();
-    if fallback.len() <= FRAME_LIMIT {
-        return fallback;
-    }
-    json!({"v": 1, "error": {"code": "response_too_large", "message": "response exceeds the frame limit"}})
-        .to_string()
-}
-
 fn bounded_hello(hello: Value) -> Option<String> {
     let text = hello.to_string();
     (text.len() <= FRAME_LIMIT).then_some(text)
@@ -531,7 +528,7 @@ fn stop_plane(state: &Inner) {
     auth.active = false;
     auth.token = None;
     state.cancel.cancel();
-    let _ = fs::remove_file(&state.token_file);
+    let _ = consume_file(&state.token_file);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -565,9 +562,7 @@ fn admit(state: &Inner, presented: &str) -> Admission {
     }
     // Remove and consume the credential under the same lock as stop and
     // rotation so a delayed handshake cannot touch a newer instance's token.
-    if let Err(error) = fs::remove_file(&state.token_file)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
+    if consume_file(&state.token_file).is_err() {
         return Admission::TokenError;
     }
     auth.token = None;
@@ -600,7 +595,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
         let _ = socket.send(Message::Close(None)).await;
         return;
     }
-    let Ok(session_id) = profile::random_hex(16) else {
+    let Ok(session_id) = random_hex(16) else {
         finish_session(&state);
         send_error(
             &mut socket,
@@ -758,7 +753,7 @@ struct RevokeParams {
 }
 
 fn reply_result(id: Value, result: Value) -> Outcome {
-    let reply = json!({"v": 1, "id": id, "result": result}).to_string();
+    let reply = result_envelope(id.clone(), result);
     Outcome {
         id,
         reply,
@@ -789,7 +784,7 @@ async fn handle_request(
         return reply_error(Value::Null, "invalid_request", "request must be valid JSON");
     };
     let id = value.get("id").cloned().unwrap_or(Value::Null);
-    if value.get("v").and_then(Value::as_u64) != Some(1) {
+    if value.get("v").and_then(Value::as_u64) != Some(u64::from(CONTROL_VERSION)) {
         return reply_error(
             id,
             "contract_mismatch",
@@ -916,7 +911,7 @@ fn finish_session(state: &Inner) {
         if auth.stopped || auth.shutting_down || state.cancel.is_cancelled() {
             return;
         }
-        match profile::random_hex(16) {
+        match random_hex(16) {
             Ok(token) if write_private_token(&state.token_file, &token).is_ok() => {
                 auth.token = Some(token);
                 false

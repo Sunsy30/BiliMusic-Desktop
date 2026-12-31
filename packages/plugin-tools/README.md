@@ -1,5 +1,7 @@
 # BiliMusic Plugin Tools
 
+1.12.0 使用 SDK 1.14.0，对齐 TS/Rust 清单与视觉节点 ID 校验规则，完善 R57 布局片段展开、交互冲突检测与 Vite 跨文件模块热更构建检查。
+
 1.11.0 使用 SDK 1.13.0，支持通过局域网或 USB 连接客户端进行实机调试。运行 `bilimusic-plugin device --help` 查看配对、安装与诊断命令。构建标准页时会检查异步状态所需的最低客户端版本。
 
 1.10.0 使用 SDK 1.12.0。组件目录、构建和校验支持 `button[tab]` 与 `button[toolbar]`，使用这些变体需要客户端 0.6.5 或更高版本。
