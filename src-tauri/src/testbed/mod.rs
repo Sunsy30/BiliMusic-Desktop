@@ -1,5 +1,7 @@
 // Testbed modes are only available on Windows. Other desktop targets reject
 // the testbed arguments explicitly and keep normal startup untouched.
+#[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
+mod contract;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod control;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
@@ -16,7 +18,7 @@ mod secrets;
 use std::ffi::OsString;
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-pub(crate) const CONTRACT: &str = "bilimusic.plugin-testbed/1";
+pub(crate) use contract::CONTRACT;
 const CLI_USAGE: &str =
     "usage: --prepare --profile <dir> | --reset-profile --profile <dir> | --profile <dir>";
 
