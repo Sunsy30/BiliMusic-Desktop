@@ -88,6 +88,7 @@
     "@tauri-apps/plugin-notification": "~2.8.1",
     "@tauri-apps/plugin-store": "~2.5.1",
     "core-js": "^3.51.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.544.0",
     "opencc-js": "1.4.2",
     "pixi.js": "^8.23.0",

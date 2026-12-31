@@ -10,6 +10,16 @@ export function editionManifest(xml, large = false) {
   if (!/<uses-feature\b[^>]*android:name="android\.hardware\.microphone"/.test(xml)) {
     xml = xml.replace(/\s?<application/, '\n<uses-feature android:name="android.hardware.microphone" android:required="false" />\n<application')
   }
+  // Sync-config QR scanning uses the main WebView camera; only the phone/tablet
+  // edition shows the scan entry. Car and large-screen builds keep no camera.
+  if (!large) {
+    if (!/<uses-permission\b[^>]*android:name="android\.permission\.CAMERA"/.test(xml)) {
+      xml = xml.replace(/\s?<application/, '\n<uses-permission android:name="android.permission.CAMERA" />\n<application')
+    }
+    if (!/<uses-feature\b[^>]*android:name="android\.hardware\.camera"/.test(xml)) {
+      xml = xml.replace(/\s?<application/, '\n<uses-feature android:name="android.hardware.camera" android:required="false" />\n<application')
+    }
+  }
   if (!large) return xml
   if (!xml.includes('xmlns:tools=')) xml = xml.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ')
   xml = xml.replace(
