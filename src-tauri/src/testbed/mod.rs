@@ -7,6 +7,8 @@ mod control;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod host;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod install;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod process;

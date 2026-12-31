@@ -1,13 +1,38 @@
 //! Registry and host access for the minimal testbed control plane.
 
+use super::contract::{CommandError, overlay_error};
 use crate::infrastructure::plugins::PluginRegistry;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+use crate::infrastructure::plugins::{
+    InstallPlan, PlanConsent, TestbedOverlayError, TestbedOverlayUndo, TestbedSelectionError,
+};
 use semver::Version;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+use semver::VersionReq;
 use serde_json::Value;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+use std::collections::BTreeSet;
 #[cfg(test)]
 use std::sync::Arc;
 use tauri::Manager;
 
-pub(crate) use super::contract::{CommandError, overlay_error};
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+macro_rules! registry_call {
+    ($self:expr, $registry:ident => $body:expr) => {
+        match $self {
+            Self::App(app) => {
+                let $registry = app.state::<PluginRegistry>();
+                $body
+            }
+            #[cfg(test)]
+            Self::Registry($registry)
+            | Self::WithHook {
+                registry: $registry,
+                ..
+            } => $body,
+        }
+    };
+}
 
 #[cfg(test)]
 type CleanupHook = Arc<dyn Fn(CleanupEvent) + Send + Sync>;
@@ -24,6 +49,30 @@ enum CleanupAction<'a> {
     Plugin(&'a str),
     Revoke(&'a str),
     All,
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+fn install_overlay_error(error: TestbedOverlayError) -> CommandError {
+    match error {
+        TestbedOverlayError::Invalid => {
+            CommandError::new("local_package_invalid", "local package is invalid")
+        }
+        error => overlay_error(error),
+    }
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+fn selection_error(error: TestbedSelectionError) -> CommandError {
+    match error {
+        TestbedSelectionError::PackageNotFound => {
+            CommandError::new("package_not_found", "package is not in the catalog")
+        }
+        TestbedSelectionError::RangeUnsatisfied => CommandError::new(
+            "dependency_range_unsatisfied",
+            "no catalog version satisfies the requested range",
+        ),
+        TestbedSelectionError::Plugin(error) => CommandError::from(error),
+    }
 }
 
 #[derive(Clone)]
@@ -190,6 +239,58 @@ impl TestbedHost {
         };
         result.map_err(overlay_error)?;
         self.apply_cleanup(CleanupAction::Revoke(id)).await;
+        Ok(())
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) fn select_install_version(
+        &self,
+        id: &str,
+        range: &VersionReq,
+    ) -> Result<Version, CommandError> {
+        let result =
+            registry_call!(self, registry => registry.testbed_select_install_version(id, range));
+        result.map_err(selection_error)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) fn add_local_package(
+        &self,
+        id: &str,
+        version: &Version,
+        bytes: &[u8],
+    ) -> Result<TestbedOverlayUndo, CommandError> {
+        let result = registry_call!(self, registry =>
+            registry.testbed_add_local_package_version(bytes, id, version));
+        result.map_err(install_overlay_error)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
+        registry_call!(self, registry => registry.testbed_rollback_local_packages(undos));
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) async fn preview_install(
+        &self,
+        target: &str,
+        version: &Version,
+        omitted: &BTreeSet<String>,
+    ) -> Result<InstallPlan, CommandError> {
+        let result = registry_call!(self, registry => registry
+            .testbed_preview_install(target, version, omitted)
+            .await);
+        result.map_err(CommandError::from)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) async fn apply_install(&self, consent: PlanConsent) -> Result<(), CommandError> {
+        let result =
+            registry_call!(self, registry => registry.testbed_apply_install(consent).await);
+        let changed = result.map_err(CommandError::from)?;
+        for id in &changed {
+            self.apply_cleanup(CleanupAction::Plugin(id)).await;
+        }
         Ok(())
     }
 }

@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "为 plugin-testbed 控制会话增加 install 方法。",
+  "detail": "将 dependencies/target/omit/localOverrides/grants 映射到单目标安装 planner：经 resolvePackage 获取本地覆盖包并写入 overlay，选择 catalog 兼容版本、校验依赖范围，preview 仅返回计划，apply 复用 apply_install_plan_with_changed 并对变更插件（含升级的依赖）执行 testbed 清理释放 worker 与窗口，返回 plan/snapshot/resolved/changed/granted；仅用于 Windows debug 的 plugin-testbed 隔离 profile。"
+}

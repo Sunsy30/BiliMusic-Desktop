@@ -1457,7 +1457,7 @@ impl PluginRegistry {
         Ok(())
     }
 
-    fn trusted_release<'a>(
+    pub(super) fn trusted_release<'a>(
         &self,
         catalog: &'a DesktopCatalog,
         id: &str,
@@ -1651,7 +1651,7 @@ fn candidate_grants(
         .ok_or(PluginError::PermissionRequired)
 }
 
-fn find_entry<'a>(catalog: &'a DesktopCatalog, id: &str) -> Option<&'a DesktopEntry> {
+pub(super) fn find_entry<'a>(catalog: &'a DesktopCatalog, id: &str) -> Option<&'a DesktopEntry> {
     catalog.plugins.iter().find(|entry| entry.id == id)
 }
 
