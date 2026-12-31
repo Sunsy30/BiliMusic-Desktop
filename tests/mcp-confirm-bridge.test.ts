@@ -124,7 +124,17 @@ test('uninstall clears pending prompts and unsubscribes both listeners', async (
 
 test('normalizes the resolved target summary and drops malformed details', () => {
   stopBridge = installMcpConfirmBridge()
-  emit(MCP_CONFIRM_EVENT, {...request(1), resolved: {title: '添加曲目到歌单：稍后听', details: [{label: '歌单', value: '稍后听'}, {label: '', value: '忽略'}, {label: '数字', value: 3}]}})
+  emit(MCP_CONFIRM_EVENT, {
+    ...request(1),
+    resolved: {
+      title: '添加曲目到歌单：稍后听',
+      details: [
+        {label: '歌单', value: '稍后听'},
+        {label: '', value: '忽略'},
+        {label: '数字', value: 3}
+      ]
+    }
+  })
   emit(MCP_CONFIRM_EVENT, {...request(2), resolved: {details: []}})
   const pending = useMcpConfirmStore.getState().pending
   expect(pending[0].resolved).toEqual({title: '添加曲目到歌单：稍后听', details: [{label: '歌单', value: '稍后听'}]})

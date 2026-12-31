@@ -33,18 +33,9 @@ export type McpPlayerSnapshot = {
 
 export type McpPlayerResult = McpPlayerSnapshot & {previousQueueLength: number}
 
-export type McpPlayerRequest =
-  | {action: 'play'; track: Track}
-  | {action: 'pause' | 'resume'}
-  | {action: 'seek'; positionMs: number}
-  | {action: 'skip'; direction: 'next' | 'previous'}
-  | {action: 'set_volume'; volume: number}
-  | {action: 'set_speed'; speed: number}
-  | {action: 'set_mode'; mode: McpPlayerMode}
+export type McpPlayerRequest = {action: 'play'; track: Track} | {action: 'pause' | 'resume'} | {action: 'seek'; positionMs: number} | {action: 'skip'; direction: 'next' | 'previous'} | {action: 'set_volume'; volume: number} | {action: 'set_speed'; speed: number} | {action: 'set_mode'; mode: McpPlayerMode}
 
-export type McpPlaylistWrite =
-  | {kind: 'local'; playlistId: string; track: Track; expectedAccountSession: string}
-  | {kind: 'linked'; folderId: number; bvid: string; expectedAccountSession: string}
+export type McpPlaylistWrite = {kind: 'local'; playlistId: string; track: Track; expectedAccountSession: string} | {kind: 'linked'; folderId: number; bvid: string; expectedAccountSession: string}
 
 export type McpPreview = {title?: string; details: Array<{label: string; value: string}>}
 
@@ -96,14 +87,7 @@ const MODE_LABELS: Record<McpPlayerMode, string> = {
 
 type PlaybackAction = (typeof PLAYBACK_ACTIONS)[number]
 
-type ParsedPlayback =
-  | {action: 'play'; target: McpTarget}
-  | {action: 'pause' | 'resume'}
-  | {action: 'seek'; positionMs: number}
-  | {action: 'skip'; direction: 'next' | 'previous'}
-  | {action: 'set_volume'; volume: number}
-  | {action: 'set_speed'; speed: number}
-  | {action: 'set_mode'; mode: McpPlayerMode}
+type ParsedPlayback = {action: 'play'; target: McpTarget} | {action: 'pause' | 'resume'} | {action: 'seek'; positionMs: number} | {action: 'skip'; direction: 'next' | 'previous'} | {action: 'set_volume'; volume: number} | {action: 'set_speed'; speed: number} | {action: 'set_mode'; mode: McpPlayerMode}
 
 type McpTarget = {bvid: string; cid?: number; page?: number}
 
@@ -111,9 +95,7 @@ type ResolvedTarget = {detail: BiliVideoParts; part: BiliVideoParts['parts'][num
 
 type PlaylistKind = 'favorite' | 'local' | 'linked'
 
-type AddPlan =
-  | {kind: 'linked'; playlist: Playlist; detail: BiliVideoParts; bvid: string; duplicate: boolean}
-  | {kind: 'local'; playlist: Playlist; detail: BiliVideoParts; part: BiliVideoParts['parts'][number]; track: Track; duplicate: boolean}
+type AddPlan = {kind: 'linked'; playlist: Playlist; detail: BiliVideoParts; bvid: string; duplicate: boolean} | {kind: 'local'; playlist: Playlist; detail: BiliVideoParts; part: BiliVideoParts['parts'][number]; track: Track; duplicate: boolean}
 
 /** Rejects unknown fields so a typo cannot silently change the call. */
 function strict(input: unknown, allowed: readonly string[]) {
@@ -495,9 +477,7 @@ async function executeAdd(ports: McpPorts, request: McpRequest, signal: AbortSig
   const parsed = parseAdd(request.arguments)
   const plan = await planAdd(ports, parsed, signal, check)
   const playlist = playlistItem(plan.playlist)
-  const track = plan.kind === 'linked'
-    ? {bvid: plan.bvid, title: plan.detail.title, videoTitle: plan.detail.title, wholeVideo: true}
-    : {...plainTrack(plan.track), videoTitle: plan.detail.title, partTitle: plan.part.title, partCount: plan.detail.parts.length}
+  const track = plan.kind === 'linked' ? {bvid: plan.bvid, title: plan.detail.title, videoTitle: plan.detail.title, wholeVideo: true} : {...plainTrack(plan.track), videoTitle: plan.detail.title, partTitle: plan.part.title, partCount: plan.detail.parts.length}
   if (plan.duplicate) return {added: false, alreadyPresent: true, playlist, track}
   await active(signal, check)
   if (plan.kind === 'linked') {

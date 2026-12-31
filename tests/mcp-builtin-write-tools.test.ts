@@ -81,17 +81,24 @@ function snapshot(track: Track | null, overrides: Partial<McpPlayerResult> = {})
   }
 }
 
-function makePorts(options: {
-  playlists?: Playlist[]
-  tracks?: Record<string, Track[]>
-  videos?: Record<string, BiliVideoParts>
-  current?: Track | null
-  player?: (input: McpPlayerRequest, signal: AbortSignal) => Promise<McpPlayerResult>
-} = {}) {
+function makePorts(
+  options: {
+    playlists?: Playlist[]
+    tracks?: Record<string, Track[]>
+    videos?: Record<string, BiliVideoParts>
+    current?: Track | null
+    player?: (input: McpPlayerRequest, signal: AbortSignal) => Promise<McpPlayerResult>
+  } = {}
+) {
   const calls: Call[] = []
   const playlists = options.playlists ?? []
   const tracks = options.tracks ?? {}
-  const videos = options.videos ?? {[BVID]: video(BVID, '视频标题', [{cid: 11, page: 1, title: '第一部分'}, {cid: 12, page: 2, title: '第二部分'}])}
+  const videos = options.videos ?? {
+    [BVID]: video(BVID, '视频标题', [
+      {cid: 11, page: 1, title: '第一部分'},
+      {cid: 12, page: 2, title: '第二部分'}
+    ])
+  }
   const writes: McpPlaylistWrite[] = []
   const value: McpPorts = {
     playerState() {
@@ -145,12 +152,7 @@ const addTrack = (args: unknown) => request('bm.playlist_add_track', args)
 const readPlaylists = (args?: unknown) => request('bm.playlist_read', args)
 
 test('playlist_read lists sorted playlists with opaque cursors and cross-scope validation', async () => {
-  const lists = [
-    playlist({id: 'p:b', name: 'B 列表', trackCount: 4}),
-    playlist({id: 'system:favorites', name: '我喜欢', isSystem: true, trackCount: 2}),
-    playlist({id: 'p:a', name: 'A 列表', trackCount: 1}),
-    playlist({id: 'linked:1', name: '收藏夹', biliFolderId: 7, biliReadOnly: true, trackCount: 3})
-  ]
+  const lists = [playlist({id: 'p:b', name: 'B 列表', trackCount: 4}), playlist({id: 'system:favorites', name: '我喜欢', isSystem: true, trackCount: 2}), playlist({id: 'p:a', name: 'A 列表', trackCount: 1}), playlist({id: 'linked:1', name: '收藏夹', biliFolderId: 7, biliReadOnly: true, trackCount: 3})]
   const {value, calls} = makePorts({playlists: lists})
   const first = (await dispatchMcpRequest(value, readPlaylists({limit: 2}), signal)) as PlaylistsResult
   expect(first.kind).toBe('playlists')
@@ -221,16 +223,7 @@ test('playback play resolves the target, replaces the queue and reports the actu
 test('playback control validates strict arguments and forwards player actions', async () => {
   const current = biliTrack(BVID, 11, 1, '当前曲目')
   const {value, calls} = makePorts({current})
-  for (const args of [
-    {action: 'pause'},
-    {action: 'resume'},
-    {action: 'seek', positionMs: 1500},
-    {action: 'skip', direction: 'next'},
-    {action: 'skip', direction: 'previous'},
-    {action: 'set_volume', volume: 0.5},
-    {action: 'set_speed', speed: 1.25},
-    {action: 'set_mode', mode: 'shuffle'}
-  ]) {
+  for (const args of [{action: 'pause'}, {action: 'resume'}, {action: 'seek', positionMs: 1500}, {action: 'skip', direction: 'next'}, {action: 'skip', direction: 'previous'}, {action: 'set_volume', volume: 0.5}, {action: 'set_speed', speed: 1.25}, {action: 'set_mode', mode: 'shuffle'}]) {
     const result = (await dispatchMcpRequest(value, playback(args), signal)) as PlaybackResult
     expect(result.action).toBe(args.action)
     expect(result.queue.effect).toBe('unchanged')
@@ -286,28 +279,34 @@ test('prepare returns the resolved target summary without side effects', async (
     tracks: {'p:1': [biliTrack(BVID, 11, 1, '已有曲目')], 'linked:1': [biliTrack(BVID, 0, 1, '整部视频', {resolveParts: true})]}
   })
   const playPreview = await prepareMcpRequest(value, playback({action: 'play', source: {provider: 'bilibili', videoId: BVID, part: 2}}), signal)
-  expect(playPreview?.details).toEqual(expect.arrayContaining([
-    {label: 'BV 号', value: BVID},
-    {label: '分 P', value: expect.stringContaining('2/2')},
-    {label: '队列', value: '替换当前队列为该单曲并开始播放'}
-  ]))
+  expect(playPreview?.details).toEqual(
+    expect.arrayContaining([
+      {label: 'BV 号', value: BVID},
+      {label: '分 P', value: expect.stringContaining('2/2')},
+      {label: '队列', value: '替换当前队列为该单曲并开始播放'}
+    ])
+  )
 
   const addPreview = await prepareMcpRequest(value, addTrack({playlistId: 'p:1', source: {provider: 'bilibili', videoId: BVID, part: 1}}), signal)
-  expect(addPreview?.details).toEqual(expect.arrayContaining([
-    {label: '歌单', value: '本地歌单'},
-    {label: '类型', value: '本地歌单'},
-    {label: '只读', value: '否'},
-    {label: 'BV 号', value: BVID},
-    {label: '分 P', value: expect.stringContaining('1/2')},
-    {label: '结果', value: '歌单中已存在，不会写入'}
-  ]))
+  expect(addPreview?.details).toEqual(
+    expect.arrayContaining([
+      {label: '歌单', value: '本地歌单'},
+      {label: '类型', value: '本地歌单'},
+      {label: '只读', value: '否'},
+      {label: 'BV 号', value: BVID},
+      {label: '分 P', value: expect.stringContaining('1/2')},
+      {label: '结果', value: '歌单中已存在，不会写入'}
+    ])
+  )
 
   const linkedPreview = await prepareMcpRequest(value, addTrack({playlistId: 'linked:1', source: {provider: 'bilibili', videoId: BVID}}), signal)
-  expect(linkedPreview?.details).toEqual(expect.arrayContaining([
-    {label: '类型', value: 'B 站关联收藏夹'},
-    {label: '分 P', value: '整个视频（B 站关联收藏夹按视频加入）'},
-    {label: '结果', value: '歌单中已存在，不会写入'}
-  ]))
+  expect(linkedPreview?.details).toEqual(
+    expect.arrayContaining([
+      {label: '类型', value: 'B 站关联收藏夹'},
+      {label: '分 P', value: '整个视频（B 站关联收藏夹按视频加入）'},
+      {label: '结果', value: '歌单中已存在，不会写入'}
+    ])
+  )
 
   // Target resolution failures reject directly and never write or play.
   await expect(prepareMcpRequest(value, addTrack({playlistId: 'p:1', source: {provider: 'bilibili', videoId: BVID2}}), signal)).rejects.toMatchObject({code: 'not_found'})
@@ -353,7 +352,13 @@ test('playlist_add_track supports single-part defaults, favorites and rejects re
   const linked = playlist({id: 'linked:2', name: '同步收藏夹', biliFolderId: 8})
   const {value, writes} = makePorts({
     playlists: [favorite, readonly, linked],
-    videos: {[LOCAL_BVID]: single, [BVID]: video(BVID, '视频标题', [{cid: 11, page: 1, title: '第一部分'}, {cid: 12, page: 2, title: '第二部分'}])},
+    videos: {
+      [LOCAL_BVID]: single,
+      [BVID]: video(BVID, '视频标题', [
+        {cid: 11, page: 1, title: '第一部分'},
+        {cid: 12, page: 2, title: '第二部分'}
+      ])
+    },
     tracks: {'linked:2': [biliTrack(BVID, 0, 1, '整部视频', {resolveParts: true})]}
   })
 
@@ -368,7 +373,6 @@ test('playlist_add_track supports single-part defaults, favorites and rejects re
   expect(linkedDuplicate).toMatchObject({added: false, alreadyPresent: true, playlist: {kind: 'linked'}})
   expect(linkedDuplicate.track).toMatchObject({bvid: BVID, wholeVideo: true})
   expect(writes).toHaveLength(1)
-
 })
 
 test('linked playlist adds a whole video by bvid and ignores the selected part', async () => {

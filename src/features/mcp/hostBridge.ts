@@ -183,9 +183,7 @@ async function playlists(signal?: AbortSignal) {
 
 async function playlistTracks(playlist: Playlist, signal?: AbortSignal) {
   checkAborted(signal)
-  const tracks = playlist.biliFolderId
-    ? (await library.getLinkedFolder(playlist.biliFolderId))?.videos.map(favoriteVideoTrack) ?? []
-    : await library.listPlaylistTracks(playlist.id)
+  const tracks = playlist.biliFolderId ? ((await library.getLinkedFolder(playlist.biliFolderId))?.videos.map(favoriteVideoTrack) ?? []) : await library.listPlaylistTracks(playlist.id)
   checkAborted(signal)
   return tracks
 }
