@@ -343,9 +343,13 @@ def validate_release_scope(build, manifest, previous):
     note_baseline = release_note_baseline(previous, version, build['source']) if build.get('generatedChangelog') else previous
     if note_baseline is not previous:
         history = manifest.get('history', [])
-        require(isinstance(history, list) and history and isinstance(history[0], dict)
-                and history[0].get('version') == version and history[1:] == note_baseline['history'],
-                'Expected the reviewed website history to follow the new release')
+        if version != previous['version']:
+            require(isinstance(history, list) and history and isinstance(history[0], dict)
+                    and history[0].get('version') == version and history[1:] == note_baseline['history'],
+                    'Expected the reviewed website history to follow the new release')
+        else:
+            require(preserves_release_history(history, note_baseline['history'], version),
+                    'Expected the reviewed website history to be preserved by the platform patch')
     prior_notes = note_baseline.get('updateNotes', [])
     note_targets = {} if replace_android else {
         key: p.get('build', 0) for p in packages for key in package_ids(p)
@@ -358,7 +362,7 @@ def validate_release_scope(build, manifest, previous):
         require(version == previous['version'] and set(prior) == set(manifest_ids) and set(ids) <= set(prior), 'Platform patches must preserve the release and platform list')
         shared_keys_excluded = {'platforms', 'history', 'updateNotes'}
         require({k: v for k, v in manifest.items() if k not in shared_keys_excluded} == {k: v for k, v in previous.items() if k not in shared_keys_excluded}, 'Platform patches must preserve shared release information')
-        require(preserves_release_history(manifest.get('history', []), previous.get('history', []), version), 'Platform patches may only add notes to the current release history')
+        require(preserves_release_history(manifest.get('history', []), note_baseline.get('history', []), version), 'Platform patches may only add notes to the current release history')
         current = {p['id']: p for p in manifest['platforms']}
         require(all(current[i] == prior[i] for i in prior.keys() - set(ids)), 'Unbuilt platform entry changed')
         for package, key in ((p, key) for p in packages for key in package_ids(p)):

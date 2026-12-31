@@ -35,6 +35,7 @@ MAX_NOTE_GROUPS = 32
 MAX_NOTE_CHANGES = 8
 MAX_NOTE_BYTES = 48 * 1024
 REVIEWED_051_NOTES_DIGEST = '5bb3fb3f50da4c7b6a00ac21c9c6effd18565382f5da0befff6fbd569a73a384'
+REVIEWED_070_BUILD1_NOTES_DIGEST = 'd2beca2e0def51bb804250bc3c9c9d860d7a85a49fa58c53c2f2a884cd64f1ff'
 
 
 def require(condition, message):
@@ -163,18 +164,24 @@ def bound_notes(entries):
 
 
 def release_note_baseline(previous, version, source):
-    # Carry the checked-in editorial corrections into this version bump while
+    # Carry the checked-in editorial corrections into this release while
     # keeping the live manifest intact for concurrency checks and rollback.
-    if (previous['version'], version) != ('0.5.1', '0.5.2'):
+    rules = {
+        ('0.5.1', '0.5.2'): (REVIEWED_051_NOTES_DIGEST, 'website/releases.json'),
+        ('0.7.0', '0.7.0'): (REVIEWED_070_BUILD1_NOTES_DIGEST, 'docs/release-notes-070-editorial.json'),
+    }
+    rule = rules.get((previous['version'], version))
+    if rule is None:
         return previous
+    expected_digest, manifest_path = rule
     keys = ('history', 'updateNotes')
     notes = {key: previous.get(key) for key in keys}
     digest = hashlib.sha256(json.dumps(notes, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    if digest != REVIEWED_051_NOTES_DIGEST:
+    if digest != expected_digest:
         return previous
     require(isinstance(source, str) and re.fullmatch(r'[a-f0-9]{40}', source), 'Expected the release source commit')
-    reviewed = json.loads(git(ROOT, 'show', f'{source}:website/releases.json'))
-    require(reviewed['version'] == previous['version'], 'Expected the reviewed 0.5.1 release notes')
+    reviewed = json.loads(git(ROOT, 'show', f'{source}:{manifest_path}'))
+    require(reviewed['version'] == previous['version'], f'Expected the reviewed {previous["version"]} release notes')
     return {**previous, **{key: reviewed[key] for key in keys}}
 
 

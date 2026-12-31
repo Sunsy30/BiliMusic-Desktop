@@ -1,0 +1,6 @@
+{
+  "summary": "校订官网更新日志与应用内更新提示，去除工程术语并补全 0.7.0 及近期版本的用户向改动说明",
+  "kind": "internal",
+  "platforms": ["all"],
+  "detail": "将校订后的用户向中文 history 与 updateNotes 存入 docs/release-notes-070-editorial.json（突出 0.7.0 内存专项优化、后台持久化下载与导入、悬浮歌词背景、三层报错引导等），保持 main 上的 website/current/releases.json 基线不变，并通过 release_note_baseline 在 0.7.0 build 2 发布时自动生效。"
+}
