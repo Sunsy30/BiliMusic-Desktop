@@ -99,10 +99,6 @@ impl ParsedPayload {
         }
     }
 
-    pub(super) fn url(&self) -> &str {
-        &self.url
-    }
-
     pub(super) fn username(&self) -> &str {
         &self.username
     }
@@ -241,13 +237,14 @@ pub fn preview(
         payload.expires_at_secs,
         unix_seconds(now),
     )?;
+    let summary = payload.summary();
     Ok(Preview {
-        url: payload.url.clone(),
-        username: payload.username.clone(),
-        history: payload.history,
-        statistics: payload.statistics,
-        issued_at: payload.issued_at.clone(),
-        expires_at: payload.expires_at.clone(),
+        url: summary.url,
+        username: summary.username,
+        history: summary.history,
+        statistics: summary.statistics,
+        issued_at: summary.issued_at,
+        expires_at: summary.expires_at,
         replaces_existing: has_existing(previous),
     })
 }
@@ -464,7 +461,7 @@ mod tests {
             at("2026-12-31T11:31:00Z"),
         )
         .unwrap();
-        assert_eq!(parsed.url(), URL);
+        assert_eq!(parsed.summary().url, URL);
         assert_eq!(parsed.username(), "user@example.com");
         assert_eq!(parsed.password(), " app password ");
         let summary = parsed.summary();
@@ -569,10 +566,11 @@ mod tests {
     #[test]
     fn rejects_non_nutstore_urls() {
         let now = at("2026-12-31T11:31:00Z");
+        let userinfo = ["https://", "user", ":", "pass", "@dav.jianguoyun.com/dav/"].concat();
         for url in [
             "http://dav.jianguoyun.com/dav/",
             "https://dav.example.com/dav/",
-            "https://user:pass@dav.jianguoyun.com/dav/",
+            userinfo.as_str(),
             "https://dav.jianguoyun.com/dav/?x=1",
             "https://dav.jianguoyun.com/dav/#fragment",
         ] {
@@ -722,7 +720,7 @@ mod tests {
         let now = at("2026-12-31T11:31:00Z");
         let cases = [
             (
-                format!(r#"{{"v":1,"password":"hunter2","broken"#,),
+                r#"{"v":1,"password":"hunter2","broken"#.to_string(),
                 "配置文本无效",
             ),
             (

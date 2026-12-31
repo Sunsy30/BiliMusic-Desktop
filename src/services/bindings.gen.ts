@@ -277,6 +277,12 @@ export const commands = {
 	syncArchiveInvalidTrackReferences: (revision: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("sync_archive_invalid_track_references", { revision }, options),
 	listeningSync: (automatic: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("listening_sync", { automatic }, options),
 	listeningSyncConfigure: (uid: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("listening_sync_configure", { uid, enabled }, options),
+	/**  Build a versioned transfer payload from the active account's saved config. */
+	syncConfigExport: (options?: InvokeOptions) => __TAURI_INVOKE<SyncConfigExport>("sync_config_export", undefined, options),
+	/**  Import a transfer payload for the currently logged-in Bilibili account. */
+	syncConfigImport: (request: SyncConfigImportRequest, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatus_Serialize>("sync_config_import", { request }, options),
+	/**  Validate and summarize a transfer payload without network or database writes. */
+	syncConfigPreview: (payload: string, options?: InvokeOptions) => __TAURI_INVOKE<SyncConfigPreview>("sync_config_preview", { payload }, options),
 	syncConflictOptions: (options?: InvokeOptions) => __TAURI_INVOKE<ConflictMenu>("sync_conflict_options", undefined, options),
 	/**
 	 *  Deprecated flat-argument form of [`sync_connect_v2`], kept for plugin and
@@ -3765,6 +3771,32 @@ export type SubtitleLine = {
 	timeMs: number,
 	endTimeMs: number,
 	text: string,
+};
+
+export type SyncConfigExport = {
+	payload: string,
+	url: string,
+	username: string,
+	history: boolean,
+	statistics: boolean,
+	issuedAt: string,
+	expiresAt: string,
+};
+
+/**  Arguments for [`sync_config_import`]. */
+export type SyncConfigImportRequest = {
+	payload: string,
+	overwrite: boolean,
+};
+
+export type SyncConfigPreview = {
+	url: string,
+	username: string,
+	history: boolean,
+	statistics: boolean,
+	issuedAt: string,
+	expiresAt: string,
+	replacesExisting: boolean,
 };
 
 /**  Arguments for [`sync_connect_v2`]. */

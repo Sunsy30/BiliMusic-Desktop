@@ -48,7 +48,7 @@ use model::*;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 use tauri::{AppHandle, Manager, State};
 
 struct CachedStatus {
@@ -1112,6 +1112,7 @@ pub mod local_data;
 mod config_transfer_command_tests {
     use super::*;
     use std::cell::Cell;
+    use std::time::Duration;
 
     fn config_transfer_now() -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_716_660)
@@ -1148,8 +1149,8 @@ mod config_transfer_command_tests {
         assert_eq!(prepared.settings.device_id, "device-new");
         assert!(prepared.settings.enabled);
         assert!(!prepared.settings.initialized);
-        assert_eq!(prepared.settings.history, true);
-        assert_eq!(prepared.settings.statistics, false);
+        assert!(prepared.settings.history);
+        assert!(!prepared.settings.statistics);
         assert_eq!(
             prepared.target,
             storage::target_key(
@@ -1173,8 +1174,8 @@ mod config_transfer_command_tests {
         assert_ne!(prepared.settings.device_id, previous.device_id);
         assert!(prepared.settings.enabled);
         assert!(!prepared.settings.initialized);
-        assert_eq!(prepared.settings.history, true);
-        assert_eq!(prepared.settings.statistics, false);
+        assert!(prepared.settings.history);
+        assert!(!prepared.settings.statistics);
         assert_eq!(prepared.credentials.username, "user@example.com");
         assert_eq!(prepared.credentials.password, "app-password");
         assert_eq!(previous.uid, "111");
