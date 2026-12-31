@@ -9,7 +9,8 @@ import type {QrLogin, QrLoginStatus, AccountProfile} from '../domain/account'
 export type {QrLogin, QrLoginStatus, AccountProfile} from '../domain/account'
 import type {DownloadOptions, DownloadOutcome, DownloadRecord} from '../domain/downloads'
 export type {DownloadRecord} from '../domain/downloads'
-import type {StoredTrack, MetadataPatch, Playlist, CatalogSource, CatalogCandidate} from '../domain/library'
+import {FAVORITES_PLAYLIST_ID, type StoredTrack, type MetadataPatch, type Playlist, type CatalogSource, type CatalogCandidate} from '../domain/library'
+export {FAVORITES_PLAYLIST_ID} from '../domain/library'
 export type {StoredTrack, MetadataPatch, Playlist, CatalogSource, CatalogCandidate} from '../domain/library'
 import type {LyricLine, LyricCandidate, LyricSearchResult, LyricBiasSource, StoredLyrics} from '../domain/lyrics'
 import {LyricBiasConflict} from '../domain/lyrics'
@@ -30,7 +31,6 @@ import {getLyricMatchVersion, prepareRecommendationBindings, replacePlaylistTrac
 export {fromStoredTrack, toTrackInput} from './trackSerialization'
 
 export type DesktopCommandError = {code: string; message: string; retryable: boolean}
-export const FAVORITES_PLAYLIST_ID = 'system:favorites'
 export const FAVORITES_PLAYLIST: Playlist = {id: FAVORITES_PLAYLIST_ID, name: '我喜欢', description: '点击红心收藏的歌曲 · 默认歌单', trackCount: 0, isSystem: true}
 
 export const inDesktopShell = isTauri()
@@ -93,10 +93,10 @@ const scopedCommands = new Set(
 )
 /** Commands that carry the session token inside their `request` object. */
 const requestScopedCommands = new Set(['download_track_v2', 'download_run'])
-async function scopedInvoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
+async function scopedInvoke<T>(command: string, args: Record<string, unknown>, expectedSession?: string): Promise<T> {
   const epoch = accountEpoch()
   const scoped = scopedCommands.has(command) || requestScopedCommands.has(command)
-  const expectedAccountSession = scoped ? await invoke<string>('account_session') : undefined
+  const expectedAccountSession = scoped ? (expectedSession ?? (await invoke<string>('account_session'))) : undefined
   if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
   const payload: Record<string, unknown> = {...args}
   if (expectedAccountSession) {
@@ -491,6 +491,33 @@ export function refreshLinkedFolder(folderId: number, link = false, background =
   return write<LinkedFolder>('bili_linked_refresh', {folderId, link, background, onProgress})
 }
 export const changeLinkedVideo = (folderId: number, bvid: string, add: boolean) => write<LinkedFolder>('bili_linked_change', {folderId, bvid, add})
+
+/** Session-bound writes used by MCP tools. The expected account session is
+ *  the one recorded when the MCP call was authorized, not the live session, so
+ *  a switch during confirmation is rejected by the database instead of
+ *  writing into the new account. */
+export async function saveLibraryTrackForSession(track: Track, expectedAccountSession: string): Promise<Track> {
+  requireOnlineTrack(track.id)
+  if (!inDesktopShell) return track
+  let saved = track
+  if (saved.recommendationBinding) {
+    saved = {...saved}
+    delete saved.recommendationBinding
+  }
+  return fromStoredTrack(await scopedInvoke<StoredTrack>('library_save_track', {track: toTrackInput(saved)}, expectedAccountSession))
+}
+
+export async function addTracksToPlaylistForSession(playlistId: string, trackIds: string[], expectedAccountSession: string) {
+  trackIds.forEach(requireOnlineTrack)
+  await scopedInvoke<void>('playlist_add_tracks', {playlistId, trackIds, append: false}, expectedAccountSession)
+  window.dispatchEvent(new Event('bilimusic-data-changed'))
+}
+
+export async function changeLinkedVideoForSession(folderId: number, bvid: string, add: boolean, expectedAccountSession: string): Promise<LinkedFolder> {
+  const value = await scopedInvoke<LinkedFolder>('bili_linked_change', {folderId, bvid, add}, expectedAccountSession)
+  window.dispatchEvent(new Event('bilimusic-data-changed'))
+  return value
+}
 export const removeLinkedVideos = (folderId: number, bvids: string[]) => write<{folder: LinkedFolder; removed: string[]; failed: {bvid: string; message: string}[]}>('bili_linked_remove_selected', {folderId, bvids})
 export const unlinkBiliFolder = (folderId: number) => write<void>('bili_linked_unlink', {folderId})
 export const getComments = (aid: number, next = 1) => invoke<CommentPage>('bili_comments', {aid, next})

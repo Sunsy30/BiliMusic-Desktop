@@ -43,6 +43,7 @@ export function McpConfirmDialog() {
   const view = argumentView(request.arguments)
   const expanded = expandedId === request.id
   const shown = displayedArguments(view, expanded)
+  const resolved = request.resolved && Array.isArray(request.resolved.details) ? request.resolved : null
   return (
     <CollectionDialog key={request.id} trusted title="MCP 客户端请求调用工具" className="mcp-confirm-dialog" mobileSheet onClose={() => settle(request.id, false)}>
       <div className="mcp-confirm">
@@ -69,6 +70,20 @@ export function McpConfirmDialog() {
           {request.title ? `${request.title}：` : ''}
           {request.description}
         </p>
+        {resolved && (
+          <section className="mcp-confirm-resolved" aria-label="解析后的目标">
+            <h3>解析后的目标</h3>
+            {resolved.title && <p className="mcp-confirm-resolved-title">{resolved.title}</p>}
+            <dl className="mcp-confirm-resolved-details">
+              {resolved.details.map((detail, index) => (
+                <div key={`${detail.label}-${index}`}>
+                  <dt>{detail.label}</dt>
+                  <dd>{detail.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
         {view && (
           <>
             <pre className="mcp-confirm-arguments">{shown}</pre>
@@ -82,7 +97,7 @@ export function McpConfirmDialog() {
             )}
           </>
         )}
-        <p className="mcp-confirm-note">参数只在本机显示，不会写入审计记录。拒绝、关闭窗口或超时都会取消这次调用。</p>
+        <p className="mcp-confirm-note">参数与解析后的目标只在本机显示，不会写入审计记录。拒绝、关闭窗口或超时都会取消这次调用。</p>
       </div>
       <footer>
         <button type="button" className="ui-btn ui-btn-secondary" data-dialog-autofocus onClick={() => settle(request.id, false)}>

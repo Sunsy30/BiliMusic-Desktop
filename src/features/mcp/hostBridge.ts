@@ -9,14 +9,18 @@ import * as library from '../../services/desktopApi'
 import {searchLyrics, searchMetadataCatalog} from '../../services/desktopApi'
 import {searchReplacementVideos} from '../../services/playlistImport'
 import {accountEpoch} from '../../services/accountScope'
-import {dispatchMcpRequest, plainTrack, type McpPorts, type McpRequest} from './dispatch'
+import {isUnavailableBiliVideo} from '../../services/biliRequestStatus'
+import {favoriteVideoTrack} from '../../services/mediaSources'
+import type {BiliVideoParts} from '../../domain/bilibili'
+import type {Playlist} from '../../domain/library'
+import {dispatchMcpRequest, plainTrack, prepareMcpRequest, type McpPlaylistWrite, type McpPlayerMode, type McpPlayerRequest, type McpPorts, type McpRequest} from './dispatch'
 
 /** Host → window request for a built-in `bm.*` tool call. */
 export const MCP_REQUEST_EVENT = 'bilimusic-mcp-request'
 /** Host → window cancellation for one request. */
 export const MCP_CANCELLED_EVENT = 'bilimusic-mcp-request-cancelled'
 
-function playbackMode() {
+function playbackMode(): McpPlayerMode {
   const state = usePlayerStore.getState()
   if (state.shuffled) return 'shuffle'
   if (state.repeatMode === 'one') return 'single'
@@ -113,7 +117,113 @@ async function libraryPage(input: {kind: 'all' | 'favorites' | 'saved' | 'recent
   return {...slice, items: slice.items.map(plainTrack)}
 }
 
-const ports: McpPorts = {playerState, queue, catalog, library: libraryPage}
+function playerSnapshot() {
+  const state = usePlayerStore.getState()
+  const queueLength = state.occurrences ? visibleRows(state.occurrences).filter(row => row.track).length : state.queue.length
+  return {
+    track: state.current,
+    status: state.status === 'resolving' || state.status === 'buffering' ? 'loading' : state.status,
+    mode: playbackMode(),
+    positionMs: Math.round(state.progressSeconds * 1000),
+    durationMs: Math.round(state.durationSeconds * 1000),
+    speed: state.rate,
+    volume: state.muted ? 0 : state.volume,
+    muted: state.muted,
+    queueLength,
+    queueRevision: queueRevision()
+  }
+}
+
+async function player(input: McpPlayerRequest, signal: AbortSignal) {
+  checkAborted(signal)
+  const before = playerSnapshot()
+  const state = usePlayerStore.getState()
+  const requireCurrent = () => {
+    if (!state.current) failure('invalid_state', '当前没有可控制的曲目')
+  }
+  switch (input.action) {
+    case 'play':
+      await state.playFromList([input.track], input.track.id)
+      break
+    case 'pause':
+      requireCurrent()
+      if (['playing', 'resolving', 'buffering'].includes(state.status)) await state.toggle()
+      break
+    case 'resume':
+      requireCurrent()
+      if (state.status === 'paused' || state.status === 'error') await state.toggle()
+      break
+    case 'seek':
+      requireCurrent()
+      state.seek(input.positionMs / 1000)
+      break
+    case 'skip':
+      requireCurrent()
+      await (input.direction === 'next' ? state.next() : state.previous())
+      break
+    case 'set_volume':
+      state.setVolume(input.volume)
+      break
+    case 'set_speed':
+      await state.setRate(input.speed)
+      break
+    case 'set_mode':
+      for (let index = 0; index < 4 && playbackMode() !== input.mode; index++) state.cyclePlaybackMode()
+      break
+  }
+  return {...playerSnapshot(), previousQueueLength: before.queueLength}
+}
+
+async function playlists(signal?: AbortSignal) {
+  checkAborted(signal)
+  const lists = await library.listPlaylists()
+  checkAborted(signal)
+  return lists
+}
+
+async function playlistTracks(playlist: Playlist, signal?: AbortSignal) {
+  checkAborted(signal)
+  const tracks = playlist.biliFolderId
+    ? (await library.getLinkedFolder(playlist.biliFolderId))?.videos.map(favoriteVideoTrack) ?? []
+    : await library.listPlaylistTracks(playlist.id)
+  checkAborted(signal)
+  return tracks
+}
+
+async function videoParts(bvid: string, signal: AbortSignal): Promise<BiliVideoParts> {
+  checkAborted(signal)
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(Object.assign(new Error('MCP 调用已取消'), {code: 'cancelled'}))
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, {once: true})
+  })
+  try {
+    const detail = await Promise.race([library.getVideoParts(bvid), aborted])
+    checkAborted(signal)
+    return detail
+  } catch (error) {
+    checkAborted(signal)
+    if (isUnavailableBiliVideo(error)) failure('not_found', '这个视频已失效')
+    throw error
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+  }
+}
+
+async function playlistAdd(input: McpPlaylistWrite, signal: AbortSignal) {
+  checkAborted(signal)
+  if (input.kind === 'linked') {
+    await library.changeLinkedVideoForSession(input.folderId, input.bvid, true, input.expectedAccountSession)
+    return
+  }
+  const saved = await library.saveLibraryTrackForSession(input.track, input.expectedAccountSession)
+  checkAborted(signal)
+  await library.addTracksToPlaylistForSession(input.playlistId, [saved.id], input.expectedAccountSession)
+  if (input.playlistId === library.FAVORITES_PLAYLIST_ID) usePlayerStore.getState().updateTrack({...saved, liked: true})
+}
+
+const ports: McpPorts = {playerState, queue, catalog, library: libraryPage, playlists, playlistTracks, videoParts, player, playlistAdd}
 
 let epoch = 0
 
@@ -148,6 +258,10 @@ export function installMcpHostBridge() {
       const controller = new AbortController()
       inFlight.set(payload.request, controller)
       const startedEpoch = accountEpoch()
+      const checkpoint = async () => {
+        if (controller.signal.aborted) failure('cancelled', 'MCP 调用已取消')
+        if (!(await stillCurrent(startedEpoch, payload.expectedAccountSession))) failure('stale_context', '账号会话已切换，请重新发起 MCP 调用')
+      }
       void (async () => {
         if (!(await stillCurrent(startedEpoch, payload.expectedAccountSession))) {
           if (controller.signal.aborted) return
@@ -155,7 +269,7 @@ export function installMcpHostBridge() {
           await discard(payload.request)
           return
         }
-        const result = await dispatchMcpRequest(ports, payload, controller.signal)
+        const result = await (payload.prepare === true ? prepareMcpRequest : dispatchMcpRequest)(ports, payload, controller.signal, checkpoint)
         if (controller.signal.aborted) return
         if (!(await stillCurrent(startedEpoch, payload.expectedAccountSession))) {
           if (controller.signal.aborted) return

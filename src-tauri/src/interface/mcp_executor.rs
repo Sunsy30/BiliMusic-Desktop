@@ -60,6 +60,27 @@ impl HostExecutor {
 }
 
 impl ToolExecutor for HostExecutor {
+    fn prepare<'a>(
+        &'a self,
+        tool: RegisteredTool,
+        arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
+        cancellation: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>> {
+        Box::pin(async move {
+            if tool.owner() != &ToolOwner::Builtin || tool.name() == TOOL_SEARCH_NAME {
+                return Ok(None);
+            }
+            let input = arguments.map_or(Value::Null, Value::Object);
+            let Some(session) = session else {
+                return Err(PluginFailure::new("stale_context", "缺少账号会话授权"));
+            };
+            self.builtins
+                .prepare(tool.name(), input, session, cancellation)
+                .await
+        })
+    }
+
     fn execute<'a>(
         &'a self,
         tool: RegisteredTool,
@@ -161,6 +182,7 @@ mod tests {
 
     struct FakeBuiltins {
         calls: Mutex<Vec<(String, Value)>>,
+        prepared: Mutex<Vec<(String, Value)>>,
         result: Result<Value, PluginFailure>,
     }
 
@@ -168,6 +190,7 @@ mod tests {
         fn new(result: Result<Value, PluginFailure>) -> Arc<Self> {
             Arc::new(Self {
                 calls: Mutex::new(Vec::new()),
+                prepared: Mutex::new(Vec::new()),
                 result,
             })
         }
@@ -187,6 +210,21 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
             self.calls.lock().unwrap().push((name.to_owned(), input));
             Box::pin(ready(self.result.clone()))
+        }
+
+        fn prepare<'a>(
+            &'a self,
+            name: &str,
+            input: Value,
+            _session: AuthorizedSession,
+            _cancellation: CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>> {
+            self.prepared
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), input));
+            let result = self.result.clone().map(Some);
+            Box::pin(ready(result))
         }
     }
 
@@ -379,5 +417,73 @@ mod tests {
         let result = complete(response);
         assert_eq!(result.is_error, Some(true));
         assert!(builtins.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn prepare_only_resolves_builtin_write_targets() {
+        let builtins = FakeBuiltins::new(Ok(json!({"title": "目标"})));
+        let host = executor(Fake::new(Ok(json!({}))), builtins.clone());
+        let tools = ToolRegistry::new();
+        tools
+            .register_builtin(crate::infrastructure::bmmcp::test_support::descriptor(
+                "bm.playback_control",
+            ))
+            .unwrap();
+        let tool = tools.get("bm.playback_control").unwrap();
+        let arguments = Some(
+            json!({"action": "pause"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let preview = host
+            .prepare(
+                tool,
+                arguments,
+                Some(AuthorizedSession::new("account-a")),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(preview, Some(json!({"title": "目标"})));
+        assert_eq!(builtins.prepared.lock().unwrap().len(), 1);
+        assert!(builtins.calls.lock().unwrap().is_empty());
+
+        let plugin = FakeBuiltins::new(Ok(json!({"should": "not run"})));
+        let host = executor(Fake::new(Ok(json!({}))), plugin.clone());
+        let preview = host
+            .prepare(
+                plugin_tool(),
+                None,
+                Some(AuthorizedSession::new("account-a")),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(preview.is_none());
+        assert!(plugin.prepared.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn prepare_requires_an_account_session_for_builtins() {
+        let builtins = FakeBuiltins::new(Ok(json!({"should": "not run"})));
+        let host = executor(Fake::new(Ok(json!({}))), builtins.clone());
+        let tools = ToolRegistry::new();
+        tools
+            .register_builtin(crate::infrastructure::bmmcp::test_support::descriptor(
+                "bm.playback_control",
+            ))
+            .unwrap();
+        let failure = host
+            .prepare(
+                tools.get("bm.playback_control").unwrap(),
+                None,
+                None,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, "stale_context");
+        assert!(builtins.prepared.lock().unwrap().is_empty());
     }
 }

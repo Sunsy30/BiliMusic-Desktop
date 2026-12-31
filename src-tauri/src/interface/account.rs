@@ -76,6 +76,11 @@ fn stop_background_jobs_for_account_switch(app: &tauri::AppHandle) {
     {
         queue.clear_session();
     }
+    if let Some(host) =
+        tauri::Manager::try_state::<crate::interface::mcp_host::McpHost>(app)
+    {
+        host.cancel_prompts();
+    }
 }
 
 #[tauri::command]

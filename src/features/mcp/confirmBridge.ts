@@ -9,6 +9,11 @@ export const MCP_CONFIRM_CANCELLED_EVENT = 'bilimusic-mcp-confirm-cancelled'
 
 export type McpConfirmRisk = 'read' | 'write' | 'destructive' | 'external'
 
+export type McpConfirmResolved = {
+  title?: string
+  details: Array<{label: string; value: string}>
+}
+
 /** One prompt sent by the host before a tool runs. */
 export type McpConfirmRequest = {
   id: number
@@ -18,6 +23,21 @@ export type McpConfirmRequest = {
   risk: McpConfirmRisk
   owner: string
   arguments?: Record<string, unknown> | null
+  /** Target summary resolved by the host before prompting (never audited). */
+  resolved?: McpConfirmResolved | null
+}
+
+function normalizedResolved(value: unknown): McpConfirmResolved | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  if (!Array.isArray(raw.details)) return undefined
+  const details = raw.details.flatMap(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const {label, value: detail} = item as Record<string, unknown>
+    return typeof label === 'string' && label && typeof detail === 'string' && detail ? [{label, value: detail}] : []
+  })
+  if (!details.length) return undefined
+  return {title: typeof raw.title === 'string' && raw.title ? raw.title : undefined, details}
 }
 
 /** Host notice for a prompt that no longer waits for an answer. */
@@ -44,7 +64,7 @@ export const useMcpConfirmStore = create<ConfirmState>((set, get) => ({
   pending: [],
   enqueue(request) {
     if (get().pending.some(item => item.id === request.id)) return
-    set(state => ({pending: [...state.pending, request]}))
+    set(state => ({pending: [...state.pending, {...request, resolved: normalizedResolved(request.resolved)}]}))
   },
   settle(id, approved) {
     const pending = get().pending
@@ -78,7 +98,10 @@ export function installMcpConfirmBridge() {
       useMcpConfirmStore.getState().dismiss(payload.id)
     })
   ])
+  const accountChanging = () => useMcpConfirmStore.getState().clear()
+  if (typeof window !== 'undefined') window.addEventListener('bilimusic-account-changing', accountChanging)
   return () => {
+    if (typeof window !== 'undefined') window.removeEventListener('bilimusic-account-changing', accountChanging)
     useMcpConfirmStore.getState().clear()
     void listeners.then(stops => stops.forEach(stop => stop()))
   }

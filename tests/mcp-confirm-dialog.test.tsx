@@ -143,3 +143,36 @@ test('approval cannot carry focus into a queued confirmation and prompts stay tr
   expect(screen.getByRole('dialog').hasAttribute('data-host-trusted')).toBe(true)
   expect(mock.state.invocations).toHaveLength(1)
 })
+
+test('shows the resolved target summary beside the raw arguments', () => {
+  useMcpConfirmStore.setState({
+    pending: [
+      request({
+        owner: 'builtin',
+        tool: 'bm.playlist_add_track',
+        title: '添加曲目到歌单',
+        description: '把曲目加入歌单',
+        resolved: {
+          title: '添加曲目到歌单：稍后听',
+          details: [
+            {label: '歌单', value: '稍后听'},
+            {label: '类型', value: '本地歌单'},
+            {label: '只读', value: '否'},
+            {label: '曲目', value: '晴天'},
+            {label: '分 P', value: '2/3 · 现场版'},
+            {label: '结果', value: '将加入歌单'}
+          ]
+        }
+      })
+    ]
+  })
+  render(<McpConfirmDialog />)
+  const section = screen.getByRole('region', {name: '解析后的目标'})
+  expect(section.textContent).toContain('解析后的目标')
+  expect(section.textContent).toContain('添加曲目到歌单：稍后听')
+  expect(screen.getByText('稍后听')).toBeTruthy()
+  expect(screen.getByText('本地歌单')).toBeTruthy()
+  expect(screen.getByText('2/3 · 现场版')).toBeTruthy()
+  expect(document.querySelector('.mcp-confirm-arguments')?.textContent).toBe(JSON.stringify({playlist: '稍后听'}, null, 2))
+  expect(screen.getByText(/参数与解析后的目标只在本机显示/)).toBeTruthy()
+})

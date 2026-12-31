@@ -1,7 +1,7 @@
 //! MCP 调用审计（MCP-06b）。
 //!
 //! Every policy decision is recorded locally: tool, owner, risk, decision,
-//! optional JSON-RPC error code and duration. Arguments and results are never
+//! optional redacted error code and duration. Arguments and results are never
 //! stored, so the log can be exported without user content (D-35 keeps the
 //! same 7-day/1,000-entry retention for Blob). Entries live in memory until
 //! the tool management UI (MCP-10) reads or clears them.
@@ -27,6 +27,10 @@ pub(crate) enum AuditDecision {
     ConfirmationTimeout,
     /// The user approved a registration that changed before execution.
     StaleRegistration,
+    /// The account session changed before or during the call.
+    StaleContext,
+    /// Pre-execution validation or target resolution rejected the call.
+    ValidationFailed,
     Cancelled,
 }
 
@@ -41,9 +45,9 @@ pub(crate) struct AuditEntry {
     pub(crate) owner: String,
     pub(crate) risk: ToolRisk,
     pub(crate) decision: AuditDecision,
-    /// JSON-RPC error code when execution failed after the policy allowed it.
+    /// Redacted error code (JSON-RPC code or tool error code) for the outcome.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) error: Option<i32>,
+    pub(crate) error: Option<String>,
     pub(crate) duration_ms: u64,
 }
 

@@ -18,6 +18,7 @@ use super::registry::{
     RegisteredTool, ToolConfirm, ToolDescriptor, ToolOwner, ToolRegistry, ToolRisk,
 };
 use super::transport::ToolInvoker;
+use crate::plugin_runtime::PluginFailure;
 use rmcp::{
     ErrorData as McpError,
     model::{CallToolResponse, CallToolResult, ContentBlock},
@@ -73,11 +74,25 @@ pub(crate) struct ConfirmRequest {
     pub(crate) risk: ToolRisk,
     pub(crate) owner: ToolOwner,
     pub(crate) arguments: Option<Map<String, Value>>,
+    /// Resolved target summary produced before the prompt was shown.
+    pub(crate) resolved: Option<Value>,
 }
 
 /// Runs the tool after policy allows it. The executor should also observe
 /// `cancellation` so a cancelled call stops its side effects.
 pub(crate) trait ToolExecutor: Send + Sync + 'static {
+    /// Resolves a confirmation preview without side effects. Built-in write
+    /// tools return a summary of the resolved target; other tools skip it.
+    fn prepare<'a>(
+        &'a self,
+        _tool: RegisteredTool,
+        _arguments: Option<Map<String, Value>>,
+        _session: Option<AuthorizedSession>,
+        _cancellation: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn execute<'a>(
         &'a self,
         tool: RegisteredTool,
@@ -150,7 +165,13 @@ impl PolicyInvoker {
             started,
         );
         let (result, decision) = self.evaluate(tool, arguments, session, cancellation).await;
-        audit.finish(decision, result.as_ref().err().map(|error| error.code.0));
+        let error = outcome_error(&result);
+        let decision = match error.as_deref() {
+            Some("stale_context") => AuditDecision::StaleContext,
+            Some("cancelled") => AuditDecision::Cancelled,
+            _ => decision,
+        };
+        audit.finish(decision, error);
         result
     }
 
@@ -185,6 +206,30 @@ impl PolicyInvoker {
         }
 
         if requires_confirmation(tool.descriptor()) {
+            // Resolve the target before showing the prompt so the user sees
+            // what will happen, and so a failed resolution never prompts or
+            // reaches the executor.
+            let preparation = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return cancelled_call(),
+                preparation = self.executor.prepare(
+                    tool.clone(),
+                    arguments.clone(),
+                    session.clone(),
+                    cancellation.clone(),
+                ) => preparation,
+            };
+            let resolved = match preparation {
+                Ok(preview) => preview,
+                Err(failure) => {
+                    let decision = match failure.code.as_str() {
+                        "stale_context" => AuditDecision::StaleContext,
+                        "cancelled" => AuditDecision::Cancelled,
+                        _ => AuditDecision::ValidationFailed,
+                    };
+                    return (Ok(denied(&failure.code, &failure.message)), decision);
+                }
+            };
             let descriptor = tool.descriptor();
             let request = ConfirmRequest {
                 tool: descriptor.name.clone(),
@@ -193,6 +238,7 @@ impl PolicyInvoker {
                 risk: descriptor.risk,
                 owner: tool.owner().clone(),
                 arguments: arguments.clone(),
+                resolved,
             };
             let confirmation = self.confirmer.confirm(request);
             let outcome = tokio::select! {
@@ -302,7 +348,7 @@ impl AuditGuard {
         }
     }
 
-    fn finish(&mut self, decision: AuditDecision, error: Option<i32>) {
+    fn finish(&mut self, decision: AuditDecision, error: Option<String>) {
         self.entry.decision = decision;
         self.entry.error = error;
         self.entry.duration_ms = self.started.elapsed().as_millis() as u64;
@@ -317,6 +363,25 @@ impl Drop for AuditGuard {
             self.entry.duration_ms = self.started.elapsed().as_millis() as u64;
             self.audit.record(self.entry.clone());
         }
+    }
+}
+
+/// Extracts a redacted error code from either a transport failure or a
+/// tool-level error response (`code: message`). Messages are never audited.
+fn outcome_error(result: &Result<CallToolResponse, McpError>) -> Option<String> {
+    match result {
+        Err(error) => Some(error.code.0.to_string()),
+        Ok(CallToolResponse::Complete(result)) if result.is_error == Some(true) => {
+            result.content.iter().find_map(|block| match block {
+                ContentBlock::Text(text) => text
+                    .text
+                    .split_once(": ")
+                    .map(|(code, _)| code.to_owned())
+                    .filter(|code| !code.is_empty()),
+                _ => None,
+            })
+        }
+        _ => None,
     }
 }
 
@@ -1046,5 +1111,203 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].decision, AuditDecision::Cancelled);
         assert_eq!(executor.calls.load(Ordering::SeqCst), 1);
+    }
+
+    struct ScriptedExecutor {
+        preview: Result<Option<Value>, PluginFailure>,
+        error: Option<(&'static str, &'static str)>,
+        prepares: AtomicUsize,
+        calls: AtomicUsize,
+    }
+
+    impl ScriptedExecutor {
+        fn new(preview: Result<Option<Value>, PluginFailure>) -> Arc<Self> {
+            Arc::new(Self {
+                preview,
+                error: None,
+                prepares: AtomicUsize::new(0),
+                calls: AtomicUsize::new(0),
+            })
+        }
+
+        fn with_error(self: &Arc<Self>, code: &'static str, message: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                error: Some((code, message)),
+                preview: self.preview.clone(),
+                prepares: AtomicUsize::new(0),
+                calls: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl ToolExecutor for ScriptedExecutor {
+        fn prepare<'a>(
+            &'a self,
+            _tool: RegisteredTool,
+            _arguments: Option<Map<String, Value>>,
+            _session: Option<AuthorizedSession>,
+            _cancellation: CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>>
+        {
+            self.prepares.fetch_add(1, Ordering::SeqCst);
+            let preview = self.preview.clone();
+            Box::pin(ready(preview))
+        }
+
+        fn execute<'a>(
+            &'a self,
+            _tool: RegisteredTool,
+            _arguments: Option<Map<String, Value>>,
+            _session: Option<AuthorizedSession>,
+            _cancellation: CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let error = self.error;
+            Box::pin(async move {
+                if let Some((code, message)) = error {
+                    return Ok(denied(code, message));
+                }
+                Ok(CallToolResult::success(vec![ContentBlock::text("ok")]).into())
+            })
+        }
+    }
+
+    fn write_invoker(
+        tools: &Arc<ToolRegistry>,
+        executor: Arc<ScriptedExecutor>,
+        confirmer: Arc<FixedConfirmer>,
+        audit: &Arc<AuditLog>,
+    ) -> PolicyInvoker {
+        let mut write = descriptor("bm.tool_write");
+        write.risk = ToolRisk::Write;
+        write.confirm = ToolConfirm::Risk;
+        tools.register_builtin(write).unwrap();
+        PolicyInvoker::new(
+            tools.clone(),
+            Arc::new(Grants {
+                enabled: true,
+                granted: Vec::new(),
+            }),
+            confirmer,
+            executor,
+        )
+        .with_audit(audit.clone())
+    }
+
+    #[tokio::test]
+    async fn confirmation_previews_are_resolved_before_prompting() {
+        let tools = Arc::new(ToolRegistry::new());
+        let executor = ScriptedExecutor::new(Ok(Some(json!({"title": "目标"}))));
+        let confirmer = Arc::new(FixedConfirmer {
+            approved: true,
+            seen: Mutex::new(Vec::new()),
+        });
+        let audit = Arc::new(AuditLog::new());
+        let invoker = write_invoker(&tools, executor.clone(), confirmer.clone(), &audit);
+        invoker
+            .run(
+                tool(&tools, "bm.tool_write"),
+                None,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(executor.prepares.load(Ordering::SeqCst), 1);
+        assert_eq!(executor.calls.load(Ordering::SeqCst), 1);
+        let seen = confirmer.seen.lock().unwrap();
+        assert_eq!(seen[0].resolved, Some(json!({"title": "目标"})));
+        let entries = audit.entries();
+        assert_eq!(entries[0].decision, AuditDecision::Allowed);
+        assert!(entries[0].error.is_none());
+    }
+
+    #[tokio::test]
+    async fn preview_failures_never_prompt_or_execute_and_are_audited() {
+        for (code, decision) in [
+            ("not_found", AuditDecision::ValidationFailed),
+            ("stale_context", AuditDecision::StaleContext),
+            ("cancelled", AuditDecision::Cancelled),
+        ] {
+            let tools = Arc::new(ToolRegistry::new());
+            let executor =
+                ScriptedExecutor::new(Err(PluginFailure::new(code, "目标不可用")));
+            let confirmer = Arc::new(FixedConfirmer {
+                approved: true,
+                seen: Mutex::new(Vec::new()),
+            });
+            let audit = Arc::new(AuditLog::new());
+            let invoker = write_invoker(&tools, executor.clone(), confirmer.clone(), &audit);
+            let response = invoker
+                .run(
+                    tool(&tools, "bm.tool_write"),
+                    None,
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert!(text(&response).starts_with(code));
+            assert_eq!(executor.prepares.load(Ordering::SeqCst), 1);
+            assert_eq!(executor.calls.load(Ordering::SeqCst), 0);
+            assert!(confirmer.seen.lock().unwrap().is_empty());
+            let entries = audit.entries();
+            assert_eq!(entries[0].decision, decision);
+            assert_eq!(entries[0].error.as_deref(), Some(code));
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_error_responses_are_audited_by_redacted_code() {
+        let tools = Arc::new(ToolRegistry::new());
+        let executor =
+            ScriptedExecutor::new(Ok(None)).with_error("invalid_state", "当前曲目 token-xyz 不可用");
+        let confirmer = Arc::new(FixedConfirmer {
+            approved: true,
+            seen: Mutex::new(Vec::new()),
+        });
+        let audit = Arc::new(AuditLog::new());
+        let invoker = write_invoker(&tools, executor.clone(), confirmer, &audit);
+        let response = invoker
+            .run(
+                tool(&tools, "bm.tool_write"),
+                None,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(text(&response).starts_with("invalid_state"));
+        let entries = audit.entries();
+        assert_eq!(entries[0].decision, AuditDecision::Allowed);
+        assert_eq!(entries[0].error.as_deref(), Some("invalid_state"));
+        let serialized = serde_json::to_string(&entries).unwrap();
+        assert!(!serialized.contains("token-xyz"));
+        assert!(serialized.contains("invalid_state"));
+    }
+
+    #[tokio::test]
+    async fn stale_context_and_cancelled_outcomes_override_the_decision() {
+        for (code, decision) in [
+            ("stale_context", AuditDecision::StaleContext),
+            ("cancelled", AuditDecision::Cancelled),
+        ] {
+            let tools = Arc::new(ToolRegistry::new());
+            let executor = ScriptedExecutor::new(Ok(None)).with_error(code, "结果已丢弃");
+            let confirmer = Arc::new(FixedConfirmer {
+                approved: true,
+                seen: Mutex::new(Vec::new()),
+            });
+            let audit = Arc::new(AuditLog::new());
+            let invoker = write_invoker(&tools, executor, confirmer, &audit);
+            invoker
+                .run(
+                    tool(&tools, "bm.tool_write"),
+                    None,
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let entries = audit.entries();
+            assert_eq!(entries[0].decision, decision);
+            assert_eq!(entries[0].error.as_deref(), Some(code));
+        }
     }
 }

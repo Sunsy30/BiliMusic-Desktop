@@ -6,8 +6,11 @@
 //! queue and library logic instead of the host re-implementing it in Rust.
 //!
 //! The first batch is read-only: player state, queue, catalog search and the
-//! personal library. Playback control and edits follow once their
-//! confirmation policy is settled (MCP-12).
+//! personal library. The second batch adds playlist reading plus confirmed
+//! write tools for playback control and adding one track to a playlist (§3.9).
+//! Write tools resolve their target before the host shows the confirmation
+//! prompt; the prompt and the account-session binding are the only write
+//! gate, because MCP tokens have no read-only scope.
 //!
 //! A cancelled or timed-out call removes its pending entry before notifying
 //! the window, so a late answer cannot resolve the next call. The frontend
@@ -35,6 +38,9 @@ pub(crate) const PLAYER_STATE: &str = "bm.player_state";
 pub(crate) const QUEUE_READ: &str = "bm.queue_read";
 pub(crate) const CATALOG_SEARCH: &str = "bm.catalog_search";
 pub(crate) const LIBRARY_READ: &str = "bm.library_read";
+pub(crate) const PLAYLIST_READ: &str = "bm.playlist_read";
+pub(crate) const PLAYBACK_CONTROL: &str = "bm.playback_control";
+pub(crate) const PLAYLIST_ADD_TRACK: &str = "bm.playlist_add_track";
 
 /// How long a call waits for the window before reporting a timeout.
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -49,6 +55,18 @@ pub(crate) trait BuiltinCaller: Send + Sync + 'static {
         session: AuthorizedSession,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>>;
+
+    /// Resolves the target a confirmation prompt will describe, without side
+    /// effects. Returns `None` for tools that do not need a preview.
+    fn prepare<'a>(
+        &'a self,
+        _name: &str,
+        _input: Value,
+        _session: AuthorizedSession,
+        _cancellation: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Delivers requests to the main window and reads the current account session.
@@ -60,6 +78,7 @@ pub(crate) trait FrontendRequests: Send + Sync + 'static {
         tool: &str,
         arguments: &Value,
         expected_account_session: &str,
+        prepare: bool,
     ) -> Result<(), PluginFailure>;
     fn cancel(&self, request: &str) -> Result<(), PluginFailure>;
 }
@@ -129,6 +148,66 @@ impl FrontendSession {
     }
 }
 
+impl FrontendSession {
+    async fn roundtrip(
+        &self,
+        name: &str,
+        input: Value,
+        session: AuthorizedSession,
+        cancellation: CancellationToken,
+        prepare: bool,
+    ) -> Result<Value, PluginFailure> {
+        if !is_builtin(name) {
+            return Err(PluginFailure::new(
+                "not_found",
+                format!("未知的内置工具：{name}"),
+            ));
+        }
+        let expected_account_session = session.as_str().to_owned();
+        if self.requests.account_session()? != expected_account_session {
+            return Err(PluginFailure::new(
+                "stale_context",
+                "账号会话已切换，请重新发起 MCP 调用",
+            ));
+        }
+        let request = uuid::Uuid::new_v4().simple().to_string();
+        let (send, receive) = oneshot::channel();
+        lock(&self.pending).insert(
+            request.clone(),
+            PendingReply {
+                reply: send,
+                account_session: expected_account_session.clone(),
+            },
+        );
+        if let Err(failure) = self.requests.request(
+            &request,
+            name,
+            &input,
+            &expected_account_session,
+            prepare,
+        ) {
+            self.forget(&request);
+            return Err(failure);
+        }
+        tokio::select! {
+            _ = cancellation.cancelled() => {
+                self.forget(&request);
+                let _ = self.requests.cancel(&request);
+                Err(PluginFailure::new("cancelled", "MCP 调用已取消"))
+            }
+            _ = tokio::time::sleep(self.timeout) => {
+                self.forget(&request);
+                let _ = self.requests.cancel(&request);
+                Err(PluginFailure::new("timeout", "窗口没有及时响应 MCP 调用"))
+            }
+            reply = receive => match reply {
+                Ok(reply) => reply.into_result(),
+                Err(_) => Err(PluginFailure::new("internal", "MCP 请求通道已关闭")),
+            }
+        }
+    }
+}
+
 impl BuiltinCaller for FrontendSession {
     fn call<'a>(
         &'a self,
@@ -139,51 +218,27 @@ impl BuiltinCaller for FrontendSession {
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
         let name = name.to_owned();
         Box::pin(async move {
-            if !is_builtin(&name) {
-                return Err(PluginFailure::new(
-                    "not_found",
-                    format!("未知的内置工具：{name}"),
-                ));
+            self.roundtrip(&name, input, session, cancellation, false)
+                .await
+        })
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        name: &str,
+        input: Value,
+        session: AuthorizedSession,
+        cancellation: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>> {
+        let name = name.to_owned();
+        Box::pin(async move {
+            let preview = self
+                .roundtrip(&name, input, session, cancellation, true)
+                .await?;
+            if preview.is_null() {
+                return Ok(None);
             }
-            let expected_account_session = session.as_str().to_owned();
-            if self.requests.account_session()? != expected_account_session {
-                return Err(PluginFailure::new(
-                    "stale_context",
-                    "账号会话已切换，请重新发起 MCP 调用",
-                ));
-            }
-            let request = uuid::Uuid::new_v4().simple().to_string();
-            let (send, receive) = oneshot::channel();
-            lock(&self.pending).insert(
-                request.clone(),
-                PendingReply {
-                    reply: send,
-                    account_session: expected_account_session.clone(),
-                },
-            );
-            if let Err(failure) =
-                self.requests
-                    .request(&request, &name, &input, &expected_account_session)
-            {
-                self.forget(&request);
-                return Err(failure);
-            }
-            tokio::select! {
-                _ = cancellation.cancelled() => {
-                    self.forget(&request);
-                    let _ = self.requests.cancel(&request);
-                    Err(PluginFailure::new("cancelled", "MCP 调用已取消"))
-                }
-                _ = tokio::time::sleep(self.timeout) => {
-                    self.forget(&request);
-                    let _ = self.requests.cancel(&request);
-                    Err(PluginFailure::new("timeout", "窗口没有及时响应 MCP 调用"))
-                }
-                reply = receive => match reply {
-                    Ok(reply) => reply.into_result(),
-                    Err(_) => Err(PluginFailure::new("internal", "MCP 请求通道已关闭")),
-                }
-            }
+            Ok(Some(preview))
         })
     }
 }
@@ -197,11 +252,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) fn is_builtin(name: &str) -> bool {
     matches!(
         name,
-        PLAYER_STATE | QUEUE_READ | CATALOG_SEARCH | LIBRARY_READ
+        PLAYER_STATE
+            | QUEUE_READ
+            | CATALOG_SEARCH
+            | LIBRARY_READ
+            | PLAYLIST_READ
+            | PLAYBACK_CONTROL
+            | PLAYLIST_ADD_TRACK
     )
 }
 
-/// The descriptors of the first read-only batch.
+/// The descriptors of the built-in read and confirmed-write tools.
 pub(crate) fn descriptors() -> Vec<ToolDescriptor> {
     let empty = json!({"type": "object", "properties": {}, "additionalProperties": false});
     vec![
@@ -266,6 +327,91 @@ pub(crate) fn descriptors() -> Vec<ToolDescriptor> {
             confirm: ToolConfirm::Never,
             required_permissions: Vec::new(),
         },
+        ToolDescriptor {
+            name: PLAYLIST_READ.to_owned(),
+            title: Some("读取歌单".to_owned()),
+            description: "读取歌单列表，或指定歌单内的曲目。limit 默认 20、最大 50；cursor 为不透明分页令牌。排序稳定，结果包含 favorite/readonly 标志，不返回本地路径或内部地址。".to_owned(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "playlistId": {"type": "string", "description": "省略时列出歌单；提供时列出该歌单内曲目"},
+                    "cursor": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20}
+                },
+                "additionalProperties": false
+            }),
+            output_schema: None,
+            risk: ToolRisk::Read,
+            confirm: ToolConfirm::Never,
+            required_permissions: Vec::new(),
+        },
+        ToolDescriptor {
+            name: PLAYBACK_CONTROL.to_owned(),
+            title: Some("控制播放".to_owned()),
+            description: "暂停、恢复、跳转进度、切换上/下一首、调整音量（0..1）、倍速或播放模式，或播放指定 Bilibili 曲目。每次调用都需用户在宿主确认；权限由宿主确认与账号会话绑定控制，MCP 令牌没有只读范围。play 会按与手动播放一致的方式把当前队列替换为所选单曲并从其开始播放；多 P 视频省略 partId/part 时默认第一个分 P。".to_owned(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["play", "pause", "resume", "seek", "skip", "set_volume", "set_speed", "set_mode"]
+                    },
+                    "trackId": {"type": "string", "description": "bilibili:<BV 号>:<cid>；与 source 二选一，仅用于 play"},
+                    "source": {
+                        "type": "object",
+                        "description": "Bilibili 曲目来源；与 trackId 二选一，仅用于 play",
+                        "properties": {
+                            "provider": {"type": "string", "const": "bilibili"},
+                            "videoId": {"type": "string", "pattern": "^BV[0-9A-Za-z]{10}$"},
+                            "partId": {"type": "string", "description": "分 P 的 cid"},
+                            "part": {"type": "integer", "minimum": 1, "description": "分 P 序号（从 1 开始）"}
+                        },
+                        "required": ["provider", "videoId"],
+                        "additionalProperties": false
+                    },
+                    "positionMs": {"type": "integer", "minimum": 0},
+                    "direction": {"type": "string", "enum": ["next", "previous"]},
+                    "volume": {"type": "number", "minimum": 0, "maximum": 1},
+                    "speed": {"type": "number", "enum": [0.75, 1, 1.25, 1.5, 1.75, 2]},
+                    "mode": {"type": "string", "enum": ["ordered", "repeat", "single", "shuffle"]}
+                },
+                "required": ["action"],
+                "additionalProperties": false
+            }),
+            output_schema: None,
+            risk: ToolRisk::Write,
+            confirm: ToolConfirm::Risk,
+            required_permissions: Vec::new(),
+        },
+        ToolDescriptor {
+            name: PLAYLIST_ADD_TRACK.to_owned(),
+            title: Some("添加曲目到歌单".to_owned()),
+            description: "将 Bilibili 曲目（trackId）或来源（source）加入指定歌单，二者必须且只能提供一个。每次调用都需用户在宿主确认；权限由宿主确认与账号会话绑定控制，MCP 令牌没有只读范围。本地歌单与收藏夹按所选分 P 添加，多 P 视频必须提供 partId 或 part；Bilibili 关联收藏夹按整个视频加入。只读歌单返回 read_only，非本人或不存在的歌单返回 not_found。曲目已在歌单中时返回 added:false、alreadyPresent:true，且不写入。".to_owned(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "playlistId": {"type": "string", "minLength": 1},
+                    "trackId": {"type": "string", "description": "bilibili:<BV 号>:<cid>；与 source 二选一"},
+                    "source": {
+                        "type": "object",
+                        "properties": {
+                            "provider": {"type": "string", "const": "bilibili"},
+                            "videoId": {"type": "string", "pattern": "^BV[0-9A-Za-z]{10}$"},
+                            "partId": {"type": "string", "description": "分 P 的 cid"},
+                            "part": {"type": "integer", "minimum": 1, "description": "分 P 序号（从 1 开始）"}
+                        },
+                        "required": ["provider", "videoId"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["playlistId"],
+                "additionalProperties": false
+            }),
+            output_schema: None,
+            risk: ToolRisk::Write,
+            confirm: ToolConfirm::Risk,
+            required_permissions: Vec::new(),
+        },
     ]
 }
 
@@ -291,6 +437,7 @@ mod tests {
 
     struct FakeRequests {
         requests: StdMutex<Vec<(String, String, Value)>>,
+        prepared: StdMutex<Vec<bool>>,
         expected_accounts: StdMutex<Vec<String>>,
         cancelled: StdMutex<Vec<String>>,
         account: StdMutex<String>,
@@ -302,6 +449,7 @@ mod tests {
         fn default() -> Self {
             Self {
                 requests: StdMutex::new(Vec::new()),
+                prepared: StdMutex::new(Vec::new()),
                 expected_accounts: StdMutex::new(Vec::new()),
                 cancelled: StdMutex::new(Vec::new()),
                 account: StdMutex::new("account-a".to_owned()),
@@ -332,10 +480,12 @@ mod tests {
             tool: &str,
             arguments: &Value,
             expected_account_session: &str,
+            prepare: bool,
         ) -> Result<(), PluginFailure> {
             if self.fail {
                 return Err(PluginFailure::new("disconnected", "窗口已关闭"));
             }
+            self.prepared.lock().unwrap().push(prepare);
             self.expected_accounts
                 .lock()
                 .unwrap()
@@ -364,19 +514,118 @@ mod tests {
     }
 
     #[test]
-    fn descriptors_register_as_read_only_builtins() {
+    fn descriptors_keep_read_builtins_unchanged_and_gate_write_tools() {
         let registry = ToolRegistry::new();
         register(&registry).unwrap();
         assert_eq!(
             descriptor_names(),
-            [PLAYER_STATE, QUEUE_READ, CATALOG_SEARCH, LIBRARY_READ]
+            [
+                PLAYER_STATE,
+                QUEUE_READ,
+                CATALOG_SEARCH,
+                LIBRARY_READ,
+                PLAYLIST_READ,
+                PLAYBACK_CONTROL,
+                PLAYLIST_ADD_TRACK,
+            ]
         );
-        for name in descriptor_names() {
-            let tool = registry.get(&name).unwrap();
+        for name in [PLAYER_STATE, QUEUE_READ, CATALOG_SEARCH, LIBRARY_READ, PLAYLIST_READ] {
+            let tool = registry.get(name).unwrap();
             assert_eq!(tool.descriptor().risk, ToolRisk::Read);
             assert_eq!(tool.descriptor().confirm, ToolConfirm::Never);
             assert!(tool.descriptor().required_permissions.is_empty());
         }
+        for name in [PLAYBACK_CONTROL, PLAYLIST_ADD_TRACK] {
+            let tool = registry.get(name).unwrap();
+            assert_eq!(tool.descriptor().risk, ToolRisk::Write);
+            assert_eq!(tool.descriptor().confirm, ToolConfirm::Risk);
+            assert!(tool.descriptor().required_permissions.is_empty());
+            assert!(tool.descriptor().description.contains("确认"));
+            assert!(tool.descriptor().description.contains("只读范围"));
+        }
+    }
+
+    #[tokio::test]
+    async fn prepare_forwards_the_preview_without_executing() {
+        let requests = FakeRequests::recording();
+        let session = Arc::new(FrontendSession::new(requests.clone()));
+        let call = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .prepare(
+                        PLAYLIST_ADD_TRACK,
+                        json!({"playlistId": "p1", "trackId": "bilibili:BV0000000001:1"}),
+                        authorized("account-a"),
+                        CancellationToken::new(),
+                    )
+                    .await
+            })
+        };
+        while requests.delivered.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let (request, tool, arguments) = requests.requests.lock().unwrap()[0].clone();
+        assert_eq!(tool, PLAYLIST_ADD_TRACK);
+        assert_eq!(arguments["playlistId"], "p1");
+        assert_eq!(requests.prepared.lock().unwrap().as_slice(), [true]);
+        let preview = json!({"title": "歌单 A", "details": []});
+        assert!(session.complete(&request, FrontendReply::Ok(preview.clone())));
+        assert_eq!(call.await.unwrap().unwrap(), Some(preview));
+    }
+
+    #[tokio::test]
+    async fn prepare_errors_keep_their_code_and_null_is_no_preview() {
+        let requests = FakeRequests::recording();
+        let session = Arc::new(FrontendSession::new(requests.clone()));
+        let call = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .prepare(
+                        PLAYBACK_CONTROL,
+                        json!({"action": "pause"}),
+                        authorized("account-a"),
+                        CancellationToken::new(),
+                    )
+                    .await
+            })
+        };
+        while requests.delivered.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let request = requests.requests.lock().unwrap()[0].0.clone();
+        session.complete(
+            &request,
+            FrontendReply::Err {
+                code: "invalid_state".to_owned(),
+                message: "当前没有可控制的曲目".to_owned(),
+            },
+        );
+        let failure = call.await.unwrap().unwrap_err();
+        assert_eq!(failure.code, "invalid_state");
+
+        let requests = FakeRequests::recording();
+        let session = Arc::new(FrontendSession::new(requests.clone()));
+        let call = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .prepare(
+                        PLAYBACK_CONTROL,
+                        json!({"action": "pause"}),
+                        authorized("account-a"),
+                        CancellationToken::new(),
+                    )
+                    .await
+            })
+        };
+        while requests.delivered.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let request = requests.requests.lock().unwrap()[0].0.clone();
+        session.complete(&request, FrontendReply::Ok(Value::Null));
+        assert_eq!(call.await.unwrap().unwrap(), None);
     }
 
     #[tokio::test]
@@ -406,6 +655,7 @@ mod tests {
             requests.expected_accounts.lock().unwrap().as_slice(),
             ["account-a"]
         );
+        assert_eq!(requests.prepared.lock().unwrap().as_slice(), [false]);
         assert!(session.complete(&request, FrontendReply::Ok(json!({"items": []}))));
         assert_eq!(call.await.unwrap().unwrap(), json!({"items": []}));
     }

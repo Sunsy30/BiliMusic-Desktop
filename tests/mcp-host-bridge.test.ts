@@ -43,6 +43,21 @@ function ports(overrides: Partial<McpPorts> = {}) {
       calls.push(['library', input])
       return {items: []}
     },
+    async playlists() {
+      return []
+    },
+    async playlistTracks() {
+      return []
+    },
+    async videoParts() {
+      throw Object.assign(new Error('unexpected video lookup'), {code: 'not_found'})
+    },
+    async player() {
+      throw Object.assign(new Error('unexpected player call'), {code: 'invalid_state'})
+    },
+    async playlistAdd() {
+      throw new Error('unexpected playlist write')
+    },
     ...overrides
   }
   return {calls, value}

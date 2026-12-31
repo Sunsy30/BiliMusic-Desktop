@@ -5,6 +5,8 @@ const mock = vi.hoisted(() => {
     listeners: new Map<string, (event: {payload: unknown}) => void>(),
     invocations: [] as Array<{command: string; args?: Record<string, unknown>}>,
     dispatchCalls: [] as Array<{request: unknown; signal: AbortSignal}>,
+    prepareCalls: [] as Array<{request: unknown; signal: AbortSignal}>,
+    checkpoint: null as null | (() => Promise<void>),
     accountSession: 'account-a:login-1',
     dispatch: null as null | ((request: unknown, signal: AbortSignal) => Promise<unknown>)
   }
@@ -29,7 +31,12 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('../src/features/player/playerStore', () => ({usePlayerStore: {getState: () => ({})}}))
 vi.mock('../src/features/player/entryPlayer', () => ({visibleRows: () => []}))
 vi.mock('../src/features/plugins/music', () => ({queueRevision: () => 0}))
-vi.mock('../src/features/plugins/context', () => ({page: (items: unknown[]) => ({items})}))
+vi.mock('../src/features/plugins/context', () => ({
+  page: (items: unknown[]) => ({items}),
+  failure(code: string, message: string): never {
+    throw Object.assign(new Error(message), {code})
+  }
+}))
 vi.mock('../src/domain/lrc', () => ({candidateLines: () => []}))
 vi.mock('../src/services/desktopApi', () => ({
   listRecentTracks: vi.fn(async () => []),
@@ -39,8 +46,15 @@ vi.mock('../src/services/desktopApi', () => ({
 }))
 vi.mock('../src/services/playlistImport', () => ({searchReplacementVideos: vi.fn()}))
 vi.mock('../src/features/mcp/dispatch', () => ({
-  dispatchMcpRequest: (_ports: unknown, request: unknown, signal: AbortSignal) => {
+  dispatchMcpRequest: (_ports: unknown, request: unknown, signal: AbortSignal, checkpoint?: () => Promise<void>) => {
     mock.state.dispatchCalls.push({request, signal})
+    mock.state.checkpoint = checkpoint ?? null
+    if (!mock.state.dispatch) throw new Error('dispatch mock not configured')
+    return mock.state.dispatch(request, signal)
+  },
+  prepareMcpRequest: (_ports: unknown, request: unknown, signal: AbortSignal, checkpoint?: () => Promise<void>) => {
+    mock.state.prepareCalls.push({request, signal})
+    mock.state.checkpoint = checkpoint ?? null
     if (!mock.state.dispatch) throw new Error('dispatch mock not configured')
     return mock.state.dispatch(request, signal)
   },
@@ -83,6 +97,8 @@ beforeEach(() => {
   mock.state.listeners.clear()
   mock.state.invocations.length = 0
   mock.state.dispatchCalls.length = 0
+  mock.state.prepareCalls.length = 0
+  mock.state.checkpoint = null
   mock.state.accountSession = 'account-a:login-1'
   mock.state.dispatch = null
   stopBridge = installMcpHostBridge()
@@ -164,4 +180,26 @@ test('a stale request payload is rejected before dispatch', async () => {
     request: 'request-old',
     error: {code: 'stale_context', message: '账号会话已切换，结果已丢弃'}
   })
+})
+
+test('prepare requests use the preview path', async () => {
+  mock.state.dispatch = async () => ({title: '预览', details: [{label: '音量', value: '50%'}]})
+  mock.state.listeners.get(MCP_REQUEST_EVENT)?.({payload: {request: 'request-prepare', tool: 'bm.playback_control', arguments: {action: 'set_volume', volume: 0.5}, expectedAccountSession: mock.state.accountSession, prepare: true}})
+  await until(() => completions().length === 1)
+  expect(mock.state.dispatchCalls).toEqual([])
+  expect(mock.state.prepareCalls).toHaveLength(1)
+  expect(completions()[0]).toEqual({request: 'request-prepare', result: {title: '预览', details: [{label: '音量', value: '50%'}]}})
+})
+
+test('the write checkpoint rejects when the account session changed', async () => {
+  const pending = deferred<unknown>()
+  mock.state.dispatch = () => pending.promise
+  emitRequest('request-checkpoint')
+  await until(() => mock.state.checkpoint !== null)
+  await expect(mock.state.checkpoint?.()).resolves.toBeUndefined()
+  mock.state.accountSession = 'account-b:login-1'
+  await expect(mock.state.checkpoint?.()).rejects.toMatchObject({code: 'stale_context'})
+  pending.resolve({})
+  await until(() => completions().length === 1)
+  expect(completions()).toEqual([{request: 'request-checkpoint', error: {code: 'stale_context', message: '账号会话已切换，结果已丢弃'}}])
 })

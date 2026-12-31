@@ -121,3 +121,29 @@ test('uninstall clears pending prompts and unsubscribes both listeners', async (
   expect(mock.state.listeners.has(MCP_CONFIRM_EVENT)).toBe(false)
   expect(mock.state.listeners.has(MCP_CONFIRM_CANCELLED_EVENT)).toBe(false)
 })
+
+test('normalizes the resolved target summary and drops malformed details', () => {
+  stopBridge = installMcpConfirmBridge()
+  emit(MCP_CONFIRM_EVENT, {...request(1), resolved: {title: '添加曲目到歌单：稍后听', details: [{label: '歌单', value: '稍后听'}, {label: '', value: '忽略'}, {label: '数字', value: 3}]}})
+  emit(MCP_CONFIRM_EVENT, {...request(2), resolved: {details: []}})
+  const pending = useMcpConfirmStore.getState().pending
+  expect(pending[0].resolved).toEqual({title: '添加曲目到歌单：稍后听', details: [{label: '歌单', value: '稍后听'}]})
+  expect(pending[1].resolved).toBeUndefined()
+})
+
+test('account changes deny pending prompts and drop the dialog', () => {
+  const previous = (globalThis as {window?: unknown}).window
+  Object.defineProperty(globalThis, 'window', {value: new EventTarget(), configurable: true})
+  try {
+    stopBridge = installMcpConfirmBridge()
+    emit(MCP_CONFIRM_EVENT, request(1))
+    window.dispatchEvent(new Event('bilimusic-account-changing'))
+    expect(useMcpConfirmStore.getState().pending).toEqual([])
+    expect(mock.state.invocations).toEqual([{command: 'mcp_confirm', args: {id: 1, approved: false}}])
+  } finally {
+    stopBridge?.()
+    stopBridge = undefined
+    if (previous === undefined) delete (globalThis as {window?: unknown}).window
+    else Object.defineProperty(globalThis, 'window', {value: previous, configurable: true})
+  }
+})

@@ -183,8 +183,9 @@ impl Drop for PromptGuard {
 
 /// Asks the main window before a call the policy marks as confirmed.
 ///
-/// The prompt carries the tool, risk and the client's own arguments (shown
-/// locally, never logged). The window answers through `mcp_confirm`; a closed
+/// The prompt carries the tool, risk, the client's own arguments and the
+/// resolved target summary (shown locally, never logged). The window answers
+/// through `mcp_confirm`; a closed
 /// window, the policy timeout or a stopped service denies the call and tells
 /// the window to drop any prompt it still shows.
 struct HostConfirmer {
@@ -229,6 +230,7 @@ impl Confirmer for HostConfirmer {
                 ToolOwner::Plugin { id: plugin_id, .. } => plugin_id,
             },
             "arguments": request.arguments,
+            "resolved": request.resolved,
         });
         if !self.events.prompt(payload) {
             self.prompts.remove(id);
@@ -285,6 +287,7 @@ impl FrontendRequests for MainWindowRequests {
         tool: &str,
         arguments: &Value,
         expected_account_session: &str,
+        prepare: bool,
     ) -> Result<(), PluginFailure> {
         if self.app.get_webview_window("main").is_none() {
             return Err(PluginFailure::new("disconnected", "主窗口不可用"));
@@ -298,6 +301,7 @@ impl FrontendRequests for MainWindowRequests {
                     "tool": tool,
                     "arguments": arguments,
                     "expectedAccountSession": expected_account_session,
+                    "prepare": prepare,
                 }),
             )
             .map_err(|_| PluginFailure::new("disconnected", "主窗口不可用"))
@@ -341,6 +345,21 @@ impl BuiltinCaller for RouterBuiltinCaller {
             }
             self.frontend
                 .call(&name, input, session, cancellation)
+                .await
+        })
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        name: &str,
+        input: Value,
+        session: AuthorizedSession,
+        cancellation: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>> {
+        let name = name.to_owned();
+        Box::pin(async move {
+            self.frontend
+                .prepare(&name, input, session, cancellation)
                 .await
         })
     }
@@ -614,6 +633,8 @@ pub async fn mcp_rotate_token(
     if host.service.state().await != ServiceState::Listening {
         return Err(PluginFailure::new("invalid_state", "MCP 服务未在监听"));
     }
+    // Pending confirmations belong to the token that asked for them.
+    host.confirmer.cancel_all();
     host.gateway.rotate().ok_or_else(account_session_failure)
 }
 
@@ -968,6 +989,10 @@ mod tests {
             risk: ToolRisk::Write,
             owner: ToolOwner::Builtin,
             arguments: Some(Map::new()),
+            resolved: Some(json!({
+                "title": "添加曲目到歌单：稍后听",
+                "details": [{"label": "歌单", "value": "稍后听"}]
+            })),
         }
     }
 
@@ -990,6 +1015,8 @@ mod tests {
             assert_eq!(prompts[0]["tool"], "sunsy30.know.write");
             assert_eq!(prompts[0]["owner"], "builtin");
             assert_eq!(prompts[0]["risk"], "write");
+            assert_eq!(prompts[0]["resolved"]["title"], "添加曲目到歌单：稍后听");
+            assert_eq!(prompts[0]["resolved"]["details"][0]["label"], "歌单");
         }
         let id = prompt_id(&events, 0);
         assert!(confirmer.answer(id, true));
