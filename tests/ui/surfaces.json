@@ -1143,6 +1143,7 @@
       "application"
     ],
     "files": {
+      "src/features/sync/SyncConfigTransfer.tsx": "overlay",
       "src/features/sync/SyncConflicts.tsx": "component",
       "src/features/sync/SyncDevices.tsx": "component",
       "src/features/sync/SyncRecovery.tsx": "overlay",
@@ -1151,6 +1152,7 @@
     },
     "behavior": "同步冲突与恢复确认",
     "regression": [
+      "tests/sync-config-transfer.test.tsx",
       "tests/sync-conflicts.test.mjs",
       "tests/sync-settings.test.mjs"
     ]

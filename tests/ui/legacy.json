@@ -1156,6 +1156,7 @@
   ["src/styles/global.css","theme-color",".account-dialog","border","1px solid rgba(139,179,200,.2)","存量配色，改动时迁入语义色"],
   ["src/styles/global.css","theme-color",".account-dialog>header button","background","rgba(255,255,255,.04)","存量配色，改动时迁入语义色"],
   ["src/styles/global.css","theme-color",".qr-login>svg","background","#fff","存量配色，改动时迁入语义色"],
+  ["src/styles/global.css","theme-color",".sync-transfer-qr>svg","background","#fff","二维码静区需要固定白色"],
   ["src/styles/global.css","theme-color",".account-profile>button","background","rgba(255,115,88,.07)","存量配色，改动时迁入语义色"],
   ["src/styles/global.css","theme-color",".account-profile>button","border","1px solid rgba(255,115,88,.15)","存量配色，改动时迁入语义色"],
   ["src/styles/global.css","theme-color",".dialog-backdrop.collection-dialog-stacked-layer","background","rgba(3,9,14,.4)","存量配色，改动时迁入语义色"],
