@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "将测试与开发依赖 ws 更新到 8.23.4，修复依赖审计的高危公告。",
+  "detail": "通过 pnpm overrides 将 jsdom 26 与 storybook 10 依赖的 ws 从 8.23.2 提升到 8.23.4，修复 GHSA-8862-65x6-997w 与 GHSA-25qv-j4h4-x525 两个高危公告引发的 pnpm audit 失败，恢复主线 checks 的 audit:deps。"
+}
