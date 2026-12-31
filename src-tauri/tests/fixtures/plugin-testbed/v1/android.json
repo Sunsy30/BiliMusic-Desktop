@@ -1,0 +1,232 @@
+{
+  "contract": "bilimusic.plugin-testbed/1",
+  "platform": "android",
+  "ready": {
+    "contract": "bilimusic.plugin-testbed/1",
+    "instanceId": "0123456789abcdef0123456789abcdef",
+    "launchId": "fedcba9876543210fedcba9876543210",
+    "pid": 12345,
+    "port": 43123,
+    "url": "http://127.0.0.1:43123",
+    "ws": "ws://127.0.0.1:43123/session",
+    "tokenFile": "<tokenFile>",
+    "identifier": "fixture.identifier",
+    "dataDir": "<dataDir>",
+    "hostVersion": "0.0.0-fixture",
+    "hostApiVersion": 2,
+    "platform": "android",
+    "frontend": {
+      "kind": "none",
+      "capabilities": []
+    },
+    "capabilities": {
+      "executablePlugins": false,
+      "blob": false,
+      "mcp": false,
+      "eval": false,
+      "audit": false,
+      "frontendCdp": false
+    },
+    "environment": {
+      "offline": true,
+      "capabilities": [],
+      "cacheDir": "<cacheDir>",
+      "cacheMaxBytes": 536870912
+    }
+  },
+  "readyWithCdp": {
+    "contract": "bilimusic.plugin-testbed/1",
+    "instanceId": "0123456789abcdef0123456789abcdef",
+    "launchId": "fedcba9876543210fedcba9876543210",
+    "pid": 12345,
+    "port": 43123,
+    "url": "http://127.0.0.1:43123",
+    "ws": "ws://127.0.0.1:43123/session",
+    "tokenFile": "<tokenFile>",
+    "identifier": "fixture.identifier",
+    "dataDir": "<dataDir>",
+    "hostVersion": "0.0.0-fixture",
+    "hostApiVersion": 2,
+    "platform": "android",
+    "frontend": {
+      "kind": "cdp",
+      "transport": "adb-webview",
+      "capabilities": [
+        "evaluate",
+        "screenshot",
+        "dom"
+      ]
+    },
+    "capabilities": {
+      "executablePlugins": false,
+      "blob": false,
+      "mcp": false,
+      "eval": false,
+      "audit": false,
+      "frontendCdp": true
+    },
+    "environment": {
+      "offline": true,
+      "capabilities": [],
+      "cacheDir": "<cacheDir>",
+      "cacheMaxBytes": 536870912
+    }
+  },
+  "hello": {
+    "type": "hello",
+    "contract": "bilimusic.plugin-testbed/1",
+    "hostVersion": "0.0.0-fixture",
+    "platform": "android",
+    "sessionId": "fedcba9876543210fedcba9876543210",
+    "capabilities": {
+      "executablePlugins": false,
+      "blob": false,
+      "mcp": false,
+      "eval": false,
+      "audit": false,
+      "frontendCdp": false
+    },
+    "frontend": {
+      "kind": "none",
+      "capabilities": []
+    },
+    "environment": {
+      "offline": true,
+      "capabilities": [],
+      "cacheDir": "<cacheDir>",
+      "cacheMaxBytes": 536870912
+    }
+  },
+  "helloWithCdp": {
+    "type": "hello",
+    "contract": "bilimusic.plugin-testbed/1",
+    "hostVersion": "0.0.0-fixture",
+    "platform": "android",
+    "sessionId": "fedcba9876543210fedcba9876543210",
+    "capabilities": {
+      "executablePlugins": false,
+      "blob": false,
+      "mcp": false,
+      "eval": false,
+      "audit": false,
+      "frontendCdp": true
+    },
+    "frontend": {
+      "kind": "cdp",
+      "transport": "adb-webview",
+      "capabilities": [
+        "evaluate",
+        "screenshot",
+        "dom"
+      ]
+    },
+    "environment": {
+      "offline": true,
+      "capabilities": [],
+      "cacheDir": "<cacheDir>",
+      "cacheMaxBytes": 536870912
+    }
+  },
+  "bootstrap": {
+    "contract": "bilimusic.plugin-testbed/1",
+    "launchId": "fedcba9876543210fedcba9876543210",
+    "profile": "profiles/fixture-profile",
+    "offline": true,
+    "cdp": true,
+    "idleTimeoutMs": 60000,
+    "createdAt": "2026-12-30T12:00:00Z"
+  },
+  "launchFailures": [
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "launchId": "fedcba9876543210fedcba9876543210",
+      "ok": false,
+      "code": 5,
+      "reason": "lock_busy",
+      "at": "2026-12-30T12:00:01Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "launchId": "fedcba9876543210fedcba9876543211",
+      "ok": false,
+      "code": 2,
+      "reason": "bootstrap_invalid",
+      "at": "2026-12-30T12:00:01Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "launchId": "fedcba9876543210fedcba9876543210",
+      "ok": false,
+      "code": 2,
+      "reason": "bootstrap_expired",
+      "at": "2026-12-30T12:00:01Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "launchId": "fedcba9876543210fedcba9876543210",
+      "ok": false,
+      "code": 2,
+      "reason": "bootstrap_consumed",
+      "at": "2026-12-30T12:00:01Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "launchId": "fedcba9876543210fedcba9876543211",
+      "ok": false,
+      "code": 3,
+      "reason": "startup_failed",
+      "at": "2026-12-30T12:00:01Z"
+    }
+  ],
+  "exits": [
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "instanceId": "0123456789abcdef0123456789abcdef",
+      "launchId": "fedcba9876543210fedcba9876543210",
+      "code": 0,
+      "reason": "shutdown",
+      "at": "2026-12-30T12:00:00Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "instanceId": "0123456789abcdef0123456789abcdef",
+      "launchId": "fedcba9876543210fedcba9876543210",
+      "code": 0,
+      "reason": "idle_timeout",
+      "at": "2026-12-30T12:00:00Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "instanceId": "0123456789abcdef0123456789abcdef",
+      "launchId": "fedcba9876543210fedcba9876543211",
+      "code": 3,
+      "reason": "startup_failed",
+      "at": "2026-12-30T12:00:00Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "instanceId": "0123456789abcdef0123456789abcdef",
+      "launchId": "fedcba9876543210fedcba9876543210",
+      "code": 4,
+      "reason": "internal_error",
+      "at": "2026-12-30T12:00:00Z"
+    },
+    {
+      "contract": "bilimusic.plugin-testbed/1",
+      "instanceId": "0123456789abcdef0123456789abcdef",
+      "launchId": "fedcba9876543210fedcba9876543210",
+      "code": 6,
+      "reason": "parent_lost",
+      "at": "2026-12-30T12:00:00Z"
+    }
+  ],
+  "sidecar": {
+    "applicationId": "app.bilimusic.mobile.testbed.v1",
+    "versionName": "0.0.0-fixture",
+    "versionCode": 1,
+    "hostVersion": "0.0.0-fixture",
+    "hostApiVersion": 2,
+    "contract": "bilimusic.plugin-testbed/1",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}

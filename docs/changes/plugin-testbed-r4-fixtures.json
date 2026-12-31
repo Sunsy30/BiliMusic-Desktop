@@ -1,0 +1,12 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64",
+    "android",
+    "android-large",
+    "android-large-armv7"
+  ],
+  "summary": "补齐 testbed state/control 与 Android r4 合同 fixtures 及共享场景 ID。",
+  "detail": "在 v1 fixtures 中新增 state 快照（uninitialized/empty/installed/revoked）与控制方法样例（state/activate/deactivate/uninstall/catalog.expire/catalog.revoke），新增 android.json 覆盖 ready/hello（platform=android、adb-webview CDP）、launchId、run-as bootstrap、按次 launch failure、exit 记录与 <apk>.sidecar.json 样例；scenarios.json 增加 launch-single-instance-dual-task 并标记 gap；宿主 Rust 测试读取新 fixtures 校验真实 state/lifecycle 输出与 r4 记录 schema，占位值不包含本机路径。"
+}

@@ -1456,6 +1456,89 @@ mod tests {
     }
 
     #[test]
+    fn control_state_and_method_results_match_contract_fixtures() {
+        use crate::infrastructure::plugins::PlanConsent;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let fixture = contract_fixture();
+        let root = tempfile::tempdir().expect("temp dir");
+        let registry = Arc::new(
+            PluginRegistry::new(
+                root.path().to_path_buf(),
+                Version::new(0, 6, 5),
+                "app.bilimusic",
+            )
+            .with_testbed_overlay(),
+        );
+        let host = TestbedHost::registry(registry.clone());
+        let call = |text: &str| -> Value {
+            serde_json::from_str(&request_with_host(text, Some(&host)).reply).expect("json")
+        };
+        let methods = &fixture["control"]["methods"];
+        let state = || call(&methods["state"]["request"].to_string())["result"].clone();
+        assert_eq!(state(), fixture["state"]["uninitialized"]);
+
+        let id = "fixture.plugin";
+        registry
+            .testbed_add_local_package(&local_package(id), Some(id))
+            .unwrap();
+        assert_eq!(state(), fixture["state"]["empty"]);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime
+            .block_on(async {
+                let plan = registry
+                    .preview_install_plan(
+                        id,
+                        &Version::new(1, 0, 0),
+                        &BTreeSet::new(),
+                        "first",
+                        || Ok(()),
+                    )
+                    .await
+                    .unwrap();
+                let consent = PlanConsent {
+                    id: plan.id,
+                    target: id.into(),
+                    version: Version::new(1, 0, 0),
+                    omitted: BTreeSet::new(),
+                    grants: BTreeMap::new(),
+                };
+                registry
+                    .apply_install_plan(
+                        consent,
+                        "first",
+                        |_, _, storage| async move { Ok(storage) },
+                        || Ok(()),
+                    )
+                    .await
+            })
+            .expect("install");
+        assert_eq!(state(), fixture["state"]["installed"]);
+
+        for method in ["deactivate", "activate", "catalogRevoke"] {
+            let entry = &methods[method];
+            assert_eq!(
+                call(&entry["request"].to_string()),
+                entry["result"],
+                "{method}"
+            );
+        }
+        assert_eq!(state(), fixture["state"]["revoked"]);
+        for method in ["catalogExpire", "uninstall"] {
+            let entry = &methods[method];
+            assert_eq!(
+                call(&entry["request"].to_string()),
+                entry["result"],
+                "{method}"
+            );
+        }
+    }
+
+    #[test]
     fn oversized_control_replies_fail_closed_with_response_too_large() {
         let outcome = Outcome {
             id: json!("r1"),
@@ -1767,6 +1850,7 @@ mod tests {
             "eval-result-too-large",
             "spawn-ready-timeout-cleanup",
             "shutdown-exit-code",
+            "launch-single-instance-dual-task",
         ];
         let scenarios = manifest["scenarios"].as_array().expect("scenarios");
         let ids: Vec<_> = scenarios

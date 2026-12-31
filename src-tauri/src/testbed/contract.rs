@@ -485,6 +485,54 @@ mod tests {
         serde_json::from_str(CONTRACT_FIXTURE).expect("contract fixture json")
     }
 
+    const ANDROID_FIXTURE: &str =
+        include_str!("../../tests/fixtures/plugin-testbed/v1/android.json");
+
+    #[test]
+    fn android_r4_fixture_records_round_trip_and_validate() {
+        let fixture: Value = serde_json::from_str(ANDROID_FIXTURE).expect("android fixture json");
+        assert_eq!(fixture["contract"], CONTRACT);
+        assert_eq!(fixture["platform"], "android");
+        for key in ["ready", "readyWithCdp"] {
+            let ready: ReadyRecord = round_trip(&fixture[key]);
+            ready.validate().expect("valid android ready");
+            assert_eq!(ready.platform, "android");
+            assert!(ready.launch_id.is_some());
+            let adb = ready.frontend.transport == Some(FrontendTransport::AdbWebview);
+            assert_eq!(adb, key == "readyWithCdp", "{key}");
+            assert_eq!(ready.capabilities.frontend_cdp, adb, "{key}");
+        }
+        for key in ["hello", "helloWithCdp"] {
+            let hello: HelloRecord = round_trip(&fixture[key]);
+            hello.validate().expect("valid android hello");
+            assert_eq!(hello.platform.as_deref(), Some("android"));
+            let adb = hello.frontend.transport == Some(FrontendTransport::AdbWebview);
+            assert_eq!(adb, key == "helloWithCdp", "{key}");
+        }
+        let bootstrap: BootstrapRecord = round_trip(&fixture["bootstrap"]);
+        bootstrap.validate().expect("valid bootstrap");
+        assert!(bootstrap.offline && bootstrap.cdp);
+        let failures = fixture["launchFailures"]
+            .as_array()
+            .expect("launch failures");
+        assert_eq!(failures.len(), 5);
+        for value in failures {
+            let record: LaunchFailureRecord = round_trip(value);
+            record.validate().expect("valid launch failure");
+            assert_eq!(launch_failure_code(&record.reason), Some(record.code));
+        }
+        for value in fixture["exits"].as_array().expect("exits") {
+            let record: ExitRecord = round_trip(value);
+            record.validate().expect("valid exit");
+            assert!(record.launch_id.is_some());
+        }
+        let sidecar = &fixture["sidecar"];
+        assert_eq!(sidecar["contract"], CONTRACT);
+        assert_eq!(sidecar["hostVersion"], sidecar["versionName"]);
+        assert_eq!(sidecar["hostApiVersion"], HOST_API_VERSION);
+        assert_eq!(sidecar["sha256"].as_str().map(str::len), Some(64));
+    }
+
     #[test]
     fn exit_codes_and_contract_identifier_are_stable() {
         assert_eq!(CONTRACT, "bilimusic.plugin-testbed/1");

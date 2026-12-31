@@ -41,6 +41,10 @@
     {
       "id": "shutdown-exit-code",
       "status": "covered"
+    },
+    {
+      "id": "launch-single-instance-dual-task",
+      "status": "gap"
     }
   ]
 }

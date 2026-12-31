@@ -90,6 +90,106 @@
         "code": "invalid_request",
         "message": "<message>"
       }
+    },
+    "methods": {
+      "state": {
+        "request": {
+          "v": 1,
+          "id": "s1",
+          "method": "state"
+        }
+      },
+      "activate": {
+        "request": {
+          "v": 1,
+          "id": "a1",
+          "method": "activate",
+          "params": {
+            "id": "fixture.plugin"
+          }
+        },
+        "result": {
+          "v": 1,
+          "id": "a1",
+          "result": {
+            "ok": true,
+            "id": "fixture.plugin",
+            "active": true
+          }
+        }
+      },
+      "deactivate": {
+        "request": {
+          "v": 1,
+          "id": "d1",
+          "method": "deactivate",
+          "params": {
+            "id": "fixture.plugin"
+          }
+        },
+        "result": {
+          "v": 1,
+          "id": "d1",
+          "result": {
+            "ok": true,
+            "id": "fixture.plugin",
+            "active": false
+          }
+        }
+      },
+      "uninstall": {
+        "request": {
+          "v": 1,
+          "id": "u1",
+          "method": "uninstall",
+          "params": {
+            "id": "fixture.plugin"
+          }
+        },
+        "result": {
+          "v": 1,
+          "id": "u1",
+          "result": {
+            "ok": true,
+            "id": "fixture.plugin"
+          }
+        }
+      },
+      "catalogExpire": {
+        "request": {
+          "v": 1,
+          "id": "e1",
+          "method": "catalog.expire",
+          "params": {}
+        },
+        "result": {
+          "v": 1,
+          "id": "e1",
+          "result": {
+            "ok": true
+          }
+        }
+      },
+      "catalogRevoke": {
+        "request": {
+          "v": 1,
+          "id": "r1",
+          "method": "catalog.revoke",
+          "params": {
+            "id": "fixture.plugin",
+            "version": "1.0.0"
+          }
+        },
+        "result": {
+          "v": 1,
+          "id": "r1",
+          "result": {
+            "ok": true,
+            "id": "fixture.plugin",
+            "version": "1.0.0"
+          }
+        }
+      }
     }
   },
   "errors": [
@@ -144,5 +244,67 @@
       "scope": "ws",
       "code": "internal_error"
     }
-  ]
+  ],
+  "state": {
+    "uninitialized": {
+      "catalog": null,
+      "installed": [],
+      "active": [],
+      "mcp": null
+    },
+    "empty": {
+      "catalog": {
+        "revision": 1,
+        "expiresAt": 9007199254740991,
+        "expired": false
+      },
+      "installed": [],
+      "active": [],
+      "mcp": null
+    },
+    "installed": {
+      "catalog": {
+        "revision": 1,
+        "expiresAt": 9007199254740991,
+        "expired": false
+      },
+      "installed": [
+        {
+          "id": "fixture.plugin",
+          "version": "1.0.0",
+          "enabled": true,
+          "trusted": true,
+          "compatible": true,
+          "revoked": false,
+          "grants": [],
+          "permissions": []
+        }
+      ],
+      "active": [
+        "fixture.plugin"
+      ],
+      "mcp": null
+    },
+    "revoked": {
+      "catalog": {
+        "revision": 1,
+        "expiresAt": 9007199254740991,
+        "expired": false
+      },
+      "installed": [
+        {
+          "id": "fixture.plugin",
+          "version": "1.0.0",
+          "enabled": true,
+          "trusted": false,
+          "compatible": true,
+          "revoked": true,
+          "grants": [],
+          "permissions": []
+        }
+      ],
+      "active": [],
+      "mcp": null
+    }
+  }
 }
