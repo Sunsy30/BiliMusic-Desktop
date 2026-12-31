@@ -13,6 +13,7 @@ pub(crate) use cache::CACHE_DIRS;
 pub mod causal;
 #[cfg(test)]
 mod cloud_transport;
+pub mod config_transfer;
 pub mod device_policy;
 pub mod devices;
 mod engine;
@@ -46,6 +47,8 @@ use crate::infrastructure::{
 use model::*;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
+use std::future::Future;
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager, State};
 
 struct CachedStatus {
@@ -496,6 +499,216 @@ pub async fn sync_connect_v2(
     sync_status(app).await
 }
 
+#[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct SyncConfigExport {
+    pub payload: String,
+    pub url: String,
+    pub username: String,
+    pub history: bool,
+    pub statistics: bool,
+    pub issued_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct SyncConfigPreview {
+    pub url: String,
+    pub username: String,
+    pub history: bool,
+    pub statistics: bool,
+    pub issued_at: String,
+    pub expires_at: String,
+    pub replaces_existing: bool,
+}
+
+/// Arguments for [`sync_config_import`].
+#[derive(Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct SyncConfigImportRequest {
+    pub payload: String,
+    pub overwrite: bool,
+}
+
+struct PreparedImport {
+    settings: Config,
+    credentials: transport::Secret,
+    target: String,
+}
+
+fn prepare_import(
+    previous: &Config,
+    payload: &config_transfer::ParsedPayload,
+    uid: &str,
+    device_id: &str,
+    overwrite: bool,
+) -> Result<PreparedImport, String> {
+    if config_transfer::has_existing(previous) && !overwrite {
+        return Err("已有同步配置，请确认覆盖".into());
+    }
+    let settings = config_transfer::apply_import(previous, payload, uid, device_id);
+    transport::validate_nutstore(&settings)?;
+    let credentials = transport::Secret {
+        username: payload.username().into(),
+        password: payload.password().into(),
+    };
+    let target = storage::target_key(
+        &settings.provider,
+        &settings.uid,
+        &settings.url,
+        &credentials.username,
+    )?;
+    Ok(PreparedImport {
+        settings,
+        credentials,
+        target,
+    })
+}
+
+/// Runs the read-only probe before any credential, target or config write.
+async fn commit_import<S>(
+    prepared: &PreparedImport,
+    probe: impl Future<Output = Result<(), String>>,
+    store: S,
+) -> Result<(), String>
+where
+    S: FnOnce(&PreparedImport) -> Result<(), String>,
+{
+    probe.await?;
+    store(prepared)
+}
+
+/// Build a versioned transfer payload from the active account's saved config.
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn sync_config_export(
+    app: AppHandle,
+    database: State<'_, Database>,
+    state: State<'_, SyncState>,
+) -> Result<SyncConfigExport, String> {
+    let _gate = state.gate.lock().await;
+    let cfg = config(&database)?;
+    if !is_supported_provider(&cfg.provider) || !config_transfer::has_existing(&cfg) {
+        return Err("尚未连接云同步".into());
+    }
+    active(&database, &cfg.uid)?;
+    let raw = secret(&app, &cfg, None, false)?
+        .ok_or_else(|| "无法读取同步凭据，请重新连接".to_string())?;
+    let credentials: transport::Secret =
+        serde_json::from_str(&raw).map_err(|_| "无法读取同步凭据，请重新连接".to_string())?;
+    let exported = config_transfer::encode(
+        &cfg,
+        &credentials,
+        SystemTime::now(),
+        config_transfer::DEFAULT_TTL,
+    )?;
+    Ok(SyncConfigExport {
+        payload: exported.payload,
+        url: exported.url,
+        username: exported.username,
+        history: exported.history,
+        statistics: exported.statistics,
+        issued_at: exported.issued_at,
+        expires_at: exported.expires_at,
+    })
+}
+
+/// Validate and summarize a transfer payload without network or database writes.
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn sync_config_preview(
+    database: State<'_, Database>,
+    payload: String,
+) -> Result<SyncConfigPreview, String> {
+    let now = SystemTime::now();
+    let parsed = config_transfer::parse(&payload, now)?;
+    let previous = config(&database)?;
+    let preview = config_transfer::preview(&parsed, &previous, now)?;
+    Ok(SyncConfigPreview {
+        url: preview.url,
+        username: preview.username,
+        history: preview.history,
+        statistics: preview.statistics,
+        issued_at: preview.issued_at,
+        expires_at: preview.expires_at,
+        replaces_existing: preview.replaces_existing,
+    })
+}
+
+/// Import a transfer payload for the currently logged-in Bilibili account.
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn sync_config_import(
+    app: AppHandle,
+    database: State<'_, Database>,
+    provider: State<'_, BilibiliProvider>,
+    state: State<'_, SyncState>,
+    request: SyncConfigImportRequest,
+) -> Result<Status, String> {
+    let SyncConfigImportRequest { payload, overwrite } = request;
+    state.interrupt();
+    let _exchange = state.exchange_gate.lock().await;
+    let _gate = state.gate.lock().await;
+    let now = SystemTime::now();
+    let parsed = config_transfer::parse(&payload, now)?;
+    let profile = provider
+        .account_profile()
+        .await
+        .map_err(|_| "请先登录B站账号")?;
+    let uid = profile
+        .user_id
+        .filter(|_| profile.logged_in)
+        .ok_or("请先登录B站账号")?;
+    let uid_text = uid.to_string();
+    if std::fs::read_to_string(database.1.join("active-profile"))
+        .unwrap_or_default()
+        .is_empty()
+    {
+        let cookie = {
+            let c = database.0.lock().map_err(|_| "数据库正忙")?;
+            AuthRepository::get_cookie(&c, "bilibili")
+                .map_err(|_| "读取登录状态失败")?
+                .ok_or("请重新登录")?
+        };
+        let _account = state.account_gate.lock().await;
+        database.switch(Some(uid), Some(&cookie))?;
+    }
+    active(&database, &uid_text)?;
+    let previous = config(&database)?;
+    let device_id = uuid::Uuid::new_v4().to_string();
+    let prepared = prepare_import(&previous, &parsed, &uid_text, &device_id, overwrite)?;
+    commit_import(
+        &prepared,
+        engine::probe(&prepared.settings, &prepared.credentials),
+        |prepared| {
+            let credentials = serde_json::to_string(&prepared.credentials)
+                .map_err(|_| "无法保存同步凭据".to_string())?;
+            secret(&app, &prepared.settings, Some(&credentials), false)?;
+            {
+                let c = database.0.lock().map_err(|_| "数据库正忙")?;
+                c.execute(
+                    "INSERT INTO sync_info(key,value) VALUES('active_target',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    [&prepared.target],
+                )
+                .map_err(|e| e.to_string())?;
+                c.execute(
+                    "INSERT INTO sync_info(key,value) VALUES('scheduler_binding',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    [&prepared.target],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            save(&database, &prepared.settings)
+        },
+    )
+    .await?;
+    state.reset_caches();
+    sync_status(app).await
+}
+
 /// Deprecated flat-argument form of [`sync_connect_v2`], kept for plugin and
 /// older frontend builds. New callers must use the `_v2` command.
 #[tauri::command]
@@ -894,3 +1107,145 @@ mod playback_gate_tests {
 pub mod import_entries;
 
 pub mod local_data;
+
+#[cfg(test)]
+mod config_transfer_command_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn config_transfer_now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_716_660)
+    }
+
+    fn transfer_payload() -> String {
+        r#"{"v":1,"type":"bilimusic.sync.webdav","provider":"webdav","url":"https://dav.jianguoyun.com/dav/","username":"user@example.com","password":"app-password","history":true,"statistics":false,"issuedAt":"2026-12-31T11:30:00Z","expiresAt":"2026-12-31T11:40:00Z"}"#.into()
+    }
+
+    fn previous_config() -> Config {
+        Config {
+            enabled: true,
+            provider: "webdav".into(),
+            uid: "111".into(),
+            url: "https://dav.jianguoyun.com/dav/".into(),
+            history: false,
+            statistics: true,
+            initialized: true,
+            device_id: "device-old".into(),
+        }
+    }
+
+    #[test]
+    fn prepare_import_requires_overwrite_for_existing_config() {
+        let parsed = config_transfer::parse(&transfer_payload(), config_transfer_now()).unwrap();
+        let error = prepare_import(&previous_config(), &parsed, "222", "device-new", false)
+            .err()
+            .unwrap();
+        assert_eq!(error, "已有同步配置，请确认覆盖");
+
+        let incoming = Config::default();
+        let prepared = prepare_import(&incoming, &parsed, "222", "device-new", false).unwrap();
+        assert_eq!(prepared.settings.uid, "222");
+        assert_eq!(prepared.settings.device_id, "device-new");
+        assert!(prepared.settings.enabled);
+        assert!(!prepared.settings.initialized);
+        assert_eq!(prepared.settings.history, true);
+        assert_eq!(prepared.settings.statistics, false);
+        assert_eq!(
+            prepared.target,
+            storage::target_key(
+                "webdav",
+                "222",
+                "https://dav.jianguoyun.com/dav/",
+                "user@example.com"
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn prepare_import_uses_new_device_id_and_account_uid() {
+        let parsed = config_transfer::parse(&transfer_payload(), config_transfer_now()).unwrap();
+        let previous = previous_config();
+        let prepared = prepare_import(&previous, &parsed, "222", "device-new", true).unwrap();
+        assert_eq!(prepared.settings.provider, "webdav");
+        assert_eq!(prepared.settings.uid, "222");
+        assert_eq!(prepared.settings.device_id, "device-new");
+        assert_ne!(prepared.settings.device_id, previous.device_id);
+        assert!(prepared.settings.enabled);
+        assert!(!prepared.settings.initialized);
+        assert_eq!(prepared.settings.history, true);
+        assert_eq!(prepared.settings.statistics, false);
+        assert_eq!(prepared.credentials.username, "user@example.com");
+        assert_eq!(prepared.credentials.password, "app-password");
+        assert_eq!(previous.uid, "111");
+        assert_eq!(previous.device_id, "device-old");
+    }
+
+    #[tokio::test]
+    async fn probe_failure_leaves_previous_config_and_store_untouched() {
+        let database = Database::in_memory().unwrap();
+        let previous = previous_config();
+        save(&database, &previous).unwrap();
+        let parsed = config_transfer::parse(&transfer_payload(), config_transfer_now()).unwrap();
+        let prepared = prepare_import(
+            &config(&database).unwrap(),
+            &parsed,
+            "222",
+            "device-new",
+            true,
+        )
+        .unwrap();
+        let stored = Cell::new(false);
+        let error = commit_import(
+            &prepared,
+            async { Err("WebDAV连接失败".to_string()) },
+            |prepared| {
+                stored.set(true);
+                save(&database, &prepared.settings)
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(error, "WebDAV连接失败");
+        assert!(!stored.get());
+        let after = config(&database).unwrap();
+        assert_eq!(after.uid, "111");
+        assert_eq!(after.device_id, "device-old");
+        assert!(after.enabled);
+        assert!(after.initialized);
+        assert!(!after.history);
+        assert!(after.statistics);
+        assert_eq!(after.url, previous.url);
+    }
+
+    #[tokio::test]
+    async fn commit_import_persists_after_successful_probe() {
+        let database = Database::in_memory().unwrap();
+        let previous = previous_config();
+        save(&database, &previous).unwrap();
+        let parsed = config_transfer::parse(&transfer_payload(), config_transfer_now()).unwrap();
+        let prepared = prepare_import(
+            &config(&database).unwrap(),
+            &parsed,
+            "222",
+            "device-new",
+            true,
+        )
+        .unwrap();
+        commit_import(&prepared, async { Ok(()) }, |prepared| {
+            save(&database, &prepared.settings)
+        })
+        .await
+        .unwrap();
+        let after = config(&database).unwrap();
+        assert_eq!(after.uid, "222");
+        assert_eq!(after.device_id, "device-new");
+        assert_eq!(after.provider, "webdav");
+        assert_eq!(after.url, "https://dav.jianguoyun.com/dav/");
+        assert!(after.enabled);
+        assert!(!after.initialized);
+        assert!(after.history);
+        assert!(!after.statistics);
+    }
+}
