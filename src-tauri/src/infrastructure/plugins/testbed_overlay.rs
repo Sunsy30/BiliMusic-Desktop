@@ -19,7 +19,6 @@ pub(crate) enum TestbedOverlayError {
     Storage,
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 #[derive(Debug)]
 pub(crate) enum TestbedSelectionError {
     PackageNotFound,
@@ -38,6 +37,11 @@ pub(crate) struct LocalPackageInfo {
 struct LocalPackage {
     release: DesktopRelease,
     bytes: Vec<u8>,
+}
+
+pub(crate) struct TestbedOverlayUndo {
+    key: (String, Version),
+    previous: Option<LocalPackage>,
 }
 
 #[derive(Default)]
@@ -66,7 +70,7 @@ impl TestbedOverlay {
         bytes: &[u8],
         expected_id: Option<&str>,
         expected_version: Option<&Version>,
-    ) -> Result<LocalPackageInfo, TestbedOverlayError> {
+    ) -> Result<(LocalPackageInfo, TestbedOverlayUndo), TestbedOverlayError> {
         let (package, release) =
             verify_local_package(bytes, expected_id).map_err(|error| match error {
                 LocalPackageError::Invalid => TestbedOverlayError::Invalid,
@@ -117,7 +121,21 @@ impl TestbedOverlay {
             self.rebuild();
             return Err(TestbedOverlayError::Invalid);
         }
-        Ok(info)
+        Ok((info, TestbedOverlayUndo { key, previous: old }))
+    }
+
+    pub(super) fn rollback(&mut self, undos: Vec<TestbedOverlayUndo>) {
+        if undos.is_empty() {
+            return;
+        }
+        for undo in undos.into_iter().rev() {
+            if let Some(previous) = undo.previous {
+                self.packages.insert(undo.key, previous);
+            } else {
+                self.packages.remove(&undo.key);
+            }
+        }
+        self.rebuild();
     }
 
     pub(super) fn expire(&mut self) -> Result<(), TestbedOverlayError> {
@@ -185,7 +203,6 @@ pub(crate) fn testbed_declared_grants(
         .collect()
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 impl PluginRegistry {
     pub(crate) fn testbed_select_install_version(
         &self,
@@ -203,22 +220,20 @@ impl PluginRegistry {
         if entry.releases.is_empty() {
             return Err(TestbedSelectionError::PackageNotFound);
         }
-        let all_revoked = entry
+        let in_range = entry
             .releases
             .iter()
-            .all(|release| catalog.revoked(id, &release.version));
-        if all_revoked {
-            return Err(TestbedSelectionError::Plugin(PluginError::Revoked));
+            .filter(|release| range.matches(&release.version))
+            .collect::<Vec<_>>();
+        if in_range.is_empty() {
+            return Err(TestbedSelectionError::RangeUnsatisfied);
         }
-        let mut matching = entry
-            .releases
-            .iter()
-            .filter(|release| {
-                !catalog.revoked(id, &release.version) && range.matches(&release.version)
-            })
+        let mut matching = in_range
+            .into_iter()
+            .filter(|release| !catalog.revoked(id, &release.version))
             .collect::<Vec<_>>();
         if matching.is_empty() {
-            return Err(TestbedSelectionError::RangeUnsatisfied);
+            return Err(TestbedSelectionError::Plugin(PluginError::Revoked));
         }
         matching.sort_by(|a, b| b.version.cmp(&a.version));
         for release in matching {
@@ -229,6 +244,7 @@ impl PluginRegistry {
         Err(TestbedSelectionError::Plugin(PluginError::Incompatible))
     }
 
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) async fn testbed_preview_install(
         &self,
         target: &str,
@@ -264,6 +280,9 @@ impl PluginRegistry {
                 || Ok(()),
             )
             .await?;
+        if !changed.is_empty() {
+            self.recheck_desktop_authority();
+        }
         Ok(changed)
     }
 }
@@ -301,16 +320,27 @@ impl PluginRegistry {
         expected_id: Option<&str>,
     ) -> Result<LocalPackageInfo, TestbedOverlayError> {
         self.testbed_overlay_mut(|overlay| overlay.add(bytes, expected_id, None))
+            .map(|(info, _)| info)
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn testbed_add_local_package_version(
         &self,
         bytes: &[u8],
         id: &str,
         version: &Version,
-    ) -> Result<LocalPackageInfo, TestbedOverlayError> {
+    ) -> Result<TestbedOverlayUndo, TestbedOverlayError> {
         self.testbed_overlay_mut(|overlay| overlay.add(bytes, Some(id), Some(version)))
+            .map(|(_, undo)| undo)
+    }
+
+    pub(crate) fn testbed_rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
+        if undos.is_empty() {
+            return;
+        }
+        let _ = self.testbed_overlay_mut(|overlay| {
+            overlay.rollback(undos);
+            Ok(())
+        });
     }
 
     pub(crate) fn testbed_expire_catalog(&self) -> Result<(), TestbedOverlayError> {

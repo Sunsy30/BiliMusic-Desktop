@@ -1,5 +1,7 @@
 # BiliMusic Plugin SDK
 
+1.14.0 支持在清单中声明公开第三方服务路由 `contributes.serviceRoutes`（`DeclarativeServiceRoute` 等类型与契约校验），对齐 TS/Rust 视觉节点 ID 校验规则，并修复车机 Chrome 66 / Safari 13 运行时兼容问题。
+
 1.13.0 支持声明独立壁纸 `contributes.wallpapers` 和日志配置 `console.inspectHooks`，补充标准页按钮的取消操作类型。使用这些新能力时，清单须声明 `minAppVersion` 不低于 `0.6.6`。
 
 1.12.0 新增页签按钮 `button[tab]` 和工具栏按钮 `button[toolbar]`，可分别设置样式。使用任一新变体时，清单须声明 `minAppVersion` 不低于 `0.6.5`。

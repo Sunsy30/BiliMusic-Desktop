@@ -11,7 +11,7 @@ use windows::Win32::{
     System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
 };
 
-pub(crate) const EXIT_PARENT_GONE: i32 = 6;
+pub(crate) use super::contract::EXIT_PARENT_GONE;
 
 /// A PID can be recycled between polls. Hold a non-inheritable handle to the
 /// original process and check its signalled state, even for exit code 259.

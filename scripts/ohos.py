@@ -129,17 +129,61 @@ def bundle_name():
     return value
 
 
-def overlay():
-    APP.mkdir(parents=True, exist_ok=True)
-    # Changes to shared Rust modules are immediately visible, without copying.
-    for name in ('src', 'build.rs', 'icons'):
-        link(ROOT / 'src-tauri' / name, APP / name)
-    link(ROOT / 'src', APP.parent / 'src')
-    link(ROOT / 'packages/plugin-platform', APP.parent / 'packages/plugin-platform')
-    link(ROOT / 'packages/plugin-sdk', APP.parent / 'packages/plugin-sdk')
-    link(ROOT / 'crates/plugin-platform-codec', APP.parent / 'crates/plugin-platform-codec')
-    link(BASE / 'frontend', APP.parent / 'dist')
-    manifest = (ROOT / 'src-tauri/Cargo.toml').read_text(encoding='utf-8')
+def format_toml_key(key):
+    return key if re.fullmatch(r'[A-Za-z0-9_-]+', key) else json.dumps(key)
+
+
+def sanitize_features(manifest_text):
+    data = tomllib.loads(manifest_text)
+    features = data.get('features')
+    if not features:
+        return manifest_text
+    available_deps = set()
+    optional_deps = set()
+    dep_tables = [data.get('dependencies', {}), data.get('build-dependencies', {})]
+    for target in data.get('target', {}).values():
+        dep_tables.append(target.get('dependencies', {}))
+        dep_tables.append(target.get('build-dependencies', {}))
+    for table in dep_tables:
+        for name, spec in table.items():
+            available_deps.add(name)
+            if isinstance(spec, dict) and spec.get('optional'):
+                optional_deps.add(name)
+    available_features = set(features)
+
+    def keep(entry):
+        if entry.startswith('dep:'):
+            return entry[4:] in optional_deps
+        if '/' in entry:
+            prefix = entry.split('/', 1)[0]
+            if prefix.endswith('?'):
+                return prefix[:-1] in optional_deps
+            return prefix in available_deps
+        return entry in available_features or entry in optional_deps
+
+    sanitized = {name: [entry for entry in entries if keep(entry)] for name, entries in features.items()}
+    if sanitized == features:
+        return manifest_text
+
+    lines = ['[features]']
+    for name, entries in sanitized.items():
+        lines.append(f'{format_toml_key(name)} = {json.dumps(entries)}')
+    body = '\n'.join(lines)
+    updated, count = re.subn(
+        r'^[ \t]*\[features\][^\n]*\n.*?(?=^[ \t]*\[|\Z)',
+        lambda m: body + ('\n\n' if m.end() < len(manifest_text) else '\n'),
+        manifest_text,
+        count=1,
+        flags=re.M | re.S,
+    )
+    if count != 1:
+        raise RuntimeError('Failed to rewrite [features] table in OHOS overlay manifest')
+    if tomllib.loads(updated).get('features') != sanitized:
+        raise RuntimeError('Rewritten [features] table did not round-trip cleanly')
+    return updated
+
+
+def render_overlay_manifest(manifest, root=ROOT, sources=SOURCES):
     # Preserve all common dependencies from the authoritative manifest. Platform
     # dependency tables are irrelevant to this OHOS-only overlay.
     common, rest = manifest.split('[target.', 1)
@@ -154,15 +198,29 @@ def overlay():
     # Always select the target table before adding native runtime dependencies.
     common += "\n[target.'cfg(target_env = \"ohos\")'.dependencies]\n"
     common += 'napi-ohos = { version = "1.2", features = ["tokio_rt"] }\nnapi-derive-ohos = "1.2"\n'
-    common += f'tauri-plugin-ohos-player = {{ path = {json.dumps(str(ROOT / "native/ohos-player"))} }}\n'
+    common += f'tauri-plugin-ohos-player = {{ path = {json.dumps(str(root / "native/ohos-player"))} }}\n'
     common += '\n'.join(dep.group() for dep in plugins) + '\n'
-    common += f'wry = {{ path = {json.dumps(str(SOURCES / "wry"))} }}\n'
+    common += f'wry = {{ path = {json.dumps(str(sources / "wry"))} }}\n'
     patches = '\n[patch.crates-io]\n'
     for name in ('tauri', 'tauri-build', 'tauri-codegen', 'tauri-macros', 'tauri-utils', 'tauri-runtime', 'tauri-runtime-wry'):
-        patches += f'{name} = {{ path = {json.dumps(str(SOURCES / "tauri/crates" / name))} }}\n'
+        patches += f'{name} = {{ path = {json.dumps(str(sources / "tauri/crates" / name))} }}\n'
     for name, path in [('wry', 'wry'), ('tao', 'tao'), ('openharmony-ability', 'ability/crates/ability'), ('openharmony-ability-derive', 'ability/crates/derive')]:
-        patches += f'{name} = {{ path = {json.dumps(str(SOURCES / path))} }}\n'
-    write_text(APP / 'Cargo.toml', common + '\n' + profiles + patches)
+        patches += f'{name} = {{ path = {json.dumps(str(sources / path))} }}\n'
+    return sanitize_features(common + '\n' + profiles + patches)
+
+
+def overlay():
+    APP.mkdir(parents=True, exist_ok=True)
+    # Changes to shared Rust modules are immediately visible, without copying.
+    for name in ('src', 'build.rs', 'icons'):
+        link(ROOT / 'src-tauri' / name, APP / name)
+    link(ROOT / 'src', APP.parent / 'src')
+    link(ROOT / 'packages/plugin-platform', APP.parent / 'packages/plugin-platform')
+    link(ROOT / 'packages/plugin-sdk', APP.parent / 'packages/plugin-sdk')
+    link(ROOT / 'crates/plugin-platform-codec', APP.parent / 'crates/plugin-platform-codec')
+    link(BASE / 'frontend', APP.parent / 'dist')
+    manifest = (ROOT / 'src-tauri/Cargo.toml').read_text(encoding='utf-8')
+    write_text(APP / 'Cargo.toml', render_overlay_manifest(manifest, root=ROOT, sources=SOURCES))
     lock = ROOT / 'platforms/ohos/Cargo.lock'
     if lock.exists():
         write_text(APP / 'Cargo.lock', lock.read_text(encoding='utf-8'))
@@ -182,6 +240,23 @@ def overlay():
     ])
     (APP / 'capabilities').mkdir(exist_ok=True)
     write_text(APP / 'capabilities/default.json', json.dumps(capability, indent=2) + '\n')
+
+
+OHOS_PLAYER_ETS_FILES = (
+    'PlayerPlugin.ets',
+    'NativeQueue.ets',
+    'ResumePolicy.ets',
+    'OutputGain.ets',
+    'Artwork.ets',
+    'LocalBackup.ets',
+    'LocalMusic.ets',
+    'WebDAV.ets',
+    'NeteaseLogin.ets',
+)
+
+
+def rewrite_ohos_ets_imports(source_text):
+    return source_text.replace('../../../src/domain/shuffle', './Shuffle')
 
 
 def prepare_hap():
@@ -207,16 +282,10 @@ def prepare_hap():
     shutil.copy2(ROOT / 'platforms/ohos/EntryAbility.ets', ets / 'EntryAbility.ets')
     shutil.copy2(ROOT / 'platforms/ohos/PluginPages.ets', ets / 'PluginPages.ets')
     shutil.copy2(ROOT / 'platforms/ohos/code-linter.json5', project / 'code-linter.json5')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/PlayerPlugin.ets', ets / 'PlayerPlugin.ets')
-    (ets / 'NativeQueue.ets').write_text((ROOT / 'native/ohos-player/ohos/NativeQueue.ets').read_text(encoding='utf-8').replace('../../../src/domain/shuffle', './Shuffle'), encoding='utf-8')
+    for name in OHOS_PLAYER_ETS_FILES:
+        source = ROOT / 'native/ohos-player/ohos' / name
+        (ets / name).write_text(rewrite_ohos_ets_imports(source.read_text(encoding='utf-8')), encoding='utf-8')
     shutil.copy2(ROOT / 'src/domain/shuffle.ts', ets / 'Shuffle.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/ResumePolicy.ets', ets / 'ResumePolicy.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/OutputGain.ets', ets / 'OutputGain.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/Artwork.ets', ets / 'Artwork.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/LocalBackup.ets', ets / 'LocalBackup.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/LocalMusic.ets', ets / 'LocalMusic.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/WebDAV.ets', ets / 'WebDAV.ets')
-    shutil.copy2(ROOT / 'native/ohos-player/ohos/NeteaseLogin.ets', ets / 'NeteaseLogin.ets')
     native_types = entry / 'src/main/cpp/types/libbilimusic_lib'
     native_types.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / 'platforms/ohos/native.d.ts', native_types / 'Index.d.ts')

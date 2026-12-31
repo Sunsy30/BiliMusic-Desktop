@@ -1125,9 +1125,10 @@ export class PlayerPlugin {
 
   private async play(args: Args): Promise<void> {
     if (!args.url || !args.id || !/^http:\/\/127\.0\.0\.1:\d+\//.test(args.url)) throw new Error('Invalid playback source');
+    const trackId: string = args.id;
     if(args.loudnessEnabled !== undefined) this.outputGain.configure(args.loudnessEnabled,args.loudnessRevision ?? 0);
     if (args.mixWithOthersEnabled !== undefined) this.configureMixWithOthers(args.mixWithOthersEnabled, args.mixWithOthersRevision ?? 0);
-    if (args.seamless && this.player && this.id === args.id) {
+    if (args.seamless && this.player && this.id === trackId) {
       void this.syncAudioMixing();
       await this.switchSource(args);
       return;
@@ -1140,7 +1141,7 @@ export class PlayerPlugin {
     this.didFinishTrack = false;
     this.prepared = false;
     this.requestedStartPosition = args.position ?? 0;
-    this.currentBounds = args.bounds ?? this.queue.find(args.id)?.bounds;
+    this.currentBounds = args.bounds ?? this.queue.find(trackId)?.bounds;
     this.desiredPlaying = args.playing !== false;
     this.pendingUpgradeUrl = /^http:\/\/127\.0\.0\.1:\d+\//.test(args.upgradeUrl ?? '') ? args.upgradeUrl! : '';
     this.upgradeAfterPosition = (args.position ?? 0) * 1000 + 750;
@@ -1153,7 +1154,7 @@ export class PlayerPlugin {
     this.userPositionSeek = false;
     this.initialPositionPending = true;
     const previous = this.player; this.player = null;
-    this.setTrackMetadata(args.id, args.title, args.artist, args.album, args.durationSeconds);
+    this.setTrackMetadata(trackId, args.title, args.artist, args.album, args.durationSeconds);
     this.diagnostic("start", "started");
     this.collectionRef = args.collectionRef ?? ''; this.error = ''; this.status = this.desiredPlaying ? 'buffering' : 'paused';
     await previous?.release();
@@ -1207,7 +1208,7 @@ export class PlayerPlugin {
           if (state === 'playing') {
             this.status = 'playing';
             this.awaitingHandoff=false;
-            this.queue.observe(args.id);
+            this.queue.observe(trackId);
             if (args.handoff && this.playbackAccount === this.queue.accountSession) {
               const receipt:Handoff = { shuffleState:this.queue.snapshotDeck(), ticket:args.handoff, owner:this.engineInstanceId + ':' + this.sessionId, position:Math.max(0, player.currentTime / 1000) };
               const sample:ListeningSample = { accountSession:this.playbackAccount, trackId:this.id, observedAt:Date.now(), handoff:receipt };

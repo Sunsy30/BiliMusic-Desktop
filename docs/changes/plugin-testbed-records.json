@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "提取共享 testbed records 模块：记录原子读写、token 一次性消费与随机/时间辅助。",
+  "detail": "新增 testbed/records.rs（共享层）：原子写 write_atomic、限长读 read_bounded/read_text、token 文件一次性消费 consume_file、TestbedError、random_hex/now_iso8601（含确定性时间格式化）及单测；profile.rs 复用这些辅助并保留 OS 原语；control.rs 通过 records 写 ready 记录并消费 token；control.rs/profile.rs 行为保持不变。"
+}

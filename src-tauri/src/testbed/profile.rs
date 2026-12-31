@@ -1,24 +1,22 @@
 use super::paths::ProfilePaths;
-use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) const EXIT_INIT: i32 = 3;
-pub(crate) const EXIT_INTERNAL: i32 = 4;
-pub(crate) const EXIT_LOCK_BUSY: i32 = 5;
+pub(crate) use super::records::TestbedError;
+use super::records::{now_iso8601, random_hex};
+
+pub(crate) use super::contract::{
+    EXIT_INIT, EXIT_INTERNAL, PROFILE_KIND, PROFILE_OWNER, PROFILE_SCHEMA, PROFILE_VERSION,
+    ProfileMarker,
+};
 
 pub(crate) const PROFILE_MARKER: &str = ".bilimusic-profile.json";
 pub(super) const CONTROL_TOKEN_FILE: &str = "control.token";
 pub(crate) const PROFILE_LOCK: &str = ".bilimusic-profile.lock";
-pub(crate) const PROFILE_SCHEMA: &str = "bilimusic.debug-profile";
-pub(crate) const PROFILE_VERSION: u64 = 1;
-pub(crate) const PROFILE_KIND: &str = "testbed";
-pub(crate) const PROFILE_OWNER: &str = "host-testbed";
 const MAX_MARKER_BYTES: u64 = 64 * 1024;
 const MAX_LOCK_BYTES: u64 = 64 * 1024;
 
@@ -56,36 +54,6 @@ fn run_test_after_reset_marker_removal() {
     if let Some(hook) = hook {
         hook();
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct TestbedError {
-    pub exit_code: i32,
-    pub message: &'static str,
-}
-
-impl TestbedError {
-    pub(crate) const fn new(exit_code: i32, message: &'static str) -> Self {
-        Self { exit_code, message }
-    }
-
-    fn init(message: &'static str) -> Self {
-        Self::new(EXIT_INIT, message)
-    }
-
-    fn lock_busy() -> Self {
-        Self::new(EXIT_LOCK_BUSY, "profile is already in use")
-    }
-
-    fn internal(message: &'static str) -> Self {
-        Self::new(EXIT_INTERNAL, message)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ProfileMarker {
-    pub profile_id: String,
-    pub created_at: String,
 }
 
 pub(crate) struct ProfileLock {
@@ -189,14 +157,14 @@ fn read_lock_content(file: &File) -> Result<Vec<u8>, TestbedError> {
     reader
         .seek(SeekFrom::Start(0))
         .map_err(|_| TestbedError::init("unable to read the profile lock"))?;
-    let mut content = Vec::new();
-    Read::take(reader, MAX_LOCK_BYTES + 1)
-        .read_to_end(&mut content)
-        .map_err(|_| TestbedError::init("unable to read the profile lock"))?;
-    if content.len() as u64 > MAX_LOCK_BYTES {
-        return Err(TestbedError::init("profile lock is invalid"));
-    }
-    Ok(content)
+    super::records::read_bounded(reader, MAX_LOCK_BYTES).map_err(|error| {
+        let message = if error.kind() == std::io::ErrorKind::InvalidData {
+            "profile lock is invalid"
+        } else {
+            "unable to read the profile lock"
+        };
+        TestbedError::init(message)
+    })
 }
 
 fn lock_content_ready(content: &[u8]) -> bool {
@@ -922,8 +890,18 @@ fn read_marker_if_present(directory: &Path) -> Result<Option<ProfileMarker>, Tes
     if meta.len() > MAX_MARKER_BYTES {
         return Err(TestbedError::init("profile marker is invalid"));
     }
-    let text = fs::read_to_string(&marker_path)
-        .map_err(|_| TestbedError::init("profile marker is inaccessible"))?;
+    let Some(text) =
+        super::records::read_text(&marker_path, MAX_MARKER_BYTES).map_err(|error| {
+            let message = if error.kind() == std::io::ErrorKind::InvalidData {
+                "profile marker is invalid"
+            } else {
+                "profile marker is inaccessible"
+            };
+            TestbedError::init(message)
+        })?
+    else {
+        return Err(TestbedError::init("profile marker is inaccessible"));
+    };
     parse_marker(&text)
         .map(Some)
         .ok_or_else(|| TestbedError::init("profile marker is invalid or belongs to another mode"))
@@ -1417,48 +1395,6 @@ fn is_hex(bytes: &[u8], expected_len: usize) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(crate) fn random_hex(bytes: usize) -> Result<String, TestbedError> {
-    let rng = SystemRandom::new();
-    let mut buffer = vec![0u8; bytes];
-    rng.fill(&mut buffer)
-        .map_err(|_| TestbedError::internal("unable to generate profile identity"))?;
-    let mut output = String::with_capacity(bytes * 2);
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    for byte in buffer {
-        output.push(HEX[(byte >> 4) as usize] as char);
-        output.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    Ok(output)
-}
-
-fn now_iso8601() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0);
-    let days = seconds.div_euclid(86_400);
-    let time = seconds.rem_euclid(86_400);
-    let hour = time / 3_600;
-    let minute = (time % 3_600) / 60;
-    let second = time % 60;
-    let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { year + 1 } else { year };
-    (year, month as u32, day as u32)
-}
-
 #[cfg(target_os = "windows")]
 fn process_is_alive(pid: u32) -> bool {
     use windows::Win32::{
@@ -1737,6 +1673,7 @@ pub(crate) fn set_windows_private_acl(path: &Path) -> Result<(), TestbedError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testbed::contract::EXIT_LOCK_BUSY;
 
     fn temp_root(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

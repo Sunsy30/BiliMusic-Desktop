@@ -480,3 +480,127 @@ fn apply_install_plan_with_changed_reports_upgraded_dependencies() {
         );
     });
 }
+
+#[test]
+fn testbed_apply_install_broadcasts_desktop_authority_changes() {
+    run(async {
+        let directory = TemporaryRegistry::new();
+        let registry = overlay(&directory);
+        let id = "demo.apply";
+        registry
+            .testbed_add_local_package(&valid(id, "1.0.0"), Some(id))
+            .unwrap();
+        let authority = registry.desktop_authority_changes();
+        assert!(!authority.has_changed().unwrap());
+
+        let plan = registry
+            .preview_install_plan(
+                id,
+                &Version::new(1, 0, 0),
+                &BTreeSet::new(),
+                "testbed",
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        let changed = registry
+            .testbed_apply_install(PlanConsent {
+                id: plan.id,
+                target: id.into(),
+                version: Version::new(1, 0, 0),
+                omitted: BTreeSet::new(),
+                grants: BTreeMap::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(changed, vec![id.to_owned()]);
+        assert!(authority.has_changed().unwrap());
+    });
+}
+
+#[test]
+fn testbed_overlay_rollback_restores_replaced_and_new_entries() {
+    run(async {
+        let directory = TemporaryRegistry::new();
+        let registry = overlay(&directory);
+        let id = "demo.rollback";
+        let version = Version::new(1, 0, 0);
+
+        // Rolling back an entry added to an empty overlay restores the empty catalog.
+        let fresh = valid(id, "1.0.0");
+        let undo = registry
+            .testbed_add_local_package_version(&fresh, id, &version)
+            .unwrap();
+        assert!(registry.cached_desktop_catalog().is_some());
+        registry.testbed_rollback_local_packages(vec![undo]);
+        assert!(registry.cached_desktop_catalog().is_none());
+
+        // Install v1 and verify replacing same (id, version) then rolling back preserves active trust.
+        registry
+            .testbed_add_local_package(&fresh, Some(id))
+            .unwrap();
+        let plan = registry
+            .preview_install_plan(id, &version, &BTreeSet::new(), "testbed", || Ok(()))
+            .await
+            .unwrap();
+        registry
+            .testbed_apply_install(PlanConsent {
+                id: plan.id,
+                target: id.into(),
+                version: version.clone(),
+                omitted: BTreeSet::new(),
+                grants: BTreeMap::new(),
+            })
+            .await
+            .unwrap();
+        assert!(registry.active_executable(id).await.is_some());
+
+        let rebuilt = package(id, "1.0.0", 2, json!([]), json!([]), "code/main.js");
+        let extra = valid("demo.extra", "1.0.0");
+        let undo_replaced = registry
+            .testbed_add_local_package_version(&rebuilt, id, &version)
+            .unwrap();
+        let undo_extra = registry
+            .testbed_add_local_package_version(&extra, "demo.extra", &version)
+            .unwrap();
+        assert!(registry.active_executable(id).await.is_none());
+
+        registry.testbed_rollback_local_packages(vec![undo_replaced, undo_extra]);
+        assert!(registry.active_executable(id).await.is_some());
+        assert!(matches!(
+            registry.testbed_select_install_version("demo.extra", &semver::VersionReq::STAR),
+            Err(crate::infrastructure::plugins::TestbedSelectionError::PackageNotFound)
+        ));
+    });
+}
+
+#[test]
+fn testbed_select_install_version_prioritizes_revocation_within_requested_range() {
+    let directory = TemporaryRegistry::new();
+    let registry = overlay(&directory);
+    let id = "demo.select";
+    registry
+        .testbed_add_local_package(&valid(id, "1.0.0"), Some(id))
+        .unwrap();
+    registry
+        .testbed_add_local_package(&valid(id, "2.0.0"), Some(id))
+        .unwrap();
+    registry
+        .testbed_revoke_local_package(id, &Version::new(1, 0, 0))
+        .unwrap();
+
+    assert!(matches!(
+        registry.testbed_select_install_version(id, &semver::VersionReq::parse("^1.0").unwrap()),
+        Err(crate::infrastructure::plugins::TestbedSelectionError::Plugin(PluginError::Revoked))
+    ));
+    assert!(matches!(
+        registry.testbed_select_install_version(id, &semver::VersionReq::parse("^3.0").unwrap()),
+        Err(crate::infrastructure::plugins::TestbedSelectionError::RangeUnsatisfied)
+    ));
+    assert_eq!(
+        registry
+            .testbed_select_install_version(id, &semver::VersionReq::STAR)
+            .unwrap(),
+        Version::new(2, 0, 0)
+    );
+}

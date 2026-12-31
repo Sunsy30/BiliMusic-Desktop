@@ -5,7 +5,7 @@
 //! by one binary frame on the same connection; only one exchange is in flight
 //! at a time because the session handles requests sequentially.
 
-use super::host::CommandError;
+use super::contract::{CONTROL_VERSION, CommandError};
 use crate::infrastructure::plugins::testbed_sha256;
 use crate::plugin_runtime::protocol::FRAME_LIMIT;
 use axum::extract::ws::{Message, WebSocket};
@@ -158,7 +158,7 @@ impl Exchange {
     fn on_text(&mut self, text: &str) -> Result<Reply, CommandError> {
         let envelope: ResponseEnvelope = serde_json::from_str(text)
             .map_err(|_| invalid_request("invalid resolvePackage reply envelope"))?;
-        if envelope.v != 1 || envelope.id != self.request_id {
+        if envelope.v != CONTROL_VERSION || envelope.id != self.request_id {
             return Err(invalid_request("resolvePackage reply id mismatch"));
         }
         match (envelope.result, envelope.error) {
@@ -307,7 +307,7 @@ impl<'a> PackageResolver<'a> {
         *self.next = self.next.saturating_add(1);
         let request_id = format!("resolve-{}", *self.next);
         let request = json!({
-            "v": 1,
+            "v": CONTROL_VERSION,
             "id": request_id,
             "method": "resolvePackage",
             "params": {

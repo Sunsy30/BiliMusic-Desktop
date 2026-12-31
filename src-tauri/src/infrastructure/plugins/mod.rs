@@ -22,9 +22,9 @@ mod statistics;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod testbed_overlay;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
-pub(crate) use testbed_overlay::TestbedOverlayError;
+pub(crate) use testbed_overlay::{TestbedOverlayError, TestbedSelectionError};
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-pub(crate) use testbed_overlay::{TestbedSelectionError, testbed_declared_grants};
+pub(crate) use testbed_overlay::{TestbedOverlayUndo, testbed_declared_grants};
 mod visual_generated;
 mod webview;
 

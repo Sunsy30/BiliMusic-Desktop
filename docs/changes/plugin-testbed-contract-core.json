@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "将 testbed 共享契约常量与错误映射移入独立 contract 模块。",
+  "detail": "纯移动：CONTRACT、退出码、profile marker 常量与 ProfileMarker、CommandError 及其 PluginError/TestbedOverlayError 映射从 mod.rs、profile.rs、process.rs、host.rs 迁至 testbed/contract.rs 并通过 re-export 保持原路径，行为不变；补充映射稳定性单测。"
+}
