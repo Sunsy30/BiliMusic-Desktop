@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "定义 testbed 控制信封、ready/hello 与 r4 记录的共享契约模式并接入 control。",
+  "detail": "contract 模块新增 CONTROL_VERSION/HOST_API_VERSION、Capabilities/FrontendDescriptor(含 r5 可选 url/transport)/EnvironmentDescriptor、ReadyRecord/HelloRecord(含 r5 可选 platform)、ErrorEnvelope/ResultEnvelope、BootstrapRecord/ExitRecord/LaunchFailureRecord、退出与启动失败原因表和校验/构造 helper；control.rs 改用共享常量与类型生成 ready/hello/信封；基于 #408 contract.json 与 r5 形状增加往返与校验单测。r4 启动状态机与一次性消费语义留给 SC5。"
+}
