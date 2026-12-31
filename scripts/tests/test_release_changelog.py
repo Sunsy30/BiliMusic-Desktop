@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from prepare_release import prepare
 import release_changelog
-from publish_release import ApiError, Publisher, release_description, release_downloads, stage_website_apks
+from publish_release import ApiError, Publisher, commit_feeds, release_description, release_downloads, stage_website_apks
 from release_changelog import (GIT_REPOSITORY_VARIABLES, MAX_NOTE_CHANGES, MAX_NOTE_GROUPS, SLUG,
                                app_note_groups, bound_notes, collect_changes, generate_changelog,
                                git as read_git, git_environment, headline, parse_fragment,
@@ -109,16 +109,20 @@ class ReleaseChangelogTests(unittest.TestCase):
         reviewed_group = note_group('0.7.0', {'android': 1}, 'memory-overhaul')
         reviewed_group['changes'][0]['text'] = '全端大幅降低内存占用。'
         reviewed = {
-            **previous,
+            'version': '0.7.0',
             'history': [
                 {'version': '0.7.0', 'publishedAt': '2026-12-31T04:21:58+08:00', 'kind': 'release', 'changes': ['全端大幅降低内存占用。']},
                 {'version': '0.6.6', 'publishedAt': '2026-12-29T16:18:36+08:00', 'kind': 'release', 'changes': ['校订后的旧版日志。']},
             ],
             'updateNotes': [reviewed_group],
         }
+        # Keep website/current/releases.json untouched at live build 1 baseline on main,
+        # while storing the reviewed editorial notes in docs/release-notes-070-editorial.json.
         current_manifest = self.repo / 'website/current/releases.json'
         current_manifest.parent.mkdir(parents=True)
-        current_manifest.write_text(json.dumps(reviewed, ensure_ascii=False), encoding='utf-8')
+        current_manifest.write_text(json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+        editorial_manifest = self.repo / 'docs/release-notes-070-editorial.json'
+        editorial_manifest.write_text(json.dumps(reviewed, ensure_ascii=False), encoding='utf-8')
         self.fragment('editorial-rewrite', note_change('校订官网更新日志。', ['all'], kind='internal'))
         self.fragment('cover-grid-fix', note_change('修复封面缩略图比例异常。', ['all']))
         source = self.commit('reviewed 0.7.0 notes and build 2 fix')
@@ -157,6 +161,27 @@ class ReleaseChangelogTests(unittest.TestCase):
             self.assertEqual(previous['history'][0]['changes'], ['旧的工程术语日志。'])
             self.assertEqual(plan['previous'], previous)
 
+            # Simulate publish_release.py's main concurrency invariant (current == before) and commit_feeds():
+            # main:website/current/releases.json is still equal to live `previous`, while `after` carries
+            # the reviewed editorial history + updateNotes plus build 2's highlight.
+            main_live_manifest = json.loads(read_git(self.repo, 'show', f'{source}:website/current/releases.json'))
+            before_feeds = {'releases': plan['previous'], 'updater': plan['previousUpdater']}
+            after_feeds = {'releases': plan['manifest'], 'updater': plan['updater']}
+            current_feeds = {'releases': main_live_manifest, 'updater': plan['previousUpdater']}
+            self.assertEqual(current_feeds, before_feeds)
+            self.assertIn(current_feeds, (before_feeds, after_feeds))
+            publisher = Publisher(plan, {}, self.repo / 'publish-070-b2')
+            publisher.api = Mock(side_effect=[
+                {'object': {'sha': source}},
+                {'tree': {'sha': 'tree0'}},
+                {'sha': 'tree1'},
+                {'sha': 'commit1'},
+                {},
+            ])
+            with patch('publish_release.github_feeds', side_effect=[current_feeds, after_feeds]):
+                committed = commit_feeds(publisher, before_feeds, after_feeds)
+            self.assertEqual(committed, 'commit1')
+
             # Non-matching digest (e.g., build 2 -> build 3 or concurrent change) falls back to live previous.
             mutated = copy.deepcopy(previous)
             mutated['history'][0]['changes'] = ['线上已变更的日志。']
@@ -181,17 +206,35 @@ class ReleaseChangelogTests(unittest.TestCase):
             self.assertEqual(internal_plan['manifest']['history'], reviewed['history'])
             self.assertEqual(internal_plan['manifest']['updateNotes'], reviewed['updateNotes'])
 
-    def test_checked_in_current_releases_notes_satisfy_headline_and_budget_invariants(self):
+    def test_checked_in_editorial_notes_and_main_baseline_invariants(self):
         import re
-        manifest_path = Path(__file__).resolve().parents[2] / 'website/current/releases.json'
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        repo_root = Path(__file__).resolve().parents[2]
+        editorial_path = repo_root / 'docs/release-notes-070-editorial.json'
+        editorial = json.loads(editorial_path.read_text(encoding='utf-8'))
+        current_path = repo_root / 'website/current/releases.json'
+        current = json.loads(current_path.read_text(encoding='utf-8'))
+
+        self.assertEqual(set(editorial), {'version', 'history', 'updateNotes'})
+        self.assertEqual(editorial['version'], '0.7.0')
         self.assertTrue(re.fullmatch(r'[a-f0-9]{64}', release_changelog.REVIEWED_070_BUILD1_NOTES_DIGEST))
-        for entry in manifest['history']:
+
+        # Before 0.7.0 build 2 publishes, website/current/releases.json on main must stay at the
+        # exact live build 1 baseline so publish_release.py's `current == before` check succeeds.
+        if current['version'] == '0.7.0' and all(p.get('build', 1) == 1 for p in current['platforms'] if p.get('status') == 'available'):
+            current_notes = {key: current.get(key) for key in ('history', 'updateNotes')}
+            current_digest = hashlib.sha256(json.dumps(current_notes, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            self.assertEqual(current_digest, release_changelog.REVIEWED_070_BUILD1_NOTES_DIGEST)
+            self.assertEqual(len(editorial['history']), len(current['history']))
+            for edited, live in zip(editorial['history'], current['history']):
+                self.assertEqual({k: v for k, v in edited.items() if k != 'changes'},
+                                 {k: v for k, v in live.items() if k != 'changes'})
+
+        for entry in editorial['history']:
             self.assertIsInstance(entry.get('changes'), list)
             self.assertTrue(entry['changes'], f"Empty history changes for {entry.get('version')}")
             for change in entry['changes']:
                 self.assertTrue(headline(change), f"Invalid history headline in {entry.get('version')}: {change}")
-        notes = manifest.get('updateNotes', [])
+        notes = editorial['updateNotes']
         self.assertLessEqual(len(notes), MAX_NOTE_GROUPS)
         self.assertEqual(notes, bound_notes(notes))
         for group in notes:
@@ -199,6 +242,8 @@ class ReleaseChangelogTests(unittest.TestCase):
             self.assertTrue(group['builds'])
             changes = group['changes']
             self.assertTrue(0 < len(changes) <= MAX_NOTE_CHANGES)
+            if group['version'] == '0.7.0' and ({'ios', 'ohos'} & group['builds'].keys()):
+                self.assertNotIn('floating-lyrics-backdrop', {c['id'] for c in changes})
             seen = set()
             for change in changes:
                 self.assertEqual(set(change), {'id', 'text'})

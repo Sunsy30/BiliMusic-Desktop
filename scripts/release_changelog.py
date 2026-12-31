@@ -168,7 +168,7 @@ def release_note_baseline(previous, version, source):
     # keeping the live manifest intact for concurrency checks and rollback.
     rules = {
         ('0.5.1', '0.5.2'): (REVIEWED_051_NOTES_DIGEST, 'website/releases.json'),
-        ('0.7.0', '0.7.0'): (REVIEWED_070_BUILD1_NOTES_DIGEST, 'website/current/releases.json'),
+        ('0.7.0', '0.7.0'): (REVIEWED_070_BUILD1_NOTES_DIGEST, 'docs/release-notes-070-editorial.json'),
     }
     rule = rules.get((previous['version'], version))
     if rule is None:
