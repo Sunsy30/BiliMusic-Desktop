@@ -26,9 +26,11 @@ const output = await build({
         builder.onResolve({filter: /shared\/ActionMenu$/}, () => ({path: 'menu', namespace: 'test'}))
         builder.onResolve({filter: /shared\/CollectionDialog$/}, () => ({path: 'dialog', namespace: 'test'}))
         builder.onResolve({filter: /shared\/ActionableErrorBanner$/}, () => ({path: 'error-banner', namespace: 'test'}))
+        builder.onResolve({filter: /^qrcode\.react$/}, () => ({path: 'qrcode', namespace: 'test'}))
         builder.onLoad({filter: /.*/, namespace: 'test'}, ({path}) => ({
           contents: {
-            icons: `export const Monitor=()=>null; export const Smartphone=()=>null; export const Cloud=()=>null; export const LoaderCircle=()=>null; export const RefreshCw=()=>null; export const Check=()=>null; export const ChevronDown=()=>null;`,
+            icons: `export const Monitor=()=>null; export const Smartphone=()=>null; export const Cloud=()=>null; export const LoaderCircle=()=>null; export const RefreshCw=()=>null; export const Check=()=>null; export const ChevronDown=()=>null; export const Share=()=>null; export const ScanSearch=()=>null; export const Copy=()=>null; export const QrCode=()=>null;`,
+            qrcode: `export const QRCodeSVG=()=>null;`,
             attention: `export const useSyncAttention=select=>select(globalThis.syncSettingsTest.attention);export const clearSyncAttention=()=>{};export const reportSyncError=()=>{};`,
             menu: `export const ActionMenu=()=>null;`,
             dialog: `export const CollectionDialog=()=>null;`,
@@ -36,7 +38,7 @@ const output = await build({
             'react-hooks': `export const useState = initial => globalThis.syncSettingsTest.useState(initial); export const useEffect = () => {};`,
             queries: `export const useQuery = () => globalThis.syncSettingsTest.query; export const useQueryClient = () => ({invalidateQueries:async()=>{}});`,
             invoke: `export const invoke = (...args) => globalThis.syncSettingsTest.invoke(...args);`,
-            sync: `export const defaultSyncConfig={enabled:false,provider:'webdav',uid:'42',url:'https://dav.jianguoyun.com/dav/',history:false,initialized:false,deviceId:''}; export const syncNow=(...args)=>globalThis.syncSettingsTest.syncNow(...args); export const syncStatus=async()=>({});`,
+            sync: `export const defaultSyncConfig={enabled:false,provider:'webdav',uid:'42',url:'https://dav.jianguoyun.com/dav/',history:false,initialized:false,deviceId:''}; export const syncNow=(...args)=>globalThis.syncSettingsTest.syncNow(...args); export const syncStatus=async()=>({}); export const syncConfigExport=()=>globalThis.syncSettingsTest.syncConfigExport(); export const syncConfigPreview=payload=>globalThis.syncSettingsTest.syncConfigPreview(payload); export const syncConfigImport=(payload,overwrite)=>globalThis.syncSettingsTest.syncConfigImport(payload,overwrite);`,
             'library-sync': `export const refreshSyncedLibrary=async()=>{};`,
             api: `export const inDesktopShell=true; export const commandErrorMessage=e=>e.message; export const exportLocalBackup=async()=>null;`,
             player: `export const resetPlayerForAccount=async()=>{throw new Error('Connecting sync must not reset the account or player')};`
@@ -54,10 +56,18 @@ function elements(node, predicate) {
 }
 function setup(fail = false) {
   const calls = []
+  const events = []
+  let refetches = 0
   let cursor = 0
   const state = []
   const config = {enabled: false, provider: 'webdav', uid: '42', initialized: false}
-  globalThis.window = {dispatchEvent() {}}
+  globalThis.window = {
+    dispatchEvent(event) {
+      events.push(event.type)
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  }
   globalThis.syncSettingsTest = {
     attention: {outcome: null, library: '', statistics: '', libraryIssue: null, statisticsIssue: null},
     useState(initial) {
@@ -70,7 +80,25 @@ function setup(fail = false) {
         }
       ]
     },
-    query: {data: {config}, isPending: false, refetch: async () => {}},
+    query: {
+      data: {config},
+      isPending: false,
+      refetch: async () => {
+        refetches++
+      }
+    },
+    syncConfigExport: async () => {
+      calls.push(['sync_config_export'])
+      return {payload: 'payload', url: 'https://dav.jianguoyun.com/dav/', username: 'u@example.com', history: false, statistics: false, issuedAt: '2026-12-31T11:30:00Z', expiresAt: '2026-12-31T11:40:00Z'}
+    },
+    syncConfigPreview: async payload => {
+      calls.push(['sync_config_preview', payload])
+      return {url: 'https://dav.jianguoyun.com/dav/', username: 'u@example.com', history: false, statistics: false, issuedAt: '2026-12-31T11:30:00Z', expiresAt: '2026-12-31T11:40:00Z', replacesExisting: false}
+    },
+    syncConfigImport: async (payload, overwrite) => {
+      calls.push(['sync_config_import', payload, overwrite])
+      return {}
+    },
     invoke: async (command, args) => {
       calls.push([command, args])
       if (fail) throw new Error('连接失败，请重试')
@@ -87,7 +115,7 @@ function setup(fail = false) {
     cursor = 0
     return module.exports.SyncSettings(props)
   }
-  return {calls, render}
+  return {calls, events, refetches: () => refetches, render}
 }
 async function connect(render) {
   elements(render(), node => node.type === 'button' && node.props['aria-expanded'] === false)[0].props.onClick()
@@ -257,4 +285,43 @@ test('inline sync opens its connection fields directly and retains consent befor
     calls.slice(0, 2).map(call => call[0]),
     ['sync_connect_v2', 'preview']
   )
+})
+
+function buttonText(node) {
+  const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children]
+  return children.filter(child => typeof child === 'string').join('')
+}
+function buttonByText(tree, label) {
+  return elements(tree, node => node.type === 'button' && buttonText(node).includes(label))[0]
+}
+
+test('transfer entries offer import always and export only when connected', () => {
+  const {render} = setup()
+  let tree = render()
+  assert.ok(buttonByText(tree, '扫码 / 粘贴导入'))
+  assert.equal(buttonByText(tree, '传到其它设备'), undefined)
+  buttonByText(tree, '扫码 / 粘贴导入').props.onClick()
+  tree = render()
+  const importPanel = elements(tree, node => node.props?.mode === 'import')[0]
+  assert.ok(importPanel)
+  importPanel.props.onClose()
+  tree = render()
+  assert.equal(elements(tree, node => node.props?.mode === 'import').length, 0)
+  globalThis.syncSettingsTest.query.data.config.enabled = true
+  tree = render()
+  assert.ok(buttonByText(tree, '传到其它设备'))
+  buttonByText(tree, '传到其它设备').props.onClick()
+  tree = render()
+  assert.ok(elements(tree, node => node.props?.mode === 'export').length)
+})
+
+test('importing a config refreshes status and runs the initial sync like connecting', async () => {
+  const {calls, events, refetches, render} = setup()
+  buttonByText(render(), '扫码 / 粘贴导入').props.onClick()
+  const panel = elements(render(), node => node.props?.mode === 'import')[0]
+  await panel.props.onImported()
+  assert.deepEqual(calls.filter(call => call[0] === 'preview').at(-1), ['preview', false])
+  assert.ok(refetches() > 0)
+  assert.ok(events.includes('bilimusic-sync-configured'))
+  assert.ok(events.includes('bilimusic-statistics-sync-requested'))
 })

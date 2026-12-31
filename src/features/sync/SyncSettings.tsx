@@ -6,10 +6,11 @@ import {useState, useEffect} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {commands} from '../../services/bindings.gen'
 import {ActionableErrorBanner} from '../../shared/ActionableErrorBanner'
-import {Cloud, LoaderCircle, RefreshCw} from '../../shared/icons'
+import {Cloud, LoaderCircle, RefreshCw, ScanSearch, Share} from '../../shared/icons'
 import {SyncDevices} from './SyncDevices'
 import {SyncTrackRepair} from './SyncTrackRepair'
 import {SyncRecovery, type IssueArea} from './SyncRecovery'
+import {SyncConfigTransfer} from './SyncConfigTransfer'
 import {describeSyncIssue, type SyncIssue} from '../../services/syncIssues'
 import {accountEpoch} from '../../services/accountScope'
 import {inDesktopShell} from '../../services/desktopApi'
@@ -42,6 +43,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
   const [repairBackup, setRepairBackup] = useState('')
   const [recovery, setRecovery] = useState(false)
   const [requestIssue, setRequestIssue] = useState<SyncIssue | null>(null)
+  const [transfer, setTransfer] = useState<'export' | 'import' | null>(null)
   useEffect(() => {
     const reset = () => {
       setRepair(null)
@@ -54,6 +56,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
       setEditing(false)
       setPassword('')
       setConsent(false)
+      setTransfer(null)
     }
     window.addEventListener('bilimusic-account-changing', reset)
     return () => window.removeEventListener('bilimusic-account-changing', reset)
@@ -189,6 +192,16 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
       const path = await exportLocalBackup()
       if (path && session === accountEpoch()) setMessage(`备份已保存到 ${path}`)
     })
+  const applyImported = () =>
+    action(async session => {
+      clearSyncAttention()
+      await status.refetch()
+      if (session !== accountEpoch()) return
+      notify()
+      window.dispatchEvent(new Event('bilimusic-statistics-sync-requested'))
+      await client.invalidateQueries()
+      if (session === accountEpoch()) await applyOutcome(await syncNow(false), session)
+    }, 'connect')
   const retry = (statisticsOnly: boolean) => {
     if (statisticsOnly) return action(session => syncStatistics(session))
     if (!saved?.enabled) return status.refetch()
@@ -243,6 +256,18 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
         <p className="sync-note">请在 BiliMusic 客户端中配置同步。</p>
       ) : (
         <>
+          <div className="sync-toolbar sync-transfer-toolbar">
+            {connected && (
+              <button type="button" disabled={busy} onClick={() => setTransfer('export')}>
+                <Share />
+                传到其它设备
+              </button>
+            )}
+            <button type="button" disabled={busy} onClick={() => setTransfer('import')}>
+              <ScanSearch />
+              扫码 / 粘贴导入
+            </button>
+          </div>
           {connected && (
             <div className="sync-info">
               <span>最近同步</span>
@@ -460,6 +485,8 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
               </details>
             </div>
           </details>
+          {transfer === 'export' && <SyncConfigTransfer key="export" mode="export" onClose={() => setTransfer(null)} onImported={applyImported} />}
+          {transfer === 'import' && <SyncConfigTransfer key="import" mode="import" onClose={() => setTransfer(null)} onImported={applyImported} />}
         </>
       )}
     </section>
