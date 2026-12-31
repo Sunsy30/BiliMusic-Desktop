@@ -179,13 +179,10 @@ impl FrontendSession {
                 account_session: expected_account_session.clone(),
             },
         );
-        if let Err(failure) = self.requests.request(
-            &request,
-            name,
-            &input,
-            &expected_account_session,
-            prepare,
-        ) {
+        if let Err(failure) =
+            self.requests
+                .request(&request, name, &input, &expected_account_session, prepare)
+        {
             self.forget(&request);
             return Err(failure);
         }
@@ -529,7 +526,13 @@ mod tests {
                 PLAYLIST_ADD_TRACK,
             ]
         );
-        for name in [PLAYER_STATE, QUEUE_READ, CATALOG_SEARCH, LIBRARY_READ, PLAYLIST_READ] {
+        for name in [
+            PLAYER_STATE,
+            QUEUE_READ,
+            CATALOG_SEARCH,
+            LIBRARY_READ,
+            PLAYLIST_READ,
+        ] {
             let tool = registry.get(name).unwrap();
             assert_eq!(tool.descriptor().risk, ToolRisk::Read);
             assert_eq!(tool.descriptor().confirm, ToolConfirm::Never);

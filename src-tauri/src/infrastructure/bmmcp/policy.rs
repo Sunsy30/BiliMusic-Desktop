@@ -367,22 +367,33 @@ impl Drop for AuditGuard {
 }
 
 /// Extracts a redacted error code from either a transport failure or a
-/// tool-level error response (`code: message`). Messages are never audited.
+/// tool-level error response (`code: message`). Only plain snake_case
+/// identifiers are accepted as codes; messages and arbitrary text are never
+/// audited.
 fn outcome_error(result: &Result<CallToolResponse, McpError>) -> Option<String> {
     match result {
         Err(error) => Some(error.code.0.to_string()),
         Ok(CallToolResponse::Complete(result)) if result.is_error == Some(true) => {
             result.content.iter().find_map(|block| match block {
-                ContentBlock::Text(text) => text
-                    .text
-                    .split_once(": ")
-                    .map(|(code, _)| code.to_owned())
-                    .filter(|code| !code.is_empty()),
+                ContentBlock::Text(text) => tool_error_code(&text.text),
                 _ => None,
             })
         }
         _ => None,
     }
+}
+
+fn tool_error_code(text: &str) -> Option<String> {
+    let (code, _) = text.split_once(": ")?;
+    if code.len() > 64
+        || !code.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return None;
+    }
+    Some(code.to_owned())
 }
 
 fn cancelled_call() -> (Result<CallToolResponse, McpError>, AuditDecision) {
@@ -1229,8 +1240,7 @@ mod tests {
             ("cancelled", AuditDecision::Cancelled),
         ] {
             let tools = Arc::new(ToolRegistry::new());
-            let executor =
-                ScriptedExecutor::new(Err(PluginFailure::new(code, "目标不可用")));
+            let executor = ScriptedExecutor::new(Err(PluginFailure::new(code, "目标不可用")));
             let confirmer = Arc::new(FixedConfirmer {
                 approved: true,
                 seen: Mutex::new(Vec::new()),
@@ -1258,8 +1268,8 @@ mod tests {
     #[tokio::test]
     async fn tool_error_responses_are_audited_by_redacted_code() {
         let tools = Arc::new(ToolRegistry::new());
-        let executor =
-            ScriptedExecutor::new(Ok(None)).with_error("invalid_state", "当前曲目 token-xyz 不可用");
+        let executor = ScriptedExecutor::new(Ok(None))
+            .with_error("invalid_state", "当前曲目 token-xyz 不可用");
         let confirmer = Arc::new(FixedConfirmer {
             approved: true,
             seen: Mutex::new(Vec::new()),
@@ -1281,6 +1291,24 @@ mod tests {
         let serialized = serde_json::to_string(&entries).unwrap();
         assert!(!serialized.contains("token-xyz"));
         assert!(serialized.contains("invalid_state"));
+    }
+
+    #[test]
+    fn tool_errors_without_a_plain_code_are_not_audited() {
+        for text in [
+            "upstream failed: token-xyz",
+            "Bad-Code: token-xyz",
+            "no separator token-xyz",
+            ": token-xyz",
+            "Code: token-xyz",
+        ] {
+            let result: Result<CallToolResponse, McpError> =
+                Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
+            assert_eq!(outcome_error(&result), None);
+        }
+        let valid: Result<CallToolResponse, McpError> =
+            Ok(CallToolResult::error(vec![ContentBlock::text("plugin_busy_2: token-xyz")]).into());
+        assert_eq!(outcome_error(&valid).as_deref(), Some("plugin_busy_2"));
     }
 
     #[tokio::test]

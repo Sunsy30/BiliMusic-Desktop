@@ -218,11 +218,9 @@ mod tests {
             input: Value,
             _session: AuthorizedSession,
             _cancellation: CancellationToken,
-        ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>> {
-            self.prepared
-                .lock()
-                .unwrap()
-                .push((name.to_owned(), input));
+        ) -> Pin<Box<dyn Future<Output = Result<Option<Value>, PluginFailure>> + Send + 'a>>
+        {
+            self.prepared.lock().unwrap().push((name.to_owned(), input));
             let result = self.result.clone().map(Some);
             Box::pin(ready(result))
         }
@@ -430,12 +428,7 @@ mod tests {
             ))
             .unwrap();
         let tool = tools.get("bm.playback_control").unwrap();
-        let arguments = Some(
-            json!({"action": "pause"})
-                .as_object()
-                .unwrap()
-                .clone(),
-        );
+        let arguments = Some(json!({"action": "pause"}).as_object().unwrap().clone());
         let preview = host
             .prepare(
                 tool,
