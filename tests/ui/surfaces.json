@@ -1148,6 +1148,7 @@
       "src/features/sync/SyncDevices.tsx": "component",
       "src/features/sync/SyncQrScanner.tsx": "overlay",
       "src/features/sync/SyncRecovery.tsx": "overlay",
+      "src/features/sync/SyncScanAction.tsx": "component",
       "src/features/sync/SyncSettings.tsx": "component",
       "src/features/sync/SyncTrackRepair.tsx": "overlay"
     },
@@ -1155,8 +1156,8 @@
     "regression": [
       "tests/sync-config-transfer.test.tsx",
       "tests/sync-conflicts.test.mjs",
-      "tests/sync-qr-decoder.test.ts",
       "tests/sync-qr-scanner.test.tsx",
+      "tests/sync-scan-action.test.tsx",
       "tests/sync-settings.test.mjs"
     ]
   },

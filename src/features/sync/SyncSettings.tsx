@@ -11,6 +11,7 @@ import {SyncDevices} from './SyncDevices'
 import {SyncTrackRepair} from './SyncTrackRepair'
 import {SyncRecovery, type IssueArea} from './SyncRecovery'
 import {SyncConfigTransfer} from './SyncConfigTransfer'
+import {SyncScanAction} from './SyncScanAction'
 import {describeSyncIssue, type SyncIssue} from '../../services/syncIssues'
 import {accountEpoch} from '../../services/accountScope'
 import {inDesktopShell} from '../../services/desktopApi'
@@ -486,7 +487,7 @@ export function SyncSettings({embedded = false}: {embedded?: boolean} = {}) {
             </div>
           </details>
           {transfer === 'export' && <SyncConfigTransfer key="export" mode="export" onClose={() => setTransfer(null)} onImported={applyImported} />}
-          {transfer === 'import' && <SyncConfigTransfer key="import" mode="import" onClose={() => setTransfer(null)} onImported={applyImported} />}
+          {transfer === 'import' && <SyncConfigTransfer key="import" mode="import" onClose={() => setTransfer(null)} onImported={applyImported} renderScan={accept => <SyncScanAction accept={accept} />} />}
         </>
       )}
     </section>
