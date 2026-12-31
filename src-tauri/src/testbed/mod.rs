@@ -15,6 +15,8 @@ mod profile;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod records;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod resolve;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod secrets;
 
 use std::ffi::OsString;
