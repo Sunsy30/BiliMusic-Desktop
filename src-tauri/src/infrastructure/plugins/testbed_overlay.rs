@@ -402,6 +402,19 @@ impl PluginRegistry {
         )
     }
 
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) fn testbed_manifest_dependencies(&self, id: &str, version: &Version) -> Vec<String> {
+        let Some(catalog) = self.cached_desktop_catalog() else {
+            return Vec::new();
+        };
+        super::desktop::find_release(&catalog, id, version)
+            .into_iter()
+            .flat_map(|release| &release.dependencies)
+            .filter(|edge| edge.applies(self.platform))
+            .map(|edge| edge.id.clone())
+            .collect()
+    }
+
     /// Enables the testbed-only local package overlay. Only constructed in
     /// the isolated Windows testbed profile (D-37).
     pub(crate) fn with_testbed_overlay(mut self) -> Self {

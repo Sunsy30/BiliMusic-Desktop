@@ -45,6 +45,25 @@ struct Request {
     root: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PatchParams {
+    r#override: BTreeMap<String, String>,
+    remove: Vec<String>,
+    #[serde(default)]
+    local_overrides: BTreeSet<String>,
+    #[serde(default)]
+    grants: Option<InstallGrants>,
+}
+
+struct PatchRequest {
+    params: PatchParams,
+    removed: BTreeSet<String>,
+    local_ids: BTreeSet<String>,
+    deps: BTreeMap<String, VersionReq>,
+    dependencies: BTreeMap<String, String>,
+}
+
 struct OverlayRollback<'a> {
     host: &'a TestbedHost,
     undos: Vec<TestbedOverlayUndo>,
@@ -80,19 +99,23 @@ fn invalid(message: &'static str) -> CommandError {
     CommandError::new("invalid_request", message)
 }
 
+fn validate_grants(grants: &Option<InstallGrants>) -> Result<(), CommandError> {
+    match grants {
+        Some(InstallGrants::Declared(v)) if v != "declared" => {
+            Err(invalid("grants must be \"declared\" or an object"))
+        }
+        Some(InstallGrants::Explicit(grants)) if grants.keys().any(|id| !valid_plugin_id(id)) => {
+            Err(invalid("grants contains an invalid plugin id"))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn parse_request(value: &Value) -> Result<Request, CommandError> {
     let params = value.get("params").cloned().unwrap_or(Value::Null);
     let params: InstallParams =
         serde_json::from_value(params).map_err(|_| invalid("invalid install params"))?;
-    match &params.grants {
-        Some(InstallGrants::Declared(v)) if v != "declared" => {
-            return Err(invalid("grants must be \"declared\" or an object"));
-        }
-        Some(InstallGrants::Explicit(grants)) if grants.keys().any(|id| !valid_plugin_id(id)) => {
-            return Err(invalid("grants contains an invalid plugin id"));
-        }
-        _ => {}
-    }
+    validate_grants(&params.grants)?;
     if params.omit.iter().any(|id| !valid_plugin_id(id)) {
         return Err(invalid("omit contains an invalid plugin id"));
     }
@@ -127,25 +150,72 @@ fn parse_request(value: &Value) -> Result<Request, CommandError> {
     Ok(Request { params, deps, root })
 }
 
+fn parse_patch_request(value: &Value) -> Result<PatchRequest, CommandError> {
+    let params = value.get("params").cloned().unwrap_or(Value::Null);
+    let params: PatchParams =
+        serde_json::from_value(params).map_err(|_| invalid("invalid patchInstall params"))?;
+    validate_grants(&params.grants)?;
+    if params
+        .r#override
+        .keys()
+        .chain(params.local_overrides.iter())
+        .chain(params.remove.iter())
+        .any(|id| !valid_plugin_id(id))
+    {
+        return Err(invalid("patchInstall contains an invalid plugin id"));
+    }
+    let mut removed = BTreeSet::new();
+    for id in &params.remove {
+        removed.insert(id.clone());
+    }
+    let mut deps = BTreeMap::new();
+    for (id, range) in &params.r#override {
+        let parsed =
+            VersionReq::parse(range).map_err(|_| invalid("override range must be semver"))?;
+        deps.insert(id.clone(), parsed);
+    }
+    let mut dependencies = params
+        .r#override
+        .iter()
+        .filter(|(id, _)| !removed.contains(*id))
+        .map(|(id, range)| (id.clone(), range.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let local_ids = params
+        .local_overrides
+        .iter()
+        .filter(|id| !removed.contains(*id))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for id in &local_ids {
+        if !dependencies.contains_key(id) {
+            dependencies.insert(id.clone(), "*".to_owned());
+            deps.insert(id.clone(), VersionReq::STAR);
+        }
+    }
+    Ok(PatchRequest {
+        params,
+        removed,
+        local_ids,
+        deps,
+        dependencies,
+    })
+}
+
 async fn ingest_overrides(
-    request: &Request,
+    ids: &BTreeSet<String>,
+    ranges: &BTreeMap<String, String>,
     host: &TestbedHost,
     mut resolver: Option<&mut PackageResolver<'_>>,
     rollback: &mut OverlayRollback<'_>,
 ) -> Result<(), CommandError> {
-    for id in &request.params.local_overrides {
+    for id in ids {
         let Some(resolver) = resolver.as_deref_mut() else {
             return Err(CommandError::new(
                 "internal_error",
                 "resolvePackage transport is unavailable",
             ));
         };
-        let range = request
-            .params
-            .dependencies
-            .get(id)
-            .map(String::as_str)
-            .unwrap_or("*");
+        let range = ranges.get(id).map(String::as_str).unwrap_or("*");
         let found = resolver.resolve(id, range, ResolveSource::Override).await?;
         let ResolvedPackage::Found { version, bytes, .. } = found else {
             return Err(CommandError::new(
@@ -184,12 +254,13 @@ fn active_installed_versions(state: &Value) -> BTreeMap<String, Version> {
 }
 
 fn check_dependencies(
-    request: &Request,
+    root: &str,
+    deps: &BTreeMap<String, VersionReq>,
     plan: &InstallPlan,
     installed: &BTreeMap<String, Version>,
 ) -> Result<(), CommandError> {
-    for (id, range) in &request.deps {
-        if id == &request.root {
+    for (id, range) in deps {
+        if id == root {
             continue;
         }
         let planned = plan
@@ -210,8 +281,11 @@ fn check_dependencies(
     Ok(())
 }
 
-fn consent_grants(params: &InstallParams, plan: &InstallPlan) -> BTreeMap<String, Vec<Grant>> {
-    match &params.grants {
+fn consent_grants(
+    grants: &Option<InstallGrants>,
+    plan: &InstallPlan,
+) -> BTreeMap<String, Vec<Grant>> {
+    match grants {
         None | Some(InstallGrants::Declared(_)) => testbed_declared_grants(plan),
         Some(InstallGrants::Explicit(grants)) => grants
             .iter()
@@ -253,7 +327,14 @@ pub(super) async fn install(
     let request = parse_request(value)?;
     let before = host.state().await;
     let mut rollback = OverlayRollback::new(host);
-    ingest_overrides(&request, host, resolver, &mut rollback).await?;
+    ingest_overrides(
+        &request.params.local_overrides,
+        &request.params.dependencies,
+        host,
+        resolver,
+        &mut rollback,
+    )
+    .await?;
     let root_range = request
         .deps
         .get(&request.root)
@@ -263,19 +344,24 @@ pub(super) async fn install(
     let plan = host
         .preview_install(&request.root, &version, &request.params.omit, None)
         .await?;
-    check_dependencies(&request, &plan, &active_installed_versions(&before))?;
+    check_dependencies(
+        &request.root,
+        &request.deps,
+        &plan,
+        &active_installed_versions(&before),
+    )?;
     if request.params.preview {
         drop(rollback);
         return Ok(json!({"plan": plan}));
     }
     let needs_apply = plan.packages.iter().any(|row| !row.already_active);
     let after = if needs_apply {
-        let grants = consent_grants(&request.params, &plan);
+        let grants = consent_grants(&request.params.grants, &plan);
         host.apply_install(
             PlanConsent {
                 id: plan.id.clone(),
                 target: request.root.clone(),
-                version,
+                version: version.clone(),
                 omitted: request.params.omit.clone(),
                 grants,
             },
@@ -308,6 +394,125 @@ pub(super) async fn install(
         "snapshot": after,
         "resolved": resolved,
         "changed": needs_apply,
+        "granted": granted,
+    }))
+}
+
+fn stale_context(message: &'static str) -> CommandError {
+    CommandError::new("stale_context", message)
+}
+
+pub(super) async fn patch_install(
+    value: &Value,
+    host: &TestbedHost,
+    resolver: Option<&mut PackageResolver<'_>>,
+) -> Result<Value, CommandError> {
+    let request = parse_patch_request(value)?;
+    let record = host
+        .install_record()
+        .ok_or_else(|| stale_context("patchInstall requires an active install target"))?;
+    let target = record.target;
+    if request.removed.contains(&target)
+        || request.deps.contains_key(&target)
+        || request.params.local_overrides.contains(&target)
+    {
+        return Err(invalid(
+            "target must not appear in patchInstall dependencies",
+        ));
+    }
+    let before = host.state().await;
+    let active = active_installed_versions(&before);
+    let version = active
+        .get(&target)
+        .cloned()
+        .ok_or_else(|| stale_context("install target is not installed and active"))?;
+    let mut rollback = OverlayRollback::new(host);
+    ingest_overrides(
+        &request.local_ids,
+        &request.params.r#override,
+        host,
+        resolver,
+        &mut rollback,
+    )
+    .await?;
+    let plan = host
+        .preview_install(
+            &target,
+            &version,
+            &record.omit,
+            Some(request.dependencies.clone()),
+        )
+        .await?;
+    check_dependencies(&target, &request.deps, &plan, &active)?;
+    let needs_apply = plan.packages.iter().any(|row| !row.already_active);
+    if needs_apply {
+        let grants = consent_grants(&request.params.grants, &plan);
+        host.apply_install(
+            PlanConsent {
+                id: plan.id.clone(),
+                target: target.clone(),
+                version: version.clone(),
+                omitted: record.omit.clone(),
+                grants,
+            },
+            Some(request.dependencies.clone()),
+        )
+        .await?;
+    }
+    rollback.commit();
+    host.save_install_record(TestbedInstallRecord {
+        target: target.clone(),
+        omit: record.omit.clone(),
+        dependencies: Some(request.dependencies.clone()),
+    })?;
+    let old: BTreeSet<String> = match &record.dependencies {
+        Some(dependencies) => dependencies.keys().cloned().collect(),
+        None => host
+            .manifest_dependencies(&target, &version)
+            .into_iter()
+            .collect(),
+    };
+    let new_ids: BTreeSet<String> = request.dependencies.keys().cloned().collect();
+    let mut pending: BTreeSet<String> = old.difference(&new_ids).cloned().collect();
+    let mut removed = Vec::new();
+    while !pending.is_empty() {
+        let mut retry = BTreeSet::new();
+        let mut progressed = false;
+        for id in pending {
+            match host.uninstall(&id, true).await {
+                Ok(()) => {
+                    removed.push(id);
+                    progressed = true;
+                }
+                Err(error)
+                    if error.code == "dependency_in_use" || error.code == "not_installed" =>
+                {
+                    retry.insert(id);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if !progressed {
+            break;
+        }
+        pending = retry;
+    }
+    let after = if needs_apply || !removed.is_empty() {
+        host.state().await
+    } else {
+        before
+    };
+    let resolved = plan
+        .packages
+        .iter()
+        .map(|row| (row.id.clone(), row.version.to_string()))
+        .collect::<BTreeMap<_, _>>();
+    let granted = effective_grants(&after, &plan);
+    Ok(json!({
+        "plan": plan,
+        "snapshot": after,
+        "resolved": resolved,
+        "changed": needs_apply || !removed.is_empty(),
         "granted": granted,
     }))
 }
@@ -421,7 +626,8 @@ mod tests {
         (root, registry.clone(), TestbedHost::registry(registry))
     }
 
-    async fn call(
+    async fn call_method(
+        method: &str,
         host: &TestbedHost,
         params: Value,
         frames: Vec<Message>,
@@ -429,9 +635,20 @@ mod tests {
         let mut next = 0;
         let mut resolver =
             PackageResolver::mock(frames, &mut next, Duration::from_secs(1), "windows");
-        let value = json!({"v": 1, "id": "i1", "method": "install", "params": params});
-        let result = install(&value, host, Some(&mut resolver)).await;
+        let value = json!({"v": 1, "id": "i1", "method": method, "params": params});
+        let result = match method {
+            "patchInstall" => patch_install(&value, host, Some(&mut resolver)).await,
+            _ => install(&value, host, Some(&mut resolver)).await,
+        };
         (result, resolver.sent_frames().to_vec())
+    }
+
+    async fn call(
+        host: &TestbedHost,
+        params: Value,
+        frames: Vec<Message>,
+    ) -> (Result<Value, CommandError>, Vec<String>) {
+        call_method("install", host, params, frames).await
     }
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -877,6 +1094,194 @@ mod tests {
             assert!(registry.testbed_install_record().is_some());
             platform.reset_profile(&profile).unwrap();
             assert!(registry.testbed_install_record().is_none());
+        });
+    }
+
+    fn installed_contains(state: &Value, id: &str) -> bool {
+        state["installed"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["id"] == id))
+    }
+
+    async fn patch_error(host: &TestbedHost, params: Value) -> &'static str {
+        call_method("patchInstall", host, params, vec![])
+            .await
+            .0
+            .unwrap_err()
+            .code
+    }
+
+    #[test]
+    fn patch_install_updates_unlisted_and_removed_direct_dependencies() {
+        block_on(async {
+            let (_root, registry, host) = host();
+            let target = package(
+                "demo.target",
+                "2.0.0",
+                json!([{"name": "chapters.read"}]),
+                json!([
+                    {"id": "demo.base", "range": "^1.2"},
+                    {"id": "demo.extra", "range": "^1.0"},
+                    {"id": "demo.optional", "range": "^1.0", "optional": true}
+                ]),
+            );
+            let simple = |id: &str, version: &str| package(id, version, json!([]), json!([]));
+            for (id, bytes) in [
+                ("demo.base", simple("demo.base", "1.2.0")),
+                ("demo.base", simple("demo.base", "2.0.0")),
+                ("demo.extra", simple("demo.extra", "1.0.0")),
+                ("demo.dep2", simple("demo.dep2", "1.0.0")),
+                ("demo.target", target),
+            ] {
+                registry
+                    .testbed_add_local_package(&bytes, Some(id))
+                    .unwrap();
+            }
+            let installed = call(
+                &host,
+                json!({
+                    "dependencies": {"demo.target": "^2", "demo.base": "^1.2", "demo.extra": "^1.0"},
+                    "target": "demo.target",
+                    "omit": ["demo.optional"]
+                }),
+                vec![],
+            )
+            .await
+            .0
+            .unwrap();
+            assert_eq!(installed["changed"], true);
+            let record = host.install_record().unwrap();
+            assert_eq!(record.target, "demo.target");
+            assert!(record.omit.contains("demo.optional"));
+            assert!(record.dependencies.is_none());
+
+            let patch = json!({"override": {"demo.base": "^2.0"}, "remove": []});
+            let applied = call_method("patchInstall", &host, patch.clone(), vec![])
+                .await
+                .0
+                .unwrap();
+            assert_eq!(applied["changed"], true);
+            assert_eq!(
+                applied["resolved"],
+                json!({"demo.base": "2.0.0", "demo.target": "2.0.0"})
+            );
+            assert_eq!(
+                applied["snapshot"]["active"],
+                json!(["demo.base", "demo.target"])
+            );
+            assert!(!installed_contains(&applied["snapshot"], "demo.extra"));
+            let record = host.install_record().unwrap();
+            assert!(record.omit.contains("demo.optional"));
+            assert_eq!(
+                record.dependencies.as_ref().unwrap().get("demo.base"),
+                Some(&"^2.0".to_owned())
+            );
+
+            let repeat = call_method("patchInstall", &host, patch, vec![])
+                .await
+                .0
+                .unwrap();
+            assert_eq!(repeat["changed"], false);
+
+            let removed = call_method(
+                "patchInstall",
+                &host,
+                json!({
+                    "override": {"demo.base": "^2.0", "demo.dep2": "^1.0"},
+                    "remove": ["demo.base"]
+                }),
+                vec![],
+            )
+            .await
+            .0
+            .unwrap();
+            assert_eq!(removed["changed"], true);
+            assert_eq!(
+                removed["resolved"],
+                json!({"demo.dep2": "1.0.0", "demo.target": "2.0.0"})
+            );
+            assert_eq!(
+                removed["snapshot"]["active"],
+                json!(["demo.dep2", "demo.target"])
+            );
+            assert!(!installed_contains(&removed["snapshot"], "demo.base"));
+        });
+    }
+
+    #[test]
+    fn patch_install_resolves_local_overrides_and_rejects_stale_context() {
+        block_on(async {
+            let (root, registry, host) = host();
+            let valid = json!({"override": {}, "remove": []});
+            assert_eq!(patch_error(&host, valid.clone()).await, "stale_context");
+            let target = package("demo.target", "1.0.0", json!([]), json!([]));
+            registry
+                .testbed_add_local_package(&target, Some("demo.target"))
+                .unwrap();
+            call(
+                &host,
+                json!({"dependencies": {"demo.target": "^1.0"}}),
+                vec![],
+            )
+            .await
+            .0
+            .unwrap();
+
+            let local = package("demo.local", "1.0.0", json!([]), json!([]));
+            let frames = resolve_frames("resolve-1", "demo.local", "1.0.0", local);
+            let (result, sent) = call_method(
+                "patchInstall",
+                &host,
+                json!({"override": {}, "remove": [], "localOverrides": ["demo.local"]}),
+                frames,
+            )
+            .await;
+            let applied = result.unwrap();
+            assert_eq!(applied["changed"], true);
+            assert_eq!(applied["resolved"]["demo.local"], "1.0.0");
+            assert_eq!(
+                applied["snapshot"]["active"],
+                json!(["demo.local", "demo.target"])
+            );
+            let resolve_request: Value = serde_json::from_str(&sent[0]).unwrap();
+            assert_eq!(resolve_request["params"]["range"], "*");
+            assert_eq!(resolve_request["params"]["source"], "override");
+            assert_eq!(resolve_request["params"]["platform"], "windows");
+
+            for params in [
+                json!({}),
+                json!({"override": {}}),
+                json!({"override": {}, "remove": "demo.base"}),
+                json!({"override": {"demo.target": "^1.0"}, "remove": []}),
+                json!({"override": {"bad id": "^1.0"}, "remove": []}),
+                json!({"override": {"demo.other": "nope"}, "remove": []}),
+                json!({"override": {}, "remove": ["demo.target"]}),
+                json!({"override": {}, "remove": ["bad id"]}),
+                json!({"override": {}, "remove": [], "localOverrides": ["demo.target"]}),
+                json!({"override": {}, "remove": [], "localOverrides": ["bad id"]}),
+                json!({"override": {}, "remove": [], "grants": "all"}),
+                json!({"override": {}, "remove": [], "unknown": true}),
+            ] {
+                assert_eq!(patch_error(&host, params).await, "invalid_request");
+            }
+
+            host.set_active("demo.target", false).await.unwrap();
+            assert_eq!(patch_error(&host, valid.clone()).await, "stale_context");
+            host.uninstall("demo.target", true).await.unwrap();
+            assert!(host.install_record().is_none());
+            assert_eq!(patch_error(&host, valid.clone()).await, "stale_context");
+
+            call(
+                &host,
+                json!({"dependencies": {"demo.target": "^1.0"}}),
+                vec![],
+            )
+            .await
+            .0
+            .unwrap();
+            std::fs::write(root.path().join("testbed-install.json"), b"{broken").unwrap();
+            assert!(host.install_record().is_none());
+            assert_eq!(patch_error(&host, valid).await, "stale_context");
         });
     }
 }

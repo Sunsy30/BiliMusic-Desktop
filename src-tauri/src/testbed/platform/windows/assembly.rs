@@ -171,10 +171,20 @@ impl TestbedRegistry for AppRegistry {
             .testbed_rollback_local_packages(undos);
     }
 
+    fn install_record(&self) -> Option<TestbedInstallRecord> {
+        self.app.state::<PluginRegistry>().testbed_install_record()
+    }
+
     fn save_install_record(&self, record: TestbedInstallRecord) -> Result<(), PluginError> {
         self.app
             .state::<PluginRegistry>()
             .testbed_save_install_record(&record)
+    }
+
+    fn manifest_dependencies(&self, id: &str, version: &Version) -> Vec<String> {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_manifest_dependencies(id, version)
     }
 
     fn preview_install<'a>(

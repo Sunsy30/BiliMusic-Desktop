@@ -80,7 +80,11 @@ pub(crate) trait TestbedRegistry: Send + Sync {
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>);
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn install_record(&self) -> Option<TestbedInstallRecord>;
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn save_install_record(&self, record: TestbedInstallRecord) -> Result<(), PluginError>;
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn manifest_dependencies(&self, id: &str, version: &Version) -> Vec<String>;
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn preview_install<'a>(
         &'a self,
@@ -155,8 +159,18 @@ impl TestbedRegistry for PluginRegistry {
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn install_record(&self) -> Option<TestbedInstallRecord> {
+        self.testbed_install_record()
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn save_install_record(&self, record: TestbedInstallRecord) -> Result<(), PluginError> {
         self.testbed_save_install_record(&record)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn manifest_dependencies(&self, id: &str, version: &Version) -> Vec<String> {
+        self.testbed_manifest_dependencies(id, version)
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -307,6 +321,11 @@ impl TestbedHost {
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) fn install_record(&self) -> Option<TestbedInstallRecord> {
+        self.registry.install_record()
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn save_install_record(
         &self,
         record: TestbedInstallRecord,
@@ -314,6 +333,11 @@ impl TestbedHost {
         self.registry
             .save_install_record(record)
             .map_err(CommandError::from)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) fn manifest_dependencies(&self, id: &str, version: &Version) -> Vec<String> {
+        self.registry.manifest_dependencies(id, version)
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -663,8 +687,18 @@ mod tests {
         fn rollback_local_packages(&self, _undos: Vec<TestbedOverlayUndo>) {}
 
         #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn install_record(&self) -> Option<TestbedInstallRecord> {
+            None
+        }
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
         fn save_install_record(&self, _record: TestbedInstallRecord) -> Result<(), PluginError> {
             Err(PluginError::Unavailable)
+        }
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn manifest_dependencies(&self, _id: &str, _version: &Version) -> Vec<String> {
+            Vec::new()
         }
 
         #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]

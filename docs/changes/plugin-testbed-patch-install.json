@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "实现 testbed patchInstall 控制方法并沿用安装管线更新依赖。",
+  "detail": "patchInstall 校验 override/remove/localOverrides/grants，按 remove 优先生成有效直接依赖映射，复用预览与 apply 管线并处理本地覆盖和权限授权；成功后更新安装记录并卸载不再需要的旧直接依赖，响应与 install apply 保持一致。"
+}

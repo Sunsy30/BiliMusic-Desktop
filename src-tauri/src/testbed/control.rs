@@ -838,6 +838,16 @@ async fn handle_request(
                 Err(error) => reply_error(id, error.code, &error.message),
             }
         }
+        #[cfg(target_os = "windows")]
+        "patchInstall" => {
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            match super::install::patch_install(&value, host, resolver).await {
+                Ok(result) => reply_result(id, result),
+                Err(error) => reply_error(id, error.code, &error.message),
+            }
+        }
         "activate" | "deactivate" => {
             let params: IdParams = match parse_params(&value, "params.id is required") {
                 Ok(params) => params,
@@ -1536,6 +1546,39 @@ mod tests {
         let unavailable = request_with_host(r#"{"v":1,"id":"s","method":"state"}"#, None);
         let unavailable: Value = serde_json::from_str(&unavailable.reply).expect("json");
         assert_eq!(unavailable["error"]["code"], "internal_error");
+    }
+
+    #[test]
+    fn control_plane_dispatches_patch_install() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let registry = Arc::new(
+            PluginRegistry::new(
+                root.path().to_path_buf(),
+                Version::new(0, 6, 5),
+                "app.bilimusic",
+            )
+            .with_testbed_overlay(),
+        );
+        registry
+            .testbed_add_local_package(&local_package("demo.patch"), Some("demo.patch"))
+            .unwrap();
+        let host = TestbedHost::registry(registry);
+        let json = |text: &str| -> Value {
+            serde_json::from_str(&request_with_host(text, Some(&host)).reply).expect("json")
+        };
+        let installed = json(
+            r#"{"v":1,"id":"i","method":"install","params":{"dependencies":{"demo.patch":"^1.0"}}}"#,
+        );
+        assert_eq!(installed["result"]["changed"], true);
+        let patched = json(
+            r#"{"v":1,"id":"p","method":"patchInstall","params":{"override":{},"remove":[]}}"#,
+        );
+        assert_eq!(patched["result"]["changed"], false);
+        assert!(patched["result"].get("plan").is_some());
+        assert_eq!(
+            patched["result"]["snapshot"]["active"],
+            json!(["demo.patch"])
+        );
     }
 
     #[test]
