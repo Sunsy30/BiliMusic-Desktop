@@ -5,19 +5,21 @@
 // builds serve the embedded `frontendDist` assets. Check the source chosen by
 // this build before Tauri creates the main window so a missing frontend fails
 // fast with an actionable message instead of showing an error page.
+use super::contract::EXIT_FRONTEND;
 use std::{
     io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     time::Duration,
 };
 
-pub(crate) const EXIT_FRONTEND: i32 = 7;
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_millis(2_000);
 const DEV_URL_FIX: &str = "start the host dev server with `pnpm run dev` so the URL responds, or build a testbed binary with the frontend embedded: run `pnpm run build`, then `cargo build --locked --manifest-path src-tauri/Cargo.toml --features plugin-testbed-embedded`";
 const EMBEDDED_FIX: &str = "run `pnpm run build` and rebuild with `--features plugin-testbed-embedded` so the frontend is embedded from frontendDist";
 
+#[derive(Debug)]
 pub(crate) enum Failure {
     DevUnreachable { url: String, reason: String },
+    MissingDevUrl,
     MissingAssets,
 }
 
@@ -30,6 +32,9 @@ impl Failure {
         match self {
             Self::DevUnreachable { url, reason } => format!(
                 "visible testbed frontend unavailable: dev server {url} is not reachable ({reason}); {DEV_URL_FIX}"
+            ),
+            Self::MissingDevUrl => format!(
+                "visible testbed frontend unavailable: this dev build has no devUrl configured; {DEV_URL_FIX}"
             ),
             Self::MissingAssets => format!(
                 "visible testbed frontend unavailable: this build has no embedded frontend assets (index.html is missing); {EMBEDDED_FIX}"
@@ -62,7 +67,7 @@ fn preflight_with(
 ) -> Result<(), Failure> {
     if dev {
         let Some(url) = dev_url else {
-            return Err(Failure::MissingAssets);
+            return Err(Failure::MissingDevUrl);
         };
         return match probe(url) {
             Ok(()) => Ok(()),
@@ -117,13 +122,18 @@ fn probe_dev_url(url: &str, timeout: Duration) -> Result<(), String> {
         .set_read_timeout(Some(timeout))
         .and_then(|()| stream.set_write_timeout(Some(timeout)))
         .map_err(|error| format!("cannot configure dev server probe: {error}"))?;
-    let request = format!("GET / HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
+    let host_header = match parsed.host() {
+        Some(url::Host::Ipv6(address)) => format!("[{address}]"),
+        _ => host.to_owned(),
+    };
+    let request =
+        format!("GET / HTTP/1.1\r\nHost: {host_header}:{port}\r\nConnection: close\r\n\r\n");
     stream
         .write_all(request.as_bytes())
         .map_err(|error| format!("cannot send dev server probe: {error}"))?;
-    let mut response = Vec::with_capacity(16);
-    while response.len() < 5 {
-        let mut chunk = [0u8; 16];
+    let mut response = Vec::with_capacity(64);
+    while !response.contains(&b'\n') && response.len() < 512 {
+        let mut chunk = [0u8; 64];
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => response.extend_from_slice(&chunk[..read]),
@@ -138,11 +148,29 @@ fn probe_dev_url(url: &str, timeout: Duration) -> Result<(), String> {
         }
     }
     if response.is_empty() {
-        Err("dev server closed the connection without an HTTP response".to_owned())
-    } else if response.starts_with(b"HTTP/") {
+        return Err("dev server closed the connection without an HTTP response".to_owned());
+    }
+    let line = response
+        .split(|&byte| byte == b'\n')
+        .next()
+        .unwrap_or(response.as_slice());
+    let line = if let Some(stripped) = line.strip_suffix(b"\r") {
+        stripped
+    } else {
+        line
+    };
+    if !line.starts_with(b"HTTP/") {
+        return Err("dev server returned a non-HTTP response".to_owned());
+    }
+    let status = std::str::from_utf8(line)
+        .ok()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| "dev server returned a malformed HTTP response".to_owned())?;
+    if (200..400).contains(&status) {
         Ok(())
     } else {
-        Err("dev server returned a non-HTTP response".to_owned())
+        Err(format!("dev server returned HTTP {status}"))
     }
 }
 
@@ -175,7 +203,7 @@ mod tests {
             Err("connection refused".to_owned())
         });
         assert_eq!(probed.as_deref(), Some("http://localhost:1420"));
-        let failure = result.err().expect("dev server failure expected");
+        let failure = result.expect_err("dev server failure expected");
         assert_eq!(failure.exit_code(), EXIT_FRONTEND);
         let message = failure.message();
         assert!(
@@ -201,11 +229,30 @@ mod tests {
     }
 
     #[test]
-    fn dev_build_without_dev_url_reports_missing_assets() {
+    fn dev_build_without_dev_url_reports_missing_dev_url() {
         let failure = preflight_with(true, None, false, |_| panic!("probe must not run"))
-            .err()
-            .expect("missing frontend expected");
-        assert!(failure.message().contains("no embedded frontend assets"));
+            .expect_err("missing devUrl expected");
+        assert_eq!(failure.exit_code(), EXIT_FRONTEND);
+        let message = failure.message();
+        assert!(message.contains("no devUrl configured"), "{message}");
+        assert!(message.contains("pnpm run dev"), "{message}");
+        assert!(
+            !message.contains("no embedded frontend assets"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn preflight_entry_handles_both_modes_without_network() {
+        assert!(preflight(false, Some("http://localhost:1420"), true).is_ok());
+        assert!(matches!(
+            preflight(false, Some("http://localhost:1420"), false),
+            Err(Failure::MissingAssets)
+        ));
+        assert!(matches!(
+            preflight(true, None, false),
+            Err(Failure::MissingDevUrl)
+        ));
     }
 
     #[test]
@@ -221,8 +268,7 @@ mod tests {
         let failure = preflight_with(false, Some("http://localhost:1420"), false, |_| {
             panic!("embedded builds must not probe devUrl")
         })
-        .err()
-        .expect("missing assets expected");
+        .expect_err("missing assets expected");
         assert_eq!(failure.exit_code(), EXIT_FRONTEND);
         let message = failure.message();
         assert!(
@@ -282,9 +328,10 @@ mod tests {
     fn probe_reports_timeout_when_server_never_responds() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let (release, released) = std::sync::mpsc::channel();
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            thread::sleep(Duration::from_millis(400));
+            let _ = released.recv_timeout(Duration::from_secs(10));
             drop(stream);
         });
         let error = probe_dev_url(
@@ -292,7 +339,28 @@ mod tests {
             Duration::from_millis(80),
         )
         .expect_err("silent server must fail");
+        let _ = release.send(());
         assert!(error.contains("no HTTP response within 80 ms"), "{error}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn probe_rejects_error_http_statuses() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 256];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+        });
+        let error = probe_dev_url(&format!("http://127.0.0.1:{port}/"), Duration::from_secs(2))
+            .expect_err("error status must fail");
+        assert!(error.contains("HTTP 404"), "{error}");
         server.join().unwrap();
     }
 

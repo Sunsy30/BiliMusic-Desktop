@@ -16,6 +16,9 @@ pub(crate) const EXIT_INIT: i32 = 3;
 pub(crate) const EXIT_INTERNAL: i32 = 4;
 pub(crate) const EXIT_LOCK_BUSY: i32 = 5;
 pub(crate) const EXIT_PARENT_GONE: i32 = 6;
+/// Visible `--prepare` frontend preflight failure (devUrl unreachable or
+/// embedded frontend assets missing); exits before creating the window.
+pub(crate) const EXIT_FRONTEND: i32 = 7;
 
 pub(crate) const PROFILE_SCHEMA: &str = "bilimusic.debug-profile";
 pub(crate) const PROFILE_VERSION: u64 = 1;
@@ -492,6 +495,7 @@ mod tests {
         assert_eq!(EXIT_INTERNAL, 4);
         assert_eq!(EXIT_LOCK_BUSY, 5);
         assert_eq!(EXIT_PARENT_GONE, 6);
+        assert_eq!(EXIT_FRONTEND, 7);
     }
 
     #[test]

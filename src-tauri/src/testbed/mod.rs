@@ -4,7 +4,7 @@
 mod contract;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod control;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod frontend;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod host;
