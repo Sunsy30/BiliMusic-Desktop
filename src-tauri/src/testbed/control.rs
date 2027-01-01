@@ -739,6 +739,13 @@ struct IdParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReloadParams {
+    #[serde(default)]
+    id: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UninstallParams {
     id: String,
@@ -845,6 +852,29 @@ async fn handle_request(
             };
             match super::install::patch_install(&value, host, resolver).await {
                 Ok(result) => reply_result(id, result),
+                Err(error) => reply_error(id, error.code, &error.message),
+            }
+        }
+        "reload" => {
+            let params = match value.get("params") {
+                None => ReloadParams { id: None },
+                Some(raw) if raw.is_object() && raw.get("id").is_none_or(Value::is_string) => {
+                    match serde_json::from_value(raw.clone()) {
+                        Ok(params) => params,
+                        Err(_) => {
+                            return reply_error(id, "invalid_request", "invalid reload params");
+                        }
+                    }
+                }
+                Some(_) => return reply_error(id, "invalid_request", "invalid reload params"),
+            };
+            let Some(host) = host else {
+                return reply_error(id, "internal_error", "testbed registry is unavailable");
+            };
+            match host.reload(params.id.as_deref()).await {
+                Ok(reloaded) => {
+                    reply_result(id, json!({"ok": true, "id": reloaded, "active": true}))
+                }
                 Err(error) => reply_error(id, error.code, &error.message),
             }
         }
@@ -1580,6 +1610,87 @@ mod tests {
             patched["result"]["snapshot"]["active"],
             json!(["demo.patch"])
         );
+    }
+
+    #[test]
+    fn control_plane_reload_uses_record_and_reports_context_errors() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let registry = Arc::new(
+            PluginRegistry::new(
+                root.path().to_path_buf(),
+                Version::new(0, 6, 5),
+                "app.bilimusic",
+            )
+            .with_testbed_overlay(),
+        );
+        for id in ["demo.reload", "demo.other"] {
+            registry
+                .testbed_add_local_package(&local_package(id), Some(id))
+                .unwrap();
+        }
+        let host = TestbedHost::registry(registry.clone());
+        let json = |text: &str| -> Value {
+            serde_json::from_str(&request_with_host(text, Some(&host)).reply).expect("json")
+        };
+        let no_record = json(r#"{"v":1,"id":"r0","method":"reload"}"#);
+        assert_eq!(no_record["error"]["code"], "stale_context");
+        let other_installed = json(
+            r#"{"v":1,"id":"i0","method":"install","params":{"dependencies":{"demo.other":"^1.0"}}}"#,
+        );
+        assert_eq!(
+            other_installed["result"]["snapshot"]["active"],
+            json!(["demo.other"])
+        );
+        let installed = json(
+            r#"{"v":1,"id":"i","method":"install","params":{"dependencies":{"demo.reload":"^1.0"},"target":"demo.reload"}}"#,
+        );
+        assert_eq!(
+            installed["result"]["snapshot"]["active"],
+            json!(["demo.other", "demo.reload"])
+        );
+        let patched = json(
+            r#"{"v":1,"id":"p","method":"patchInstall","params":{"override":{},"remove":[]}}"#,
+        );
+        assert_eq!(patched["result"]["changed"], false);
+        let before = registry.testbed_install_record().unwrap();
+        assert!(before.dependencies.is_some());
+        let reloaded = json(r#"{"v":1,"id":"r","method":"reload","params":{}}"#);
+        assert_eq!(
+            reloaded["result"],
+            json!({"ok": true, "id": "demo.reload", "active": true})
+        );
+        assert_eq!(registry.testbed_install_record().unwrap(), before);
+        let other = json(r#"{"v":1,"id":"r2","method":"reload","params":{"id":"demo.other"}}"#);
+        assert_eq!(
+            other["result"],
+            json!({"ok": true, "id": "demo.other", "active": true})
+        );
+        let deactivated =
+            json(r#"{"v":1,"id":"d","method":"deactivate","params":{"id":"demo.other"}}"#);
+        assert_eq!(deactivated["result"]["active"], false);
+        let inactive = json(r#"{"v":1,"id":"r3","method":"reload","params":{"id":"demo.other"}}"#);
+        assert_eq!(inactive["error"]["code"], "stale_context");
+        let unknown = json(r#"{"v":1,"id":"r4","method":"reload","params":{"id":"demo.missing"}}"#);
+        assert_eq!(unknown["error"]["code"], "not_installed");
+        let target_deactivated =
+            json(r#"{"v":1,"id":"d2","method":"deactivate","params":{"id":"demo.reload"}}"#);
+        assert_eq!(target_deactivated["result"]["active"], false);
+        let target_inactive = json(r#"{"v":1,"id":"r5","method":"reload"}"#);
+        assert_eq!(target_inactive["error"]["code"], "stale_context");
+        let uninstalled =
+            json(r#"{"v":1,"id":"u","method":"uninstall","params":{"id":"demo.reload"}}"#);
+        assert_eq!(uninstalled["result"]["ok"], true);
+        let stale = json(r#"{"v":1,"id":"r6","method":"reload","params":{}}"#);
+        assert_eq!(stale["error"]["code"], "stale_context");
+        for text in [
+            r#"{"v":1,"id":"b1","method":"reload","params":{"unknown":true}}"#,
+            r#"{"v":1,"id":"b2","method":"reload","params":{"id":42}}"#,
+            r#"{"v":1,"id":"b3","method":"reload","params":{"id":null}}"#,
+            r#"{"v":1,"id":"b4","method":"reload","params":[]}"#,
+            r#"{"v":1,"id":"b5","method":"reload","params":null}"#,
+        ] {
+            assert_eq!(json(text)["error"]["code"], "invalid_request", "{text}");
+        }
     }
 
     #[test]

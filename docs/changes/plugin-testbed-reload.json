@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "实现 testbed reload 控制方法并复用当前安装目标记录。",
+  "detail": "reload 接受可选 id；省略时从 testbed 安装记录解析当前目标，仅允许已安装且激活中的目标，通过停用清理与重新启用重建运行上下文，不重新安装、不修改安装记录，并沿用既有错误码区分 not_installed 与 stale_context。"
+}

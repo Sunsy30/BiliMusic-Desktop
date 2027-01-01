@@ -102,6 +102,13 @@ impl TestbedRegistry for AppRegistry {
         })
     }
 
+    fn install_target(&self) -> Option<String> {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_install_record()
+            .map(|record| record.target)
+    }
+
     fn set_active<'a>(
         &'a self,
         id: &'a str,

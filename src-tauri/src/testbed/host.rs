@@ -48,6 +48,7 @@ fn selection_error(error: TestbedSelectionError) -> CommandError {
 /// The Windows adapter resolves the managed `PluginRegistry` per call; tests use the blanket impl.
 pub(crate) trait TestbedRegistry: Send + Sync {
     fn state_json(&self) -> BoxFuture<'_, Value>;
+    fn install_target(&self) -> Option<String>;
     fn set_active<'a>(
         &'a self,
         id: &'a str,
@@ -104,6 +105,17 @@ pub(crate) trait TestbedRegistry: Send + Sync {
 impl TestbedRegistry for PluginRegistry {
     fn state_json(&self) -> BoxFuture<'_, Value> {
         Box::pin(async move { self.testbed_state_json().await })
+    }
+
+    fn install_target(&self) -> Option<String> {
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        {
+            self.testbed_install_record().map(|record| record.target)
+        }
+        #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
+        {
+            None
+        }
     }
 
     fn set_active<'a>(
@@ -255,6 +267,45 @@ impl TestbedHost {
             self.apply_cleanup(CleanupAction::Plugin(id)).await;
         }
         Ok(())
+    }
+
+    pub(crate) async fn reload(&self, id: Option<&str>) -> Result<String, CommandError> {
+        let target = match id {
+            Some(id) => id.to_owned(),
+            None => self.registry.install_target().ok_or_else(|| {
+                CommandError::new("stale_context", "install target is unavailable")
+            })?,
+        };
+        let state = self.state().await;
+        let installed = state
+            .get("installed")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("id").and_then(Value::as_str) == Some(target.as_str()))
+            });
+        if !installed {
+            return Err(if id.is_some() {
+                CommandError::new("not_installed", "plugin is not installed")
+            } else {
+                CommandError::new("stale_context", "install target is not installed")
+            });
+        }
+        let active = state
+            .get("active")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.as_str() == Some(target.as_str()))
+            });
+        if !active {
+            return Err(CommandError::new("stale_context", "plugin is not active"));
+        }
+        self.set_active(&target, false).await?;
+        self.set_active(&target, true).await?;
+        Ok(target)
     }
 
     pub(crate) async fn uninstall(
@@ -521,6 +572,23 @@ mod tests {
         assert_eq!(active_workers.lock().unwrap().len(), 1);
         assert_eq!(open_windows.lock().unwrap().len(), 1);
 
+        // 1b) reload rebuilds the active context through deactivate + activate.
+        calls.lock().unwrap().clear();
+        assert_eq!(host.reload(Some(id)).await.unwrap(), id);
+        assert!(authority.has_changed().unwrap());
+        authority.borrow_and_update();
+        assert!(active_workers.lock().unwrap().is_empty());
+        assert!(open_windows.lock().unwrap().is_empty());
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            expected(&[
+                "stop_plugin:demo.testbed",
+                "release_plugin_windows:demo.testbed",
+                "recheck_plugin_windows",
+            ])
+        );
+        calls.lock().unwrap().clear();
+
         // 2) catalog.revoke broadcasts authority and clears workers + windows.
         host.revoke_package(id, &version).await.unwrap();
         assert!(authority.has_changed().unwrap());
@@ -634,6 +702,10 @@ mod tests {
     impl TestbedRegistry for FailingRegistry {
         fn state_json(&self) -> BoxFuture<'_, Value> {
             Box::pin(async { Value::Null })
+        }
+
+        fn install_target(&self) -> Option<String> {
+            None
         }
 
         fn set_active<'a>(
