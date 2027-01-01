@@ -107,6 +107,8 @@ pub(crate) trait LaunchEntry: Send + Sync {
     fn exit_code(&self, observed: Option<i32>, recorded: Option<i32>) -> Option<i32>;
 }
 
+#[cfg(target_os = "android")]
+pub(crate) mod android;
 #[cfg(target_os = "windows")]
 pub(crate) mod windows;
 // Compiled in all test builds (including Windows) so shared contract tests

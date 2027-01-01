@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large"],
+  "summary": "新增 Android testbed 私有存储基础原语：运行时包身份、0600/0700 文件权限与锁。",
+  "detail": "新增 testbed/platform/android/store.rs 与最小 mod.rs：运行时 packageName/dataDir 身份绑定（拒绝变化与非法值）、bilimusic-testbed 根目录与 profiles 路径、目录/文件所有者与权限校验、私有文件创建、客户端 marker 读取与包身份校验、应用级/配置级 flock 锁与锁记录、目录身份与句柄匹配、进程存活探测；不改变正式 Android 启动行为。"
+}
