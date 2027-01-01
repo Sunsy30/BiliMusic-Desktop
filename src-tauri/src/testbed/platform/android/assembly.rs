@@ -387,3 +387,417 @@ fn handle_hot_launch(context: LaunchContext) {
         write_failure(&profile_dir, &context.launch_id, "lock_busy");
     }
 }
+
+struct AppRegistry {
+    app: tauri::AppHandle,
+}
+
+impl TestbedRegistry for AppRegistry {
+    fn state_json(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_state_json()
+                .await
+        })
+    }
+
+    fn set_active<'a>(
+        &'a self,
+        id: &'a str,
+        active: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_set_active(id, active)
+                .await
+        })
+    }
+
+    fn uninstall<'a>(
+        &'a self,
+        id: &'a str,
+        retain_private: bool,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_uninstall(id, retain_private)
+                .await
+        })
+    }
+
+    fn expire_catalog(&self) -> BoxFuture<'_, Result<(), TestbedOverlayError>> {
+        Box::pin(async move { self.app.state::<PluginRegistry>().testbed_expire_catalog() })
+    }
+
+    fn revoke_package<'a>(
+        &'a self,
+        id: &'a str,
+        version: &'a Version,
+    ) -> BoxFuture<'a, Result<(), TestbedOverlayError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_revoke_local_package(id, version)
+        })
+    }
+
+    fn select_install_version(
+        &self,
+        id: &str,
+        range: &VersionReq,
+    ) -> Result<Version, TestbedSelectionError> {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_select_install_version(id, range)
+    }
+
+    fn add_local_package(
+        &self,
+        id: &str,
+        version: &Version,
+        bytes: &[u8],
+    ) -> Result<TestbedOverlayUndo, TestbedOverlayError> {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_add_local_package_version(bytes, id, version)
+    }
+
+    fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_rollback_local_packages(undos);
+    }
+
+    fn preview_install<'a>(
+        &'a self,
+        target: &'a str,
+        version: &'a Version,
+        omitted: &'a BTreeSet<String>,
+    ) -> BoxFuture<'a, Result<InstallPlan, PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_preview_install(target, version, omitted)
+                .await
+        })
+    }
+
+    fn apply_install(
+        &self,
+        consent: PlanConsent,
+    ) -> BoxFuture<'_, Result<Vec<String>, PluginError>> {
+        Box::pin(async move {
+            self.app
+                .state::<PluginRegistry>()
+                .testbed_apply_install(consent)
+                .await
+        })
+    }
+}
+
+struct AndroidHostSurface {
+    app: tauri::AppHandle,
+}
+
+impl HostSurface for AndroidHostSurface {
+    fn stop_plugin<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(host) = self
+                .app
+                .try_state::<crate::interface::plugin_platform::PluginHost>()
+            {
+                host.stop_plugin_for_testbed(&self.app, id, false).await;
+            }
+        })
+    }
+
+    fn stop_all(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(host) = self
+                .app
+                .try_state::<crate::interface::plugin_platform::PluginHost>()
+            {
+                host.stop_all_for_testbed(&self.app).await;
+            }
+        })
+    }
+
+    fn reconcile_authority(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(host) = self
+                .app
+                .try_state::<crate::interface::plugin_platform::PluginHost>()
+            {
+                host.reconcile_authority_for_testbed(&self.app).await;
+            }
+        })
+    }
+
+    fn release_plugin_windows<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            crate::interface::plugins::release_plugin_windows(&self.app, id);
+        })
+    }
+
+    fn release_all_plugin_windows(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            crate::interface::plugins::release_all_plugin_windows(&self.app);
+        })
+    }
+
+    fn recheck_plugin_windows(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            crate::interface::plugins::recheck_plugin_windows(&self.app).await;
+        })
+    }
+}
+
+#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+pub(crate) fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
+    let Some(session) = SESSION.get() else {
+        return Ok(());
+    };
+    if !session.minimal {
+        return Ok(());
+    }
+    let Some(runtime) = session
+        .android
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .map(|runtime| {
+            (
+                runtime.launch_id.clone(),
+                runtime.cdp,
+                runtime.idle_timeout_ms,
+            )
+        })
+    else {
+        return Ok(());
+    };
+    let (launch_id, cdp_requested, idle_timeout_ms) = runtime;
+    let identity = store::runtime_identity().ok_or(EXIT_INIT)?;
+    let host_version = app.package_info().version.to_string();
+    let identifier = identity.package_name.clone();
+    // Phase 1 runs the minimal shell with about:blank and no mounted plugin
+    // page, so plugin-page CDP cannot work here. The visible-window host
+    // enables debugging and advertises `adb-webview`; the minimal shell must
+    // report the capability truthfully instead of advertising an unreachable
+    // socket.
+    let cdp_enabled = cdp_requested && debug_available() && MINIMAL_PLUGIN_PAGE_CDP;
+    crate::plugin_runtime::set_android_testbed_debug_enabled(cdp_enabled);
+    let capabilities = Capabilities {
+        frontend_cdp: cdp_enabled,
+        ..Capabilities::default()
+    };
+    let frontend = if cdp_enabled {
+        FrontendDescriptor {
+            kind: "cdp".to_owned(),
+            url: None,
+            transport: Some(FrontendTransport::AdbWebview),
+            capabilities: vec![
+                "evaluate".to_owned(),
+                "screenshot".to_owned(),
+                "dom".to_owned(),
+            ],
+        }
+    } else {
+        FrontendDescriptor {
+            kind: "none".to_owned(),
+            url: None,
+            transport: None,
+            capabilities: Vec::new(),
+        }
+    };
+    let ready_file = session.paths.run.join(launch::READY_FILE);
+    let host = TestbedHost::new(
+        Arc::new(AppRegistry { app: app.clone() }),
+        Arc::new(AndroidHostSurface { app: app.clone() }),
+    );
+    let handle = control::start(
+        &session.paths,
+        &host_version,
+        &identifier,
+        control::ControlHost {
+            ready_file: Some(ready_file),
+            host: Some(host),
+            store: std::sync::Arc::new(AndroidPlatform::new()),
+            platform: Some("android"),
+            hello_platform: Some("android"),
+            launch_id: Some(launch_id.clone()),
+            frontend: Some(frontend),
+            capabilities: Some(capabilities),
+            private_ready: true,
+        },
+        || {
+            finish_owner("internal_error", EXIT_INTERNAL);
+        },
+        |code| {
+            finish_owner("shutdown", code);
+        },
+    )
+    .map_err(|error| {
+        eprintln!("BiliMusic testbed: {}", error.message);
+        error.exit_code
+    })?;
+    let instance_id = handle.instance_id().to_owned();
+    let cancel = handle.cancellation();
+    {
+        let mut guard = session
+            .android
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(runtime) = guard.as_mut() else {
+            return Err(EXIT_INTERNAL);
+        };
+        runtime.instance_id = Some(instance_id);
+        runtime.control = Some(handle);
+    }
+    spawn_idle_timer(idle_timeout_ms, cancel);
+    Ok(())
+}
+
+fn spawn_idle_timer(timeout_ms: u64, cancel: tokio_util::sync::CancellationToken) {
+    if timeout_ms == 0 {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(500));
+        let timeout = std::time::Duration::from_millis(timeout_ms);
+        loop {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            let idle = SESSION
+                .get()
+                .and_then(|session| {
+                    session.android.lock().ok().and_then(|guard| {
+                        guard.as_ref().and_then(|runtime| {
+                            runtime.control.as_ref().map(|handle| handle.idle_for())
+                        })
+                    })
+                })
+                .unwrap_or_default();
+            if idle >= timeout {
+                finish_owner("idle_timeout", 0);
+                break;
+            }
+        }
+    });
+}
+
+pub(crate) fn debug_available() -> bool {
+    cfg!(debug_assertions)
+}
+
+fn finish_owner(reason: &str, code: i32) {
+    if let Some(session) = SESSION.get() {
+        let mut guard = session
+            .android
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(runtime) = guard.as_mut() {
+            if !runtime.exit_written {
+                runtime.exit_written = true;
+                let instance_id = runtime.instance_id.clone().unwrap_or_default();
+                let launch_id = runtime.launch_id.clone();
+                let store = AndroidPlatform::new();
+                match launch::exit_record(&instance_id, Some(&launch_id), code, reason, None)
+                    .and_then(|record| {
+                        launch::write_exit_record(&store, &session.paths.run, &record)
+                    }) {
+                    Ok(()) => {}
+                    Err(error) => eprintln!("BiliMusic testbed: {}", error.message),
+                }
+            }
+        }
+    }
+    crate::testbed::exit_process(code);
+}
+
+pub(crate) fn mark_ready() -> Result<(), &'static str> {
+    let Some(session) = SESSION.get() else {
+        return Ok(());
+    };
+    let mut guard = session
+        .android
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(runtime) = guard.as_mut() else {
+        return Ok(());
+    };
+    let Some(handle) = runtime.control.as_ref() else {
+        return Ok(());
+    };
+    handle.mark_ready().map_err(|error| error.message)?;
+    runtime.ready = true;
+    Ok(())
+}
+
+pub(crate) fn release_android_session(session: &ActiveSession) {
+    let mut guard = session
+        .android
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(runtime) = guard.as_mut() else {
+        return;
+    };
+    if let Some(handle) = runtime.control.take() {
+        handle.stop();
+    }
+    crate::plugin_runtime::set_android_testbed_debug_enabled(false);
+    if !runtime.exit_written && session.minimal {
+        runtime.exit_written = true;
+        let requested = session
+            .requested_exit
+            .load(std::sync::atomic::Ordering::Acquire);
+        let (reason, code) = if requested != 0 {
+            ("internal_error", requested)
+        } else if runtime.ready {
+            ("internal_error", EXIT_INTERNAL)
+        } else {
+            ("startup_failed", EXIT_INIT)
+        };
+        if let Some(instance_id) = runtime.instance_id.as_deref() {
+            let store = AndroidPlatform::new();
+            if let Ok(record) =
+                launch::exit_record(instance_id, Some(&runtime.launch_id), code, reason, None)
+            {
+                let _ = launch::write_exit_record(&store, &session.paths.run, &record);
+            }
+        }
+    }
+    runtime.profile_lock.take();
+    runtime.app_lock.take();
+}
+
+pub(crate) fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
+    if let Some(session) = SESSION.get() {
+        use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
+        let paths = &session.paths;
+        let config = context.config_mut();
+        config.app.app_directories_override =
+            Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
+                config: Some(paths.config.clone()),
+                data: Some(paths.data.clone()),
+                local_data: Some(paths.webview.clone()),
+                cache: Some(paths.cache.clone()),
+                log: Some(paths.logs.clone()),
+            }));
+        if session.minimal {
+            let blank: tauri::Url = "about:blank".parse().expect("valid about:blank URL");
+            for window in &mut config.app.windows {
+                window.url = tauri::WebviewUrl::External(blank.clone());
+            }
+        }
+    }
+}
+
+pub(crate) fn runtime_identifier() -> Option<String> {
+    store::runtime_identity().map(|identity| identity.package_name.clone())
+}

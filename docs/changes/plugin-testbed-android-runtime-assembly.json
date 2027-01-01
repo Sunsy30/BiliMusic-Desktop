@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large"],
+  "summary": "补齐 Android 最小运行装配：host 适配、控制面启动、ready、退出/idle 与目录覆盖。",
+  "detail": "assembly.rs 后半新增 AppRegistry/AndroidHostSurface、start_minimal 控制面启动、idle 计时与 owner exit、mark_ready、session 释放、Tauri 目录覆盖与 about:blank 最小主窗口；store.rs 补 reset_profile（重验 marker/目录身份与锁后清理）；android/mod.rs 完整实现 ProfileStore 并导出运行时钩子。按裁定 phase1 最小模式如实上报 frontend kind=none/frontendCdp=false；启动接线在下一片。"
+}

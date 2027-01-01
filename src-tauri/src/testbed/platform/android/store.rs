@@ -13,7 +13,7 @@ use crate::testbed::records::{TestbedError, now_iso8601, random_hex};
 use std::{
     ffi::OsStr,
     fs::{self, File, Metadata, OpenOptions},
-    io::{Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom, Write},
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         io::AsRawFd,
@@ -401,4 +401,83 @@ pub(crate) fn process_is_alive(pid: u32) -> bool {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Removes a client-owned profile only after re-verifying its marker and
+/// directory identity while holding the profile lock.
+pub(crate) fn reset_profile(input: &Path) -> Result<(), TestbedError> {
+    use crate::testbed::profile_rules::{check_directory_identity, check_ownership_marker};
+    assert_private_dir(input)?;
+    let before = read_marker(input)?
+        .ok_or_else(|| TestbedError::init("profile directory is not a testbed profile"))?;
+    let identity = directory_identity(input)?;
+    let mut lock = acquire_profile_lock(input)?;
+    let check = || -> Result<(), TestbedError> {
+        let marker = read_marker(input)?;
+        check_ownership_marker(&before.profile_id, marker.as_ref()).map_err(TestbedError::init)?;
+        let now_identity = directory_identity(input)?;
+        check_directory_identity(identity, now_identity).map_err(TestbedError::init)?;
+        assert_private_dir(input)
+    };
+    check()?;
+    // Refuse links anywhere in the tree before deleting anything.
+    fn assert_safe(path: &Path) -> Result<(), TestbedError> {
+        let Some(meta) = symlink_meta(path)? else {
+            return Ok(());
+        };
+        if meta.file_type().is_symlink() {
+            return Err(TestbedError::init("profile contains a symbolic link"));
+        }
+        if meta.is_dir() {
+            for entry in fs::read_dir(path)
+                .map_err(|_| TestbedError::init("profile directory is not accessible"))?
+            {
+                let entry =
+                    entry.map_err(|_| TestbedError::init("profile directory is not accessible"))?;
+                assert_safe(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+    assert_safe(input)?;
+    for entry in fs::read_dir(input)
+        .map_err(|_| TestbedError::init("profile directory is not accessible"))?
+    {
+        let entry = entry.map_err(|_| TestbedError::init("profile directory is not accessible"))?;
+        let name = entry.file_name();
+        if name == OsStr::new(PROFILE_LOCK) || name == OsStr::new(MARKER_FILE) {
+            continue;
+        }
+        let path = entry.path();
+        let meta =
+            symlink_meta(&path)?.ok_or_else(|| TestbedError::init("profile entry disappeared"))?;
+        if meta.is_dir() {
+            fs::remove_dir_all(&path)
+                .map_err(|_| TestbedError::init("unable to remove profile data"))?;
+        } else {
+            fs::remove_file(&path)
+                .map_err(|_| TestbedError::init("unable to remove profile data"))?;
+        }
+    }
+    check()?;
+    let marker_path = input.join(MARKER_FILE);
+    if let Some(meta) = symlink_meta(&marker_path)? {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(TestbedError::init("profile marker is invalid"));
+        }
+        fs::remove_file(&marker_path)
+            .map_err(|_| TestbedError::init("unable to remove profile marker"))?;
+    }
+    lock.remove_metadata_while_locked()
+        .map_err(|_| TestbedError::init("unable to remove profile lock"))?;
+    lock.release();
+    let _ = fs::remove_dir(input);
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn _read_content(mut file: File) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    file.read_to_end(&mut data)?;
+    Ok(data)
 }
