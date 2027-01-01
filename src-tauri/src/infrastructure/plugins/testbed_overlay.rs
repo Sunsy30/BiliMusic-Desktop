@@ -1,15 +1,47 @@
 use super::executable_package::{
-    DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog, verify_local_package,
+    Dependency, DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog,
+    verify_local_package,
 };
 use super::schema::Revocation;
 use super::{LocalSource, PluginError, PluginRegistry};
 use semver::Version;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
 
 const MAX_PACKAGES: usize = 32;
+const MAX_DEPENDENCIES: usize = 24;
 const MAX_LOCAL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const INSTALL_RECORD_FILE: &str = "testbed-install.json";
+const INSTALL_RECORD_LIMIT: usize = 256 * 1024;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TestbedInstallRecord {
+    pub(crate) target: String,
+    pub(crate) omit: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dependencies: Option<BTreeMap<String, String>>,
+}
+
+impl TestbedInstallRecord {
+    fn valid(&self) -> bool {
+        super::schema::valid_id(&self.target)
+            && self.omit.len() <= MAX_PACKAGES
+            && self.omit.iter().all(|id| super::schema::valid_id(id))
+            && self.dependencies.as_ref().is_none_or(|dependencies| {
+                dependencies.len() <= MAX_DEPENDENCIES
+                    && dependencies.iter().all(|(id, range)| {
+                        id != &self.target
+                            && super::schema::valid_id(id)
+                            && semver::VersionReq::parse(range).is_ok()
+                    })
+            })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TestbedOverlayError {
@@ -249,19 +281,30 @@ impl PluginRegistry {
         &self,
         target: &str,
         version: &Version,
-        omitted: &std::collections::BTreeSet<String>,
+        omitted: &BTreeSet<String>,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> Result<super::InstallPlan, PluginError> {
-        self.preview_install_plan(target, version, omitted, "testbed", || Ok(()))
-            .await
+        self.preview_install_plan_with_dependencies(
+            target,
+            version,
+            omitted,
+            Some((target, dependencies.as_ref())),
+            "testbed",
+            || Ok(()),
+        )
+        .await
     }
 
     pub(crate) async fn testbed_apply_install(
         &self,
         consent: super::PlanConsent,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> Result<Vec<String>, PluginError> {
+        let target = consent.target.clone();
         let (_, changed) = self
-            .apply_install_plan_with_changed(
+            .apply_install_plan_with_dependencies(
                 consent,
+                Some((&target, dependencies.as_ref())),
                 "testbed",
                 |candidate, previous, storage| async move {
                     #[cfg(not(test))]
@@ -288,6 +331,62 @@ impl PluginRegistry {
 }
 
 impl PluginRegistry {
+    fn testbed_install_record_path(&self) -> PathBuf {
+        self.path.join(INSTALL_RECORD_FILE)
+    }
+
+    pub(crate) fn testbed_install_record(&self) -> Option<TestbedInstallRecord> {
+        super::read_json::<TestbedInstallRecord>(
+            &self.testbed_install_record_path(),
+            INSTALL_RECORD_LIMIT,
+        )
+        .filter(TestbedInstallRecord::valid)
+    }
+
+    pub(crate) fn testbed_save_install_record(
+        &self,
+        record: &TestbedInstallRecord,
+    ) -> Result<(), PluginError> {
+        if !record.valid() {
+            return Err(PluginError::StorageInput);
+        }
+        let bytes = serde_json::to_vec(record).map_err(|_| PluginError::Storage)?;
+        if bytes.len() > INSTALL_RECORD_LIMIT {
+            return Err(PluginError::Storage);
+        }
+        super::write_atomic(&self.testbed_install_record_path(), &bytes)
+            .map_err(|_| PluginError::Storage)
+    }
+
+    pub(crate) fn testbed_clear_install_record_if_target(&self, id: &str) {
+        if self
+            .testbed_install_record()
+            .is_some_and(|record| record.target == id)
+        {
+            let _ = fs::remove_file(self.testbed_install_record_path());
+        }
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(super) fn testbed_patched_dependencies(&self, id: &str) -> Option<Vec<Dependency>> {
+        let record = self.testbed_install_record()?;
+        if record.target != id {
+            return None;
+        }
+        let dependencies = record.dependencies?;
+        Some(
+            dependencies
+                .into_iter()
+                .map(|(id, range)| Dependency {
+                    id,
+                    range,
+                    optional: false,
+                    platforms: None,
+                })
+                .collect(),
+        )
+    }
+
     /// Enables the testbed-only local package overlay. Only constructed in
     /// the isolated Windows testbed profile (D-37).
     pub(crate) fn with_testbed_overlay(mut self) -> Self {

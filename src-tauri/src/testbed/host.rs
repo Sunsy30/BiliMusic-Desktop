@@ -3,7 +3,7 @@
 use super::contract::{BoxFuture, CommandError, overlay_error};
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 use crate::infrastructure::plugins::{
-    InstallPlan, PlanConsent, TestbedOverlayUndo, TestbedSelectionError,
+    InstallPlan, PlanConsent, TestbedInstallRecord, TestbedOverlayUndo, TestbedSelectionError,
 };
 use crate::infrastructure::plugins::{PluginError, PluginRegistry, TestbedOverlayError};
 use semver::Version;
@@ -11,7 +11,7 @@ use semver::Version;
 use semver::VersionReq;
 use serde_json::Value;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 enum CleanupAction<'a> {
@@ -80,16 +80,20 @@ pub(crate) trait TestbedRegistry: Send + Sync {
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>);
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn save_install_record(&self, record: TestbedInstallRecord) -> Result<(), PluginError>;
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn preview_install<'a>(
         &'a self,
         target: &'a str,
         version: &'a Version,
         omitted: &'a BTreeSet<String>,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> BoxFuture<'a, Result<InstallPlan, PluginError>>;
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn apply_install(
         &self,
         consent: PlanConsent,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> BoxFuture<'_, Result<Vec<String>, PluginError>>;
 }
 
@@ -151,21 +155,31 @@ impl TestbedRegistry for PluginRegistry {
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    fn save_install_record(&self, record: TestbedInstallRecord) -> Result<(), PluginError> {
+        self.testbed_save_install_record(&record)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn preview_install<'a>(
         &'a self,
         target: &'a str,
         version: &'a Version,
         omitted: &'a BTreeSet<String>,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> BoxFuture<'a, Result<InstallPlan, PluginError>> {
-        Box::pin(async move { self.testbed_preview_install(target, version, omitted).await })
+        Box::pin(async move {
+            self.testbed_preview_install(target, version, omitted, dependencies)
+                .await
+        })
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn apply_install(
         &self,
         consent: PlanConsent,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> BoxFuture<'_, Result<Vec<String>, PluginError>> {
-        Box::pin(async move { self.testbed_apply_install(consent).await })
+        Box::pin(async move { self.testbed_apply_install(consent, dependencies).await })
     }
 }
 
@@ -293,23 +307,38 @@ impl TestbedHost {
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    pub(crate) fn save_install_record(
+        &self,
+        record: TestbedInstallRecord,
+    ) -> Result<(), CommandError> {
+        self.registry
+            .save_install_record(record)
+            .map_err(CommandError::from)
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) async fn preview_install(
         &self,
         target: &str,
         version: &Version,
         omitted: &BTreeSet<String>,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> Result<InstallPlan, CommandError> {
         self.registry
-            .preview_install(target, version, omitted)
+            .preview_install(target, version, omitted, dependencies)
             .await
             .map_err(CommandError::from)
     }
 
     #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-    pub(crate) async fn apply_install(&self, consent: PlanConsent) -> Result<(), CommandError> {
+    pub(crate) async fn apply_install(
+        &self,
+        consent: PlanConsent,
+        dependencies: Option<BTreeMap<String, String>>,
+    ) -> Result<(), CommandError> {
         let changed = self
             .registry
-            .apply_install(consent)
+            .apply_install(consent, dependencies)
             .await
             .map_err(CommandError::from)?;
         for id in &changed {
@@ -634,11 +663,17 @@ mod tests {
         fn rollback_local_packages(&self, _undos: Vec<TestbedOverlayUndo>) {}
 
         #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        fn save_install_record(&self, _record: TestbedInstallRecord) -> Result<(), PluginError> {
+            Err(PluginError::Unavailable)
+        }
+
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
         fn preview_install<'a>(
             &'a self,
             _target: &'a str,
             _version: &'a Version,
             _omitted: &'a BTreeSet<String>,
+            _dependencies: Option<BTreeMap<String, String>>,
         ) -> BoxFuture<'a, Result<InstallPlan, PluginError>> {
             Box::pin(async { Err(PluginError::Unavailable) })
         }
@@ -647,6 +682,7 @@ mod tests {
         fn apply_install(
             &self,
             _consent: PlanConsent,
+            _dependencies: Option<BTreeMap<String, String>>,
         ) -> BoxFuture<'_, Result<Vec<String>, PluginError>> {
             Box::pin(async { Err(PluginError::Unavailable) })
         }

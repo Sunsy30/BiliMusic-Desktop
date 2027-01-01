@@ -80,11 +80,28 @@ fn find_path(
     })
 }
 
+pub(crate) type DependencyView<'a> = (&'a str, Option<&'a BTreeMap<String, String>>);
+
+fn direct_dependency_edges(direct: &BTreeMap<String, String>) -> Vec<Dependency> {
+    direct
+        .iter()
+        .filter_map(|(id, range)| {
+            VersionReq::parse(range).ok().map(|_| Dependency {
+                id: id.clone(),
+                range: range.clone(),
+                optional: false,
+                platforms: None,
+            })
+        })
+        .collect()
+}
+
 struct Solver<'a> {
     registry: &'a PluginRegistry,
     catalog: &'a DesktopCatalog,
     installed: &'a DesktopState,
     omitted: &'a BTreeSet<String>,
+    view: Option<DependencyView<'a>>,
     steps: usize,
 }
 
@@ -166,15 +183,15 @@ impl Solver<'_> {
     }
 
     fn append_edges(&self, queue: &mut Vec<Edge>, source: &str, release: &DesktopRelease) {
+        let edges = self.registry.dependency_edges(self.view, source, release);
         queue.extend(
-            release
-                .dependencies
-                .iter()
+            edges
+                .into_iter()
                 .filter(|edge| edge.applies(self.registry.platform))
                 .rev()
                 .map(|dependency| Edge {
                     source: source.to_owned(),
-                    dependency: dependency.clone(),
+                    dependency,
                 }),
         );
     }
@@ -196,17 +213,16 @@ impl Solver<'_> {
             .or_else(|| pending.pop());
         let Some(edge) = edge else {
             for (id, release) in &selected.releases {
-                for (dependent, constraint) in
+                for (dependent, range) in
                     self.registry
-                        .enabled_dependents(self.catalog, self.installed, id)
+                        .enabled_dependents(self.catalog, self.installed, id, self.view)
                 {
                     if !selected.releases.contains_key(dependent)
-                        && !VersionReq::parse(&constraint.range)
+                        && !VersionReq::parse(&range)
                             .is_ok_and(|range| range.matches(&release.version))
                     {
                         return Err(PluginError::DependencyInUse(format!(
-                            "{dependent} → {id} {}",
-                            constraint.range
+                            "{dependent} → {id} {range}"
                         )));
                     }
                 }
@@ -247,16 +263,49 @@ fn install_revision(state: &DesktopState) -> Result<String, PluginError> {
     plan_hash(&activation)
 }
 
+struct PlanInput<'a> {
+    target: &'a str,
+    version: &'a Version,
+    omitted: &'a BTreeSet<String>,
+    account: &'a str,
+    view: Option<DependencyView<'a>>,
+}
+
 impl PluginRegistry {
+    pub(super) fn dependency_edges(
+        &self,
+        view: Option<DependencyView<'_>>,
+        id: &str,
+        release: &DesktopRelease,
+    ) -> Vec<Dependency> {
+        if let Some((target, direct)) = view
+            && id == target
+        {
+            return match direct {
+                Some(direct) => direct_dependency_edges(direct),
+                None => release.dependencies.clone(),
+            };
+        }
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        if let Some(dependencies) = self.testbed_patched_dependencies(id) {
+            return dependencies;
+        }
+        release.dependencies.clone()
+    }
+
     fn computed_plan(
         &self,
         catalog: &DesktopCatalog,
         installed: &DesktopState,
-        target: &str,
-        version: &Version,
-        omitted: &BTreeSet<String>,
-        account: &str,
+        input: PlanInput<'_>,
     ) -> Result<(InstallPlan, BTreeMap<String, DesktopRelease>), PluginError> {
+        let PlanInput {
+            target,
+            version,
+            omitted,
+            account,
+            view,
+        } = input;
         if omitted.len() > MAX_PACKAGES || omitted.iter().any(|id| !schema::valid_id(id)) {
             return Err(PluginError::StorageInput);
         }
@@ -269,6 +318,7 @@ impl PluginRegistry {
             catalog,
             installed,
             omitted,
+            view,
             steps: 0,
         };
         let mut pending = Vec::new();
@@ -388,14 +438,44 @@ impl PluginRegistry {
         account: &str,
         ensure_current: impl FnOnce() -> Result<Guard, PluginError>,
     ) -> Result<InstallPlan, PluginError> {
+        self.preview_install_plan_with_dependencies(
+            target,
+            version,
+            omitted,
+            None,
+            account,
+            ensure_current,
+        )
+        .await
+    }
+
+    pub(crate) async fn preview_install_plan_with_dependencies<Guard>(
+        &self,
+        target: &str,
+        version: &Version,
+        omitted: &BTreeSet<String>,
+        view: Option<DependencyView<'_>>,
+        account: &str,
+        ensure_current: impl FnOnce() -> Result<Guard, PluginError>,
+    ) -> Result<InstallPlan, PluginError> {
         let _lock = self.operations.lock().await;
         let catalog = self
             .cached_desktop_catalog()
             .ok_or(PluginError::Unavailable)?;
         let installed = self.read_desktop_state()?;
         let _current = ensure_current()?;
-        self.computed_plan(&catalog, &installed, target, version, omitted, account)
-            .map(|(plan, _)| plan)
+        self.computed_plan(
+            &catalog,
+            &installed,
+            PlanInput {
+                target,
+                version,
+                omitted,
+                account,
+                view,
+            },
+        )
+        .map(|(plan, _)| plan)
     }
 }
 
@@ -458,6 +538,22 @@ impl PluginRegistry {
         F: Fn(ExecutablePlugin, Option<Version>, PrivateStorage) -> Pending,
         Pending: Future<Output = Result<PrivateStorage, PluginError>>,
     {
+        self.apply_install_plan_with_dependencies(consent, None, account, prepare, ensure_current)
+            .await
+    }
+
+    pub(crate) async fn apply_install_plan_with_dependencies<F, Pending, Guard>(
+        &self,
+        consent: PlanConsent,
+        view: Option<DependencyView<'_>>,
+        account: &str,
+        prepare: F,
+        ensure_current: impl Fn() -> Result<Guard, PluginError>,
+    ) -> Result<(Snapshot, Vec<String>), PluginError>
+    where
+        F: Fn(ExecutablePlugin, Option<Version>, PrivateStorage) -> Pending,
+        Pending: Future<Output = Result<PrivateStorage, PluginError>>,
+    {
         let (plan, releases, original, catalog) = {
             let _lock = self.operations.lock().await;
             let catalog = self
@@ -468,10 +564,13 @@ impl PluginRegistry {
             let (plan, releases) = self.computed_plan(
                 &catalog,
                 &state,
-                &consent.target,
-                &consent.version,
-                &consent.omitted,
-                account,
+                PlanInput {
+                    target: &consent.target,
+                    version: &consent.version,
+                    omitted: &consent.omitted,
+                    account,
+                    view,
+                },
             )?;
             if plan.id != consent.id {
                 return Err(PluginError::StaleContext);
@@ -596,7 +695,7 @@ impl PluginRegistry {
         }
         self.select_staged_theme(&live, &mut next, &latest_catalog, &staged)?;
         if releases.iter().any(|(id, release)| {
-            !self.required_dependencies_ready(&latest_catalog, &next, id, release)
+            !self.required_dependencies_ready_with(&latest_catalog, &next, id, release, view)
         }) {
             self.discard_staged(&live, &staged);
             return Err(PluginError::StaleContext);
@@ -616,26 +715,41 @@ impl PluginRegistry {
         id: &str,
         release: &DesktopRelease,
     ) -> bool {
+        self.required_dependencies_ready_with(catalog, state, id, release, None)
+    }
+
+    fn required_dependencies_ready_with(
+        &self,
+        catalog: &DesktopCatalog,
+        state: &DesktopState,
+        id: &str,
+        release: &DesktopRelease,
+        view: Option<DependencyView<'_>>,
+    ) -> bool {
+        struct Sets {
+            visiting: BTreeSet<String>,
+            verified: BTreeSet<String>,
+        }
         fn check(
             registry: &PluginRegistry,
             catalog: &DesktopCatalog,
             state: &DesktopState,
             id: &str,
             release: &DesktopRelease,
-            visiting: &mut BTreeSet<String>,
-            verified: &mut BTreeSet<String>,
+            view: Option<DependencyView<'_>>,
+            sets: &mut Sets,
         ) -> Option<()> {
-            if verified.contains(id) {
+            if sets.verified.contains(id) {
                 return Some(());
             }
-            if visiting.len() >= MAX_PACKAGES
-                || !visiting.insert(id.to_owned())
-                || verified.len() >= MAX_PACKAGES
+            if sets.visiting.len() >= MAX_PACKAGES
+                || !sets.visiting.insert(id.to_owned())
+                || sets.verified.len() >= MAX_PACKAGES
             {
                 return None;
             }
-            for edge in release
-                .dependencies
+            let edges = registry.dependency_edges(view, id, release);
+            for edge in edges
                 .iter()
                 .filter(|edge| !edge.optional && edge.applies(registry.platform))
             {
@@ -666,24 +780,17 @@ impl PluginRegistry {
                 if !required_grants(&requests, registry.platform, &grants) {
                     return None;
                 }
-                check(
-                    registry, catalog, state, &edge.id, dependency, visiting, verified,
-                )?;
+                check(registry, catalog, state, &edge.id, dependency, view, sets)?;
             }
-            visiting.remove(id);
-            verified.insert(id.to_owned());
+            sets.visiting.remove(id);
+            sets.verified.insert(id.to_owned());
             Some(())
         }
-        check(
-            self,
-            catalog,
-            state,
-            id,
-            release,
-            &mut BTreeSet::new(),
-            &mut BTreeSet::new(),
-        )
-        .is_some()
+        let mut sets = Sets {
+            visiting: BTreeSet::new(),
+            verified: BTreeSet::new(),
+        };
+        check(self, catalog, state, id, release, view, &mut sets).is_some()
     }
 
     fn enabled_dependents<'a>(
@@ -691,18 +798,18 @@ impl PluginRegistry {
         catalog: &'a DesktopCatalog,
         state: &'a DesktopState,
         id: &str,
-    ) -> Vec<(&'a str, &'a Dependency)> {
+        view: Option<DependencyView<'_>>,
+    ) -> Vec<(&'a str, String)> {
         state
             .plugins
             .iter()
             .filter(|(other, item)| other.as_str() != id && item.enabled)
             .filter_map(|(other, item)| {
                 let release = find_release(catalog, other, &item.active.version)?;
-                release
-                    .dependencies
-                    .iter()
+                self.dependency_edges(view, other, release)
+                    .into_iter()
                     .find(|edge| edge.id == id && !edge.optional && edge.applies(self.platform))
-                    .map(|edge| (other.as_str(), edge))
+                    .map(|edge| (other.as_str(), edge.range))
             })
             .collect()
     }
@@ -715,10 +822,10 @@ impl PluginRegistry {
         version: &Version,
     ) -> Result<(), PluginError> {
         let blocked: Vec<_> = self
-            .enabled_dependents(catalog, state, id)
+            .enabled_dependents(catalog, state, id, None)
             .iter()
-            .filter(|(_, edge)| {
-                !VersionReq::parse(&edge.range).is_ok_and(|range| range.matches(version))
+            .filter(|(_, range)| {
+                !VersionReq::parse(range).is_ok_and(|range| range.matches(version))
             })
             .map(|(dependent, _)| *dependent)
             .collect();
@@ -736,7 +843,7 @@ impl PluginRegistry {
         id: &str,
     ) -> Result<(), PluginError> {
         let dependent: Vec<_> = self
-            .enabled_dependents(catalog, state, id)
+            .enabled_dependents(catalog, state, id, None)
             .iter()
             .map(|(id, _)| *id)
             .collect();

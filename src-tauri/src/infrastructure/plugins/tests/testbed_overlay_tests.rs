@@ -504,13 +504,16 @@ fn testbed_apply_install_broadcasts_desktop_authority_changes() {
             .await
             .unwrap();
         let changed = registry
-            .testbed_apply_install(PlanConsent {
-                id: plan.id,
-                target: id.into(),
-                version: Version::new(1, 0, 0),
-                omitted: BTreeSet::new(),
-                grants: BTreeMap::new(),
-            })
+            .testbed_apply_install(
+                PlanConsent {
+                    id: plan.id,
+                    target: id.into(),
+                    version: Version::new(1, 0, 0),
+                    omitted: BTreeSet::new(),
+                    grants: BTreeMap::new(),
+                },
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(changed, vec![id.to_owned()]);
@@ -544,13 +547,16 @@ fn testbed_overlay_rollback_restores_replaced_and_new_entries() {
             .await
             .unwrap();
         registry
-            .testbed_apply_install(PlanConsent {
-                id: plan.id,
-                target: id.into(),
-                version: version.clone(),
-                omitted: BTreeSet::new(),
-                grants: BTreeMap::new(),
-            })
+            .testbed_apply_install(
+                PlanConsent {
+                    id: plan.id,
+                    target: id.into(),
+                    version: version.clone(),
+                    omitted: BTreeSet::new(),
+                    grants: BTreeMap::new(),
+                },
+                None,
+            )
             .await
             .unwrap();
         assert!(registry.active_executable(id).await.is_some());

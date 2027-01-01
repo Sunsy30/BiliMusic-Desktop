@@ -30,7 +30,9 @@ pub(crate) use testbed_overlay::TestbedOverlayError;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 pub(crate) use testbed_overlay::TestbedSelectionError;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-pub(crate) use testbed_overlay::{TestbedOverlayUndo, testbed_declared_grants};
+pub(crate) use testbed_overlay::{
+    TestbedInstallRecord, TestbedOverlayUndo, testbed_declared_grants,
+};
 mod visual_generated;
 mod webview;
 
@@ -579,6 +581,8 @@ impl PluginRegistry {
     ) -> Result<Snapshot, PluginError> {
         let _guard = self.operations.lock().await;
         self.uninstall_desktop(id, retain_private)?;
+        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        self.testbed_clear_install_record_if_target(id);
         if !retain_private {
             self.purge_private_blobs(id);
         }

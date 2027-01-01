@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "testbed 记录当前安装目标并支持按配置覆盖依赖视图。",
+  "detail": "install 成功后将 {target, omit} 原子写入 testbed 自有记录，uninstall 目标和 reset_profile 会清除记录；testbed 依赖解析与运行态就绪检查可读取该记录中的有效直接依赖映射，为 patchInstall 与后续 reload/eval 的目标解析提供单一来源。"
+}

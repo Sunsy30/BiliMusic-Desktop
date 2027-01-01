@@ -3,8 +3,8 @@
 use super::super::{LaunchEntry, LaunchRequest};
 use super::WindowsPlatform;
 use crate::infrastructure::plugins::{
-    InstallPlan, PlanConsent, PluginError, PluginRegistry, TestbedOverlayError, TestbedOverlayUndo,
-    TestbedSelectionError,
+    InstallPlan, PlanConsent, PluginError, PluginRegistry, TestbedInstallRecord,
+    TestbedOverlayError, TestbedOverlayUndo, TestbedSelectionError,
 };
 use crate::testbed::{
     ActiveSession, SESSION, SessionMode,
@@ -16,7 +16,7 @@ use crate::testbed::{
 };
 use semver::{Version, VersionReq};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -171,16 +171,23 @@ impl TestbedRegistry for AppRegistry {
             .testbed_rollback_local_packages(undos);
     }
 
+    fn save_install_record(&self, record: TestbedInstallRecord) -> Result<(), PluginError> {
+        self.app
+            .state::<PluginRegistry>()
+            .testbed_save_install_record(&record)
+    }
+
     fn preview_install<'a>(
         &'a self,
         target: &'a str,
         version: &'a Version,
         omitted: &'a BTreeSet<String>,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> BoxFuture<'a, Result<InstallPlan, PluginError>> {
         Box::pin(async move {
             self.app
                 .state::<PluginRegistry>()
-                .testbed_preview_install(target, version, omitted)
+                .testbed_preview_install(target, version, omitted, dependencies)
                 .await
         })
     }
@@ -188,11 +195,12 @@ impl TestbedRegistry for AppRegistry {
     fn apply_install(
         &self,
         consent: PlanConsent,
+        dependencies: Option<BTreeMap<String, String>>,
     ) -> BoxFuture<'_, Result<Vec<String>, PluginError>> {
         Box::pin(async move {
             self.app
                 .state::<PluginRegistry>()
-                .testbed_apply_install(consent)
+                .testbed_apply_install(consent, dependencies)
                 .await
         })
     }
