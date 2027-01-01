@@ -1,23 +1,33 @@
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+use super::executable_package::Dependency;
 use super::executable_package::{
-    Dependency, DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog,
-    verify_local_package,
+    DesktopCatalog, DesktopRelease, LocalPackageError, local_catalog, verify_local_package,
 };
 use super::schema::Revocation;
 use super::{LocalSource, PluginError, PluginRegistry};
 use semver::Version;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+use std::collections::BTreeSet;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 use std::fs;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 use std::path::PathBuf;
 
 const MAX_PACKAGES: usize = 32;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 const MAX_DEPENDENCIES: usize = 24;
 const MAX_LOCAL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 const INSTALL_RECORD_FILE: &str = "testbed-install.json";
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 const INSTALL_RECORD_LIMIT: usize = 256 * 1024;
 
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct TestbedInstallRecord {
@@ -27,6 +37,7 @@ pub(crate) struct TestbedInstallRecord {
     pub(crate) dependencies: Option<BTreeMap<String, String>>,
 }
 
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 impl TestbedInstallRecord {
     fn valid(&self) -> bool {
         super::schema::valid_id(&self.target)
@@ -331,10 +342,12 @@ impl PluginRegistry {
 }
 
 impl PluginRegistry {
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     fn testbed_install_record_path(&self) -> PathBuf {
         self.path.join(INSTALL_RECORD_FILE)
     }
 
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn testbed_install_record(&self) -> Option<TestbedInstallRecord> {
         super::read_json::<TestbedInstallRecord>(
             &self.testbed_install_record_path(),
@@ -343,6 +356,7 @@ impl PluginRegistry {
         .filter(TestbedInstallRecord::valid)
     }
 
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn testbed_save_install_record(
         &self,
         record: &TestbedInstallRecord,
@@ -358,6 +372,7 @@ impl PluginRegistry {
             .map_err(|_| PluginError::Storage)
     }
 
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     pub(crate) fn testbed_clear_install_record_if_target(&self, id: &str) {
         if self
             .testbed_install_record()
