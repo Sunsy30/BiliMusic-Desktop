@@ -901,6 +901,10 @@ pub fn run() {
     {
         let mut context = tauri::generate_context!();
         testbed::apply_tauri_directories(&mut context);
+        if let Err(code) = testbed::preflight_visible_frontend(&context) {
+            testbed::release_session();
+            std::process::exit(code);
+        }
         let app = match builder.build(context) {
             Ok(app) => app,
             Err(error) => {

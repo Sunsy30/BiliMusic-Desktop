@@ -4,6 +4,8 @@
 mod contract;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod control;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod frontend;
 #[cfg(any(test, all(feature = "plugin-testbed", target_os = "windows")))]
 mod host;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -546,6 +548,43 @@ pub fn release_session() {
 
 #[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
 pub fn release_session() {}
+
+/// Preflight the visible frontend source before Tauri creates the main window.
+///
+/// Only `--prepare` shows the main window; minimal control sessions load
+/// about:blank and skip this check.
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+pub fn preflight_visible_frontend<R: tauri::Runtime>(
+    context: &tauri::Context<R>,
+) -> Result<(), i32> {
+    let Some(session) = SESSION.get() else {
+        return Ok(());
+    };
+    if !matches!(session.mode, SessionMode::Prepare) {
+        return Ok(());
+    }
+    let embedded = context
+        .assets()
+        .get(&tauri::utils::assets::AssetKey::from("index.html"))
+        .is_some_and(|bytes| !bytes.is_empty());
+    let dev_url = context
+        .config()
+        .build
+        .dev_url
+        .as_ref()
+        .map(|url| url.as_str());
+    frontend::preflight(tauri::is_dev(), dev_url, embedded).map_err(|failure| {
+        eprintln!("BiliMusic testbed: {}", failure.message());
+        failure.exit_code()
+    })
+}
+
+#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+pub fn preflight_visible_frontend<R: tauri::Runtime>(
+    _context: &tauri::Context<R>,
+) -> Result<(), i32> {
+    Ok(())
+}
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
