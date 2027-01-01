@@ -2,6 +2,7 @@
 import {readFile, writeFile, mkdir, cp} from 'node:fs/promises'
 import {editionManifest, withPluginRenderer} from './android-manifest.mjs'
 import {checkAndroidTemplate, jniKeepRules, patchRustWebViewFile} from './android-glue.mjs'
+import {patchApplicationId, patchLargeScreenMainActivity, patchMainActivity} from './android-testbed.mjs'
 const generated = new URL('../src-tauri/gen/android/', import.meta.url)
 const base = new URL('app/src/main/', generated)
 const largeScreen = process.argv.includes('--large-screen')
@@ -13,7 +14,7 @@ await checkAndroidTemplate(generated, appPackage)
 // The release shrinker does not see Rust's JNI calls into the wry glue and would
 // strip the methods they target. `app/build.gradle.kts` applies every `.pro` file
 // in the app directory, so this file lands in the release build automatically.
-await writeFile(new URL('../src-tauri/gen/android/app/proguard-bilimusic-jni.pro', import.meta.url), jniKeepRules(appPackage) + '\n-keep class app.bilimusic.plugins.PluginSurfaceBridge { *; }\n')
+await writeFile(new URL('../src-tauri/gen/android/app/proguard-bilimusic-jni.pro', import.meta.url), jniKeepRules(appPackage) + '\n-keep class app.bilimusic.plugins.PluginSurfaceBridge { *; }\n-keep class app.bilimusic.plugins.TestbedLaunch { *; }\n')
 console.log('Android: the wry JNI glue is kept through release shrinking.')
 
 // A login page has no cookies yet, so the first `cookies_for_url` gets null from
@@ -27,7 +28,14 @@ if (await patchRustWebViewFile(rustWebView)) {
 
 const appGradle = new URL('../src-tauri/gen/android/app/build.gradle.kts', import.meta.url)
 const glueHook = '// scripts/android-glue.mjs: patch the wry glue before Kotlin compiles it'
-const gradle = await readFile(appGradle, 'utf8')
+let gradle = await readFile(appGradle, 'utf8')
+// Standard builds always keep the edition applicationId; the testbed script
+// patches a versioned applicationId after preparation.
+const standardGradle = patchApplicationId(gradle, appPackage)
+if (standardGradle !== gradle) {
+  await writeFile(appGradle, standardGradle)
+  gradle = standardGradle
+}
 if (!gradle.includes(glueHook)) {
   await writeFile(
     appGradle,
@@ -104,4 +112,16 @@ if (largeScreen) {
   const startup = new URL('../src-tauri/android/large-screen/', import.meta.url)
   await cp(new URL('MainActivity.kt', startup), new URL('java/app/bilimusic/large/MainActivity.kt', base))
   await cp(new URL('webview_preflight.xml', startup), new URL('res/values/webview_preflight.xml', base))
+}
+// Forward the optional testbed launchId before Tauri starts. Builds without
+// the plugin-testbed feature ignore it and keep normal startup behavior.
+const activityFile = new URL(`java/${appPackage.replaceAll('.', '/')}/MainActivity.kt`, base)
+const activitySource = await readFile(activityFile, 'utf8')
+const patchedActivity = largeScreen ? patchLargeScreenMainActivity(activitySource) : patchMainActivity(activitySource)
+if (patchedActivity !== activitySource) await writeFile(activityFile, patchedActivity)
+if (largeScreen) {
+  const carFile = new URL('java/app/bilimusic/large/MainActivity.kt', base)
+  const carSource = await readFile(carFile, 'utf8')
+  const patchedCar = patchLargeScreenMainActivity(carSource)
+  if (patchedCar !== carSource) await writeFile(carFile, patchedCar)
 }
