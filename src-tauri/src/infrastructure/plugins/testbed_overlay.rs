@@ -184,7 +184,10 @@ impl TestbedOverlay {
     }
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 pub(crate) fn testbed_declared_grants(
     plan: &super::InstallPlan,
 ) -> BTreeMap<String, Vec<super::Grant>> {
@@ -244,7 +247,10 @@ impl PluginRegistry {
         Err(TestbedSelectionError::Plugin(PluginError::Incompatible))
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) async fn testbed_preview_install(
         &self,
         target: &str,

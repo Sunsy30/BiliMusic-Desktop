@@ -1,16 +1,25 @@
 //! Registry and host access for the minimal testbed control plane.
 
 use super::contract::{BoxFuture, CommandError, overlay_error};
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 use crate::infrastructure::plugins::{
     InstallPlan, PlanConsent, TestbedOverlayUndo, TestbedSelectionError,
 };
 use crate::infrastructure::plugins::{PluginError, PluginRegistry, TestbedOverlayError};
 use semver::Version;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 use semver::VersionReq;
 use serde_json::Value;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -20,7 +29,10 @@ enum CleanupAction<'a> {
     All,
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 fn install_overlay_error(error: TestbedOverlayError) -> CommandError {
     match error {
         TestbedOverlayError::Invalid => {
@@ -30,7 +42,10 @@ fn install_overlay_error(error: TestbedOverlayError) -> CommandError {
     }
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 fn selection_error(error: TestbedSelectionError) -> CommandError {
     match error {
         TestbedSelectionError::PackageNotFound => {
@@ -64,29 +79,44 @@ pub(crate) trait TestbedRegistry: Send + Sync {
         id: &'a str,
         version: &'a Version,
     ) -> BoxFuture<'a, Result<(), TestbedOverlayError>>;
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn select_install_version(
         &self,
         id: &str,
         range: &VersionReq,
     ) -> Result<Version, TestbedSelectionError>;
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn add_local_package(
         &self,
         id: &str,
         version: &Version,
         bytes: &[u8],
     ) -> Result<TestbedOverlayUndo, TestbedOverlayError>;
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>);
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn preview_install<'a>(
         &'a self,
         target: &'a str,
         version: &'a Version,
         omitted: &'a BTreeSet<String>,
     ) -> BoxFuture<'a, Result<InstallPlan, PluginError>>;
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn apply_install(
         &self,
         consent: PlanConsent,
@@ -126,7 +156,10 @@ impl TestbedRegistry for PluginRegistry {
         Box::pin(async move { self.testbed_revoke_local_package(id, version) })
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn select_install_version(
         &self,
         id: &str,
@@ -135,7 +168,10 @@ impl TestbedRegistry for PluginRegistry {
         self.testbed_select_install_version(id, range)
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn add_local_package(
         &self,
         id: &str,
@@ -145,12 +181,18 @@ impl TestbedRegistry for PluginRegistry {
         self.testbed_add_local_package_version(bytes, id, version)
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
         self.testbed_rollback_local_packages(undos);
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn preview_install<'a>(
         &'a self,
         target: &'a str,
@@ -160,7 +202,10 @@ impl TestbedRegistry for PluginRegistry {
         Box::pin(async move { self.testbed_preview_install(target, version, omitted).await })
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     fn apply_install(
         &self,
         consent: PlanConsent,
@@ -264,7 +309,10 @@ impl TestbedHost {
         Ok(())
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) fn select_install_version(
         &self,
         id: &str,
@@ -275,7 +323,10 @@ impl TestbedHost {
             .map_err(selection_error)
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) fn add_local_package(
         &self,
         id: &str,
@@ -287,12 +338,18 @@ impl TestbedHost {
             .map_err(install_overlay_error)
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) fn rollback_local_packages(&self, undos: Vec<TestbedOverlayUndo>) {
         self.registry.rollback_local_packages(undos);
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) async fn preview_install(
         &self,
         target: &str,
@@ -305,7 +362,10 @@ impl TestbedHost {
             .map_err(CommandError::from)
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) async fn apply_install(&self, consent: PlanConsent) -> Result<(), CommandError> {
         let changed = self
             .registry
@@ -611,7 +671,10 @@ mod tests {
             Box::pin(async { Err(TestbedOverlayError::Disabled) })
         }
 
-        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        #[cfg(all(
+            feature = "plugin-testbed",
+            any(target_os = "windows", target_os = "android")
+        ))]
         fn select_install_version(
             &self,
             _id: &str,
@@ -620,7 +683,10 @@ mod tests {
             Err(TestbedSelectionError::PackageNotFound)
         }
 
-        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        #[cfg(all(
+            feature = "plugin-testbed",
+            any(target_os = "windows", target_os = "android")
+        ))]
         fn add_local_package(
             &self,
             _id: &str,
@@ -630,10 +696,16 @@ mod tests {
             Err(TestbedOverlayError::Disabled)
         }
 
-        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        #[cfg(all(
+            feature = "plugin-testbed",
+            any(target_os = "windows", target_os = "android")
+        ))]
         fn rollback_local_packages(&self, _undos: Vec<TestbedOverlayUndo>) {}
 
-        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        #[cfg(all(
+            feature = "plugin-testbed",
+            any(target_os = "windows", target_os = "android")
+        ))]
         fn preview_install<'a>(
             &'a self,
             _target: &'a str,
@@ -643,7 +715,10 @@ mod tests {
             Box::pin(async { Err(PluginError::Unavailable) })
         }
 
-        #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+        #[cfg(all(
+            feature = "plugin-testbed",
+            any(target_os = "windows", target_os = "android")
+        ))]
         fn apply_install(
             &self,
             _consent: PlanConsent,

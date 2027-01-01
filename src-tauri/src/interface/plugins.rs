@@ -22,7 +22,10 @@ pub(crate) fn release_plugin_windows(app: &AppHandle, plugin_id: &str) {
     let _ = (app, plugin_id);
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 pub(crate) fn release_all_plugin_windows(app: &AppHandle) {
     #[cfg(desktop)]
     super::plugin_window::release_all(app);

@@ -2350,7 +2350,10 @@ impl PluginHost {
         super::plugin_window::release_all(app);
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) async fn stop_plugin_for_testbed(&self, app: &AppHandle, id: &str, revoked: bool) {
         self.clear_hibernated(id);
         let removed = self.instances.lock().await.remove(id);
@@ -2364,7 +2367,10 @@ impl PluginHost {
         }
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) async fn reconcile_authority_for_testbed(&self, app: &AppHandle) {
         let registry = app.state::<PluginRegistry>();
         let due = registry.executable_catalog_expires_at();
@@ -2379,7 +2385,10 @@ impl PluginHost {
         futures_util::future::join_all(stops).await;
     }
 
-    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[cfg(all(
+        feature = "plugin-testbed",
+        any(target_os = "windows", target_os = "android")
+    ))]
     pub(crate) async fn stop_all_for_testbed(&self, app: &AppHandle) {
         self.stop_instances(app, StopReason::CatalogUnavailable)
             .await;

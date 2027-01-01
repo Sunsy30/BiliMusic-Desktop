@@ -11,7 +11,7 @@
 //! record on top of the authenticated `/session` WebSocket handshake,
 //! single-session admission and token rotation.
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 use super::resolve::{PackageResolver, RESOLVE_TIMEOUT};
 use super::{
     CONTRACT,
@@ -57,9 +57,11 @@ const CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 pub(crate) struct ControlHandle {
     state: Arc<Inner>,
+    instance_id: String,
     ready_json: String,
     ready_file: Option<PathBuf>,
     ready_written: AtomicBool,
+    private_ready: bool,
 }
 
 impl ControlHandle {
@@ -68,7 +70,18 @@ impl ControlHandle {
             return Ok(());
         }
         if let Some(path) = &self.ready_file {
-            write_ready_file(path, &self.ready_json)?;
+            if self.private_ready {
+                let mut text = String::with_capacity(self.ready_json.len() + 1);
+                text.push_str(&self.ready_json);
+                text.push('\n');
+                super::launch::write_private_atomic(
+                    self.state.store.as_ref(),
+                    path,
+                    text.as_bytes(),
+                )?;
+            } else {
+                write_ready_file(path, &self.ready_json)?;
+            }
         }
         let mut stdout = std::io::stdout().lock();
         writeln!(stdout, "{}", self.ready_json)
@@ -81,6 +94,21 @@ impl ControlHandle {
 
     pub(crate) fn cancellation(&self) -> CancellationToken {
         self.state.cancel.clone()
+    }
+
+    pub(crate) fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
+    pub(crate) fn idle_for(&self) -> std::time::Duration {
+        if lock_auth(&self.state).active {
+            return std::time::Duration::ZERO;
+        }
+        self.state
+            .last_activity
+            .lock()
+            .map(|instant| instant.elapsed())
+            .unwrap_or_default()
     }
 
     pub(crate) fn stop(self) {
@@ -102,6 +130,7 @@ struct Inner {
     store: Arc<dyn ProfileStore>,
     hello: Value,
     host: Option<TestbedHost>,
+    last_activity: Mutex<std::time::Instant>,
     cancel: CancellationToken,
     on_fatal: Box<dyn Fn() + Send + Sync>,
     on_shutdown: Box<dyn Fn(i32) + Send + Sync>,
@@ -111,6 +140,12 @@ pub(crate) struct ControlHost {
     pub(crate) ready_file: Option<PathBuf>,
     pub(crate) host: Option<TestbedHost>,
     pub(crate) store: Arc<dyn ProfileStore>,
+    pub(crate) platform: Option<&'static str>,
+    pub(crate) hello_platform: Option<&'static str>,
+    pub(crate) launch_id: Option<String>,
+    pub(crate) frontend: Option<FrontendDescriptor>,
+    pub(crate) capabilities: Option<Capabilities>,
+    pub(crate) private_ready: bool,
 }
 
 pub(crate) fn start(
@@ -145,6 +180,12 @@ fn start_with_registration(
         ready_file,
         host,
         store,
+        platform,
+        hello_platform,
+        launch_id,
+        frontend,
+        capabilities,
+        private_ready,
     } = control_host;
     // Do not publish a credential or spawn a task until registration has succeeded.
     let listener = {
@@ -169,12 +210,14 @@ fn start_with_registration(
     let instance_id = random_hex(16)?;
     let token = random_hex(16)?;
     write_private_token(store.as_ref(), &token_file, &token)?;
-    let frontend = FrontendDescriptor {
+    let frontend = frontend.unwrap_or_else(|| FrontendDescriptor {
         kind: "none".into(),
         url: None,
         transport: None,
         capabilities: Vec::new(),
-    };
+    });
+    let capabilities = capabilities.unwrap_or_default();
+    let platform = platform.unwrap_or(std::env::consts::OS);
     let environment = EnvironmentDescriptor {
         offline: true,
         capabilities: Vec::new(),
@@ -183,7 +226,7 @@ fn start_with_registration(
     };
     let ready_record = ReadyRecord {
         contract: CONTRACT.to_owned(),
-        instance_id,
+        instance_id: instance_id.clone(),
         pid: std::process::id(),
         port,
         url: format!("http://127.0.0.1:{port}"),
@@ -193,11 +236,11 @@ fn start_with_registration(
         data_dir: paths.root.to_string_lossy().into_owned(),
         host_version: host_version.to_owned(),
         host_api_version: HOST_API_VERSION,
-        platform: std::env::consts::OS.to_owned(),
+        platform: platform.to_owned(),
         frontend: frontend.clone(),
-        capabilities: Capabilities::default(),
+        capabilities: capabilities.clone(),
         environment: environment.clone(),
-        launch_id: None,
+        launch_id,
     };
     ready_record
         .validate()
@@ -206,7 +249,7 @@ fn start_with_registration(
         kind: "hello".to_owned(),
         contract: CONTRACT.to_owned(),
         host_version: host_version.to_owned(),
-        platform: None,
+        platform: hello_platform.map(str::to_owned),
         session_id: None,
         capabilities: ready_record.capabilities.clone(),
         frontend,
@@ -232,6 +275,7 @@ fn start_with_registration(
         store,
         hello,
         host,
+        last_activity: Mutex::new(std::time::Instant::now()),
         cancel: cancel.clone(),
         on_fatal: Box::new(on_fatal),
         on_shutdown: Box::new(on_shutdown),
@@ -253,9 +297,11 @@ fn start_with_registration(
     });
     Ok(ControlHandle {
         state,
+        instance_id,
         ready_json: ready,
         ready_file,
         ready_written: AtomicBool::new(false),
+        private_ready,
     })
 }
 
@@ -621,7 +667,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
 
     let host = state.host.clone();
     let mut shutdown_code = None;
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "android"))]
     let mut resolve_next = 0u64;
     loop {
         tokio::select! {
@@ -633,7 +679,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         let outcome = {
-                            #[cfg(target_os = "windows")]
+                            #[cfg(any(target_os = "windows", target_os = "android"))]
                             {
                                 let mut resolver = PackageResolver::socket(
                                     &mut socket,
@@ -644,7 +690,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
                                 handle_request(text.as_str(), host.as_ref(), Some(&mut resolver))
                                     .await
                             }
-                            #[cfg(not(target_os = "windows"))]
+                            #[cfg(not(any(target_os = "windows", target_os = "android")))]
                             {
                                 handle_request(text.as_str(), host.as_ref(), None).await
                             }
@@ -778,12 +824,15 @@ fn parse_params<T: serde::de::DeserializeOwned>(
     })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 type RequestResolver<'a> = super::resolve::PackageResolver<'a>;
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 type RequestResolver<'a> = std::convert::Infallible;
 
-#[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "android")),
+    allow(unused_variables)
+)]
 async fn handle_request(
     text: &str,
     host: Option<&TestbedHost>,
@@ -831,7 +880,7 @@ async fn handle_request(
             };
             reply_result(id, host.state().await)
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "android"))]
         "install" => {
             let Some(host) = host else {
                 return reply_error(id, "internal_error", "testbed registry is unavailable");
@@ -923,6 +972,9 @@ async fn handle_request(
 }
 
 fn finish_session(state: &Inner) {
+    if let Ok(mut last) = state.last_activity.lock() {
+        *last = std::time::Instant::now();
+    }
     let fatal = {
         let mut auth = lock_auth(state);
         auth.active = false;
@@ -1004,6 +1056,12 @@ mod tests {
             ready_file,
             host: None,
             store: test_store(),
+            platform: None,
+            hello_platform: None,
+            launch_id: None,
+            frontend: None,
+            capabilities: None,
+            private_ready: false,
         }
     }
 
@@ -1033,6 +1091,7 @@ mod tests {
             store: test_store(),
             hello: Value::Null,
             host: None,
+            last_activity: Mutex::new(std::time::Instant::now()),
             cancel: CancellationToken::new(),
             on_fatal: Box::new(move || fatal.store(true, Ordering::SeqCst)),
             on_shutdown: Box::new(move |code| shutdown.store(code, Ordering::SeqCst)),

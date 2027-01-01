@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large"],
+  "summary": "共享 testbed 控制面与宿主模块支持 Android：平台/launchId/前端能力参数与实例空闲计时。",
+  "detail": "control.rs 增加可选 platform/hello_platform/launch_id/frontend/capabilities/private_ready（Android 私有 0600 ready 记录）、ControlHandle::instance_id/idle_for 与最后活动时间更新，resolvePackage 在 Android 启用；host.rs 与 plugins 基础设施将 testbed 安装/overlay 接口扩展到 Android 目标；Windows 默认参数保持原 ready/hello 与退出行为。"
+}
