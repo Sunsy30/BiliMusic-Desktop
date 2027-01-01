@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件运行时求值入口增加深度截断、结果大小上限与请求超时。",
+  "detail": "受控求值按 Raw 规则归一化并支持 maxDepth（默认 5，最小 2）：超过深度的容器以 null 占位，路径按 RFC 6901 JSON Pointer 记录在 hideDeep；数组空洞与不可序列化值按约定处理。maxLength（默认 8 MiB）按 JSON.stringify({value, hideDeep}) 的 UTF-8 字节在构建前估算并在返回前实际校验，超过时返回 eval_result_too_large，含 worker 帧信封的单帧上限也按同一错误处理。timeoutMs（默认 2000，1–10000）由 Budget 中断执行，超时返回 eval_timeout 并结束工作线程会话，使后续调用按 stale_context 失效。"
+}
