@@ -374,6 +374,7 @@ dependencies = [
  "httpdate",
  "icu_normalizer",
  "image",
+ "jni 0.21.1",
  "jpeg-decoder",
  "keyring",
  "libc",

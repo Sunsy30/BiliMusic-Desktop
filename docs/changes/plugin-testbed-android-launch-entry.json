@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large"],
+  "summary": "新增 Android launchId Intent 桥与冷/热启动入口：bootstrap 消费、应用锁与按次失败记录。",
+  "detail": "新增 TestbedLaunch.kt 与 JNI 桥，在 Tauri 启动前把 onCreate/onNewIntent 的 launchId、运行时 packageName/dataDir 交给 Rust；assembly.rs 前半实现冷启动唯一 bootstrap 校验/消费、应用级单实例锁、profile 锁与布局准备、热启动 onNewIntent 只写 run/launches/<launchId>.json 而不打断活跃/普通会话，以及 finishAndExit 回调退出；Cargo 增加 Android 目标 jni 依赖。宿主启动接线与运行时控制面在后续切片接入。"
+}

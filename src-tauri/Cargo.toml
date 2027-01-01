@@ -96,6 +96,7 @@ webkit2gtk = "2"
 tauri-plugin-android-player = { path = "../native/android-player", version = "0.1.0" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 libc = "0.2"
+jni = "0.21"
 percent-encoding = "2"
 wry = "0.57.4"
 
