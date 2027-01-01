@@ -27,6 +27,15 @@ mod host;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod install;
 #[cfg_attr(
+    not(target_os = "android"),
+    expect(
+        dead_code,
+        reason = "shared launch helpers are used by the Android entry point"
+    )
+)]
+#[cfg(feature = "plugin-testbed")]
+mod launch;
+#[cfg_attr(
     all(not(test), not(target_os = "windows")),
     expect(dead_code, reason = "portable")
 )]

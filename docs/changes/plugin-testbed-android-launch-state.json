@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large"],
+  "summary": "新增共享 testbed launch 状态机：bootstrap 定位、校验、一次性消费与按次/退出记录。",
+  "detail": "新增 testbed/launch.rs（共享层）：按 launchId 定位唯一 profile 的 bootstrap（含已消费标记）、TTL/未来偏差校验、原子消费改名、run/launches/<launchId>.json 失败记录与 owner-only exit.json 写入、私有 0600 原子写辅助及 Windows 合同单测；mod.rs 以 test/plugin-testbed 编译该模块。不改 Windows 现有启动链路。"
+}
