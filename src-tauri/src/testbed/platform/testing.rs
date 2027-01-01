@@ -6,10 +6,10 @@
 //! with Unix mode bits where available.
 
 use super::{
-    LaunchCapabilities, LaunchEntry, LaunchRequest, ParentMonitor, Platform, ProcessGuard,
-    ProfileLockGuard, ProfileStore,
+    FrontendDescriptor, LaunchCapabilities, LaunchEntry, LaunchRequest, ParentMonitor, Platform,
+    ProcessGuard, ProfileLockGuard, ProfileStore,
 };
-use crate::testbed::contract::{self, BoxFuture, HOST_API_VERSION, ProfileMarker};
+use crate::testbed::contract::{self, BoxFuture, Capabilities, HOST_API_VERSION, ProfileMarker};
 use crate::testbed::paths::ProfilePaths;
 use crate::testbed::profile_rules::{self, DirectoryIdentity};
 use crate::testbed::records::{TestbedError, now_iso8601, random_hex};
@@ -144,6 +144,30 @@ impl Platform for TestingPlatform {
     }
     fn launch_capabilities(&self) -> LaunchCapabilities {
         self.capabilities
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            executable_plugins: true,
+            blob: false,
+            mcp: false,
+            eval: false,
+            audit: false,
+            frontend_cdp: self.descriptor().kind == "cdp",
+        }
+    }
+}
+
+impl FrontendDescriptor for TestingPlatform {
+    fn webview_debug_enabled(&self) -> bool {
+        false
+    }
+    fn descriptor(&self) -> contract::FrontendDescriptor {
+        contract::FrontendDescriptor {
+            kind: "none".to_owned(),
+            url: None,
+            transport: None,
+            capabilities: Vec::new(),
+        }
     }
 }
 

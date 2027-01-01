@@ -16,13 +16,12 @@ use super::resolve::{PackageResolver, RESOLVE_TIMEOUT};
 use super::{
     CONTRACT,
     contract::{
-        CONTROL_TOKEN_FILE, CONTROL_VERSION, Capabilities, EXIT_INIT, EXIT_INTERNAL,
-        EnvironmentDescriptor, FrontendDescriptor, HOST_API_VERSION, HelloRecord, ReadyRecord,
-        error_envelope, result_envelope,
+        CONTROL_TOKEN_FILE, CONTROL_VERSION, EXIT_INIT, EXIT_INTERNAL, EnvironmentDescriptor,
+        HOST_API_VERSION, HelloRecord, ReadyRecord, error_envelope, result_envelope,
     },
     host::TestbedHost,
     paths::ProfilePaths,
-    platform::ProfileStore,
+    platform::{Platform, ProfileStore},
     records::{AtomicWriteError, TestbedError, consume_file, random_hex, write_atomic},
 };
 use crate::plugin_runtime::protocol::FRAME_LIMIT;
@@ -111,6 +110,7 @@ pub(crate) struct ControlHost {
     pub(crate) ready_file: Option<PathBuf>,
     pub(crate) host: Option<TestbedHost>,
     pub(crate) store: Arc<dyn ProfileStore>,
+    pub(crate) platform: Arc<dyn Platform>,
 }
 
 pub(crate) fn start(
@@ -145,6 +145,7 @@ fn start_with_registration(
         ready_file,
         host,
         store,
+        platform,
     } = control_host;
     // Do not publish a credential or spawn a task until registration has succeeded.
     let listener = {
@@ -169,12 +170,8 @@ fn start_with_registration(
     let instance_id = random_hex(16)?;
     let token = random_hex(16)?;
     write_private_token(store.as_ref(), &token_file, &token)?;
-    let frontend = FrontendDescriptor {
-        kind: "none".into(),
-        url: None,
-        transport: None,
-        capabilities: Vec::new(),
-    };
+    let frontend = platform.descriptor();
+    let capabilities = platform.capabilities();
     let environment = EnvironmentDescriptor {
         offline: true,
         capabilities: Vec::new(),
@@ -195,7 +192,7 @@ fn start_with_registration(
         host_api_version: HOST_API_VERSION,
         platform: std::env::consts::OS.to_owned(),
         frontend: frontend.clone(),
-        capabilities: Capabilities::default(),
+        capabilities: capabilities.clone(),
         environment: environment.clone(),
         launch_id: None,
     };
@@ -208,7 +205,7 @@ fn start_with_registration(
         host_version: host_version.to_owned(),
         platform: None,
         session_id: None,
-        capabilities: ready_record.capabilities.clone(),
+        capabilities: capabilities.clone(),
         frontend,
         environment,
     };
@@ -954,6 +951,7 @@ fn finish_session(state: &Inner) {
 mod tests {
     use super::*;
     use crate::infrastructure::plugins::PluginRegistry;
+    use crate::testbed::contract::FrontendDescriptor;
     #[cfg(target_os = "windows")]
     use crate::testbed::profile;
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -965,6 +963,18 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     fn test_store() -> Arc<dyn ProfileStore> {
+        Arc::new(crate::testbed::platform::testing::TestingPlatform::new(
+            std::env::temp_dir(),
+        ))
+    }
+
+    #[cfg(target_os = "windows")]
+    fn test_platform() -> Arc<dyn Platform> {
+        Arc::new(crate::testbed::platform::WindowsPlatform::new())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn test_platform() -> Arc<dyn Platform> {
         Arc::new(crate::testbed::platform::testing::TestingPlatform::new(
             std::env::temp_dir(),
         ))
@@ -1004,6 +1014,7 @@ mod tests {
             ready_file,
             host: None,
             store: test_store(),
+            platform: test_platform(),
         }
     }
 
@@ -1259,9 +1270,31 @@ mod tests {
         assert_eq!(record["hostVersion"], "test-version");
         assert_eq!(record["hostApiVersion"], HOST_API_VERSION);
         assert_eq!(record["platform"], std::env::consts::OS);
+        let platform = test_platform();
+        let expected_frontend = FrontendDescriptor {
+            kind: "none".into(),
+            url: None,
+            transport: None,
+            capabilities: Vec::new(),
+        };
+        assert_eq!(
+            record["frontend"],
+            serde_json::to_value(&expected_frontend).expect("frontend json")
+        );
+        assert_eq!(
+            record["capabilities"],
+            serde_json::to_value(platform.capabilities()).expect("capabilities json")
+        );
         assert_eq!(record["frontend"]["kind"], "none");
-        assert_eq!(record["capabilities"]["executablePlugins"], false);
+        assert_eq!(record["capabilities"]["executablePlugins"], true);
         assert_eq!(record["capabilities"]["eval"], false);
+        assert_eq!(
+            record["capabilities"]["frontendCdp"],
+            record["frontend"]["kind"] == "cdp"
+        );
+        let hello = &handle.state.hello;
+        assert_eq!(hello["capabilities"], record["capabilities"]);
+        assert_eq!(hello["frontend"], record["frontend"]);
         assert_eq!(record["environment"]["offline"], true);
         assert_eq!(
             record["environment"]["cacheDir"],
@@ -1653,12 +1686,18 @@ mod tests {
         ready["dataDir"] = json!("<dataDir>");
         ready["environment"]["cacheDir"] = json!("<cacheDir>");
         assert_eq!(ready["platform"], std::env::consts::OS);
+        let platform = test_platform();
+        assert_eq!(
+            ready["capabilities"],
+            serde_json::to_value(platform.capabilities()).expect("capabilities json")
+        );
         ready["platform"] = fixture["ready"]["platform"].clone();
         assert_eq!(ready, fixture["ready"]);
 
         let mut hello = handle.state.hello.clone();
         hello["sessionId"] = json!("fedcba9876543210fedcba9876543210");
         hello["environment"]["cacheDir"] = json!("<cacheDir>");
+        assert_eq!(hello["capabilities"], ready["capabilities"]);
         assert_eq!(hello, fixture["hello"]);
         handle.stop();
     }

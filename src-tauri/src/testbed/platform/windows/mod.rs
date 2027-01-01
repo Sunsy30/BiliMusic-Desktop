@@ -60,6 +60,18 @@ impl Platform for WindowsPlatform {
             real_exit_code: true,
         }
     }
+
+    fn capabilities(&self) -> Capabilities {
+        let frontend = self.descriptor();
+        Capabilities {
+            executable_plugins: true,
+            blob: false,
+            mcp: false,
+            eval: false,
+            audit: false,
+            frontend_cdp: frontend.kind == "cdp",
+        }
+    }
 }
 
 impl ProfileStore for WindowsPlatform {
@@ -183,10 +195,6 @@ impl FrontendDescriptor for WindowsPlatform {
             capabilities: Vec::new(),
         }
     }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
-    }
 }
 
 #[cfg(test)]
@@ -227,8 +235,27 @@ mod tests {
         let descriptor = frontend.descriptor();
         assert_eq!(descriptor.kind, "none");
         assert!(descriptor.url.is_none() && descriptor.transport.is_none());
-        assert_eq!(frontend.capabilities(), Capabilities::default());
-        assert!(!frontend.capabilities().frontend_cdp);
+    }
+
+    #[test]
+    fn windows_capabilities_match_adapter() {
+        let platform = ActivePlatform::new();
+        let capabilities = platform.capabilities();
+        let descriptor = platform.descriptor();
+        assert_eq!(
+            capabilities,
+            Capabilities {
+                executable_plugins: true,
+                blob: false,
+                mcp: false,
+                eval: false,
+                audit: false,
+                frontend_cdp: descriptor.kind == "cdp",
+            }
+        );
+        assert!(capabilities.executable_plugins);
+        assert!(!capabilities.eval);
+        assert_eq!(capabilities.frontend_cdp, descriptor.kind == "cdp");
     }
 
     #[test]

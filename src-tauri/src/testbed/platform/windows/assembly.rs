@@ -327,6 +327,7 @@ pub(crate) fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
             ready_file: ready_file.clone(),
             host: Some(host),
             store: Arc::new(WindowsPlatform::new()),
+            platform: Arc::new(WindowsPlatform::new()),
         },
         move || {
             request_exit(profile::EXIT_INTERNAL);

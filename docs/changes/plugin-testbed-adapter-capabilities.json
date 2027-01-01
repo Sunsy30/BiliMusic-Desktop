@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "testbed 宿主就绪与握手能力位改由平台适配器推导。",
+  "detail": "Platform 新增 capabilities() 并与 FrontendDescriptor 一起作为适配器能力来源，ready 记录与 hello 共用同一次推导结果，不再写死 Capabilities::default()；Windows 适配器报告 executablePlugins=true，frontendCdp 按 frontend.kind == \"cdp\" 推导，blob/mcp/eval/audit 保持 false；共享测试适配器同步桌面能力位，合同 fixture 的 executablePlugins 更新为 true。"
+}

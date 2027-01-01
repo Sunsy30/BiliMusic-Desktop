@@ -26,7 +26,7 @@ pub(crate) struct LaunchCapabilities {
 }
 
 /// Platform identity, host API version, profile/data roots and capabilities.
-pub(crate) trait Platform: Send + Sync {
+pub(crate) trait Platform: FrontendDescriptor + Send + Sync {
     fn platform_id(&self) -> &'static str;
     fn host_api_version(&self) -> u64;
     /// Root directory for platform-managed profiles, or `None` when the entry
@@ -34,6 +34,8 @@ pub(crate) trait Platform: Send + Sync {
     fn profiles_root(&self) -> Option<PathBuf>;
     fn production_roots(&self) -> Vec<PathBuf>;
     fn launch_capabilities(&self) -> LaunchCapabilities;
+    /// Capability bits advertised in ready and hello records.
+    fn capabilities(&self) -> Capabilities;
 }
 
 /// Private profile storage primitives: layout hardening, marker records,
@@ -73,12 +75,11 @@ pub(crate) trait ProcessGuard: Send + Sync {
     fn open_parent(&self, pid: u32) -> Result<Box<dyn ParentMonitor>, TestbedError>;
 }
 
-/// WebView debug switch and the frontend descriptor/capabilities advertised in
-/// ready and hello records.
+/// WebView debug switch and the frontend descriptor advertised in ready and
+/// hello records.
 pub(crate) trait FrontendDescriptor: Send + Sync {
     fn webview_debug_enabled(&self) -> bool;
     fn descriptor(&self) -> contract::FrontendDescriptor;
-    fn capabilities(&self) -> Capabilities;
 }
 
 /// Request for one platform launch entry.

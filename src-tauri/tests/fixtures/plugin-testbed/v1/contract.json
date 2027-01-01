@@ -19,7 +19,7 @@
       "capabilities": []
     },
     "capabilities": {
-      "executablePlugins": false,
+      "executablePlugins": true,
       "blob": false,
       "mcp": false,
       "eval": false,
@@ -39,7 +39,7 @@
     "hostVersion": "0.0.0-fixture",
     "sessionId": "fedcba9876543210fedcba9876543210",
     "capabilities": {
-      "executablePlugins": false,
+      "executablePlugins": true,
       "blob": false,
       "mcp": false,
       "eval": false,
