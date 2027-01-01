@@ -115,6 +115,8 @@ pub(crate) mod windows;
 // can use the in-memory adapter on non-Windows targets and locally type-check.
 #[cfg(test)]
 pub(crate) mod testing;
+#[cfg(target_os = "android")]
+pub(crate) use android::AndroidPlatform;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::WindowsPlatform;
 
@@ -122,11 +124,17 @@ pub(crate) use windows::WindowsPlatform;
 /// its own adapter module here later.
 #[cfg(target_os = "windows")]
 pub(crate) type ActivePlatform = WindowsPlatform;
+#[cfg(target_os = "android")]
+pub(crate) type ActivePlatform = AndroidPlatform;
 
 /// Shared handle to the active profile store primitive implementation.
 #[cfg(target_os = "windows")]
 pub(crate) fn active_platform() -> &'static dyn ProfileStore {
     &windows::PLATFORM
+}
+#[cfg(target_os = "android")]
+pub(crate) fn active_platform() -> &'static dyn ProfileStore {
+    &android::PLATFORM
 }
 
 #[cfg(all(test, target_os = "windows"))]

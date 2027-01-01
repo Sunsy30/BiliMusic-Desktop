@@ -39,8 +39,10 @@ pub mod playback_core;
 mod playback_service;
 pub mod plugin_runtime;
 mod sync;
-#[cfg(desktop)]
+#[cfg(any(desktop, all(target_os = "android", feature = "plugin-testbed")))]
 mod testbed;
+#[cfg(target_os = "android")]
+mod testbed_android_bridge;
 #[cfg(desktop)]
 mod tray_player;
 mod window_lifecycle;
@@ -67,22 +69,22 @@ pub fn prepare_testbed_process() -> Option<i32> {
 static TESTBED_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn testbed_mode() -> bool {
-    #[cfg(desktop)]
+    #[cfg(any(desktop, all(target_os = "android", feature = "plugin-testbed")))]
     {
         testbed::is_active()
     }
-    #[cfg(not(desktop))]
+    #[cfg(not(any(desktop, all(target_os = "android", feature = "plugin-testbed"))))]
     {
         false
     }
 }
 
 fn testbed_minimal() -> bool {
-    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    #[cfg(all(feature = "plugin-testbed", any(desktop, target_os = "android")))]
     {
         testbed::is_minimal()
     }
-    #[cfg(not(all(desktop, feature = "plugin-testbed")))]
+    #[cfg(not(all(feature = "plugin-testbed", any(desktop, target_os = "android"))))]
     {
         false
     }
@@ -107,6 +109,10 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(target_os = "android", feature = "plugin-testbed"))]
+    if let Some(code) = testbed::prepare_android_launch() {
+        testbed::exit_process(code);
+    }
     let builder = tauri::Builder::default().on_page_load(|view, payload| {
         if view.label() == "main" {
             interface::drawing_budget::page_event(view, None, payload.event());
@@ -167,9 +173,17 @@ pub fn run() {
             }))
     };
     #[cfg(target_os = "android")]
-    let builder = builder
-        .plugin(tauri_plugin_android_player::init())
-        .plugin(plugin_runtime::init_android_pages());
+    let builder = {
+        #[cfg(feature = "plugin-testbed")]
+        let builder = if testbed_minimal() {
+            builder
+        } else {
+            builder.plugin(tauri_plugin_android_player::init())
+        };
+        #[cfg(not(feature = "plugin-testbed"))]
+        let builder = builder.plugin(tauri_plugin_android_player::init());
+        builder.plugin(plugin_runtime::init_android_pages())
+    };
     #[cfg(target_os = "ios")]
     let builder = builder.plugin(tauri_plugin_ios_player::init());
     #[cfg(target_env = "ohos")]
@@ -207,14 +221,14 @@ pub fn run() {
                 app_data.clone(),
                 !testbed_minimal(),
             );
-            #[cfg(all(desktop, feature = "plugin-testbed", target_os = "windows"))]
+            #[cfg(all(feature = "plugin-testbed", any(desktop, target_os = "android")))]
             if testbed_minimal() && opened.is_err() {
                 // Setup runs on the native event loop. Fail explicitly before
                 // Ready instead of relying on a panic unwinding through Win32.
                 diagnostics.startup_step(Step::Database, Outcome::Failed);
                 eprintln!("BiliMusic testbed: database initialization failed");
                 testbed::release_session();
-                std::process::exit(3);
+                testbed::exit_process(3);
             }
             let (database, boot_status) = opened?;
             if boot_status.database_ok {
@@ -241,13 +255,31 @@ pub fn run() {
                     .with_storage_state(storage_state.clone()),
             );
             storage_state.register_reclaimer(blobs.clone());
+            let plugin_identifier = {
+                #[cfg(all(target_os = "android", feature = "plugin-testbed"))]
+                {
+                    if testbed_mode() {
+                        testbed::runtime_identifier()
+                            .unwrap_or_else(|| app.config().identifier.clone())
+                    } else {
+                        app.config().identifier.clone()
+                    }
+                }
+                #[cfg(not(all(target_os = "android", feature = "plugin-testbed")))]
+                {
+                    app.config().identifier.clone()
+                }
+            };
             let registry = infrastructure::plugins::PluginRegistry::new(
                 app_data.join("plugins-v1"),
                 app.package_info().version.clone(),
-                &app.config().identifier,
+                &plugin_identifier,
             )
             .with_private_blobs((*blobs).clone());
-            #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+            #[cfg(all(
+                feature = "plugin-testbed",
+                any(target_os = "windows", target_os = "android")
+            ))]
             let registry = if testbed_minimal() {
                 registry.with_testbed_overlay()
             } else {
@@ -942,7 +974,44 @@ pub fn run() {
             }
         }
     }
-    #[cfg(not(all(desktop, feature = "plugin-testbed", target_os = "windows")))]
+    #[cfg(all(target_os = "android", feature = "plugin-testbed"))]
+    {
+        let mut context = tauri::generate_context!();
+        testbed::apply_tauri_directories(&mut context);
+        let app = match builder.build(context) {
+            Ok(app) => app,
+            Err(error) => {
+                if testbed_mode() {
+                    eprintln!("BiliMusic testbed: profile initialization failed: {error}");
+                    testbed::release_session();
+                    testbed::exit_process(3);
+                }
+                panic!("failed to build BiliMusic: {error}");
+            }
+        };
+        app.run(move |app, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                if let Err(code) = testbed::start_minimal(app) {
+                    testbed::release_session();
+                    testbed::exit_process(code);
+                }
+                if testbed::is_minimal()
+                    && let Err(message) = testbed::mark_ready()
+                {
+                    eprintln!("BiliMusic testbed: ready record failed: {message}");
+                    testbed::request_exit(4);
+                    testbed::release_session();
+                    testbed::exit_process(4);
+                }
+            }
+            on_run_event(app, event);
+        });
+        testbed::release_session();
+    }
+    #[cfg(not(any(
+        all(desktop, feature = "plugin-testbed", target_os = "windows"),
+        all(target_os = "android", feature = "plugin-testbed")
+    )))]
     {
         // Production builds and non-Windows desktop targets keep the original
         // startup chain unchanged.

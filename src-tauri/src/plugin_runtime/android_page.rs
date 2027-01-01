@@ -15,6 +15,22 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 struct Bridge(PluginHandle<tauri::Wry>);
 
 static PRIVATE_WEBVIEW_SUPPORTED: AtomicBool = AtomicBool::new(false);
+static TESTBED_WEBVIEW_DEBUG: AtomicBool = AtomicBool::new(false);
+
+/// Enables WebView debugging for the plugin renderer only while an active
+/// debug testbed session requested `cdp:true`. Normal launches keep it off.
+#[cfg(feature = "plugin-testbed")]
+pub(crate) fn set_testbed_debug_enabled(enabled: bool) {
+    TESTBED_WEBVIEW_DEBUG.store(enabled, Ordering::Release);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_bilimusic_plugins_PluginSurfaceBridge_testbedDebugEnabled(
+    _env: *mut c_void,
+    _receiver: *mut c_void,
+) -> u8 {
+    u8::from(TESTBED_WEBVIEW_DEBUG.load(Ordering::Acquire))
+}
 
 pub(crate) fn supported() -> bool {
     PRIVATE_WEBVIEW_SUPPORTED.load(Ordering::Acquire)

@@ -23,6 +23,13 @@ class PluginSurfaceBridge(private val activity: Activity) : Plugin(activity) {
         view.post { if (host === view) view.evaluateJavascript("window.dispatchEvent(new Event('memorypressure'))", null) }
     }
     private external fun setPrivateWebViewSupported(supported: Boolean)
+    private external fun testbedDebugEnabled(): Boolean
+
+    init {
+        // Resolve the provider capability during native plugin setup so host
+        // compatibility (views.open) never depends on when a WebView loads.
+        setPrivateWebViewSupported(supportsPrivatePluginWebView(activity))
+    }
 
     override fun load(webView: WebView) {
         if (host == null) activity.application.registerComponentCallbacks(pressure)
@@ -33,7 +40,7 @@ class PluginSurfaceBridge(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             if (host !== webView) return@runOnUiThread
             container?.close()
-            container = PluginSurfaceContainer(activity, webView)
+            container = PluginSurfaceContainer(activity, webView, testbedDebugEnabled())
         }
     }
 

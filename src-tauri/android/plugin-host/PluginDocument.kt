@@ -38,7 +38,8 @@ internal class PluginDocument(
     init {
         view.setBackgroundColor(Color.TRANSPARENT)
         require(entry.scheme == "https" && entry.host != null && belongsToPage(entry, entry))
-        WebView.setWebContentsDebuggingEnabled(false)
+        // WebView debugging is configured once per process by PluginSurfaceService
+        // after the data-directory suffix is set; never toggle it per document.
         view.settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false

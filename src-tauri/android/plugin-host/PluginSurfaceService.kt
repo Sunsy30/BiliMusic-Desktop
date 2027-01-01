@@ -46,6 +46,7 @@ internal object PluginSurfaceProtocol {
     const val SURFACE = 10
     const val OPEN_FAILED = 11
     const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
+    const val EXTRA_DEBUG = "bilimusic.plugin.testbed.debug"
 
     fun send(target: Messenger, type: Int, data: Bundle, reply: Messenger? = null): Boolean =
         runCatching {
@@ -64,6 +65,7 @@ internal fun supportsPrivatePluginWebView(context: Context): Boolean =
 /** Hosts plugin documents in a private process with a separate WebView data directory. */
 class PluginSurfaceService : Service() {
     private var rendererReady = false
+    private var debuggingConfigured = false
     private val handler = Handler(Looper.getMainLooper())
     private val messages = Messenger(Handler(Looper.getMainLooper(), ::receive))
     private val frames = mutableMapOf<String, HostedPage>()
@@ -71,6 +73,10 @@ class PluginSurfaceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // INVARIANT: set the private data-directory suffix before any WebView
+        // static API (including the debugging switch) or WebView creation in
+        // this :plugin_renderer process. Otherwise WebView aborts with the
+        // "Using WebView from more than one process ... same data directory" error.
         rendererReady = supportsPrivatePluginWebView(this) && runCatching {
             if (!directoryConfigured) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -83,8 +89,18 @@ class PluginSurfaceService : Service() {
         }.isSuccess
     }
 
-    override fun onBind(intent: Intent): IBinder? =
-        if (rendererReady) messages.binder else null
+    override fun onBind(intent: Intent): IBinder? {
+        if (!rendererReady) return null
+        // Debugging stays off for release builds and normal launches; the host
+        // only requests it for an active debug testbed session with cdp=true.
+        if (!debuggingConfigured) {
+            val requested = intent.getBooleanExtra(PluginSurfaceProtocol.EXTRA_DEBUG, false)
+            val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            WebView.setWebContentsDebuggingEnabled(requested && debuggable)
+            debuggingConfigured = true
+        }
+        return messages.binder
+    }
 
     override fun onUnbind(intent: Intent): Boolean {
         closeAll()

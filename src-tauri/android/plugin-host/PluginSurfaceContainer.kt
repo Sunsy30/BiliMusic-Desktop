@@ -31,7 +31,11 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-internal class PluginSurfaceContainer(private val activity: Activity, private val main: WebView) : AutoCloseable {
+internal class PluginSurfaceContainer(
+    private val activity: Activity,
+    private val main: WebView,
+    private val testbedDebug: Boolean = false,
+) : AutoCloseable {
     private val frames = mutableMapOf<String, MountedPage>()
     private val messages = Messenger(Handler(Looper.getMainLooper(), ::receive))
     private val output = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(32))
@@ -137,7 +141,12 @@ internal class PluginSurfaceContainer(private val activity: Activity, private va
         }
         connection = binding
         val bound = try {
-            activity.bindService(Intent(activity, PluginSurfaceService::class.java), binding, Context.BIND_AUTO_CREATE)
+            activity.bindService(
+                Intent(activity, PluginSurfaceService::class.java)
+                    .putExtra(PluginSurfaceProtocol.EXTRA_DEBUG, testbedDebug),
+                binding,
+                Context.BIND_AUTO_CREATE,
+            )
         } catch (_: SecurityException) {
             false
         }

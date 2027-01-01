@@ -18,6 +18,8 @@ mod worker_transport;
 pub use native_codec::{
     native_codec_enabled, set_native_codec_capabilities, set_native_codec_enabled,
 };
+#[cfg(all(target_os = "android", feature = "plugin-testbed"))]
+pub(crate) use page::android::set_testbed_debug_enabled as set_android_testbed_debug_enabled;
 #[cfg(target_os = "android")]
 pub(crate) use page::android::{init as init_android_pages, supported as android_pages_supported};
 #[cfg(target_env = "ohos")]

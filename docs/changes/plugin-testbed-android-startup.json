@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large"],
+  "summary": "接入 Android testbed 最小启动与渲染器调试门控：目录覆盖、ready/退出、WebView 调试顺序与能力初始化。",
+  "detail": "lib.rs 在 Android plugin-testbed 构建中启用 testbed：启动前处理 launchId 拒绝退出、最小模式跳过播放器插件并按运行时包名初始化插件 registry、覆盖 Tauri 目录与 about:blank 主窗口、Ready 时启动控制面并写 ready/处理退出；testbed/mod.rs 与 platform/mod.rs 接入 Android 适配器与生命周期；插件渲染器调试仅在 debug+testbed 且 bootstrap 请求时开启，PluginSurfaceService 保持 setDataDirectorySuffix 先于调试开关/WebView 调用，PluginSurfaceBridge 在原生插件初始化时即上报私有 WebView 能力，避免 views.open 兼容性依赖 WebView 加载时序。"
+}

@@ -7,7 +7,7 @@
 #[cfg(any(test, feature = "plugin-testbed"))]
 mod contract;
 #[cfg_attr(
-    all(not(test), not(target_os = "windows")),
+    all(not(test), not(any(target_os = "windows", target_os = "android"))),
     expect(
         dead_code,
         reason = "shared control plane is exercised by contract tests and Windows assembly"
@@ -16,7 +16,7 @@ mod contract;
 #[cfg(feature = "plugin-testbed")]
 mod control;
 #[cfg_attr(
-    all(not(test), not(target_os = "windows")),
+    all(not(test), not(any(target_os = "windows", target_os = "android"))),
     expect(
         dead_code,
         reason = "shared host surface is exercised by contract tests and Windows assembly"
@@ -24,7 +24,10 @@ mod control;
 )]
 #[cfg(any(test, feature = "plugin-testbed"))]
 mod host;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 mod install;
 #[cfg_attr(
     not(target_os = "android"),
@@ -36,7 +39,7 @@ mod install;
 #[cfg(feature = "plugin-testbed")]
 mod launch;
 #[cfg_attr(
-    all(not(test), not(target_os = "windows")),
+    all(not(test), not(any(target_os = "windows", target_os = "android"))),
     expect(dead_code, reason = "portable")
 )]
 #[cfg(feature = "plugin-testbed")]
@@ -61,23 +64,29 @@ mod profile;
 #[cfg(any(test, feature = "plugin-testbed"))]
 mod profile_rules;
 #[cfg_attr(
-    all(not(test), not(target_os = "windows")),
+    all(not(test), not(any(target_os = "windows", target_os = "android"))),
     expect(dead_code, reason = "portable")
 )]
 #[cfg(any(test, feature = "plugin-testbed"))]
 mod records;
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 mod resolve;
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", any(test, not(target_os = "android"))))]
 mod secrets;
 
+#[cfg(any(test, not(target_os = "android")))]
 use std::ffi::OsString;
 
 #[cfg(feature = "plugin-testbed")]
 pub(crate) use contract::CONTRACT;
+#[cfg(any(test, not(target_os = "android")))]
 const CLI_USAGE: &str =
     "usage: --prepare --profile <dir> | --reset-profile --profile <dir> | --profile <dir>";
 
+#[cfg(any(test, not(target_os = "android")))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CliAction {
     Prepare(OsString),
@@ -85,17 +94,20 @@ pub(crate) enum CliAction {
     Minimal(OsString),
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CliError {
     message: &'static str,
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 impl CliError {
     const fn new(message: &'static str) -> Self {
         Self { message }
     }
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 pub(crate) fn parse_cli(
     args: impl IntoIterator<Item = OsString>,
 ) -> Result<Option<CliAction>, CliError> {
@@ -187,6 +199,7 @@ pub(crate) fn parse_cli(
     }
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 fn parse_request(
     args: Vec<OsString>,
     env: impl Fn(&str) -> Option<OsString>,
@@ -276,6 +289,10 @@ enum SessionMode {
 #[cfg(feature = "plugin-testbed")]
 struct ActiveSession {
     paths: paths::ProfilePaths,
+    #[cfg_attr(
+        all(not(test), target_os = "android"),
+        expect(dead_code, reason = "Android control owns its profile store adapter")
+    )]
     store: &'static dyn platform::ProfileStore,
     minimal: bool,
     requested_exit: std::sync::atomic::AtomicI32,
@@ -285,11 +302,14 @@ struct ActiveSession {
     mode: SessionMode,
     #[cfg(target_os = "windows")]
     control: std::sync::Mutex<Option<control::ControlHandle>>,
+    #[cfg(target_os = "android")]
+    android: std::sync::Mutex<Option<platform::android::assembly::AndroidRuntime>>,
 }
 
 #[cfg(feature = "plugin-testbed")]
 static SESSION: std::sync::OnceLock<ActiveSession> = std::sync::OnceLock::new();
 
+#[cfg(any(test, not(target_os = "android")))]
 pub fn run_if_requested() -> Option<i32> {
     let action = match parse_request(std::env::args_os().skip(1).collect(), |name| {
         std::env::var_os(name)
@@ -304,10 +324,16 @@ pub fn run_if_requested() -> Option<i32> {
     execute(action)
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|_| {
+        #[cfg(target_os = "windows")]
         let ready = crate::TESTBED_READY.load(std::sync::atomic::Ordering::Acquire);
+        #[cfg(not(target_os = "windows"))]
+        let ready = false;
         if ready {
             eprintln!("BiliMusic testbed: internal failure");
         } else {
@@ -316,6 +342,12 @@ fn install_panic_hook() {
     }));
 }
 
+#[cfg(all(feature = "plugin-testbed", target_os = "android"))]
+pub(crate) fn install_android_panic_hook() {
+    install_panic_hook();
+}
+
+#[cfg(any(test, not(target_os = "android")))]
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 fn execute(action: CliAction) -> Option<i32> {
     match action {
@@ -364,6 +396,7 @@ fn execute(action: CliAction) -> Option<i32> {
     }
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 #[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
 fn execute(action: CliAction) -> Option<i32> {
     let _ = action;
@@ -373,6 +406,7 @@ fn execute(action: CliAction) -> Option<i32> {
     Some(2)
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 #[cfg(not(feature = "plugin-testbed"))]
 fn execute(action: CliAction) -> Option<i32> {
     let _ = action;
@@ -406,7 +440,30 @@ pub fn is_minimal() -> bool {
     }
 }
 
-#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+/// Terminates the process with the testbed exit code. On Android libc `exit`
+/// runs C++ static destructors while the ART runtime is still active and
+/// aborts with a mutex crash; `_exit` lets ActivityManager relaunch the top
+/// Activity forever. The Kotlin launch helper removes the task and stops the
+/// process instead.
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
+pub(crate) fn exit_process(code: i32) -> ! {
+    #[cfg(target_os = "android")]
+    {
+        platform::android::finish_and_exit(code)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::process::exit(code)
+    }
+}
+
+#[cfg(all(
+    feature = "plugin-testbed",
+    any(target_os = "windows", target_os = "android")
+))]
 pub(crate) fn request_exit(code: i32) {
     if let Some(session) = SESSION.get() {
         let _ = session.requested_exit.compare_exchange(
@@ -419,9 +476,13 @@ pub(crate) fn request_exit(code: i32) {
 }
 
 #[cfg_attr(
-    any(not(feature = "plugin-testbed"), not(target_os = "windows")),
+    any(
+        not(feature = "plugin-testbed"),
+        not(any(target_os = "windows", target_os = "android"))
+    ),
     expect(dead_code, reason = "called by Windows testbed runtime exit wiring")
 )]
+#[cfg(any(test, not(target_os = "android")))]
 pub fn final_exit_code(reported: i32) -> i32 {
     #[cfg(feature = "plugin-testbed")]
     if let Some(session) = SESSION.get() {
@@ -435,18 +496,44 @@ pub fn final_exit_code(reported: i32) -> i32 {
     reported
 }
 
+#[cfg(all(feature = "plugin-testbed", target_os = "android"))]
+pub(crate) use platform::android::{apply_tauri_directories, start_minimal};
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) use platform::windows::{apply_tauri_directories, start_minimal};
 
+#[cfg(all(feature = "plugin-testbed", target_os = "android"))]
+pub(crate) fn prepare_android_launch() -> Option<i32> {
+    platform::android::prepare_cold_launch()
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "android"))]
+pub(crate) fn android_record_launch(launch_id: &str, package_name: &str, data_dir: &str) {
+    platform::android::record_launch(launch_id, package_name, data_dir);
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "android"))]
+pub(crate) fn android_deliver_launch(launch_id: &str, package_name: &str, data_dir: &str) {
+    platform::android::deliver_launch(launch_id, package_name, data_dir);
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "android"))]
+pub(crate) fn runtime_identifier() -> Option<String> {
+    platform::android::assembly::runtime_identifier()
+}
+
 #[cfg_attr(
-    any(not(feature = "plugin-testbed"), not(target_os = "windows")),
-    expect(dead_code, reason = "called by Windows testbed runtime ready wiring")
+    any(
+        not(feature = "plugin-testbed"),
+        not(any(target_os = "windows", target_os = "android"))
+    ),
+    expect(dead_code, reason = "called by testbed runtime ready wiring")
 )]
 pub fn mark_ready() -> Result<(), &'static str> {
     #[cfg(feature = "plugin-testbed")]
-    if let Some(session) = SESSION.get() {
+    if SESSION.get().is_some() {
         #[cfg(target_os = "windows")]
         {
+            let session = SESSION.get().expect("checked above");
             let guard = session
                 .control
                 .lock()
@@ -455,13 +542,15 @@ pub fn mark_ready() -> Result<(), &'static str> {
                 return handle.mark_ready().map_err(|error| error.message);
             }
         }
-        #[cfg(not(target_os = "windows"))]
-        let _ = session;
+        #[cfg(target_os = "android")]
+        {
+            return platform::android::mark_ready_android();
+        }
     }
     Ok(())
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", any(test, not(target_os = "android"))))]
 pub(crate) fn check_file_picker(active: bool) -> Result<(), crate::interface::error::CommandError> {
     if active {
         return Err(crate::interface::error::CommandError::new(
@@ -475,11 +564,8 @@ pub(crate) fn check_file_picker(active: bool) -> Result<(), crate::interface::er
 
 #[cfg(feature = "plugin-testbed")]
 #[cfg_attr(
-    not(target_os = "windows"),
-    expect(
-        dead_code,
-        reason = "called by Windows testbed runtime lifecycle wiring"
-    )
+    not(any(target_os = "windows", target_os = "android")),
+    expect(dead_code, reason = "called by testbed runtime lifecycle wiring")
 )]
 pub fn release_session() {
     if let Some(session) = SESSION.get() {
@@ -502,11 +588,16 @@ pub fn release_session() {
                 lock.release();
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "android")]
+        {
+            platform::android::release_android_session(session);
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "android")))]
         let _ = session;
     }
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 pub fn temp_dir() -> Option<std::path::PathBuf> {
     #[cfg(feature = "plugin-testbed")]
     {
@@ -518,7 +609,7 @@ pub fn temp_dir() -> Option<std::path::PathBuf> {
     }
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", any(test, not(target_os = "android"))))]
 fn secret_store() -> Result<
     (
         &'static dyn platform::ProfileStore,
@@ -530,19 +621,19 @@ fn secret_store() -> Result<
     Ok((session.store, session.paths.secrets.as_path()))
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", any(test, not(target_os = "android"))))]
 pub fn secret_read(service: &str, key: &str) -> Result<Option<String>, ()> {
     let (store, secrets_dir) = secret_store()?;
     secrets::secret_read(store, secrets_dir, service, key).map_err(|_| ())
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", any(test, not(target_os = "android"))))]
 pub fn secret_set(service: &str, key: &str, value: &str) -> Result<(), ()> {
     let (store, secrets_dir) = secret_store()?;
     secrets::secret_set(store, secrets_dir, service, key, value).map_err(|_| ())
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", any(test, not(target_os = "android"))))]
 pub fn secret_delete(service: &str, key: &str) -> Result<(), ()> {
     let (store, secrets_dir) = secret_store()?;
     secrets::secret_delete(store, secrets_dir, service, key).map_err(|_| ())
