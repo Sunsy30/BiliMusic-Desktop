@@ -234,6 +234,8 @@ impl ProfileStore for TestingPlatform {
         let marker = ProfileMarker {
             profile_id: random_hex(24)?,
             created_at: now_iso8601(),
+            application_id: None,
+            mode: None,
         };
         let path = directory.join(MARKER_FILE);
         let fail = || init("unable to write profile marker");

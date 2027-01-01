@@ -2,7 +2,7 @@
 //! liveness rules, ownership verification observations and lexical path rules.
 
 use super::contract::{
-    PROFILE_KIND, PROFILE_OWNER, PROFILE_SCHEMA, PROFILE_VERSION, ProfileMarker,
+    CONTRACT, PROFILE_KIND, PROFILE_OWNER, PROFILE_SCHEMA, PROFILE_VERSION, ProfileMarker,
 };
 use super::records::TestbedError;
 use serde_json::{Value, json};
@@ -68,6 +68,26 @@ pub(crate) fn lock_owner_blocks(
     owner.pid == current_pid || process_is_alive(owner.pid)
 }
 
+/// Shared profile-name rule (also used by bootstrap validation). Mirrors the
+/// client's restricted Android profile pattern: ASCII alphanumeric first
+/// character, then up to 63 ASCII alphanumerics, `.`, `_` or `-`.
+pub(crate) fn valid_profile_id(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() || value.len() > 64 {
+        return false;
+    }
+    bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// Returns the profile directory segment of a contract `profiles/<id>` field.
+pub(crate) fn bootstrap_profile_id(profile: &str) -> Option<&str> {
+    let id = profile.strip_prefix("profiles/")?;
+    valid_profile_id(id).then_some(id)
+}
+
 pub(crate) fn parse_marker(text: &str) -> Option<ProfileMarker> {
     let value: Value = serde_json::from_str(text).ok()?;
     let object = value.as_object()?;
@@ -93,6 +113,51 @@ pub(crate) fn parse_marker(text: &str) -> Option<ProfileMarker> {
     Some(ProfileMarker {
         profile_id: profile_id.to_owned(),
         created_at: created_at.to_owned(),
+        application_id: None,
+        mode: None,
+    })
+}
+
+/// Parses the Android `<profile>/marker.json` ownership marker written by
+/// the client before launch and checked by the host against the runtime
+/// package identity.
+pub(crate) fn parse_android_marker(text: &str) -> Option<ProfileMarker> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let object = value.as_object()?;
+    if object.get("contract")?.as_str()? != CONTRACT {
+        return None;
+    }
+    let profile_id = object.get("profileId")?.as_str()?;
+    let application_id = object.get("applicationId")?.as_str()?;
+    let mode = object.get("mode")?.as_str()?;
+    let created_at = object.get("createdAt")?.as_str()?;
+    if !valid_profile_id(profile_id)
+        || application_id.is_empty()
+        || !matches!(mode, "ephemeral" | "named")
+        || created_at.is_empty()
+    {
+        return None;
+    }
+    Some(ProfileMarker {
+        profile_id: profile_id.to_owned(),
+        created_at: created_at.to_owned(),
+        application_id: Some(application_id.to_owned()),
+        mode: Some(mode.to_owned()),
+    })
+}
+
+pub(crate) fn android_marker_json(
+    profile_id: &str,
+    application_id: &str,
+    mode: &str,
+    created_at: &str,
+) -> Value {
+    json!({
+        "contract": CONTRACT,
+        "profileId": profile_id,
+        "applicationId": application_id,
+        "mode": mode,
+        "createdAt": created_at,
     })
 }
 
@@ -268,6 +333,8 @@ mod tests {
         let marker = ProfileMarker {
             profile_id: "a".repeat(48),
             created_at: "x".into(),
+            application_id: None,
+            mode: None,
         };
         let expected = "a".repeat(48);
         assert_eq!(
@@ -316,5 +383,61 @@ mod tests {
             strip_verbatim_prefix(PathBuf::from(r"C:\Profiles\Test")),
             PathBuf::from(r"C:\Profiles\Test")
         );
+    }
+
+    #[test]
+    fn profile_names_use_the_shared_restricted_character_rule() {
+        for valid in ["demo", "ephemeral-0123456789abcdef", "A_b-c.9"] {
+            assert!(valid_profile_id(valid), "{valid}");
+            assert_eq!(
+                bootstrap_profile_id(&format!("profiles/{valid}")),
+                Some(valid)
+            );
+        }
+        for invalid in [
+            "",
+            ".hidden",
+            "..",
+            "a/b",
+            "a\\b",
+            "a b",
+            "a\u{00e9}",
+            "a\n",
+            &"a".repeat(65),
+        ] {
+            assert!(!valid_profile_id(invalid), "{invalid}");
+            assert!(bootstrap_profile_id(&format!("profiles/{invalid}")).is_none());
+        }
+        assert!(bootstrap_profile_id("profiles/").is_none());
+        assert!(bootstrap_profile_id("other/demo").is_none());
+        assert!(bootstrap_profile_id("profiles/../other").is_none());
+    }
+
+    #[test]
+    fn parses_android_markers_and_rejects_wrong_contract_or_fields() {
+        let value = android_marker_json(
+            "ephemeral-0123456789abcdef",
+            "app.bilimusic.mobile.testbed.v70000",
+            "ephemeral",
+            "2027-01-01T00:00:00.000Z",
+        );
+        let marker = parse_android_marker(&value.to_string()).expect("android marker");
+        assert_eq!(marker.profile_id, "ephemeral-0123456789abcdef");
+        assert_eq!(
+            marker.application_id.as_deref(),
+            Some("app.bilimusic.mobile.testbed.v70000")
+        );
+        assert_eq!(marker.mode.as_deref(), Some("ephemeral"));
+        for (key, replacement) in [
+            ("contract", json!("bilimusic.plugin-testbed/2")),
+            ("profileId", json!("..")),
+            ("applicationId", json!("")),
+            ("mode", json!("other")),
+            ("createdAt", json!("")),
+        ] {
+            let mut bad = value.clone();
+            bad[key] = replacement;
+            assert!(parse_android_marker(&bad.to_string()).is_none(), "{key}");
+        }
     }
 }

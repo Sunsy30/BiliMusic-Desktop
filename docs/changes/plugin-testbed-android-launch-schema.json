@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large"],
+  "summary": "补齐 testbed launch 共享合同：Android 标记、受限 profile 名与 UTC 时间解析。",
+  "detail": "contract.rs 的 ProfileMarker 增加可选 applicationId/mode，BootstrapRecord 复用共享受限 profile 名校验并导出 launchId/失败原因辅助；profile_rules.rs 新增 valid_profile_id、bootstrap_profile_id 与 Android marker 解析/生成及单测；records.rs 导出 unix_seconds_now 与 parse_utc_timestamp（含小数秒校验）及单测。Windows ready/register/CLI 行为不变。"
+}

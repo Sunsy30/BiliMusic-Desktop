@@ -836,6 +836,8 @@ pub(crate) fn initialize_marker(directory: &Path) -> Result<(ProfileMarker, bool
     let marker = ProfileMarker {
         profile_id: random_hex(24)?,
         created_at: now_iso8601(),
+        application_id: None,
+        mode: None,
     };
     let value = marker_json(&marker.profile_id, &marker.created_at);
     let mut text = serde_json::to_string_pretty(&value)

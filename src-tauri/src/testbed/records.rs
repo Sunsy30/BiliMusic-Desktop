@@ -99,12 +99,77 @@ pub(crate) fn random_hex(bytes: usize) -> Result<String, TestbedError> {
     Ok(output)
 }
 
-pub(crate) fn now_iso8601() -> String {
-    let seconds = SystemTime::now()
+pub(crate) fn unix_seconds_now() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0);
-    format_timestamp(seconds)
+        .unwrap_or(0)
+}
+
+pub(crate) fn now_iso8601() -> String {
+    format_timestamp(unix_seconds_now())
+}
+
+/// Parses the contract's UTC timestamp form `YYYY-MM-DDTHH:MM:SSZ`.
+pub(crate) fn parse_utc_timestamp(value: &str) -> Option<i64> {
+    let bytes = value.as_bytes();
+    let suffix = value.get(19..)?;
+    let valid_suffix = suffix == "Z"
+        || suffix
+            .strip_prefix('.')
+            .and_then(|rest| rest.strip_suffix('Z'))
+            .is_some_and(|digits| {
+                (1..=9).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit())
+            });
+    if bytes.len() < 20
+        || !valid_suffix
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<i64> {
+        let text = value.get(range)?;
+        if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        text.parse().ok()
+    };
+    let year = number(0..4)?;
+    let month = number(5..7)?;
+    let day = number(8..10)?;
+    let hour = number(11..13)?;
+    let minute = number(14..16)?;
+    let second = number(17..19)?;
+    if !(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day < 1 || day > days_in_month {
+        return None;
+    }
+    let days = days_from_civil(year, month as u32, day as u32);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = (year - era * 400) as u64;
+    let month = month as u64;
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
 }
 
 fn format_timestamp(seconds: i64) -> String {
@@ -169,6 +234,46 @@ mod tests {
         let now = now_iso8601();
         assert_eq!(now.len(), 20);
         assert!(now.ends_with('Z'));
+    }
+
+    #[test]
+    fn parses_utc_timestamps_and_rejects_malformed_values() {
+        for (text, seconds) in [
+            ("1970-01-01T00:00:00Z", 0),
+            ("2000-01-01T00:00:00Z", 946_684_800),
+            ("2000-02-29T00:00:00Z", 951_782_400),
+            ("2026-12-30T00:00:00Z", 1_798_588_800),
+            (
+                "2026-12-30T12:34:56Z",
+                1_798_588_800 + 12 * 3600 + 34 * 60 + 56,
+            ),
+            (
+                "2026-12-30T12:34:56.789Z",
+                1_798_588_800 + 12 * 3600 + 34 * 60 + 56,
+            ),
+        ] {
+            assert_eq!(parse_utc_timestamp(text), Some(seconds), "{text}");
+            if text.len() == 20 {
+                assert_eq!(format_timestamp(seconds), text);
+            }
+        }
+        for invalid in [
+            "",
+            "2026-12-30 12:00:00Z",
+            "2026-12-30T12:00:00+00:00",
+            "2026-12-30T12:00:00",
+            "2026-13-01T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:60:00Z",
+            "2026-01-01T00:00:60Z",
+            "2026-01-01T00:00:00.Z",
+            "2026-01-01T00:00:00.1234567890Z",
+            "2026-01-0xT00:00:00Z",
+        ] {
+            assert_eq!(parse_utc_timestamp(invalid), None, "{invalid}");
+        }
     }
 
     #[test]

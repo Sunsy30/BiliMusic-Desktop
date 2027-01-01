@@ -49,7 +49,7 @@ mod profile;
     all(not(test), not(target_os = "windows")),
     expect(dead_code, reason = "portable")
 )]
-#[cfg(feature = "plugin-testbed")]
+#[cfg(any(test, feature = "plugin-testbed"))]
 mod profile_rules;
 #[cfg_attr(
     all(not(test), not(target_os = "windows")),

@@ -31,6 +31,9 @@ pub(crate) const PROFILE_OWNER: &str = "host-testbed";
 pub(crate) struct ProfileMarker {
     pub profile_id: String,
     pub created_at: String,
+    /// Android `marker.json` binds the profile to the runtime package identity.
+    pub application_id: Option<String>,
+    pub mode: Option<String>,
 }
 
 #[derive(Debug)]
@@ -94,7 +97,6 @@ pub(crate) fn overlay_error(error: TestbedOverlayError) -> CommandError {
 }
 
 /// Exit reasons written to the owner-only `run/exit.json` record (r4 §4.4).
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 pub(crate) const EXIT_REASONS: [&str; 5] = [
     "shutdown",
     "idle_timeout",
@@ -104,7 +106,6 @@ pub(crate) const EXIT_REASONS: [&str; 5] = [
 ];
 
 /// Per-launch failure reasons written before `ready` (r4 §4.3).
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 pub(crate) const LAUNCH_FAILURE_REASONS: [&str; 5] = [
     "lock_busy",
     "bootstrap_invalid",
@@ -361,11 +362,11 @@ fn valid_hex_id(value: &str, len: usize) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn valid_launch_id(value: &str) -> bool {
+pub(crate) fn valid_launch_id(value: &str) -> bool {
     value.len() >= 32 && value.len().is_multiple_of(2) && valid_hex_id(value, value.len())
 }
 
-fn launch_failure_code(reason: &str) -> Option<i32> {
+pub(crate) fn launch_failure_code(reason: &str) -> Option<i32> {
     match reason {
         "lock_busy" => Some(EXIT_LOCK_BUSY),
         "bootstrap_invalid" | "bootstrap_expired" | "bootstrap_consumed" => Some(EXIT_CONTRACT),
@@ -377,7 +378,6 @@ fn launch_failure_code(reason: &str) -> Option<i32> {
 /// Run-as bootstrap record consumed once by the Android launch entry (r4 §4.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 pub(crate) struct BootstrapRecord {
     pub contract: String,
     pub launch_id: String,
@@ -388,18 +388,13 @@ pub(crate) struct BootstrapRecord {
     pub created_at: String,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 impl BootstrapRecord {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         check(self.contract != CONTRACT, "bootstrap contract mismatch")?;
         check(!valid_launch_id(&self.launch_id), "invalid launchId")?;
-        // r5 §4.2/§5.1: SC5 reuses the shared profile-name rules here instead of these coarse path checks.
-        let profile = self.profile.strip_prefix("profiles/").unwrap_or("");
+        // r5 §4.2/§5.1: bootstrap reuses the shared restricted profile-name rules.
         check(
-            profile.is_empty()
-                || profile.contains('/')
-                || profile.contains('\\')
-                || profile.contains(".."),
+            super::profile_rules::bootstrap_profile_id(&self.profile).is_none(),
             "bootstrap profile must be profiles/<id>",
         )?;
         check(!self.offline, "bootstrap must be offline")?;
@@ -414,7 +409,6 @@ impl BootstrapRecord {
 /// Owner-written exit record (`run/exit.json`, r4 §4.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 pub(crate) struct ExitRecord {
     pub contract: String,
     pub instance_id: String,
@@ -425,7 +419,6 @@ pub(crate) struct ExitRecord {
     pub at: String,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 impl ExitRecord {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         check(self.contract != CONTRACT, "exit contract mismatch")?;
@@ -449,7 +442,6 @@ impl ExitRecord {
 /// Per-launch failure record (`run/launches/<launchId>.json`, r4 §4.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 pub(crate) struct LaunchFailureRecord {
     pub contract: String,
     pub launch_id: String,
@@ -459,7 +451,6 @@ pub(crate) struct LaunchFailureRecord {
     pub at: String,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "r4 schema for SC5"))]
 impl LaunchFailureRecord {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         check(self.contract != CONTRACT, "invalid contract")?;
@@ -572,6 +563,8 @@ mod tests {
         let marker = ProfileMarker {
             profile_id: profile_id.clone(),
             created_at: "2026-12-30T00:00:00Z".into(),
+            application_id: None,
+            mode: None,
         };
         let value = json!({
             "schema": PROFILE_SCHEMA,
