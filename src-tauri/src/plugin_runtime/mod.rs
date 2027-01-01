@@ -446,6 +446,7 @@ impl PluginRuntime {
                         preparing,
                         logging,
                         inspect_hooks,
+                        eval: false,
                     },
                     if preparing { "prepare" } else { "activate" },
                     activation,

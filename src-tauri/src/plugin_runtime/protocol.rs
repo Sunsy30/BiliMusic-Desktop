@@ -44,6 +44,8 @@ pub(super) enum HostFrame {
         logging: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         inspect_hooks: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        eval: bool,
     },
     Invoke {
         id: u64,
@@ -386,6 +388,7 @@ mod tests {
             HostFrame::Start {
                 logging: false,
                 inspect_hooks: false,
+                eval: false,
                 ..
             }
         ));
@@ -396,10 +399,12 @@ mod tests {
             preparing: false,
             logging: true,
             inspect_hooks: true,
+            eval: true,
         })
         .unwrap();
         assert!(enabled.contains(r#""logging":true"#), "{enabled}");
         assert!(enabled.contains(r#""inspect_hooks":true"#), "{enabled}");
+        assert!(enabled.contains(r#""eval":true"#), "{enabled}");
         let disabled = serde_json::to_string(&HostFrame::Start {
             protocol: API_VERSION,
             source: "x".into(),
@@ -407,9 +412,11 @@ mod tests {
             preparing: false,
             logging: false,
             inspect_hooks: false,
+            eval: false,
         })
         .unwrap();
         assert!(!disabled.contains("logging"), "{disabled}");
         assert!(!disabled.contains("inspect_hooks"), "{disabled}");
+        assert!(!disabled.contains("eval"), "{disabled}");
     }
 }

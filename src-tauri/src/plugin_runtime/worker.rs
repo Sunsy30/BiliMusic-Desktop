@@ -9,7 +9,7 @@ use super::{
 };
 use rquickjs::context::MultiWith;
 use rquickjs::{
-    Context, Ctx, Error, Function, Module, Promise, Runtime, Value as JsValue,
+    Context, Ctx, Error, Function, Module, Object, Promise, Runtime, Value as JsValue,
     function::Func,
     loader::{ImportAttributes, Loader, Resolver},
     module::Declared,
@@ -458,6 +458,8 @@ struct Bridge<'js> {
     cancel_pending: Function<'js>,
     count: Function<'js>,
     invoke: Function<'js>,
+    evaluate: Function<'js>,
+    plugin: Object<'js>,
     serialize: Function<'js>,
     shutdown: Function<'js>,
     deactivate: Option<Function<'js>>,
@@ -1067,6 +1069,7 @@ fn session<'js>(
         preparing,
         logging,
         inspect_hooks,
+        eval,
     } = startup;
     let (ctx, ui) = contexts;
     let codec_mode = Rc::new(Cell::new(startup_mode));
@@ -1129,6 +1132,8 @@ fn session<'js>(
             cancel_pending: boot.get("cancelPending")?,
             count: boot.get("count")?,
             invoke: boot.get("invoke")?,
+            evaluate: boot.get("evaluate")?,
+            plugin: entry.namespace()?,
             serialize: boot.get("serialize")?,
             shutdown: boot.get("shutdown")?,
             deactivate: entry.get("deactivate").ok(),
@@ -1213,6 +1218,35 @@ fn session<'js>(
                     .map(|_| budget.failure(&ctx));
                 let started = if let Some(failure) = mode_failure {
                     Err(failure)
+                } else if method == "$eval" {
+                    if !eval {
+                        Err(PluginFailure::new(
+                            "unsupported_capability",
+                            "插件运行时未开启求值",
+                        ))
+                    } else {
+                        parse_eval_request(&args).and_then(|expression| {
+                            bridge
+                                .set_invocation
+                                .call::<_, ()>((id,))
+                                .map_err(|_| budget.failure(&ctx))?;
+                            let plugin = bridge.plugin.clone();
+                            let promise = bridge
+                                .evaluate
+                                .call::<_, Promise>((expression, plugin))
+                                .map_err(|_| budget.failure(&ctx))?;
+                            Ok(ActiveInvocation {
+                                id,
+                                method: method.clone(),
+                                mode,
+                                state: Arc::clone(&state),
+                                kind: ActiveInvocationKind::Logic { promise },
+                                job_failure: None,
+                                pending_failure: None,
+                                cancel_processed: None,
+                            })
+                        })
+                    }
                 } else if method == "$standard" || method == "$standardFrame" {
                     let frame = method == "$standardFrame";
                     let timer = !frame && args["message"]["kind"] == "timer";
@@ -1545,6 +1579,7 @@ struct Startup {
     preparing: bool,
     logging: bool,
     inspect_hooks: bool,
+    eval: bool,
 }
 
 fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
@@ -1555,6 +1590,7 @@ fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
         preparing,
         logging,
         inspect_hooks,
+        eval,
     }) = protocol::read(input)?
     else {
         return Err(io::Error::new(
@@ -1583,7 +1619,40 @@ fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
         preparing,
         logging,
         inspect_hooks,
+        eval,
     })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EvalRequest {
+    op: String,
+    expression: String,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    max_depth: Option<u64>,
+    #[serde(default)]
+    max_length: Option<u64>,
+}
+
+fn parse_eval_request(args: &Value) -> Result<String, PluginFailure> {
+    let invalid = || PluginFailure::new("invalid_request", "求值参数无效");
+    let request: EvalRequest = serde_json::from_value(args.clone()).map_err(|_| invalid())?;
+    if request.op != "eval" {
+        return Err(invalid());
+    }
+    if request
+        .timeout_ms
+        .is_some_and(|value| !(1..=10_000).contains(&value))
+        || request.max_depth.is_some_and(|value| value < 2)
+        || request
+            .max_length
+            .is_some_and(|value| !(1..=FRAME_LIMIT as u64).contains(&value))
+    {
+        return Err(invalid());
+    }
+    Ok(request.expression)
 }
 
 fn create_runtime(cancelled: Arc<AtomicBool>) -> io::Result<(Runtime, Budget)> {
@@ -1754,6 +1823,7 @@ mod tests {
             extras,
             true,
             false,
+            false,
         )
     }
 
@@ -1768,6 +1838,7 @@ mod tests {
             extras,
             true,
             true,
+            false,
         )
     }
 
@@ -1778,7 +1849,7 @@ mod tests {
         extras: &[HostFrame],
         logging: bool,
     ) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
-        execute_with_flags(source, preparing, activation, extras, logging, false)
+        execute_with_flags(source, preparing, activation, extras, logging, false, false)
     }
 
     fn execute_with_flags(
@@ -1788,6 +1859,7 @@ mod tests {
         extras: &[HostFrame],
         logging: bool,
         inspect_hooks: bool,
+        eval: bool,
     ) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
         let mut requests = Vec::new();
         protocol::write(
@@ -1799,6 +1871,7 @@ mod tests {
                 preparing,
                 logging,
                 inspect_hooks,
+                eval,
             },
         )
         .unwrap();
@@ -1815,6 +1888,19 @@ mod tests {
         .unwrap();
         let logs = log_output.take();
         (parse_frames(&responses), parse_frames(&logs))
+    }
+
+    fn execute_eval(source: &str, activation: Value, extras: &[HostFrame]) -> Vec<WorkerFrame> {
+        execute_with_flags(source, false, activation, extras, false, false, true).0
+    }
+
+    fn eval_frame(id: u64, args: Value) -> HostFrame {
+        HostFrame::Invoke {
+            id,
+            method: "$eval".into(),
+            args,
+            native_codec: 0,
+        }
     }
 
     fn log_batches(frames: &[WorkerFrame]) -> Vec<(&[protocol::LogEntry], u64)> {
@@ -3263,6 +3349,7 @@ mod tests {
                 preparing: false,
                 logging: false,
                 inspect_hooks: false,
+                eval: false,
             },
         )
         .unwrap();
@@ -3392,6 +3479,7 @@ mod tests {
                 preparing: false,
                 logging: false,
                 inspect_hooks: false,
+                eval: false,
             },
         );
         assert!(matches!(
@@ -3562,6 +3650,7 @@ mod tests {
                 preparing: false,
                 logging: false,
                 inspect_hooks: false,
+                eval: false,
             },
         )
         .unwrap();
@@ -3748,7 +3837,20 @@ mod tests {
             Self::start_with_budget(source, initial_mode, INTERPRETER_BUDGET)
         }
 
+        fn start_eval(source: &str) -> Self {
+            Self::start_inner(source, 0, INTERPRETER_BUDGET, true)
+        }
+
         fn start_with_budget(source: &str, initial_mode: u8, interpreter_budget: Duration) -> Self {
+            Self::start_inner(source, initial_mode, interpreter_budget, false)
+        }
+
+        fn start_inner(
+            source: &str,
+            initial_mode: u8,
+            interpreter_budget: Duration,
+            eval: bool,
+        ) -> Self {
             let stats = Arc::new(codec::NativeCodecStats::default());
             let (input_tx, input_rx) = mpsc::channel();
             let (output_tx, output_rx) = mpsc::channel();
@@ -3784,6 +3886,7 @@ mod tests {
                     preparing: false,
                     logging: false,
                     inspect_hooks: false,
+                    eval,
                 },
             );
             let ready = next_worker_frame(&output_rx);
@@ -4040,6 +4143,7 @@ mod tests {
                     preparing: false,
                     logging: false,
                     inspect_hooks: false,
+                    eval: false,
                 },
             ) {
                 Err(error) => Some(error),
@@ -4566,6 +4670,7 @@ mod tests {
                 preparing: false,
                 logging: false,
                 inspect_hooks: false,
+                eval: false,
             },
         )
         .unwrap();
@@ -4998,6 +5103,7 @@ mod tests {
             &[],
             false,
             true,
+            false,
         );
         assert!(log_batches(&disabled_logging.1).is_empty());
         assert_eq!(
@@ -5297,6 +5403,7 @@ mod tests {
                 preparing: false,
                 logging: true,
                 inspect_hooks: false,
+                eval: false,
             },
         );
         started_rx
@@ -5381,5 +5488,226 @@ mod tests {
             batches.iter().any(|(_, dropped)| *dropped > 0),
             "slow consumer should drop log batches instead of blocking"
         );
+    }
+
+    #[test]
+    fn eval_requires_start_opt_in_and_plugin_commands_cannot_reach_it() {
+        let source =
+            r#"export function activate(sdk) { sdk.commands.bind('probe', () => 'plugin') }"#;
+        let disabled = execute(
+            source,
+            &[eval_frame(1, json!({"op": "eval", "expression": "1 + 1"}))],
+        );
+        assert!(
+            matches!(&disabled[..], [
+                WorkerFrame::Ready { outcome: Ok(_), .. },
+                WorkerFrame::Return { id: 1, outcome: Err(failure) },
+            ] if failure.code == "unsupported_capability"),
+            "{disabled:?}"
+        );
+        let frames = execute(
+            source,
+            &[
+                HostFrame::Invoke {
+                    id: 2,
+                    method: "command".into(),
+                    args: json!({"id": "probe", "args": null, "context": {}}),
+                    native_codec: 0,
+                },
+                eval_frame(3, json!({"op": "eval", "expression": "'from-eval'"})),
+            ],
+        );
+        assert!(
+            matches!(&frames[..], [
+                WorkerFrame::Ready { outcome: Ok(_), .. },
+                WorkerFrame::Return { id: 2, outcome: Ok(command) },
+                WorkerFrame::Return { id: 3, outcome: Err(failure) },
+            ] if command == "plugin" && failure.code == "unsupported_capability"),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn eval_runs_expression_with_sdk_plugin_and_activation_context() {
+        let frames = execute_eval(
+            "export const marker = 41; export function activate() {}",
+            json!({"reason": "command"}),
+            &[eval_frame(
+                1,
+                json!({
+                    "op": "eval",
+                    "expression": "({marker: plugin.marker, reason: activation.reason, sdk: typeof sdk.host.getInfo, awaited: await Promise.resolve(1) + 1, leaked: [typeof globalThis.sdk, typeof globalThis.plugin, typeof globalThis.activation]})"
+                }),
+            )],
+        );
+        assert!(
+            matches!(&frames[..], [
+                WorkerFrame::Ready { outcome: Ok(_), .. },
+                WorkerFrame::Return { id: 1, outcome: Ok(value) },
+            ] if value == &json!({
+                "value": {
+                    "marker": 41,
+                    "reason": "command",
+                    "sdk": "function",
+                    "awaited": 2,
+                    "leaked": ["undefined", "undefined", "undefined"]
+                },
+                "hideDeep": []
+            })),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn eval_normalizes_raw_values() {
+        let expressions = [
+            ("'text'", json!("text")),
+            ("1.5", json!(1.5)),
+            ("Number.NaN", json!("NaN")),
+            ("Number.POSITIVE_INFINITY", json!("Infinity")),
+            ("true", json!(true)),
+            ("null", json!(null)),
+            ("undefined", json!("undefined")),
+            (
+                "[1, 'two', Number.NaN, undefined]",
+                json!([1, "two", "NaN", "undefined"]),
+            ),
+            (
+                "({plain: {a: 1, b: false}, nested: [{x: 2}], big: 3n, sym: Symbol('s'), map: new Map()})",
+                json!({"plain": {"a": 1, "b": false}, "nested": [{"x": 2}], "big": "3", "sym": "Symbol(s)", "map": "[object Map]"}),
+            ),
+            (
+                "(() => { const loop = {}; loop.self = loop; return {loop} })()",
+                json!({"loop": {"self": "[object Object]"}}),
+            ),
+        ];
+        let extras = expressions
+            .iter()
+            .enumerate()
+            .map(|(index, (expression, _))| {
+                eval_frame(
+                    index as u64 + 1,
+                    json!({"op": "eval", "expression": expression}),
+                )
+            })
+            .collect::<Vec<_>>();
+        let frames = execute_eval(
+            "export function activate() {}",
+            json!({"reason": "command"}),
+            &extras,
+        );
+        for (index, (_, expected)) in expressions.iter().enumerate() {
+            let id = index as u64 + 1;
+            assert!(
+                frames.iter().any(|frame| matches!(
+                    frame,
+                    WorkerFrame::Return { id: returned, outcome: Ok(value) }
+                        if *returned == id && value == &json!({"value": expected, "hideDeep": []})
+                )),
+                "expression {index}: {frames:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn eval_maps_compile_runtime_and_request_failures() {
+        let requests = [
+            (
+                json!({"op": "eval", "expression": "1 +"}),
+                "invalid_expression",
+            ),
+            (
+                json!({"op": "eval", "expression": "missing.value"}),
+                "eval_error",
+            ),
+            (
+                json!({"op": "eval", "expression": "(() => { throw new Error('boom') })()"}),
+                "eval_error",
+            ),
+            (
+                json!({"op": "eval", "expression": "await Promise.reject(new Error('late'))"}),
+                "eval_error",
+            ),
+            (json!("not-an-object"), "invalid_request"),
+            (json!({"op": "other", "expression": "1"}), "invalid_request"),
+            (json!({"op": "eval"}), "invalid_request"),
+            (json!({"op": "eval", "expression": 1}), "invalid_request"),
+            (
+                json!({"op": "eval", "expression": "1", "extra": true}),
+                "invalid_request",
+            ),
+            (
+                json!({"op": "eval", "expression": "1", "timeoutMs": 0}),
+                "invalid_request",
+            ),
+            (
+                json!({"op": "eval", "expression": "1", "maxDepth": 1}),
+                "invalid_request",
+            ),
+            (
+                json!({"op": "eval", "expression": "1", "maxLength": FRAME_LIMIT + 1}),
+                "invalid_request",
+            ),
+        ];
+        let extras = requests
+            .iter()
+            .enumerate()
+            .map(|(index, (args, _))| eval_frame(index as u64 + 1, args.clone()))
+            .collect::<Vec<_>>();
+        let frames = execute_eval(
+            "export function activate() {}",
+            json!({"reason": "command"}),
+            &extras,
+        );
+        for (index, (_, code)) in requests.iter().enumerate() {
+            let id = index as u64 + 1;
+            assert!(
+                frames.iter().any(|frame| matches!(
+                    frame,
+                    WorkerFrame::Return { id: returned, outcome: Err(failure) }
+                        if *returned == id && failure.code == *code
+                )),
+                "request {index} expected {code}: {frames:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn eval_host_calls_are_programmatic() {
+        let worker = ObservedWorker::start_eval("export function activate() {}");
+        worker.invoke_raw(
+            1,
+            "$eval",
+            json!({"op": "eval", "expression": "await sdk.host.getInfo()"}),
+            0,
+        );
+        let call = next_worker_frame(&worker.output);
+        let call_id = match &call {
+            WorkerFrame::Call {
+                id,
+                method,
+                programmatic,
+                ..
+            } if method == "host.getInfo" => {
+                assert!(*programmatic, "{call:?}");
+                *id
+            }
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: call_id,
+                outcome: Ok(json!({"hostApiVersion": 2})),
+                invocation: None,
+            },
+        );
+        let returned = next_worker_frame(&worker.output);
+        assert!(
+            matches!(&returned, WorkerFrame::Return { id: 1, outcome: Ok(value) }
+                if value == &json!({"value": {"hostApiVersion": 2}, "hideDeep": []})),
+            "{returned:?}"
+        );
+        worker.finish();
     }
 }

@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件运行时新增默认关闭的受控求值入口，供 testbed 后续桥接使用。",
+  "detail": "HostFrame::Start 新增可选 eval 字段（默认 false，旧启动帧保持兼容）；仅当 eval=true 时内部保留方法 $eval 在工作线程入口上下文编译并求值表达式，可访问 sdk、入口模块导出与激活上下文，宿主调用标记为非用户发起；结果按 Raw 规则归一化并返回 {value, hideDeep}，编译、运行时、参数和未开启情况分别返回 invalid_expression、eval_error、invalid_request、unsupported_capability。生产启动点保持 eval=false，后续仅 testbed 桥接在 E2 开启。"
+}

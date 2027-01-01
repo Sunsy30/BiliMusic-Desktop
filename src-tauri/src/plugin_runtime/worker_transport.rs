@@ -196,6 +196,7 @@ mod tests {
                 preparing: false,
                 logging: false,
                 inspect_hooks: false,
+                eval: false,
             },
         )
         .await
@@ -211,6 +212,7 @@ mod tests {
                 preparing: false,
                 logging: false,
                 inspect_hooks: false,
+                eval: false,
             },
         )
         .await

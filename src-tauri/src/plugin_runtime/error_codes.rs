@@ -2,6 +2,8 @@
 // untrusted even when their message looks like an HTTP or SDK failure.
 pub(crate) const SDK_CODES: &[&str] = &[
     "invalid_argument",
+    "invalid_expression",
+    "eval_error",
     "unsupported",
     "not_found",
     "permission_denied",

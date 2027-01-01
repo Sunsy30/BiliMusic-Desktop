@@ -7,12 +7,20 @@ delete globalThis.__bilimusicNextCallId
 const parse = JSON.parse
 const stringify = JSON.stringify
 const create = Object.create
+const getPrototypeOf = Object.getPrototypeOf
+const objectKeys = Object.keys
+const arrayIsArray = Array.isArray
+const numberIsFinite = Number.isFinite
+const toStringValue = String
+const objectPrototype = Object.prototype
 const pending = new Map()
 const buckets = new Map()
 const timers = new Map()
 const TimerAbortController = globalThis.AbortController
 let nextTimer = 0
 let currentInvocation = null
+let evaluating = 0
+let activationContext = null
 
 function bucket(invocation, create) {
   let ids = buckets.get(invocation)
@@ -61,7 +69,7 @@ function request(method, args, { signal, programmatic = false } = {}) {
     ids.add(id)
     signal?.addEventListener('abort', abort, { once: true })
     try {
-      transmit('call', id, method, args, programmatic)
+      transmit('call', id, method, args, programmatic || evaluating > 0)
     } catch (failure) {
       pending.get(id)?.cleanup()
       pending.delete(id)
@@ -116,7 +124,9 @@ const { sdk, dispatch, dispose } = createSdk({
 })
 
 export function begin(activate, context) {
-  return Promise.resolve().then(() => activate(sdk, parse(context)))
+  const activation = parse(context)
+  activationContext = activation
+  return Promise.resolve().then(() => activate(sdk, activation))
 }
 
 export function prepare(migrateStorage, context) {
@@ -177,6 +187,48 @@ export function cancelPending(code, message) {
 
 export function count() {
   return bucket(currentInvocation, false)?.size ?? 0
+}
+
+function normalizeRaw(value, ancestors) {
+  if (value === null) return null
+  const kind = typeof value
+  if (kind === 'string' || kind === 'boolean') return value
+  if (kind === 'number') return numberIsFinite(value) ? value : toStringValue(value)
+  if (kind !== 'object') return toStringValue(value)
+  if (ancestors.includes(value)) return toStringValue(value)
+  ancestors.push(value)
+  try {
+    if (arrayIsArray(value)) {
+      const items = []
+      for (let index = 0; index < value.length; index++) items.push(normalizeRaw(value[index], ancestors))
+      return items
+    }
+    const prototype = getPrototypeOf(value)
+    if (prototype !== objectPrototype && prototype !== null) return toStringValue(value)
+    const output = create(null)
+    for (const key of objectKeys(value)) output[key] = normalizeRaw(value[key], ancestors)
+    return output
+  } finally {
+    ancestors.pop()
+  }
+}
+
+export async function evaluate(expression, plugin) {
+  let run
+  try {
+    run = new Function('sdk', 'plugin', 'activation', '"use strict"; return (async () => (\n' + expression + '\n))()')
+  } catch {
+    throw error('invalid_expression', '插件求值表达式无法编译')
+  }
+  evaluating++
+  try {
+    const value = await run(sdk, plugin, activationContext)
+    return { value: normalizeRaw(value, []), hideDeep: [] }
+  } catch {
+    throw error('eval_error', '插件求值表达式执行失败')
+  } finally {
+    evaluating--
+  }
 }
 
 export function serialize(value) {
