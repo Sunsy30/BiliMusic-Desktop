@@ -13,8 +13,8 @@ use std::{
 
 pub(crate) const EXIT_FRONTEND: i32 = 7;
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_millis(2_000);
-const DEV_URL_FIX: &str = "start the host dev server with `pnpm run dev` so the URL responds, or build a testbed binary with the frontend embedded: run `pnpm run build`, then `cargo build --locked --manifest-path src-tauri/Cargo.toml --features plugin-testbed,tauri/custom-protocol`";
-const EMBEDDED_FIX: &str = "run `pnpm run build` and rebuild with `--features plugin-testbed,tauri/custom-protocol` so the frontend is embedded from frontendDist";
+const DEV_URL_FIX: &str = "start the host dev server with `pnpm run dev` so the URL responds, or build a testbed binary with the frontend embedded: run `pnpm run build`, then `cargo build --locked --manifest-path src-tauri/Cargo.toml --features plugin-testbed-embedded`";
+const EMBEDDED_FIX: &str = "run `pnpm run build` and rebuild with `--features plugin-testbed-embedded` so the frontend is embedded from frontendDist";
 
 pub(crate) enum Failure {
     DevUnreachable { url: String, reason: String },
@@ -184,10 +184,7 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("pnpm run dev"), "{message}");
-        assert!(
-            message.contains("plugin-testbed,tauri/custom-protocol"),
-            "{message}"
-        );
+        assert!(message.contains("plugin-testbed-embedded"), "{message}");
         assert!(
             !message.contains("no embedded frontend assets"),
             "{message}"
@@ -233,10 +230,7 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("pnpm run build"), "{message}");
-        assert!(
-            message.contains("plugin-testbed,tauri/custom-protocol"),
-            "{message}"
-        );
+        assert!(message.contains("plugin-testbed-embedded"), "{message}");
         assert!(!message.contains("not reachable"), "{message}");
     }
 

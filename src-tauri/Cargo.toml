@@ -16,6 +16,10 @@ external-desktop-plugins = []
 test-platform-adapter = []
 endpoint-lab = ["dep:cpal","dep:symphonia","dep:signalsmith-stretch","dep:rtrb","dep:bytes"]
 plugin-testbed = ["axum/ws"]
+# Default testbed build: embeds frontendDist so `--prepare` loads the real UI
+# without a Vite dev server. Run `pnpm run build` first. Plain
+# `plugin-testbed` remains the devUrl variant for `pnpm run dev`.
+plugin-testbed-embedded = ["plugin-testbed", "tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -161,6 +161,8 @@ npx bilimusic-plugin build my-plugin
 | 快速体验自己的插件，排查设备上的登录、网络、页面和原生行为 | [实机开发者模式](#插件开发者模式) | 用户主动开启，使用当前账号。一次调试一个开发包，电脑连接须另行确认 |
 | 验证多个包的依赖、目录过期和撤销，准备可重复的自动化回归 | [plugin-testbed 隔离宿主](https://github.com/licpp/BiliMusic-Desktop/issues/311) | 当前面向 Windows 调试构建，使用独立测试目录。自动化驱动及完整场景仍在建设中 |
 
+> Windows 上构建可见界面的 testbed 宿主时，默认内嵌前端：先运行 `pnpm run build`，再运行 `cargo build --locked --manifest-path src-tauri/Cargo.toml --features plugin-testbed-embedded`。调试前端时可改用 `--features plugin-testbed` 走 `devUrl`，但需要保持 `pnpm run dev` 运行。`--prepare` 在创建窗口前会检查前端来源，不可用时直接失败并提示修复方式。
+
 实机上发现的问题，可将最小输入和预期结果整理成隔离回归用例。不要把真实账号凭据和设备数据复制到测试目录。iOS 上用已安装且支持开发者模式的客户端即可试包，省去为另一份测试客户端重新签名和安装的步骤。
 
 ### 共享实现和扩展边界

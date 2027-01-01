@@ -1,6 +1,8 @@
 {
   "kind": "fixed",
-  "platforms": ["windows"],
+  "platforms": [
+    "windows"
+  ],
   "summary": "插件测试床可见启动前校验前端可用，避免打开空白或加载失败的窗口。",
-  "detail": "Windows 插件测试床的 --prepare 可见窗口在创建前先检查前端：devUrl 构建探测本地开发服务器是否可达，内嵌构建检查是否带 frontendDist 资源；不可用时以退出码 7 退出、不创建窗口、释放 profile 锁，并在 stderr 给出区分“开发服务器不可达”和“缺少内嵌前端资源”的修复提示。最小控制模式保持原有行为。内嵌前端可用 `pnpm run build` 后以 `--features plugin-testbed,tauri/custom-protocol` 构建。"
+  "detail": "Windows 插件测试床的 --prepare 可见窗口在创建前先检查前端：devUrl 构建探测本地开发服务器是否可达，内嵌构建检查是否带 frontendDist 资源；不可用时以退出码 7 退出、不创建窗口、释放 profile 锁，并在 stderr 给出区分“开发服务器不可达”和“缺少内嵌前端资源”的修复提示。最小控制模式保持原有行为。默认建议内嵌构建：`pnpm run build` 后以 `--features plugin-testbed-embedded` 构建；`--features plugin-testbed` 保留为配合 `pnpm run dev` 的 devUrl 路径。"
 }
