@@ -1189,7 +1189,7 @@ mod tests {
 
     #[test]
     fn registration_failure_returns_init_error_without_publishing_a_token() {
-        let root = tempfile::tempdir().expect("temp dir");
+        let root = crate::testbed::private_tempdir();
         let paths = test_profile(root.path());
         let token = paths.run.join(CONTROL_TOKEN_FILE);
         let failed = start_with_registration(
@@ -1219,7 +1219,7 @@ mod tests {
 
     #[test]
     fn ready_file_is_published_atomically_without_token_value() {
-        let root = tempfile::tempdir().expect("temp dir");
+        let root = crate::testbed::private_tempdir();
         let paths = test_profile(root.path());
         let ready_dir = root.path().join("ready");
         fs::create_dir(&ready_dir).expect("ready dir");
@@ -1630,7 +1630,7 @@ mod tests {
     #[test]
     fn ready_and_hello_match_contract_fixtures() {
         let fixture = contract_fixture();
-        let root = tempfile::tempdir().expect("temp dir");
+        let root = crate::testbed::private_tempdir();
         let paths = test_profile(root.path());
         let ready_file = root.path().join("ready.json");
         let handle = start(

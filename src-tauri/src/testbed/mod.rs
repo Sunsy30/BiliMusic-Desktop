@@ -539,6 +539,20 @@ pub fn secret_delete(service: &str, key: &str) -> Result<(), ()> {
     secrets::secret_delete(store, secrets_dir, service, key).map_err(|_| ())
 }
 
+/// Creates a temporary root with owner-only mode on Unix so test profile
+/// stores can validate it as a private parent directory.
+#[cfg(all(test, feature = "plugin-testbed"))]
+pub(crate) fn private_tempdir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("private temp dir");
+    }
+    dir
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

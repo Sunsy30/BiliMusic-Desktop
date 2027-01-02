@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn profile_store_manages_layout_markers_locks_and_reset() {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::testbed::private_tempdir();
         let root = temp.path();
         let platform = TestingPlatform::new(root);
         assert!(platform.assert_private_dir(&root.join("missing")).is_err());
