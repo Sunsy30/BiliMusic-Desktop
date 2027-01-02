@@ -27,10 +27,7 @@ mod statistics;
 mod testbed_overlay;
 #[cfg(any(
     test,
-    all(
-        feature = "plugin-testbed",
-        any(target_os = "windows", target_os = "android")
-    )
+    all(feature = "plugin-testbed", any(desktop, target_os = "android"))
 ))]
 pub(crate) use testbed_overlay::TestbedOverlayError;
 #[cfg(any(
