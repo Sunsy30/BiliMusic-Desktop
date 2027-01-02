@@ -363,7 +363,7 @@ mod tests {
     const LAUNCH: &str = "0123456789abcdef0123456789abcdef";
 
     fn setup() -> (tempfile::TempDir, TestingPlatform, PathBuf) {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = crate::testbed::private_tempdir();
         let platform = TestingPlatform::new(root.path());
         let profiles = root.path().join("profiles");
         platform
