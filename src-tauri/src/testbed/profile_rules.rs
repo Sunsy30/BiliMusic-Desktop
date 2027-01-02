@@ -241,6 +241,7 @@ pub(crate) fn is_same_or_inside(parent: &Path, child: &Path) -> bool {
     child.starts_with(&parent)
 }
 
+#[cfg(target_os = "windows")]
 pub(crate) fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
