@@ -2,5 +2,5 @@
   "kind": "internal",
   "platforms": ["android", "android-large"],
   "summary": "新增 Android testbed 打包脚本与回归测试：版本化 applicationId、Activity hook 与 APK sidecar。",
-  "detail": "新增 scripts/android-testbed.mjs：configure/reset（按 edition 与 versionCode 生成/恢复版本化 applicationId）、sidecar（canonical <apk>.sidecar.json，含主版本/API/合同/SHA-256）与 build 组合步骤，并提供可幂等的 MainActivity/大屏车机 Activity 补丁以转发 launchId；android-prepare.mjs 生成时复位标准包身份并注入 TestbedLaunch 与 proguard keep 规则；新增 tests/android-testbed.test.mjs 覆盖版本化包名、Activity 补丁幂等与缺失 hook、sidecar 字段与哈希、渲染器调试顺序及插件初始化即上报私有 WebView 能力（防止 views.open 兼容性随 WebView 加载竞态）。标准正式构建身份与行为不变。"
+  "detail": "新增 scripts/android-testbed.mjs：configure/reset（按 edition 与 versionCode 生成/恢复版本化 applicationId）、sidecar（canonical <apk>.sidecar.json，含主版本/API/合同/SHA-256）与 build 组合步骤，并提供可幂等的 MainActivity/大屏车机 Activity 补丁以转发 launchId；android-prepare.mjs 生成时复位标准包身份并注入 TestbedLaunch 与 proguard keep 规则；新增 tests/android-testbed.test.mts 覆盖版本化包名、Activity 补丁幂等与缺失 hook、sidecar 字段与哈希、渲染器调试顺序及插件初始化即上报私有 WebView 能力（防止 views.open 兼容性随 WebView 加载竞态）。标准正式构建身份与行为不变。"
 }
