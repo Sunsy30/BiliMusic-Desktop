@@ -221,7 +221,10 @@ pub fn run() {
                 app_data.clone(),
                 !testbed_minimal(),
             );
-            #[cfg(all(feature = "plugin-testbed", any(desktop, target_os = "android")))]
+            #[cfg(all(
+                feature = "plugin-testbed",
+                any(target_os = "windows", target_os = "android")
+            ))]
             if testbed_minimal() && opened.is_err() {
                 // Setup runs on the native event loop. Fail explicitly before
                 // Ready instead of relying on a panic unwinding through Win32.
