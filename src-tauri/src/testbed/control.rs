@@ -1548,6 +1548,7 @@ mod tests {
         assert_eq!(unavailable["error"]["code"], "internal_error");
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn control_plane_dispatches_patch_install() {
         let root = tempfile::tempdir().expect("temp dir");
