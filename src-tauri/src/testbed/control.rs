@@ -1612,6 +1612,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn control_plane_reload_uses_record_and_reports_context_errors() {
         let root = tempfile::tempdir().expect("temp dir");
@@ -1691,6 +1692,39 @@ mod tests {
         ] {
             assert_eq!(json(text)["error"]["code"], "invalid_request", "{text}");
         }
+    }
+
+    #[test]
+    fn control_plane_reload_requires_an_installed_active_target() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let registry = Arc::new(
+            PluginRegistry::new(
+                root.path().to_path_buf(),
+                Version::new(0, 6, 5),
+                "app.bilimusic",
+            )
+            .with_testbed_overlay(),
+        );
+        let host = TestbedHost::registry(registry);
+        let json = |text: &str| -> Value {
+            serde_json::from_str(&request_with_host(text, Some(&host)).reply).expect("json")
+        };
+        let no_record = json(r#"{"v":1,"id":"r0","method":"reload"}"#);
+        assert_eq!(no_record["error"]["code"], "stale_context");
+        let unknown = json(r#"{"v":1,"id":"r1","method":"reload","params":{"id":"demo.missing"}}"#);
+        assert_eq!(unknown["error"]["code"], "not_installed");
+        for text in [
+            r#"{"v":1,"id":"b1","method":"reload","params":{"unknown":true}}"#,
+            r#"{"v":1,"id":"b2","method":"reload","params":{"id":42}}"#,
+            r#"{"v":1,"id":"b3","method":"reload","params":{"id":null}}"#,
+            r#"{"v":1,"id":"b4","method":"reload","params":[]}"#,
+            r#"{"v":1,"id":"b5","method":"reload","params":null}"#,
+        ] {
+            assert_eq!(json(text)["error"]["code"], "invalid_request", "{text}");
+        }
+        let unavailable = request_with_host(r#"{"v":1,"id":"r6","method":"reload"}"#, None);
+        let unavailable: Value = serde_json::from_str(&unavailable.reply).expect("json");
+        assert_eq!(unavailable["error"]["code"], "internal_error");
     }
 
     #[test]
