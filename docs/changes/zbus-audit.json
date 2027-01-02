@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "将 D-Bus 依赖 zbus 更新到已修复版本，消除 cargo-deny 安全公告失败。",
+  "detail": "把锁文件中的 zbus 5.19.2 提升到 5.19.3、zbus 6.11.0 提升到 6.12.0（及其 zbus_macros/zbus_utils 配套版本），修复 RUSTSEC-2026-0752（GHSA-jpqc-cvpm-8cx4，zbus 服务端 D-Bus 死锁，仅影响 Linux 侧依赖），恢复 native 作业的 check:rust:deps。"
+}
